@@ -26,7 +26,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from lfx.base.data.base_file import BaseFileComponent, is_structured_extension
+from lfx.base.data.base_file import BaseFileComponent, is_json_lines_extension
 from lfx.base.data.storage_utils import (
     parse_storage_path,
     read_file_bytes,
@@ -152,6 +152,15 @@ def _get_storage_location_options():
     if is_astra_cloud_environment():
         return all_options
     return [{"name": "Local", "icon": "hard-drive"}, *all_options]
+
+
+def _is_table_file(file_path: str) -> bool:
+    """Return whether the UI should treat ``file_path`` as a table (Structured Content, no Advanced Parser).
+
+    The legacy formats keep their case-sensitive match: an upper-case ``.XLSX`` is not offered
+    Structured Content (which cannot parse xlsx unless Docling ran) and keeps the Advanced Parser.
+    """
+    return file_path.endswith((".csv", ".xlsx", ".parquet")) or is_json_lines_extension(file_path)
 
 
 class FileComponent(BaseFileComponent):
@@ -608,7 +617,7 @@ class FileComponent(BaseFileComponent):
                 self._disable_docling_fields_in_cloud(build_config)
             else:
                 # If all files can be processed by docling, do so
-                allow_advanced = all(not is_structured_extension(file_path) for file_path in paths)
+                allow_advanced = all(not _is_table_file(file_path) for file_path in paths)
                 build_config["advanced_mode"]["show"] = allow_advanced
                 if not allow_advanced:
                     build_config["advanced_mode"]["value"] = False
@@ -668,7 +677,7 @@ class FileComponent(BaseFileComponent):
         frontend_node["outputs"] = []
         if len(paths) == 1:
             file_path = paths[0] if field_name == "path" else frontend_node["template"]["path"]["file_path"][0]
-            if is_structured_extension(file_path):
+            if _is_table_file(file_path):
                 frontend_node["outputs"].append(
                     Output(
                         display_name="Structured Content",

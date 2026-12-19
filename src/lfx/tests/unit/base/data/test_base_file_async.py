@@ -11,7 +11,7 @@ import asyncio
 import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from lfx.base.data.base_file import BaseFileComponent, is_structured_extension
@@ -234,6 +234,15 @@ class TestLocalAsyncChain:
 
         assert rows == [{"a": 1}, {"a": 2}]
 
+    async def test_json_lines_unicode_line_separators_stay_inside_values(self, tmp_path):
+        json_file = tmp_path / "separators.jsonl"
+        json_file.write_text('{"t": "a\u2028b\u0085c"}\n{"t": "d"}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        rows = await component.aload_files_structured_helper(str(json_file))
+
+        assert rows == [{"t": "a\u2028b\u0085c"}, {"t": "d"}]
+
     @pytest.mark.parametrize("content", ["[1, 2]\n[3, 4]\n", "1\n2\n"])
     async def test_json_lines_non_object_lines_raise_clear_error(self, tmp_path, content):
         json_file = tmp_path / "arrays.jsonl"
@@ -249,6 +258,70 @@ class TestLocalAsyncChain:
         component = SyncOnlyFileComponent()
 
         assert await component.aload_files_structured_helper(str(json_file)) == []
+
+    async def test_json_lines_numeric_looking_keys_stay_strings(self, tmp_path):
+        json_file = tmp_path / "numeric.jsonl"
+        json_file.write_text('{"0": "a", "1": "b"}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [{"0": "a", "1": "b"}]
+
+    async def test_json_lines_large_ints_keep_precision_with_missing_keys(self, tmp_path):
+        json_file = tmp_path / "big.jsonl"
+        json_file.write_text('{"a": 9007199254740993}\n{}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [
+            {"a": 9007199254740993},
+            {"a": None},
+        ]
+
+    async def test_json_lines_empty_objects_are_kept_as_rows(self, tmp_path):
+        json_file = tmp_path / "empties.jsonl"
+        json_file.write_text("{}\n\n   \n{}\n", encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        assert await component.aload_files_structured_helper(str(json_file)) == [{}, {}]
+
+    @pytest.mark.parametrize("content", ["[]\n[]\n", '{"a": 1}\n[]\n'])
+    async def test_json_lines_empty_array_lines_raise_value_error_with_line_number(self, tmp_path, content):
+        json_file = tmp_path / "mixed.jsonl"
+        json_file.write_text(content, encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match=r"mixed\.jsonl as JSON Lines: line \d+: each line must be a JSON object"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_malformed_error_names_line(self, tmp_path):
+        json_file = tmp_path / "bad.jsonl"
+        json_file.write_text('{"a": 1}\n\nnot json\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match="line 3"):
+            await component.aload_files_structured_helper(str(json_file))
+
+    async def test_json_lines_s3_error_names_the_file(self):
+        component = SyncOnlyFileComponent()
+        settings = SimpleNamespace(settings=SimpleNamespace(storage_type="s3"))
+        with (
+            patch("lfx.base.data.base_file.get_settings_service", return_value=settings),
+            patch("lfx.base.data.base_file.read_file_bytes", new=AsyncMock(return_value=b"nope\n")),
+            pytest.raises(ValueError, match=r"rows\.jsonl as JSON Lines"),
+        ):
+            await component.aload_files_structured_helper("flow-id/rows.jsonl")
+
+    async def test_json_lines_structured_table_keeps_none_and_ints(self, tmp_path):
+        json_file = tmp_path / "ragged.jsonl"
+        json_file.write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+        component = SyncOnlyFileComponent()
+        component.path = [str(json_file)]
+
+        frame = await component.aload_files_structured()
+
+        records = frame.to_data_list()
+        assert [r.data for r in records] == [{"a": 1, "b": None}, {"a": None, "b": 2}]
+        assert records[0].data["b"] is None
+        assert isinstance(records[0].data["a"], int)
 
 
 @pytest.mark.parametrize(

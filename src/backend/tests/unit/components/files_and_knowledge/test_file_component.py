@@ -255,6 +255,47 @@ class TestFileComponentDynamicOutputs:
 
         assert result["advanced_mode"]["show"] is False
 
+    @pytest.mark.parametrize("file_path", ["report.XLSX", "data.CSV", "data.Parquet"])
+    def test_uppercase_legacy_table_extensions_keep_the_advanced_parser(self, file_path):
+        """Upper-case spellings were never treated as tables here; keep the Advanced Parser reachable."""
+        component = FileComponent()
+        build_config = {
+            "advanced_mode": {"show": False, "value": False},
+            "pipeline": {"show": False},
+            "ocr_engine": {"show": False},
+            "path": {"file_path": [file_path]},
+        }
+
+        result = component.update_build_config(build_config, [file_path], "path")
+
+        assert result["advanced_mode"]["show"] is True
+
+    def test_uppercase_json_lines_is_treated_as_a_table(self):
+        component = FileComponent()
+        build_config = {
+            "advanced_mode": {"show": True, "value": False},
+            "pipeline": {"show": False},
+            "ocr_engine": {"show": False},
+            "path": {"file_path": ["ROWS.JSONL"]},
+        }
+
+        result = component.update_build_config(build_config, ["ROWS.JSONL"], "path")
+
+        assert result["advanced_mode"]["show"] is False
+
+    @pytest.mark.asyncio
+    async def test_json_lines_structured_output_table_has_no_nan(self, tmp_path):
+        jsonl = tmp_path / "rows.jsonl"
+        jsonl.write_text('{"a": 1}\n{"b": 2}\n', encoding="utf-8")
+        component = FileComponent()
+        component.path = [str(jsonl)]
+        component.advanced_mode = False
+
+        table = await component.aload_files_structured()
+
+        assert [row.data for row in table.to_data_list()] == [{"a": 1, "b": None}, {"a": None, "b": 2}]
+        assert table.to_json(orient="records") == '[{"a":1,"b":null},{"a":null,"b":2}]'
+
     def test_json_lines_extensions_are_accepted_by_the_component(self):
         component = FileComponent()
 

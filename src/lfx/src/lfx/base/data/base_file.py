@@ -53,15 +53,19 @@ _STRUCTURED_READERS = {
     ".csv": "read_csv",
     ".xlsx": "read_excel",
     ".parquet": "read_parquet",
-    ".jsonl": "read_json",
-    ".ndjson": "read_json",
 }
+# JSON Lines is parsed by ``_read_json_lines``: pandas would coerce keys, ints and empty rows.
 _JSON_LINES_EXTENSIONS = (".jsonl", ".ndjson")
+
+
+def is_json_lines_extension(file_path: str | Path) -> bool:
+    return Path(file_path).suffix.lower() in _JSON_LINES_EXTENSIONS
 
 
 def is_structured_extension(file_path: str | Path) -> bool:
     """Return whether ``file_path`` has an extension that ``load_files_structured`` reads as a table."""
-    return Path(file_path).suffix.lower() in _STRUCTURED_READERS
+    suffix = Path(file_path).suffix.lower()
+    return suffix in _STRUCTURED_READERS or suffix in _JSON_LINES_EXTENSIONS
 
 
 def _log_abandoned_file_load(task: asyncio.Task) -> None:
@@ -74,27 +78,46 @@ def _log_abandoned_file_load(task: asyncio.Task) -> None:
         logger.error("File loader failed after its graph caller was cancelled", exc_info=error)
 
 
-def _read_structured_rows(source: Any, ext: str, *, encoding: str | None = None) -> list[dict] | None:
+def _read_json_lines(source: Any, *, encoding: str | None, source_name: str) -> list[dict]:
+    """Parse JSON Lines without pandas so keys, ints and empty objects round-trip unchanged."""
+    raw = source.getvalue() if isinstance(source, BytesIO) else Path(source).read_bytes()
+    # utf-8-sig also accepts a leading BOM, which read_csv already tolerates for .csv files.
+    try:
+        text = raw.decode(encoding or "utf-8-sig")
+    except (UnicodeDecodeError, LookupError) as e:
+        msg = f"Could not parse {source_name} as JSON Lines: {e}"
+        raise ValueError(msg) from e
+    records: list[dict] = []
+    # Split on "\n" only: str.splitlines() also breaks on U+2028/U+0085, which are legal inside JSON strings.
+    for line_number, line in enumerate(text.split("\n"), start=1):
+        if not line.strip():
+            continue
+        prefix = f"Could not parse {source_name} as JSON Lines: line {line_number}"
+        try:
+            obj = orjson.loads(line)
+        except orjson.JSONDecodeError as e:
+            msg = f"{prefix}: {e}. Each line must be a valid JSON object."
+            raise ValueError(msg) from e
+        if not isinstance(obj, dict):
+            msg = f"{prefix}: each line must be a JSON object, not an array or scalar."
+            raise ValueError(msg)  # noqa: TRY004 - callers expect ValueError for bad file content
+        records.append(obj)
+    # Every row gets every key (first-seen order), so ragged lines still form a rectangular table.
+    keys = list(dict.fromkeys(key for record in records for key in record))
+    return [{key: record.get(key) for key in keys} for record in records]
+
+
+def _read_structured_rows(
+    source: Any, ext: str, *, encoding: str | None = None, source_name: str | None = None
+) -> list[dict] | None:
+    if ext in _JSON_LINES_EXTENSIONS:
+        name = source_name or (source if isinstance(source, str) else "file")
+        return _read_json_lines(source, encoding=encoding, source_name=name)
     reader_name = _STRUCTURED_READERS.get(ext)
     if reader_name is None:
         # TODO: sqlite and json support?
         return None
     reader: Callable[..., pd.DataFrame] = getattr(pd, reader_name)
-    if ext in _JSON_LINES_EXTENSIONS:
-        name = source if isinstance(source, str) else "file"
-        try:
-            # Dates and dtypes are left as parsed so values round-trip unchanged. utf-8-sig also
-            # accepts a leading BOM, which read_csv already tolerates for .csv files.
-            frame = reader(source, lines=True, convert_dates=False, dtype=False, encoding=encoding or "utf-8-sig")
-        except ValueError as e:
-            msg = f"Could not parse {name} as JSON Lines: {e}. Each line must be a valid JSON object."
-            raise ValueError(msg) from e
-        # Object keys are always strings; anything else means a line was an array or scalar.
-        if any(not isinstance(column, str) for column in frame.columns):
-            msg = f"Could not parse {name} as JSON Lines: each line must be a JSON object, not an array or scalar."
-            raise ValueError(msg)
-        # Keys missing from a line come back as NaN, which is not valid JSON downstream.
-        return frame.astype(object).where(frame.notna(), None).to_dict("records")
     if ext == ".csv" and encoding is not None:
         return reader(source, encoding=encoding).to_dict("records")
     return reader(source).to_dict("records")
@@ -738,7 +761,9 @@ class BaseFileComponent(Component, ABC):
         # For S3 storage, download file bytes first; pandas parsing stays off the event loop.
         if settings.storage_type == "s3":
             content = await read_file_bytes(file_path)
-            return await asyncio.to_thread(_read_structured_rows, BytesIO(content), ext, encoding=encoding)
+            return await asyncio.to_thread(
+                _read_structured_rows, BytesIO(content), ext, encoding=encoding, source_name=Path(file_path).name
+            )
 
         # Local storage - read directly from filesystem
         return await asyncio.to_thread(_read_structured_rows, file_path, ext, encoding=encoding)
@@ -775,7 +800,12 @@ class BaseFileComponent(Component, ABC):
             # TODO: Parse according to docling standards
             rows = [data_list[0].data]
 
-        result = await asyncio.to_thread(DataFrame, rows)
+        # JSON Lines rows are heterogeneous (None for absent keys, nested values, big ints);
+        # inferred dtypes would turn None into NaN and ints into floats, so keep them as parsed.
+        if file_path and is_json_lines_extension(str(file_path)):
+            result = await asyncio.to_thread(lambda: DataFrame(rows, dtype=object))
+        else:
+            result = await asyncio.to_thread(DataFrame, rows)
         if file_path:
             result.attrs["source_file_path"] = str(file_path)
         self.status = result
