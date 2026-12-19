@@ -63,9 +63,7 @@ describe("LanguageForm accessibility", () => {
     SUPPORTED_LANGUAGES.forEach((lang) => {
       const label = lang.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const option = new RegExp(`^${label}(\\s|\\(|$)`);
-      expect(
-        screen.getByRole("option", { name: option }),
-      ).toBeInTheDocument();
+      expect(screen.getByRole("option", { name: option })).toBeInTheDocument();
     });
   });
 
