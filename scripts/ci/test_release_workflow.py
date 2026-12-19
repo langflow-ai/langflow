@@ -41,13 +41,23 @@ def test_release_and_nightly_use_current_python_matrix() -> None:
 def test_application_installation_gate_requires_only_supported_python() -> None:
     jobs = yaml.safe_load(CROSS_PLATFORM_WORKFLOW_PATH.read_text())["jobs"]
     stable = jobs["test-installation-stable"]
-    assert "test-installation-experimental" not in jobs
     assert not stable.get("continue-on-error", False)
+    assert "test-installation-experimental" not in jobs
+    assert "test-base-runtime-experimental" not in jobs
     for os_name in ("linux", "macos", "windows"):
         versions = {leg["python-version"] for leg in stable["strategy"]["matrix"]["include"] if leg["os"] == os_name}
         assert versions == {"3.11", "3.12", "3.13", "3.14"}, os_name
     assert {"test-installation-stable", "test-base-runtime"} <= set(jobs["test-summary"]["needs"])
-    assert "test-installation-experimental" not in jobs["test-summary"]["needs"]
+
+    exp_jobs = yaml.safe_load((WORKFLOWS_DIR / "cross-platform-test-experimental.yml").read_text())["jobs"]
+    for preview_name in ("test-installation-experimental", "test-base-runtime-experimental"):
+        preview = exp_jobs[preview_name]
+        assert preview["continue-on-error"] is True
+        assert preview["strategy"]["fail-fast"] is False
+        assert {leg["python-version"] for leg in preview["strategy"]["matrix"]["include"]} == {"3.15"}
+    assert {"test-installation-experimental", "test-base-runtime-experimental"} <= set(
+        exp_jobs["test-summary"]["needs"]
+    )
 
 
 def test_workspace_python_jobs_preserve_required_failures() -> None:
