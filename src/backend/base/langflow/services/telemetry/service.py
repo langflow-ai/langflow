@@ -183,7 +183,8 @@ class TelemetryService(Service):
         await self._queue_event((self.send_telemetry_data, payload, "deployment_run"))
 
     async def log_package_shutdown(self) -> None:
-        payload = ShutdownPayload(time_running=(datetime.now(timezone.utc) - self._start_time).seconds)
+        elapsed = datetime.now(timezone.utc) - self._start_time
+        payload = ShutdownPayload(time_running=int(elapsed.total_seconds()))
         await self._queue_event((self.send_telemetry_data, payload, "shutdown"))
 
     async def _queue_event(self, payload) -> None:
