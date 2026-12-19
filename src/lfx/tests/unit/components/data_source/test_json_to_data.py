@@ -35,3 +35,11 @@ class TestJSONToDataComponent:
 
         assert result == expected
         assert component.status == result
+
+    def test_invalid_json_sets_status(self):
+        component = JSONToDataComponent(json_string="not JSON at all")
+
+        with pytest.raises(ValueError, match=r"^Invalid JSON or Python literal:") as exc_info:
+            component.convert_json_to_data()
+
+        assert component.status == str(exc_info.value)
