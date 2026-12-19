@@ -618,6 +618,7 @@ module.exports = {
             "Components/bundles-olostep",
             "Components/bundles-openai",
             "Components/bundles-openai-compatible",
+            "Components/bundles-opendockit",
             "Components/bundles-openrouter",
             "Components/bundles-oracle",
             "Components/bundles-orcarouter",
