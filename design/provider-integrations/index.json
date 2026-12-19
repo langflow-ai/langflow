@@ -22,6 +22,10 @@
       "contract": "contracts/jira.v1.json"
     },
     {
+      "provider_id": "pixeldojo",
+      "contract": "contracts/pixeldojo.v1.json"
+    },
+    {
       "provider_id": "salesforce",
       "contract": "contracts/salesforce.v1.json"
     },

@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "provider_id": "pixeldojo",
+  "distribution": "lfx-pixeldojo",
+  "manifest": {
+    "schema_version": 1,
+    "provider_id": "pixeldojo",
+    "display_name": "PixelDojo",
+    "icon": "Image",
+    "docs_url": "https://pixeldojo.ai/api-platform",
+    "auth_profiles": [
+      {
+        "id": "pixeldojo-api-key",
+        "kind": "api_key",
+        "identity": "service",
+        "supports_pkce": false,
+        "supports_refresh": false,
+        "default_scopes": [],
+        "client_type_by_context": {
+          "hosted": "external",
+          "self_managed": "external",
+          "desktop": "external",
+          "headless": "external"
+        },
+        "owner_by_context": {
+          "hosted": "customer",
+          "self_managed": "customer",
+          "desktop": "customer",
+          "headless": "customer"
+        }
+      }
+    ],
+    "capabilities": [
+      {
+        "id": "pixeldojo.media.generate",
+        "display_name": "PixelDojo Generate Media",
+        "auth_profile_id": "pixeldojo-api-key",
+        "identity": "service",
+        "required_scopes": [],
+        "policy_keys": [
+          "integrations.pixeldojo.media.generate"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed",
+          "desktop",
+          "headless"
+        ],
+        "risk": "write",
+        "component_ref": "PixelDojoMedia"
+      }
+    ]
+  },
+  "sources": [
+    {
+      "url": "https://pixeldojo.ai/api-platform",
+      "title": "PixelDojo API platform",
+      "verified_on": "2026-12-19"
+    }
+  ],
+  "transport_limitations": [
+    "Each generation spends PixelDojo credits. Use Check Job to poll without resubmitting.",
+    "Prompts and optional HTTPS reference image URLs are sent to PixelDojo."
+  ],
+  "evidence_paths": [
+    "src/bundles/pixeldojo/src/lfx_pixeldojo/components/pixeldojo/capabilities.v1.json",
+    "src/bundles/pixeldojo/src/lfx_pixeldojo/client.py",
+    "src/bundles/pixeldojo/src/lfx_pixeldojo/components/pixeldojo/media.py",
+    "src/bundles/pixeldojo/tests/test_media.py"
+  ],
+  "owner_acceptance": {
+    "status": "pending",
+    "note": "Awaiting maintainer review of this optional media-generation action."
+  }
+}
