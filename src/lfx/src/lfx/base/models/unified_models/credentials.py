@@ -903,7 +903,10 @@ def validate_model_provider_key(
                 logger.error(msg)
                 raise ValueError(msg)
 
-            base_url = base_url.rstrip("/")
+            # A /v1 suffix is the OpenAI-compatible base URL; the native Ollama API lives at
+            # the root. The Ollama components and the live model fetch strip it, so validation
+            # must too or it rejects base URLs the rest of Langflow accepts (#16769).
+            base_url = base_url.rstrip("/").removesuffix("/v1")
             tags_url = f"{base_url}/api/tags"
             response = ssrf_safe_httpx_get(tags_url, timeout=5, follow_redirects=False)
             response.raise_for_status()
