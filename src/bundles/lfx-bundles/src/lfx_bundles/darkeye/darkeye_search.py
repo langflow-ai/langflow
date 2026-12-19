@@ -82,7 +82,7 @@ class DarkEyeSearchComponent(Component):
 
     def _error(self, message: str) -> list[Data]:
         self.status = message
-        return [Data(text=message, data={"provider": PROVIDER, "error": message})]
+        return [Data(data={"text": message, "provider": PROVIDER, "error": message})]
 
     def search(self) -> list[Data]:
         """Return one ``Data`` per record, plus one error row for each product that failed."""
@@ -111,9 +111,16 @@ class DarkEyeSearchComponent(Component):
         data = []
         for record in result.records:
             label = record["title"] or record["website"] or record["id"]
-            data.append(Data(text=f"{record['product']} ({record['category']}): {label}", data=record))
+            data.append(Data(data={"text": f"{record['product']} ({record['category']}): {label}", **record}))
         data.extend(
-            Data(text=f"{product} failed: {message}", data={"provider": PROVIDER, "product": product, "error": message})
+            Data(
+                data={
+                    "text": f"{product} failed: {message}",
+                    "provider": PROVIDER,
+                    "product": product,
+                    "error": message,
+                }
+            )
             for product, message in result.errors
         )
         count = len(result.records)

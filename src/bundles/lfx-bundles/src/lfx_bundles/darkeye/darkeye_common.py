@@ -127,15 +127,15 @@ def normalize_email(value: str | None) -> str:
         raise ValueError(msg)
     email = value.strip().lower()
     local, _, domain = email.rpartition("@")
-    if not local or any(ch.isspace() for ch in email):
+    if not local or "@" in local or any(ch.isspace() for ch in email):
         raise ValueError(msg)
     normalize_domain(domain)
     return email
 
 
 def mentions_email(texts: list[str], email: str) -> bool:
-    # "bob@example.com" must not match "xbob@example.com" or "bob@example.com.au".
-    pattern = r"(?<![\w.+%@-])" + re.escape(email) + r"(?![\w@+-]|\.\w)"
+    # "bob@example.com" must not match "xbob@example.com", "a!bob@example.com" or "bob@example.com.au".
+    pattern = r"(?<![\w.!#$%&'*+/=?^`{|}~@-])" + re.escape(email) + r"(?![\w@+-]|\.\w)"
     return any(re.search(pattern, text, re.IGNORECASE) for text in texts)
 
 

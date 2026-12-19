@@ -125,6 +125,7 @@ class TestDarkEyeSearch:
             {"id": "b1", "name": "Dump", "description": "contains bob@example.com and others"},
             {"id": "b2", "name": "Dump 2", "description": "contains xbob@example.com"},
             {"id": "b3", "name": "Dump 3", "description": "contains bob@example.com.au"},
+            {"id": "b4", "name": "Dump 4", "description": "contains a!bob@example.com and a/bob@example.com"},
         ]
         routes = {
             f"{HIBR_URL}/email/bob%40example.com": {"results": [], "pagination": {"has_next": False}},
@@ -157,7 +158,9 @@ class TestDarkEyeSearch:
         assert api.calls == []
         assert "API key" in data[0].data["error"]
 
-    @pytest.mark.parametrize(("search_type", "query"), [("email", "not-an-email"), ("domain", "localhost")])
+    @pytest.mark.parametrize(
+        ("search_type", "query"), [("email", "not-an-email"), ("email", "a@bob@example.com"), ("domain", "localhost")]
+    )
     def test_invalid_query_makes_no_request(self, search_type: str, query: str) -> None:
         data, api = _run({}, search_type=search_type, query=query)
 
