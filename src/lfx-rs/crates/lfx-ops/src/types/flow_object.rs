@@ -120,10 +120,10 @@ impl KVArray {
 /// raw string when it is small
 /// enough to be stored on the stack.
 /// Otherwise, heap-allocated strings
-/// are owned by [`triomphe::Arc`]
-/// (so a clone just creates a pointer
+/// are owned by [`triomphe::Arc`],
+/// so a clone just creates a pointer
 /// to the same allocation and bumps
-/// the ref-count).
+/// the ref-count.
 ///
 /// Similary for the values,
 /// they are [`FlowValue`],
