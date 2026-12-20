@@ -635,6 +635,13 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
           catches Pydantic ValidationErrors from bad args and feeds the error back
           to the LLM as a retry signal, so the agent recovers gracefully.
         """
+        if not allow_interrupts and self._gated_interrupt_on():
+            error_message = (
+                "Structured Response cannot run tools that require human approval. "
+                "Disable Structured Response or use a mode that supports approval interrupts."
+            )
+            raise ValueError(error_message)
+
         llm = self._get_llm()
         tools = self.tools or []
 
