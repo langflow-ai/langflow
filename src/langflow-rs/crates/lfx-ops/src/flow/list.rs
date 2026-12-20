@@ -417,6 +417,6 @@ fn fits_between(positions: &[Position], before: Option<Position>, after: Option<
 
 fn set_position(item: &mut FlowValue, key: &str, position: Position) {
     if let Some(item) = item.as_object_mut() {
-        item.insert(key.to_owned(), position.to_value());
+        item.insert(key.into(), position.to_value());
     }
 }

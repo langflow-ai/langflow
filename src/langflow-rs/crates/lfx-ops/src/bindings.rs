@@ -55,11 +55,14 @@ impl BindingError {
     /// `edge_id` or `violations` when it has them.
     #[must_use]
     pub fn details(&self) -> FlowValue {
-        let mut out = FlowObject::from_entries(vec![
-            ("kind".into(), self.kind().into()),
-            ("code".into(), self.code().into()),
-            ("message".into(), self.message().into()),
-        ]);
+        let mut out = FlowObject::from_pairs(
+            [
+                ("kind".into(), self.kind().into()),
+                ("code".into(), self.code().into()),
+                ("message".into(), self.message().into()),
+            ]
+            .into_iter(),
+        );
         if let Some(edge_id) = &self.0.edge_id {
             out.insert("edge_id".into(), FlowValue::from(edge_id.as_str()));
         }

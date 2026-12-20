@@ -24,7 +24,7 @@ pub enum FlowValue {
     /// A string.
     String(FlowString),
     /// An array.
-    Array(Vec<FlowValue>),
+    Array(Vec<FlowValue>), // TODO: wrap this in an Arc
     /// An object, its keys in insertion order.
     Object(FlowObject),
 }
@@ -236,7 +236,7 @@ macro_rules! flow_value {
     ({ $( $key:tt : $value:tt ),+ $(,)? }) => {{
         let mut object = $crate::types::FlowObject::new();
         $(
-            let _ = object.insert_shared(
+            let _ = object.insert(
                 $crate::types::FlowString::from($key),
                 $crate::flow_value!($value),
             );

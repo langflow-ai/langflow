@@ -122,7 +122,7 @@ pub(crate) fn changed_tables<'a>(base: &FlowValue, target: &'a FlowValue) -> Vec
         };
         let node_id = node.as_object().and_then(|node| node.get("id")?.as_str());
         let stored_fields = node_id.and_then(|id| stored.get(id));
-        for (name, field) in fields {
+        for (name, field) in fields.iter() {
             let Some(field) = field.as_object() else {
                 continue;
             };

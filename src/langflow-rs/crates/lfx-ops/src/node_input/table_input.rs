@@ -151,7 +151,7 @@ pub(crate) fn assign_missing_row_ids(rows: &mut [FlowValue], previous: Option<&F
         let id = unused_id(&used, new_table_row_id);
         used.insert(id.clone());
         if let Some(row) = row.as_object_mut() {
-            row.insert(id_key.to_owned(), FlowValue::from(id));
+            row.insert(id_key.into(), FlowValue::from(id));
         }
     }
 }
@@ -250,8 +250,8 @@ pub fn append_table_rows(rows: &mut Vec<FlowValue>, new_rows: &[FlowValue]) {
         used.insert(id.clone());
         last = last.floor() + 1.0;
         if let Some(fresh) = fresh.as_object_mut() {
-            fresh.insert(id_key.to_owned(), FlowValue::from(id));
-            fresh.insert(position_key.to_owned(), Position::integer(last).to_value());
+            fresh.insert(id_key.into(), FlowValue::from(id));
+            fresh.insert(position_key.into(), Position::integer(last).to_value());
         }
         rows.push(fresh);
     }

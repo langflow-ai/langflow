@@ -243,13 +243,13 @@ fn with_handles_of(edge: &FlowObject, shown: &FlowObject) -> FlowObject {
     }
     for key in HANDLE_KEYS {
         match shown.get(key) {
-            Some(handle) => edge.insert(key.to_owned(), handle.clone()),
+            Some(handle) => edge.insert(key.into(), handle.clone()),
             None => edge.remove(key),
         };
         let handle = shown_data.and_then(|data| data.get(key)).cloned();
         if let Some(FlowValue::Object(data)) = edge.get_mut("data") {
             match handle {
-                Some(handle) => data.insert(key.to_owned(), handle),
+                Some(handle) => data.insert(key.into(), handle),
                 None => data.remove(key),
             };
         }

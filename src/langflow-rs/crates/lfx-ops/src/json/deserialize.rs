@@ -5,7 +5,7 @@ use std::fmt;
 use serde::de::{Deserialize, DeserializeSeed, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use crate::json::{FlowObject, FlowString, FlowValue, Interner};
-use crate::types::{Entries, entries_of, small_and_unique};
+use crate::types::KeyValuePair;
 
 impl<'de> Deserialize<'de> for FlowValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<FlowValue, D::Error> {
@@ -33,12 +33,12 @@ impl Visitor<'_> for StringSeed<'_> {
 }
 
 /// The stacks of members and items that a parse holds for open
-/// objects and arrays. A closed one moves its members into a
-/// collection of exact size.
+/// objects and arrays. Closing either moves its members or
+/// items into the finished value.
 #[derive(Debug, Default)]
 pub(crate) struct Builder {
     pub(crate) strings: Interner,
-    entries: Vec<(FlowString, FlowValue)>,
+    pairs: Vec<KeyValuePair>,
     items: Vec<FlowValue>,
 }
 
@@ -108,21 +108,14 @@ impl<'de> Visitor<'de> for FlowValueVisitor<'_> {
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<FlowValue, A::Error> {
         let builder = self.0;
-        let start = builder.entries.len();
+        let start = builder.pairs.len();
         while let Some(key) = access.next_key_seed(StringSeed(&mut builder.strings))? {
             let value = access.next_value_seed(FlowValueVisitor(&mut *builder))?;
-            builder.entries.push((key, value));
+            builder.pairs.push((key, value));
         }
-        // A repeated key keeps its first position and its last
-        // value. The rows are not shared yet, so no insert
-        // checks the reference count.
-        let entries = if small_and_unique(&builder.entries[start..]) {
-            // One allocation of exactly these rows.
-            Entries::Small(builder.entries.drain(start..).collect())
-        } else {
-            entries_of(builder.entries.drain(start..).collect())
-        };
-        Ok(FlowValue::Object(FlowObject { entries }))
+        Ok(FlowValue::Object(FlowObject::from_pairs(
+            builder.pairs.drain(start..),
+        )))
     }
 }
 
@@ -159,7 +152,7 @@ mod tests {
         copied[0]
             .as_object_mut()
             .unwrap()
-            .insert(key.to_owned(), FlowValue::from("changed"));
+            .insert(key.into(), FlowValue::from("changed"));
         assert_eq!(a[key].as_str(), Some(original));
         assert!(std::ptr::eq(
             original,
