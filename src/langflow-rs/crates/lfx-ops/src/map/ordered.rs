@@ -10,6 +10,16 @@
 //! and preserve order
 //! by retaining deleted entries
 //! until they outnumber live ones.
+//!
+//! The tradeoff is that
+//! this map does not support
+//! "smooth" indexing and iteration
+//! of its entries as
+//! IndexMap does (e.g.,
+//! get the entry at index i,
+//! or iterate the first N keys),
+//! but this can be implemented
+//! in the future.
 use std::borrow::Borrow;
 use std::hash::Hash;
 

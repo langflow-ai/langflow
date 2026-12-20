@@ -347,8 +347,8 @@ fn nodes_equal(left: &FlowValue, right: &FlowValue, known_equal: Option<&KnownEq
     if let (Some(l), Some(r)) = (left.as_object(), right.as_object())
         && known_equal.is_some_and(|known_equal| {
             known_equal
-                .get(&l.entries_ptr())
-                .is_some_and(|(_, right)| *right == r.entries_ptr())
+                .get(&l.as_ptr())
+                .is_some_and(|(_, right)| *right == r.as_ptr())
         })
     {
         return true;

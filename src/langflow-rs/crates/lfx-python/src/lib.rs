@@ -963,7 +963,7 @@ impl Drop for GraphSnapshot {
         let Some(snapshot) = self.snapshot.take() else {
             return;
         };
-        let Some(data) = snapshot.into_unshared_data() else {
+        let Some(data) = snapshot.into_unshared() else {
             return;
         };
         Python::attach(|py| drop_elsewhere(py, Box::new(data)));
@@ -1043,10 +1043,10 @@ impl Drop for GraphPlain {
         let value = plain.into_value();
         let deferred: Dropped = match value {
             FlowValue::Object(map) => {
-                let Some(entries) = map.into_unshared_entries() else {
+                let Some(data) = map.into_unshared() else {
                     return;
                 };
-                Box::new(entries)
+                Box::new(data)
             }
             value => Box::new(value),
         };

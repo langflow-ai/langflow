@@ -49,7 +49,7 @@ impl GraphSnapshot {
     /// The data, when this is its last owner, to drop on
     /// another thread.
     #[must_use]
-    pub fn into_unshared_data(self) -> Option<impl Send + 'static> {
+    pub fn into_unshared(self) -> Option<impl Send + 'static> {
         Arc::into_inner(self.data)
     }
 
