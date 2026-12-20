@@ -92,15 +92,15 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
     }
     if let Ok(dict) = object.cast::<PyDict>() {
         nested(object, depth)?;
-        let mut rows = Vec::with_capacity(dict.len());
+        let mut pairs = Vec::with_capacity(dict.len());
         for (key, item) in dict.iter() {
             let key = key
                 .cast::<PyString>()
                 .map_err(|_| PyTypeError::new_err("a JSON object's keys must be str"))?;
             let key = strings.intern(text_of(key)?);
-            rows.push((key, read(&item, depth + 1, strings)?));
+            pairs.push((key, read(&item, depth + 1, strings)?));
         }
-        return Ok(FlowValue::Object(FlowObject::from_entries(rows)));
+        return Ok(FlowValue::Object(pairs.into_iter().collect()));
     }
     if let Ok(list) = object.cast::<PyList>() {
         nested(object, depth)?;
@@ -214,7 +214,7 @@ impl<'py, 'v> Builder<'py, 'v> {
 
     fn dict(&mut self, map: &'v FlowObject) -> PyResult<Bound<'py, PyDict>> {
         let dict = PyDict::new(self.py);
-        for (key, item) in map {
+        for (key, item) in map.iter() {
             let key = self.key(key);
             dict.set_item(key, self.value(item)?)?;
         }

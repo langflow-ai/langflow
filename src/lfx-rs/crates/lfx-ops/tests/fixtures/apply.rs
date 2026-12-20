@@ -159,7 +159,7 @@ fn merge_case(base: &FlowValue, case: &FlowObject) -> Result<(), Failed> {
                 error_json(&error)
             }
         };
-        outcomes.insert(name.to_owned(), recorded);
+        outcomes.insert(name.into(), recorded);
     }
     assert_json_eq("outcomes", &FlowValue::Object(outcomes), &case["outcomes"])?;
     let graph = state.to_value();
@@ -252,13 +252,15 @@ pub fn ignoring_order(flow: &FlowValue) -> FlowValue {
         }) else {
             continue;
         };
-        for (name, field) in template.iter_mut() {
+        let fields = template.clone();
+        for name in fields.keys() {
             let is_table = FLOW_MODEL
                 .is_table_input_at(&snapshot, &["data", "node", "template", name, "value"]);
             if let (true, Some(rows)) = (
                 is_table,
-                field
-                    .as_object_mut()
+                template
+                    .get_mut(name)
+                    .and_then(FlowValue::as_object_mut)
                     .and_then(|field| field.get_mut("value")?.as_array_mut()),
             ) {
                 fn row_id(value: &FlowValue) -> Option<&str> {

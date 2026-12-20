@@ -118,7 +118,7 @@ fn no_repeated_paths(updates: &[FieldUpdate]) -> Result<(), DeserializeError> {
 /// The operation may hold only `type` and `key`.
 fn payload<T: FromFlowValue>(object: FlowObject, key: &'static str) -> Result<T, DeserializeError> {
     let mut payload = None;
-    for (name, value) in object {
+    for (name, value) in object.into_iter() {
         match name.as_str() {
             "type" => {}
             _ if name == key => payload = Some(read(value, key)?),
@@ -142,7 +142,7 @@ impl FromFlowValue for FieldUpdate {
         let mut id: Option<FlowString> = None;
         let mut path: Option<NodePath> = None;
         let mut written = None;
-        for (name, value) in object {
+        for (name, value) in object.into_iter() {
             match name.as_str() {
                 "op" => {}
                 "id" => id = Some(read(value, "id")?),

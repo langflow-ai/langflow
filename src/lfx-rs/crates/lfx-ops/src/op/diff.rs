@@ -275,7 +275,7 @@ impl NodeDiff<'_> {
     /// Diff two objects key by key. Each step pushes its
     /// segment onto `path` and pops it when done.
     fn object(&mut self, base: &FlowObject, target: &FlowObject, path: &mut Path) -> Result<()> {
-        for (key, value) in target {
+        for (key, value) in target.iter() {
             if Self::skipped(path, key) {
                 continue;
             }
@@ -388,7 +388,7 @@ fn item_writes<'v>(
     path: &mut Path,
     writes: &mut Vec<Write<'v>>,
 ) {
-    for (key, value) in target {
+    for (key, value) in target.iter() {
         let before = base.get(key);
         let unchanged = match before {
             Some(before) => values_equal(before, value),

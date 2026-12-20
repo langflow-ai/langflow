@@ -105,7 +105,7 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
     for key in ["nodes", "edges"] {
         if !graph.get(key).is_some_and(FlowValue::is_array) {
             fixes.add(ViolationCode::CollectionNotList, path([key.into()]));
-            graph.insert(key.to_owned(), FlowValue::Array(Vec::new()));
+            graph.insert(key.into(), FlowValue::Array(Vec::new()));
         }
     }
     let nodes = take_array(graph, "nodes");
@@ -231,7 +231,7 @@ fn repair_node_objects(node: &mut FlowObject, index: usize, fixes: &mut Fixes) {
                 .into_iter()
                 .chain(object_path.iter().map(|part| PathPart::from(*part)));
             fixes.add(ViolationCode::NodeDataNotObject, path(parts));
-            parent.insert(key.to_owned(), FlowValue::Object(FlowObject::new()));
+            parent.insert(key.into(), FlowValue::Object(FlowObject::new()));
         }
         let Some(FlowValue::Object(child)) = parent.get_mut(key) else {
             return;
@@ -385,7 +385,7 @@ fn stored_tables(base: &FlowValue) -> HashMap<(&str, &str), &FlowValue> {
         ) else {
             continue;
         };
-        for (name, field) in template {
+        for (name, field) in template.iter() {
             if let Some(value) = field
                 .as_object()
                 .and_then(|field| field.get("value"))

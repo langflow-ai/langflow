@@ -549,10 +549,10 @@ impl FieldWriter<'_> {
                     .expect("an object key's parent is an object");
                 match write {
                     FieldWrite::Set(value) => {
-                        object.insert_shared(key.clone(), value);
+                        object.insert(key.clone(), value);
                     }
                     FieldWrite::Remove => {
-                        object.shift_remove(key);
+                        object.remove(key);
                     }
                 }
             }

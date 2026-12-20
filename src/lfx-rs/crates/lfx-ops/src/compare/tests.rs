@@ -166,7 +166,7 @@ fn reshuffled(graph: &FlowValue, key: &str, number: &FlowValue) -> FlowValue {
     {
         nodes.reverse();
         for node in nodes.iter_mut().filter_map(FlowValue::as_object_mut) {
-            node.insert(key.to_owned(), number.clone());
+            node.insert(key.into(), number.clone());
         }
     }
     graph

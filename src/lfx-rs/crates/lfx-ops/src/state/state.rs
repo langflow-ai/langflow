@@ -127,7 +127,7 @@ impl GraphState {
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
         let mut out = FlowObject::with_capacity(self.root.len());
-        for (key, value) in &self.root {
+        for (key, value) in self.root.iter() {
             let value = match key.as_str() {
                 "nodes" => FlowValue::Array(
                     values(&self.graph.nodes.base)
@@ -141,7 +141,7 @@ impl GraphState {
                 ),
                 _ => value.clone(),
             };
-            out.insert_shared(key.clone(), value);
+            out.insert(key.clone(), value);
         }
         FlowValue::Object(out)
     }

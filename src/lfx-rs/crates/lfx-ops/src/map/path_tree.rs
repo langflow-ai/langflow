@@ -77,7 +77,7 @@ impl<K: Eq + Hash + From<FlowString>, D: From<FlowValue>> From<FlowValue> for No
             };
         };
         let mut children = OrderedMap::new();
-        for (key, value) in object {
+        for (key, value) in object.into_iter() {
             children.insert(K::from(key), Self::from(value));
         }
         Self {

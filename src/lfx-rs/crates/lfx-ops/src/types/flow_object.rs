@@ -1,99 +1,204 @@
-//! [`FlowObject`]: a JSON object in insertion order. Copies share
-//! it until a write.
+//! [`FlowObject`]: representation of a JSON object.
+//!
+//! The representation uses
+//! an array when there are
+//! <= [`KV_ARRAY_SIZE`] key-value pairs,
+//! because scanning the
+//! array seems to be faster
+//! than hashing up to that point.
+//! When [`KV_ARRAY_SIZE`]
+//! is exceeded, the representation
+//! gets promoted to a hash map
+//! for quicker lookups.
+//!
+//! Note the use of [`Arc`]:
+//! it is used so that the server
+//! can safely serialize the flow
+//! while it is being written to.
+//!
+//! Concretely, the server could be
+//! checkpointing the flow at revision N
+//! (serialize the flow object and store
+//! the payload in the database as revision N).
+//! At the same time, the engine could
+//! be writing new updates (e.g., revisions N+1 to N+5)
+//! to the same in-memory flow object.
+//! Using Arc allows the checkpointer
+//! to create an Arc clone of the in-memory
+//! flow object under a lock, which lets
+//! it safely serialize the flow outside
+//! of the lock - the ref-counts
+//! let the writing thread know
+//! to copy the allocations
+//! it is trying to modify.
 
+use super::{FlowString, FlowValue};
 use ahash::RandomState as State;
+use indexmap::IndexMap;
 use std::ops::Index;
 use std::sync::Arc;
 
-use super::{FlowString, FlowValue};
+/// key-value pairs in an object
+pub(crate) type KeyValuePair = (FlowString, FlowValue);
 
-type IndexMap<K, V> = indexmap::IndexMap<K, V, State>;
+/// The maximum size
+/// that is used to represent
+/// a json-like object with an array.
+/// Such array holds key-value tuples
+/// representing the object's key-value pairs.
+/// When exceeded, those pairs
+/// are moved to a hash map.
+const KV_ARRAY_SIZE: usize = 32;
 
-/// The most keys of a small object. A larger object uses a hash
-/// map.
-const SMALL_OBJECT_KEYS: usize = 32;
-pub(crate) type Row = (FlowString, FlowValue);
+/// Internal representation of
+/// an object with <= `KV_ARRAY_SIZE`
+/// key-value pairs
+#[derive(Clone, Default, Debug)]
+struct KVArray {
+    /// array of key-value pars.
+    items: [KeyValuePair; KV_ARRAY_SIZE],
+    /// the number of entries
+    /// in the array that are
+    /// actually in use.
+    len: usize,
+}
+
+impl KVArray {
+    /// a read-only slice of the occupied array entries
+    fn as_slice(&self) -> &[KeyValuePair] {
+        &self.items[..self.len]
+    }
+    /// a mutable slice of the occupied array entries
+    fn as_mut_slice(&mut self) -> &mut [KeyValuePair] {
+        &mut self.items[..self.len]
+    }
+    /// the index in the array occupied by `key`, if found
+    fn position(&self, key: &str) -> Option<usize> {
+        self.as_slice().iter().position(|(k, _)| k.as_str() == key)
+    }
+    /// a reference to the value held under `key`, if found
+    fn get(&self, key: &str) -> Option<&FlowValue> {
+        self.as_slice()
+            .iter()
+            .find(|(k, _)| k.as_str() == key)
+            .map(|(_, v)| v)
+    }
+    /// a reference to the key-value pair at index `i`, if `i` < `self.len`.
+    fn get_pair(&self, i: usize) -> Option<(&FlowString, &FlowValue)> {
+        if i < self.len {
+            let (k, v) = &self.items[i];
+            return Some((k, v));
+        }
+        None
+    }
+    /// a mutable reference to the value held under `key`, if found.
+    fn get_mut(self: &mut Arc<Self>, key: &str) -> Option<&mut FlowValue> {
+        let index = self.position(key)?;
+        Some(&mut Arc::make_mut(self).items[index].1)
+    }
+
+    /// remove the entry identified by `key`
+    /// while retaining the order of the remaining entries
+    fn shift_remove(self: &mut Arc<Self>, key: &str) -> Option<FlowValue> {
+        let index = self.position(key)?;
+        let array = Arc::make_mut(self);
+        // move the item-to-remove
+        // to the end of the array
+        // and shift the other elements
+        // to its left side, in-place
+        array.as_mut_slice()[index..].rotate_left(1);
+        array.len -= 1;
+        Some(std::mem::take(&mut array.items[array.len]).1)
+    }
+}
+
+/// Iterate over owned key-value pairs of a `Arc<KVArray>`.
+/// Each yielded key-value pair is cloned.
+///
+/// This is cheap for keys as they are
+/// [`FlowString`]s, which clone the
+/// raw string when it is small
+/// enough to be stored on the stack.
+/// Otherwise, heap-allocated strings
+/// are owned by [`triomphe::Arc`]
+/// (so a clone just creates a pointer
+/// to the same allocation and bumps
+/// the ref-count).
+///
+/// Similary for the values,
+/// they are [`FlowValue`],
+/// and each variant is either a small
+/// primitive (where raw cloning is cheap)
+/// or wrapped in an [`Arc`].
+fn iter_kv_from_owned_arr(array: Arc<KVArray>) -> impl Iterator<Item = KeyValuePair> {
+    (0..array.len).map(move |i| {
+        let Some((key, value)) = array.get_pair(i) else {
+            unreachable!("index i should resolve a real key-value pair")
+        };
+        return (key.clone(), value.clone());
+    })
+}
+
+type Map<K, V> = IndexMap<K, V, State>;
+
+/// Iterate over owned key-value pairs
+/// of a `Arc<Map<FlowString, FlowValue>>`.
+/// Each yielded key-value pair is cloned.
+/// See `iter_kv_from_owned_arr` for details
+/// on cloning.
+fn iter_kv_from_owned_map(
+    map: Arc<Map<FlowString, FlowValue>>,
+) -> impl Iterator<Item = KeyValuePair> {
+    (0..map.len()).map(move |i| {
+        let Some((key, value)) = map.get_index(i) else {
+            unreachable!("index i should resolve a real key-value pair")
+        };
+        return (key.clone(), value.clone());
+    })
+}
+
 /// The keys and values of an object, in insertion order.
 #[derive(Debug, Clone)]
-pub(crate) enum Entries {
-    /// At most [`SMALL_OBJECT_KEYS`] keys, in one allocation.
-    Small(Arc<[Row]>),
-    Indexed(Arc<IndexMap<FlowString, FlowValue>>),
+enum Entries {
+    Array(Arc<KVArray>),
+    Map(Arc<Map<FlowString, FlowValue>>),
 }
+
 impl Default for Entries {
     fn default() -> Self {
-        Self::Small(Arc::from(Vec::new()))
-    }
-}
-
-/// The rows of a small object: moved when unshared, copied
-/// otherwise.
-fn take_rows(rows: &mut Arc<[Row]>) -> Vec<Row> {
-    match Arc::get_mut(rows) {
-        Some(owned) => owned.iter_mut().map(std::mem::take).collect(),
-        None => rows.to_vec(),
-    }
-}
-
-/// Whether `rows` fit a small object: few enough, and no key
-/// repeated.
-pub(crate) fn small_and_unique(rows: &[Row]) -> bool {
-    rows.len() <= SMALL_OBJECT_KEYS
-        && rows.iter().enumerate().all(|(i, (key, _))| {
-            rows[..i]
-                .iter()
-                .all(|(other, _)| other.as_str() != key.as_str())
-        })
-}
-
-/// Entries without a repeated key, as an object holds them.
-pub(crate) fn entries_of(mut rows: Vec<Row>) -> Entries {
-    if small_and_unique(&rows) {
-        return Entries::Small(Arc::from(rows));
-    }
-    // A repeated key keeps its first position and its last
-    // value.
-    let mut map = FlowObject::with_capacity(rows.len());
-    for (key, value) in rows.drain(..) {
-        map.insert_shared(key, value);
-    }
-    map.entries
-}
-
-impl Entries {
-    fn ptr(&self) -> usize {
-        match self {
-            Self::Small(v) => Arc::as_ptr(v).cast::<()>() as usize,
-            Self::Indexed(v) => Arc::as_ptr(v).cast::<()>() as usize,
-        }
+        Self::Array(Arc::new(KVArray::default()))
     }
 }
 
 /// An object whose keys keep insertion order.
 ///
 /// A clone shares the keys and values. A write copies only the
-/// objects on its path. The object is one pointer wide, so an
-/// [`FlowValue`] fits in a string's room.
+/// objects on its path.
 #[derive(Debug, Clone, Default)]
 pub struct FlowObject {
-    pub(crate) entries: Entries,
+    entries: Entries,
 }
 
-/// Two objects are equal when they hold equal keys and values
+/// Two objects are equal when
+/// they hold equal keys and values
 /// in the same order.
 impl PartialEq for FlowObject {
     fn eq(&self, other: &Self) -> bool {
-        (self.entries.ptr() == other.entries.ptr() && self.len() == other.len())
+        self.entries_ptr() == other.entries_ptr()
             || (self.len() == other.len() && self.iter().eq(other.iter()))
     }
 }
 
 impl FlowObject {
-    /// The address of the shared keys and values: equal for two
-    /// copies that share them.
+    /// The address of the
+    /// inner object containing
+    /// the key-value pairs.
     #[must_use]
     pub(crate) fn entries_ptr(&self) -> usize {
-        self.entries.ptr()
+        match &self.entries {
+            Entries::Array(v) => Arc::as_ptr(v) as usize,
+            Entries::Map(v) => Arc::as_ptr(v) as usize,
+        }
     }
 
     /// An empty object.
@@ -105,15 +210,13 @@ impl FlowObject {
     /// An empty object with room for `capacity` keys.
     #[must_use]
     pub fn with_capacity(capacity: usize) -> Self {
-        let entries = if capacity <= SMALL_OBJECT_KEYS {
-            Entries::default()
-        } else {
-            Entries::Indexed(Arc::new(IndexMap::with_capacity_and_hasher(
-                capacity,
-                State::default(),
-            )))
-        };
-        Self { entries }
+        if capacity <= KV_ARRAY_SIZE {
+            return Self::default();
+        }
+        let map = Map::with_capacity_and_hasher(capacity, State::default());
+        Self {
+            entries: Entries::Map(Arc::new(map)),
+        }
     }
 
     /// Consume this object. Return its keys and values when it
@@ -124,28 +227,27 @@ impl FlowObject {
     #[must_use]
     pub fn into_unshared_entries(self) -> Option<impl Send + 'static> {
         let mut entries = self.entries;
-        let unique = match &mut entries {
-            Entries::Small(v) => Arc::get_mut(v).is_some(),
-            Entries::Indexed(v) => Arc::get_mut(v).is_some(),
-        };
-        unique.then_some(entries)
+        match &mut entries {
+            Entries::Array(v) => Arc::get_mut(v).is_some().then_some(entries),
+            Entries::Map(v) => Arc::get_mut(v).is_some().then_some(entries),
+        }
     }
 
-    /// An object of these keys and values. A repeated key keeps
-    /// its first position and its last value.
     #[must_use]
-    pub fn from_entries(rows: Vec<(FlowString, FlowValue)>) -> Self {
-        Self {
-            entries: entries_of(rows),
+    pub(crate) fn from_pairs(pairs: impl ExactSizeIterator<Item = KeyValuePair>) -> Self {
+        let mut object = Self::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            object.insert(key, value);
         }
+        object
     }
 
     /// The number of keys.
     #[must_use]
     pub fn len(&self) -> usize {
         match &self.entries {
-            Entries::Small(v) => v.len(),
-            Entries::Indexed(v) => v.len(),
+            Entries::Array(v) => v.len,
+            Entries::Map(v) => v.len(),
         }
     }
 
@@ -159,19 +261,16 @@ impl FlowObject {
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&FlowValue> {
         match &self.entries {
-            Entries::Small(v) => v.iter().find(|(k, _)| k.as_str() == key).map(|(_, v)| v),
-            Entries::Indexed(v) => v.get(key),
+            Entries::Array(v) => v.get(key),
+            Entries::Map(v) => v.get(key),
         }
     }
 
     /// The value at `key`, to change it.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut FlowValue> {
         match &mut self.entries {
-            Entries::Small(v) => {
-                let index = v.iter().position(|(k, _)| k.as_str() == key)?;
-                Some(&mut Arc::make_mut(v)[index].1)
-            }
-            Entries::Indexed(v) => Arc::make_mut(v).get_mut(key),
+            Entries::Array(v) => v.get_mut(key),
+            Entries::Map(v) => Arc::make_mut(v).get_mut(key),
         }
     }
 
@@ -183,181 +282,71 @@ impl FlowObject {
 
     /// Insert or replace. A replaced key keeps its place. A new
     /// key goes last.
-    pub fn insert(&mut self, key: String, value: FlowValue) -> Option<FlowValue> {
-        self.insert_shared(key.into(), value)
-    }
-
-    /// Insert a key whose text can be shared with other
-    /// objects.
-    pub fn insert_shared(&mut self, key: FlowString, value: FlowValue) -> Option<FlowValue> {
-        let v = match &mut self.entries {
-            Entries::Small(v) => v,
-            Entries::Indexed(v) => return Arc::make_mut(v).insert(key, value),
+    pub fn insert(&mut self, key: FlowString, value: FlowValue) -> Option<FlowValue> {
+        let array = match &mut self.entries {
+            Entries::Array(array) => array,
+            Entries::Map(map) => return Arc::make_mut(map).insert(key, value),
         };
-        if let Some(index) = v.iter().position(|(k, _)| k.as_str() == key.as_str()) {
-            return Some(std::mem::replace(&mut Arc::make_mut(v)[index].1, value));
+        if let Some(index) = array.position(key.as_str()) {
+            let pair = &mut Arc::make_mut(array).items[index];
+            return Some(std::mem::replace(&mut pair.1, value));
         }
-        let mut rows = take_rows(v);
-        if rows.len() < SMALL_OBJECT_KEYS {
-            rows.push((key, value));
-            *v = Arc::from(rows);
+        if array.len < KV_ARRAY_SIZE {
+            let array = Arc::make_mut(array);
+            array.items[array.len] = (key, value);
+            array.len += 1;
             return None;
         }
-        let mut map = IndexMap::with_capacity_and_hasher(SMALL_OBJECT_KEYS * 2, State::default());
-        map.extend(rows);
-        let old = map.insert(key, value);
-        self.entries = Entries::Indexed(Arc::new(map));
-        old
+        let mut map = Map::with_capacity_and_hasher(KV_ARRAY_SIZE * 2, State::default());
+        map.extend(array.items.iter().map(|(k, v)| (k.clone(), v.clone())));
+        map.insert(key, value);
+        self.entries = Entries::Map(Arc::new(map));
+        None
     }
 
     /// Remove a key, keeping the order of the others.
     pub fn remove(&mut self, key: &str) -> Option<FlowValue> {
-        self.shift_remove(key)
-    }
-
-    /// Remove a key, keeping the order of the others.
-    pub fn shift_remove(&mut self, key: &str) -> Option<FlowValue> {
         match &mut self.entries {
-            Entries::Small(v) => {
-                let index = v.iter().position(|(k, _)| k.as_str() == key)?;
-                let mut rows = take_rows(v);
-                let removed = rows.remove(index).1;
-                *v = Arc::from(rows);
-                Some(removed)
-            }
-            Entries::Indexed(v) => Arc::make_mut(v).shift_remove(key),
+            Entries::Array(array) => array.shift_remove(key),
+            Entries::Map(v) => Arc::make_mut(v).shift_remove(key),
         }
     }
 
     /// The keys and values, in order.
     #[must_use]
-    pub fn iter(&self) -> Iter<'_> {
-        Iter(match &self.entries {
-            Entries::Small(v) => EntryIter::Small(v.iter()),
-            Entries::Indexed(v) => EntryIter::Indexed(v.iter()),
+    pub fn iter(&self) -> impl Iterator<Item = (&FlowString, &FlowValue)> {
+        (0..self.len()).map(|index| match &self.entries {
+            Entries::Array(array) => {
+                let (key, value) = &array.items[index];
+                (key, value)
+            }
+            Entries::Map(map) => map.get_index(index).expect("index within object length"),
         })
     }
 
-    /// The keys and values, in order, to change the values.
-    pub fn iter_mut(&mut self) -> IterMut<'_> {
-        IterMut(match &mut self.entries {
-            Entries::Small(v) => EntryIter::Small(Arc::make_mut(v).iter_mut()),
-            Entries::Indexed(v) => EntryIter::Indexed(Arc::make_mut(v).iter_mut()),
-        })
+    /// Consume the object and yield its keys and values in order.
+    pub fn into_iter(self) -> Box<dyn Iterator<Item = (FlowString, FlowValue)>> {
+        match self.entries {
+            Entries::Array(arr) => Box::new(iter_kv_from_owned_arr(arr)),
+            Entries::Map(map) => Box::new(iter_kv_from_owned_map(map)),
+        }
     }
 
     /// The keys, in order.
-    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &FlowString> + ExactSizeIterator {
+    pub fn keys(&self) -> impl Iterator<Item = &FlowString> {
         self.iter().map(|(key, _)| key)
     }
 
     /// The values, in order.
-    pub fn values(&self) -> impl DoubleEndedIterator<Item = &FlowValue> + ExactSizeIterator {
+    pub fn values(&self) -> impl Iterator<Item = &FlowValue> {
         self.iter().map(|(_, value)| value)
     }
 }
 
-/// The iterator of a small object's rows, or of a large
-/// object's map.
-#[derive(Debug, Clone)]
-enum EntryIter<S, I> {
-    Small(S),
-    Indexed(I),
-}
-
-/// An iterator over an object's keys and values, in insertion
-/// order. `$row` turns a small object's row into the item.
-macro_rules! entries_iter {
-    ($(#[$attr:meta])* $name:ident$(<$l:lifetime>)?($small:ty, $indexed:ty) -> $item:ty, $row:expr) => {
-        $(#[$attr])*
-        #[derive(Debug)]
-        pub struct $name$(<$l>)?(EntryIter<$small, $indexed>);
-
-        impl$(<$l>)? Iterator for $name$(<$l>)? {
-            type Item = $item;
-            fn next(&mut self) -> Option<$item> {
-                match &mut self.0 {
-                    EntryIter::Small(v) => v.next().map($row),
-                    EntryIter::Indexed(v) => v.next(),
-                }
-            }
-            fn size_hint(&self) -> (usize, Option<usize>) {
-                match &self.0 {
-                    EntryIter::Small(v) => v.size_hint(),
-                    EntryIter::Indexed(v) => v.size_hint(),
-                }
-            }
-        }
-
-        impl$(<$l>)? DoubleEndedIterator for $name$(<$l>)? {
-            fn next_back(&mut self) -> Option<$item> {
-                match &mut self.0 {
-                    EntryIter::Small(v) => v.next_back().map($row),
-                    EntryIter::Indexed(v) => v.next_back(),
-                }
-            }
-        }
-
-        impl$(<$l>)? ExactSizeIterator for $name$(<$l>)? {}
-    };
-}
-
-entries_iter!(
-    /// Borrowed keys and values.
-    #[derive(Clone)]
-    Iter<'m>(std::slice::Iter<'m, Row>, indexmap::map::Iter<'m, FlowString, FlowValue>)
-        -> (&'m FlowString, &'m FlowValue),
-    |(key, value)| (key, value)
-);
-
-entries_iter!(
-    /// Borrowed keys with values to change.
-    IterMut<'m>(std::slice::IterMut<'m, Row>, indexmap::map::IterMut<'m, FlowString, FlowValue>)
-        -> (&'m FlowString, &'m mut FlowValue),
-    |row| (&row.0, &mut row.1)
-);
-
-entries_iter!(
-    /// Owned keys and values.
-    IntoIter(std::vec::IntoIter<Row>, indexmap::map::IntoIter<FlowString, FlowValue>) -> Row,
-    std::convert::identity
-);
-
-impl<'m> IntoIterator for &'m FlowObject {
-    type Item = (&'m FlowString, &'m FlowValue);
-    type IntoIter = Iter<'m>;
-    fn into_iter(self) -> Iter<'m> {
-        self.iter()
-    }
-}
-
-impl<'m> IntoIterator for &'m mut FlowObject {
-    type Item = (&'m FlowString, &'m mut FlowValue);
-    type IntoIter = IterMut<'m>;
-    fn into_iter(self) -> IterMut<'m> {
-        self.iter_mut()
-    }
-}
-
-impl IntoIterator for FlowObject {
-    type Item = Row;
-    type IntoIter = IntoIter;
-    fn into_iter(self) -> IntoIter {
-        IntoIter(match self.entries {
-            Entries::Small(mut v) => EntryIter::Small(take_rows(&mut v).into_iter()),
-            Entries::Indexed(v) => EntryIter::Indexed(Arc::unwrap_or_clone(v).into_iter()),
-        })
-    }
-}
-
-impl<K: Into<FlowString>> FromIterator<(K, FlowValue)> for FlowObject {
-    fn from_iter<T: IntoIterator<Item = (K, FlowValue)>>(entries: T) -> Self {
-        Self::from_entries(
-            entries
-                .into_iter()
-                .map(|(key, value)| (key.into(), value))
-                .collect(),
-        )
+impl FromIterator<KeyValuePair> for FlowObject {
+    fn from_iter<T: IntoIterator<Item = KeyValuePair>>(entries: T) -> Self {
+        let pairs: Vec<_> = entries.into_iter().collect();
+        Self::from_pairs(pairs.into_iter())
     }
 }
 
@@ -378,10 +367,10 @@ mod tests {
     }
 
     /// A weak reference to a small object's keys and values.
-    fn weak(map: &FlowObject) -> std::sync::Weak<[Row]> {
+    fn weak(map: &FlowObject) -> std::sync::Weak<KVArray> {
         match &map.entries {
-            Entries::Small(v) => Arc::downgrade(v),
-            Entries::Indexed(_) => panic!("small object"),
+            Entries::Array(v) => Arc::downgrade(v),
+            Entries::Map(_) => panic!("expected array entries"),
         }
     }
 
@@ -437,16 +426,22 @@ mod tests {
 
     #[test]
     fn remove_keeps_the_order() {
-        let mut map: FlowObject = parse(r#"{"a": 1, "b": 2, "c": 3}"#)
+        let mut map: FlowObject = parse(r#"{"": null, "b": 2, "c": 3}"#)
             .as_object()
             .unwrap()
             .clone();
-        let mut shifted = map.clone();
-        map.remove("a");
-        shifted.shift_remove("a");
-
-        assert_eq!(FlowValue::Object(map).to_string(), r#"{"b":2,"c":3}"#);
-        assert_eq!(FlowValue::Object(shifted).to_string(), r#"{"b":2,"c":3}"#);
+        assert_eq!(map.remove(""), Some(FlowValue::Null));
+        assert_eq!(
+            FlowValue::Object(map.clone()).to_string(),
+            r#"{"b":2,"c":3}"#
+        );
+        let ptr = map.entries_ptr();
+        assert_eq!(map.insert("".into(), FlowValue::Null), None);
+        assert_eq!(map.entries_ptr(), ptr);
+        assert_eq!(
+            FlowValue::Object(map).to_string(),
+            r#"{"b":2,"c":3,"":null}"#
+        );
     }
 
     #[test]
@@ -460,7 +455,7 @@ mod tests {
         for size in [1_usize, 4, 8, 9, 32, 33, 40] {
             let mut map = FlowObject::with_capacity(size);
             for i in 0..size {
-                map.insert(format!("k{i}"), FlowValue::from(i as u64));
+                map.insert(format!("k{i}").into(), FlowValue::from(i as u64));
             }
             let original = map.clone();
             assert_eq!(
@@ -476,59 +471,53 @@ mod tests {
                 serde_json::from_str::<FlowValue>(&value.to_string()).unwrap(),
                 value
             );
-            assert_eq!(value.as_object().unwrap().iter().len(), size + 1);
+            assert_eq!(value.as_object().unwrap().len(), size + 1);
             let mut map = value.as_object().unwrap().clone();
-            map.shift_remove("k0");
+            map.remove("k0");
             let keys: Vec<_> = map.keys().map(FlowString::as_str).collect();
             let expected: Vec<_> = (1..size)
                 .map(|i| format!("k{i}"))
                 .chain(["added".to_owned()])
                 .collect();
             assert_eq!(keys, expected);
-            map.shift_remove("added");
-            for (_, value) in &mut map {
-                *value = FlowValue::Null;
+            map.remove("added");
+            for i in 1..size {
+                *map.get_mut(&format!("k{i}")).unwrap() = FlowValue::Null;
             }
             assert!(map.values().all(FlowValue::is_null));
             assert_eq!(map.into_iter().count(), size - 1);
         }
         let mut map = FlowObject::new();
-        for i in 0..SMALL_OBJECT_KEYS {
-            map.insert(format!("k{i}"), FlowValue::Null);
+        for i in 0..KV_ARRAY_SIZE {
+            map.insert(format!("k{i}").into(), FlowValue::Null);
         }
-        assert!(matches!(&map.entries, Entries::Small(_)));
+        assert!(matches!(&map.entries, Entries::Array(_)));
         map.insert("k0".into(), FlowValue::Bool(true));
-        assert!(matches!(&map.entries, Entries::Small(_)));
+        assert!(matches!(&map.entries, Entries::Array(_)));
+        let original = map.clone();
         map.insert("one more".into(), FlowValue::Null);
-        assert!(matches!(&map.entries, Entries::Indexed(_)));
+        assert!(matches!(&map.entries, Entries::Map(_)));
         assert_eq!(map.keys().last().unwrap().as_str(), "one more");
+        assert!(original.iter().eq(map.iter().take(KV_ARRAY_SIZE)));
     }
 
     #[test]
-    fn adaptive_iterators_preserve_exact_size_and_both_ends() {
-        for size in [4_usize, 16] {
+    fn adaptive_iterators_report_remaining_length() {
+        for size in [4_usize, 16, KV_ARRAY_SIZE + 1] {
             let mut map = FlowObject::with_capacity(size);
             for i in 0..size {
-                map.insert(format!("k{i}"), FlowValue::from(i as u64));
+                map.insert(format!("k{i}").into(), FlowValue::from(i as u64));
             }
-            let mut entries = map.iter();
-            assert_eq!(entries.len(), size);
-            assert_eq!(entries.next().unwrap().0.as_str(), "k0");
-            assert_eq!(
-                entries.next_back().unwrap().0.as_str(),
-                format!("k{}", size - 1)
-            );
-            assert_eq!(entries.len(), size - 2);
-            for (_, value) in map.iter_mut().rev() {
-                *value = FlowValue::Null;
+            {
+                let mut entries = map.iter();
+                assert_eq!(entries.size_hint(), (size, Some(size)));
+                assert_eq!(entries.next().unwrap().0.as_str(), "k0");
+                assert_eq!(entries.size_hint(), (size - 1, Some(size - 1)));
             }
-            let mut entries = map.into_iter();
-            assert_eq!(entries.next().unwrap().0.as_str(), "k0");
-            assert_eq!(
-                entries.next_back().unwrap().0.as_str(),
-                format!("k{}", size - 1)
+            assert!(
+                map.into_iter()
+                    .eq((0..size).map(|i| (format!("k{i}").into(), FlowValue::from(i as u64))))
             );
-            assert_eq!(entries.len(), size - 2);
         }
     }
 }

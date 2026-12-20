@@ -194,7 +194,7 @@ pub fn listed_rules() -> HashSet<String> {
 fn case_rules(name: &str, document: &FlowObject) -> Result<Vec<String>, Failed> {
     let listed = listed_rules();
     let mut rules = Vec::new();
-    for (section, cases) in document {
+    for (section, cases) in document.iter() {
         for (index, case) in cases.as_array().into_iter().flatten().enumerate() {
             let label = case
                 .as_object()
@@ -238,7 +238,7 @@ pub fn trials() -> Vec<Trial> {
     let files = FIXTURE_FILES.iter().map(|&name| {
         Trial::test(format!("fixtures::{name}::loads"), move || {
             let document = load(name);
-            for (section, cases) in &document {
+            for (section, cases) in document.iter() {
                 let mut names = HashSet::new();
                 for case in cases.as_array().into_iter().flatten() {
                     if let Some(case) = case.as_object().and_then(|case| case.get("name")?.as_str())
