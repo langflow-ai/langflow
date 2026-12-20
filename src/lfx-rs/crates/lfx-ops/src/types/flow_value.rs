@@ -126,9 +126,6 @@ impl FlowValue {
     }
 }
 
-/// The JSON text of a value, compact, with its characters above
-/// U+007F as they are. A value equals a string when it holds
-/// that string.
 impl PartialEq<&str> for FlowValue {
     fn eq(&self, other: &&str) -> bool {
         self.as_str() == Some(*other)
