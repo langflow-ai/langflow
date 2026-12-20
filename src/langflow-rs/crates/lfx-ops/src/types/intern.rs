@@ -40,7 +40,7 @@ impl Interner {
             self.large = Some(set);
             return flow_str;
         };
-        flow_str.clone()
+        flow_str // this is a clone returned by `intern_small`
     }
 
     fn intern_small(&mut self, s: &str) -> Option<FlowString> {
