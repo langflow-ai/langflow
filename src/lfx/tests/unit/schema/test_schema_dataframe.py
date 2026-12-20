@@ -130,6 +130,45 @@ class TestDataFrameSchema:
         assert table.loc[0, "body"] == "first"
         assert copied.loc[0, "body"] == "mutated"
 
+    def test_missing_dates_and_numbers_become_json_null(self):
+        from lfx.components.processing.converter import TypeConverterComponent
+
+        table = DataFrame(
+            [
+                {"name": "Alice", "joined": pd.Timestamp("2025-01-01 00:30:00+02:00"), "amount": 2.5},
+                {"name": "Bob", "joined": None, "amount": None},
+            ]
+        )
+        original = table.copy()
+        result = TypeConverterComponent(input_data=table, output_type="JSON").convert_to_data()
+
+        expected = [
+            {"name": "Alice", "joined": "2024-12-31 22:30:00 UTC", "amount": 2.5},
+            {"name": "Bob", "joined": None, "amount": None},
+        ]
+        assert json.loads(str(result)) == {"results": expected}
+        assert [json.loads(str(row)) for row in table.to_data_list()] == expected
+        pd.testing.assert_frame_equal(table, original)
+
+    def test_missing_cells_in_table_inputs_and_artifacts_are_json_safe(self):
+        from lfx.inputs.inputs import TableInput
+        from lfx.schema.artifact import ArtifactType, post_process_raw
+
+        frame = pd.DataFrame(
+            {
+                "amount": [0.0, float("nan")],
+                "label": pd.Series(["NaN", float("nan")], dtype=object),
+                "payload": [[1, 2], {"ok": False}],
+            }
+        )
+        expected = [
+            {"amount": 0.0, "label": "NaN", "payload": [1, 2]},
+            {"amount": None, "label": None, "payload": {"ok": False}},
+        ]
+        processed, _ = post_process_raw(DataFrame(frame), ArtifactType.ARRAY.value)
+        for rows in (processed, TableInput(name="records", value=frame).value):
+            assert json.loads(json.dumps(rows, allow_nan=False)) == expected
+
     def test_string_missing_values_and_datetimes_round_trip_cleanly(self, tmp_path):
         """Exercise naive/tz-aware datetimes, fractional seconds, missing strings, and CSV/XLSX round trips."""
         from datetime import datetime, timedelta, timezone
