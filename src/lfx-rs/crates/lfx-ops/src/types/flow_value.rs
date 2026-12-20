@@ -2,16 +2,8 @@
 
 use super::{FlowNumber, FlowObject, FlowString};
 
-/// A JSON value.
-///
-/// Use [`Self::as_object`] for key lookup and [`Self::as_array`] for positional lookup.
-///
-/// ```compile_fail
-/// use lfx_ops::types::FlowValue;
-///
-/// let value = FlowValue::Null;
-/// let _ = &value["key"];
-/// ```
+/// The representations for all
+/// possible types of values in a JSON
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum FlowValue {
     /// `null`.
