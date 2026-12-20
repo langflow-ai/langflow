@@ -15,6 +15,7 @@ pub mod compare;
 pub mod flow;
 mod invariant;
 pub mod json;
+mod r#macro;
 mod map;
 pub mod node_input;
 mod op;
