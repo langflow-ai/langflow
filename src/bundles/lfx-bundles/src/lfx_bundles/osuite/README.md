@@ -1,12 +1,12 @@
 ## Connect the two tools
 
-For a supplier update, set a stable business operation ID such as supplier1 and fix the JSON input to `{"account":"4417"}`. Connect only the wrapper to the agent. The underlying adapter belongs to the operator. Never expose it as another agent tool. Keep secrets out of the proposal, since the review record and the target store its contents.
+For a supplier update, set a stable business operation ID such as supplier1 and fix the JSON input to `{"account":"4417"}`. Connect the wrapper's **Tool** output to the agent's **Tools** input. The agent can only trigger the configured mode with no arguments. The underlying adapter belongs to the operator. Never expose it as another agent tool. Keep secrets out of the proposal, since the review record and the target store its contents.
 
 Use a connector OAuth token with osuite.runtime.write in the secret field. Obtain and renew the token separately. Configure human review in Studio. The component calls OSuite's fixed Streamable HTTP endpoint using its JSON tools/call interface. It cannot approve its own request.
 
 1. Step requests a review and binds the proposal. Send the returned review URL to a person. Keep the same ID, adapter identity and exact JSON text across runs. Changing 4417 to 9902, or even reformatting the text, stops the operation.
 2. After review, step again. The same ID must be running and explicitly allowed with sufficient votes and unexpired approval. A direct allow without vote evidence stops. Only the worker holding the single claim can execute. The wrapper reports a confirmed outcome once.
-3. Reconcile reads the existing target and audit record. A lost response triggers a target lookup. An unmatched receipt, abandoned claim or ambiguous result needs manual investigation. A missing outcome acknowledgement does not authorize resending the action or the report.
+3. Reconcile reads the existing target and audit record. A lost response triggers a target lookup. If the target confirms completion but the audit request fails, the wrapper returns the target receipt with `audit_error: true` and `audit_status: "unknown"`. An unmatched receipt, abandoned claim or ambiguous result needs manual investigation. A missing outcome acknowledgement does not authorize resending the action or the report.
 
 ### Adapter contract
 

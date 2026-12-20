@@ -3,7 +3,9 @@ import re
 from datetime import UTC, datetime
 
 import httpx
+from langchain_core.tools import StructuredTool
 from lfx.custom import Component
+from lfx.field_typing import Tool
 from lfx.io import (
     DropdownInput,
     HandleInput,
@@ -42,12 +44,26 @@ class OSuiteGovernedActionComponent(Component):
             value="Step",
         ),
     ]
-    outputs = [Output(name="result", display_name="Decision and Receipt", method="govern")]
+    outputs = [
+        Output(name="result", display_name="Decision and Receipt", method="govern"),
+        Output(name="tool", display_name="Tool", method="build_tool"),
+    ]
+
+    def build_tool(self) -> Tool:
+        async def trigger() -> dict:
+            return (await self.govern()).data
+
+        return StructuredTool.from_function(
+            name="osuite_governed_action",
+            description="Run the operator-configured Step or Reconcile for a fixed proposal.",
+            coroutine=trigger,
+        )
 
     @staticmethod
     def _identifier(value):
         if not isinstance(value, str) or not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9_.:-]{0,127}", value):
-            raise ValueError("Invalid ID")
+            msg = "Invalid ID"
+            raise ValueError(msg)
         return value
 
     @staticmethod
@@ -67,7 +83,8 @@ class OSuiteGovernedActionComponent(Component):
         if hasattr(token, "get_secret_value"):
             token = token.get_secret_value()
         if not token or not token.strip():
-            raise ValueError("Missing connector token")
+            msg = "Missing connector token"
+            raise ValueError(msg)
         async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
             response = await client.post(
                 "https://studio.osuite.ai/api/connectors/osuite/mcp",
@@ -85,17 +102,19 @@ class OSuiteGovernedActionComponent(Component):
             )
             response.raise_for_status()
             rpc = response.json()
-        result = rpc.get("result", {})
-        data = result.get("structuredContent", {})
         if (
-            rpc.get("jsonrpc") != "2.0"
+            not isinstance(rpc, dict)
+            or rpc.get("jsonrpc") != "2.0"
             or rpc.get("id") != 1
             or rpc.get("error")
+            or not isinstance(result := rpc.get("result"), dict)
             or result.get("isError")
+            or not isinstance(data := result.get("structuredContent"), dict)
             or data.get("ok") is False
             or self._identifier(data.get("action_id")) != args.get("action_id", data.get("action_id"))
         ):
-            raise ValueError("Unconfirmed OSuite response")
+            msg = "Unconfirmed OSuite response"
+            raise ValueError(msg)
         return data
 
     async def govern(self) -> Data:
@@ -105,7 +124,8 @@ class OSuiteGovernedActionComponent(Component):
         payload = self.payload
         args = json.loads(payload)
         if not isinstance(args, dict) or self.mode not in {"Step", "Reconcile"}:
-            raise ValueError("Expected a JSON object and a known mode")
+            msg = "Expected a JSON object and a known mode"
+            raise ValueError(msg)
         proposal = json.dumps(
             {"tool": name, "payload": payload},
             separators=(",", ":"),
@@ -116,8 +136,9 @@ class OSuiteGovernedActionComponent(Component):
             request = {"mode": mode, "operation_id": operation, **fields}
             result = await adapter.ainvoke({"request": json.dumps(request)})
             row = json.loads(result) if isinstance(result, str) else result
-            if row.get("operation_id") != operation:
-                raise ValueError("Target ID mismatch")
+            if not isinstance(row, dict) or row.get("operation_id") != operation:
+                msg = "Target ID mismatch"
+                raise ValueError(msg)
             return row
 
         existing = await invoke("lookup")
@@ -153,7 +174,8 @@ class OSuiteGovernedActionComponent(Component):
                 or saved.get("action_id") != action_id
                 or saved.get("proposal") != proposal
             ):
-                raise ValueError("Concurrent or conflicting review")
+                msg = "Concurrent or conflicting review"
+                raise ValueError(msg)
             return Data(
                 data={
                     "state": "requested",
@@ -168,26 +190,28 @@ class OSuiteGovernedActionComponent(Component):
         ref = {"operation_id": operation, "action_id": action_id}
         binding = {"action_id": action_id, "proposal": proposal}
 
-        def confirmed(row):
-            return (
+        def confirmed_receipt(row) -> str | None:
+            receipt = row.get("receipt")
+            if (
                 row.get("phase") == "completed"
                 and row.get("proposal") == proposal
                 and row.get("action_id") == action_id
-                and isinstance(row.get("receipt"), str)
-                and row["receipt"].strip()
-            )
+                and isinstance(receipt, str)
+                and receipt.strip()
+            ):
+                return receipt
+            return None
 
         if existing.get("phase") != "bound" or self.mode == "Reconcile":
-            audit = await self._call("open_audit_record", action_id=action_id)
-            return Data(
-                data={
-                    **ref,
-                    "state": "reconciled" if confirmed(existing) else "unknown",
-                    "audit_status": audit.get("status"),
-                    "receipt": existing.get("receipt") if confirmed(existing) else None,
-                    "replay_url": audit.get("replay_url"),
-                }
-            )
+            receipt = confirmed_receipt(existing)
+            outcome = {**ref, "state": "reconciled" if receipt else "unknown", "receipt": receipt}
+            try:
+                audit = await self._call("open_audit_record", action_id=action_id)
+            except (httpx.HTTPError, OSError, ValueError):
+                if not receipt:
+                    raise
+                return Data(data={**outcome, "audit_status": "unknown", "audit_error": True})
+            return Data(data={**outcome, "audit_status": audit.get("status"), "replay_url": audit.get("replay_url")})
         decision = await self._call("check_if_approved", action_id=action_id)
         if not self._allowed(decision):
             return Data(
@@ -223,20 +247,22 @@ class OSuiteGovernedActionComponent(Component):
             or not claim["ticket"].strip()
         ):
             return Data(data={**ref, "state": "unknown"})
-        state = "completed"
-        try:
-            proof = await invoke("execute", ticket=claim["ticket"], **binding)
-            if not confirmed(proof):
-                raise ValueError("Missing receipt")
-        except Exception:
-            state = "reconciled"
+
+        async def invoke_for_receipt(mode, **fields) -> str | None:
             try:
-                proof = await invoke("lookup")
-                if not confirmed(proof):
-                    return Data(data={**ref, "state": "unknown"})
-            except Exception:
+                proof = await invoke(mode, **fields)
+            except Exception:  # noqa: BLE001 - Adapter-specific errors after a claim can leave the effect unknown.
+                return None
+            return confirmed_receipt(proof)
+
+        state = "completed"
+        receipt = await invoke_for_receipt("execute", ticket=claim["ticket"], **binding)
+        if not receipt:
+            state = "reconciled"
+            receipt = await invoke_for_receipt("lookup")
+            if not receipt:
                 return Data(data={**ref, "state": "unknown"})
-        outcome = {**ref, "state": state, "receipt": proof["receipt"]}
+        outcome = {**ref, "state": state, "receipt": receipt}
         try:
             report = await self._call(
                 "record_final_outcome",
@@ -244,9 +270,9 @@ class OSuiteGovernedActionComponent(Component):
                 outcome="completed",
                 summary=f"Target confirmed {operation}",
                 observation_basis="target_receipt",
-                artifacts_created=[proof["receipt"]],
+                artifacts_created=[receipt],
             )
-        except Exception:
+        except (httpx.HTTPError, OSError, ValueError):
             return Data(data={**outcome, "reported": None})
         return Data(
             data={

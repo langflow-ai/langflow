@@ -11,7 +11,7 @@ pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture
-def flow(monkeypatch):
+def configured_action(monkeypatch):
     flags = SimpleNamespace(
         sends=0,
         reports=0,
@@ -22,6 +22,7 @@ def flow(monkeypatch):
         pending=False,
         no_vote=False,
         lost_report=False,
+        lost_audit=False,
         bad_receipt=False,
     )
     row = {"operation_id": "job1", "phase": "absent"}
@@ -42,7 +43,8 @@ def flow(monkeypatch):
             return json.dumps({**row, "phase": "claimed", "ticket": "one-use"})
         if mode == "execute":
             flags.sends += 1
-            assert msg["ticket"] == "one-use" and row["phase"] == "sent"
+            assert msg["ticket"] == "one-use"
+            assert row["phase"] == "sent"
             if not flags.missing:
                 row.update(phase="completed", receipt="receipt1")
             if flags.bad_receipt:
@@ -57,6 +59,9 @@ def flow(monkeypatch):
         assert json["method"] == "tools/call"
         tool = json["params"]["name"]
         review = tool == "review_planned_work"
+        if tool == "open_audit_record" and flags.lost_audit:
+            msg = "Audit unavailable"
+            raise httpx.ReadTimeout(msg)
         if tool == "record_final_outcome":
             flags.reports += 1
             if flags.lost_report:
@@ -89,20 +94,73 @@ def flow(monkeypatch):
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     adapter = StructuredTool.from_function(coroutine=target)
 
-    async def step(payload="{}", mode="Step"):
-        component = OSuiteGovernedActionComponent(
-            access_token="<TOKEN>",
+    def component(payload="{}", mode="Step"):
+        placeholder = "<TOKEN>"
+        return OSuiteGovernedActionComponent(
+            access_token=placeholder,
             adapter=adapter,
             operation_id="job1",
             payload=payload,
             mode=mode,
         )
-        return (await component.govern()).data
+
+    return component, flags
+
+
+@pytest.fixture
+def flow(configured_action):
+    component, flags = configured_action
+
+    async def step(payload="{}", mode="Step"):
+        return (await component(payload, mode).govern()).data
 
     return step, flags
 
 
 class TestOSuiteGovernedAction:
+    async def test_tool_only_triggers_fixed_proposal(self, configured_action):
+        component, flags = configured_action
+        action = component()
+        output = action.get_output("tool")
+        assert output.types == ["Tool"]
+        tool = getattr(action, output.method)()
+        assert tool.args == {}
+        assert (await tool.ainvoke({}))["state"] == "requested"
+        overrides = {
+            "operation_id": "other",
+            "payload": '{"account":"9902"}',
+            "mode": "Reconcile",
+            "adapter": "other",
+            "access_token": "other",
+        }
+        result = await tool.ainvoke(overrides)
+        assert result["operation_id"] == "job1"
+        assert result["receipt"] == "receipt1"
+        assert flags.sends == flags.reports == 1
+
+    @pytest.mark.parametrize("mode", ["Step", "Reconcile"])
+    async def test_audit_failure_preserves_confirmed_receipt(self, flow, mode):
+        step, flags = flow
+        await step()
+        flags.lost_report = True
+        assert (await step())["reported"] is None
+        flags.lost_audit = True
+        result = await step(mode=mode)
+        assert result["state"] == "reconciled"
+        assert result["receipt"] == "receipt1"
+        assert result["audit_error"] is True
+        assert result["audit_status"] == "unknown"
+        assert result.get("reported") is None
+        assert flags.sends == flags.reports == 1
+
+    async def test_audit_failure_without_receipt_does_not_confirm_work(self, flow):
+        step, flags = flow
+        await step()
+        flags.lost_audit = True
+        with pytest.raises(httpx.ReadTimeout, match="Audit unavailable"):
+            await step(mode="Reconcile")
+        assert flags.sends == flags.reports == 0
+
     @pytest.mark.parametrize(
         ("approved", "changed"),
         [
@@ -121,7 +179,8 @@ class TestOSuiteGovernedAction:
         assert flags.sends == 0
         flags.lost = True
         result = await step(approved)
-        assert result["state"] == "reconciled" and result["reported"]
+        assert result["state"] == "reconciled"
+        assert result["reported"]
         assert (await step(approved))["receipt"] == "receipt1"
         assert flags.sends == flags.reports == 1
 
@@ -169,6 +228,7 @@ class TestOSuiteGovernedAction:
         await step()
         flags.lost_report = True
         result = await step()
-        assert result["state"] == "completed" and result["reported"] is None
+        assert result["state"] == "completed"
+        assert result["reported"] is None
         assert (await step())["state"] == "reconciled"
         assert flags.sends == flags.reports == 1
