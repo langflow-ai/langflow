@@ -170,7 +170,7 @@ impl Violation {
         object.insert("code".into(), FlowValue::from(self.code.as_str()));
         object.insert(
             "path".into(),
-            FlowValue::Array(self.path.iter().map(PathPart::to_value).collect()),
+            self.path.iter().map(PathPart::to_value).collect(),
         );
         object.insert("message".into(), FlowValue::from(self.message.as_str()));
         object.insert(

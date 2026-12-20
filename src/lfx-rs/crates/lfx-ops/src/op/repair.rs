@@ -4,6 +4,8 @@
 //! into an input that accepts only one edge. The client chooses that fix.
 //! Repair runs only when a request asks for it.
 
+use std::sync::Arc;
+
 use crate::flow_value;
 use crate::json::{FlowObject, FlowValue};
 use crate::map::hash::{HashMap, HashSet};
@@ -46,7 +48,7 @@ impl Fix {
         object.insert("code".into(), FlowValue::from(self.code.as_str()));
         object.insert(
             "path".into(),
-            FlowValue::Array(self.path.iter().map(PathPart::to_value).collect()),
+            self.path.iter().map(PathPart::to_value).collect(),
         );
         object.insert("action".into(), FlowValue::from(self.action));
         FlowValue::Object(object)
@@ -105,7 +107,7 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
     for key in ["nodes", "edges"] {
         if !graph.get(key).is_some_and(FlowValue::is_array) {
             fixes.add(ViolationCode::CollectionNotList, path([key.into()]));
-            graph.insert(key.into(), FlowValue::Array(Vec::new()));
+            graph.insert(key.into(), flow_value!([]));
         }
     }
     let nodes = take_array(graph, "nodes");
@@ -114,11 +116,11 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
         .iter()
         .filter_map(|node| node.non_empty_str("id").map(str::to_owned))
         .collect();
-    graph.insert("nodes".into(), FlowValue::Array(nodes));
+    graph.insert("nodes".into(), nodes.into());
     let edges = take_array(graph, "edges");
     graph.insert(
         "edges".into(),
-        FlowValue::Array(repair_edges(edges, &node_ids, &mut fixes)),
+        repair_edges(edges, &node_ids, &mut fixes).into(),
     );
 
     if let Some(base) = base {
@@ -137,7 +139,7 @@ pub fn repair_flow_data(flow: &FlowValue, base: Option<&FlowValue>) -> Result<Re
 
 fn take_array(graph: &mut FlowObject, key: &str) -> Vec<FlowValue> {
     match graph.get_mut(key).map(std::mem::take) {
-        Some(FlowValue::Array(items)) => items,
+        Some(FlowValue::Array(items)) => Arc::unwrap_or_clone(items),
         _ => Vec::new(),
     }
 }
@@ -313,9 +315,10 @@ fn repair_added_edges(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes
         }
     }
     if !dropped.is_empty()
-        && let Some(FlowValue::Array(edges)) = graph
+        && let Some(edges) = graph
             .as_object_mut()
             .and_then(|graph| graph.get_mut("edges"))
+            .and_then(FlowValue::as_vec_mut)
     {
         let mut index = 0;
         edges.retain(|_| {
@@ -342,7 +345,7 @@ fn repair_tables(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fixes) {
         .collect();
     for (table_input_path, node_id, field) in tables {
         let previous = stored.get(&(node_id.as_str(), field.as_str())).copied();
-        if let Some(FlowValue::Array(rows)) = resolve_mut(graph, &table_input_path) {
+        if let Some(rows) = resolve_mut(graph, &table_input_path).and_then(FlowValue::as_vec_mut) {
             repair_table(rows, &table_input_path, previous, fixes);
         }
     }
@@ -356,7 +359,7 @@ fn repair_list_positions(graph: &mut FlowValue, base: &FlowValue, fixes: &mut Fi
         .map(|changed| (changed.path, changed.keyed))
         .collect();
     for (list_path, keyed) in lists {
-        let Some(FlowValue::Array(items)) = resolve_mut(graph, &list_path) else {
+        let Some(items) = resolve_mut(graph, &list_path).and_then(FlowValue::as_array_mut) else {
             continue;
         };
         for index in fill_missing_positions(keyed, items, Renumber::Never) {

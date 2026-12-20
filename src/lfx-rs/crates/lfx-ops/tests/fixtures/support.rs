@@ -102,7 +102,7 @@ pub fn json_eq(left: &FlowValue, right: &FlowValue) -> bool {
                     .all(|(key, value)| right.get(key).is_some_and(|other| json_eq(value, other)))
         }
         (FlowValue::Array(left), FlowValue::Array(right)) => {
-            left.len() == right.len() && left.iter().zip(right).all(|(a, b)| json_eq(a, b))
+            left.len() == right.len() && left.iter().zip(right.iter()).all(|(a, b)| json_eq(a, b))
         }
         _ => left == right,
     }
@@ -147,7 +147,7 @@ fn json_matches(actual: &FlowValue, expected: &FlowValue) -> bool {
                     .all(|(key, value)| b.get(key).is_some_and(|other| json_matches(value, other)))
         }
         (FlowValue::Array(a), FlowValue::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| json_matches(a, b))
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| json_matches(a, b))
         }
         _ => actual == expected,
     }

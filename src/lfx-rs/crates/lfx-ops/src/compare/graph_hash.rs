@@ -83,7 +83,7 @@ fn write_canonical(value: &FlowValue, out: &mut HashWriter) {
         }
         FlowValue::Number(number) => write!(out.buf, "{}", number.as_f64()).expect("in memory"),
         FlowValue::String(string) => write_string(string, out),
-        FlowValue::Array(items) => write_list(out, (b'[', b']'), items, write_canonical),
+        FlowValue::Array(items) => write_list(out, (b'[', b']'), items.iter(), write_canonical),
         FlowValue::Object(map) => {
             let write_entry = |(key, value): (&FlowString, &FlowValue), out: &mut HashWriter| {
                 write_string(key, out);

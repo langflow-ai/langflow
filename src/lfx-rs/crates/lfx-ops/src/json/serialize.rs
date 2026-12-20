@@ -18,7 +18,7 @@ pub(crate) fn encode_value(buf: &mut Vec<u8>, value: &FlowValue, ensure_ascii: b
         FlowValue::String(s) if ensure_ascii => s.write_ascii(buf),
         FlowValue::String(s) => s.write(buf),
         FlowValue::Array(items) => {
-            encode_seq(buf, items, |buf, item| {
+            encode_seq(buf, items.iter(), |buf, item| {
                 encode_value(buf, item, ensure_ascii);
             });
         }

@@ -97,12 +97,12 @@ pub fn json_text(value: &FlowValue) -> String {
 }
 
 fn violations(violations: &[Violation]) -> FlowValue {
-    FlowValue::Array(violations.iter().map(Violation::to_value).collect())
+    violations.iter().map(Violation::to_value).collect()
 }
 
 /// Operations as JSON. Each one moves its payload into the result.
 fn operations_json(operations: Vec<Operation>) -> FlowValue {
-    FlowValue::Array(operations.into_iter().map(Operation::into_value).collect())
+    operations.into_iter().map(Operation::into_value).collect()
 }
 
 // --- Input ---------------------------------------------------------------------------------
@@ -194,7 +194,7 @@ pub fn applied_json(applied: Applied, options: ApplyOptions) -> FlowObject {
     if options.backward {
         out.insert(
             "backward_operations".into(),
-            FlowValue::Array(applied.backward.into_iter().map(operations_json).collect()),
+            applied.backward.into_iter().map(operations_json).collect(),
         );
     }
     out
@@ -256,7 +256,7 @@ pub fn replayed_json(replayed: Replayed, options: ReplayOptions) -> FlowObject {
     if options.backward {
         out.insert(
             "backward_operations".into(),
-            FlowValue::Array(replayed.backward.into_iter().map(operations_json).collect()),
+            replayed.backward.into_iter().map(operations_json).collect(),
         );
     }
     out
@@ -330,10 +330,10 @@ pub fn validate(flow: Input<'_>, base: Option<Input<'_>>) -> BindingResult<FlowV
 pub fn repair(flow: Input<'_>, base: Option<Input<'_>>) -> BindingResult<FlowValue> {
     let base = optional(base)?;
     let repaired = repair_flow_data(&data(flow)?, base.as_ref())?;
-    let fixes: Vec<FlowValue> = repaired.fixes.iter().map(Fix::to_value).collect();
+    let fixes = repaired.fixes.iter().map(Fix::to_value).collect();
     let mut out = FlowObject::new();
     out.insert("flow_data".into(), repaired.flow_data);
-    out.insert("fixes".into(), FlowValue::Array(fixes));
+    out.insert("fixes".into(), fixes);
     Ok(FlowValue::Object(out))
 }
 
@@ -367,10 +367,7 @@ pub fn plain_repair(
     base: Option<&GraphPlain>,
 ) -> BindingResult<(GraphPlain, FlowValue)> {
     let (repaired, fixes) = flow.repair(base)?;
-    Ok((
-        repaired,
-        FlowValue::Array(fixes.iter().map(Fix::to_value).collect()),
-    ))
+    Ok((repaired, fixes.iter().map(Fix::to_value).collect()))
 }
 
 /// [`ops_diff`] on plain graphs.
@@ -508,7 +505,7 @@ pub fn assign_row_ids(
 ) -> BindingResult<FlowValue> {
     let mut rows = list(rows, "rows")?;
     table_input::assign_row_ids(&mut rows, optional(previous)?.as_ref(), renumber(editor));
-    Ok(FlowValue::Array(rows))
+    Ok(rows.into())
 }
 
 /// A node being added, with ids on every table. `editor` renumbers when a gap has no room left.
@@ -545,7 +542,7 @@ pub fn assign_changed_table_row_ids(
 pub fn append_table_rows(rows: Input<'_>, new_rows: Input<'_>) -> BindingResult<FlowValue> {
     let mut rows = list(rows, "rows")?;
     table_input::append_table_rows(&mut rows, &list(new_rows, "new_rows")?);
-    Ok(FlowValue::Array(rows))
+    Ok(rows.into())
 }
 
 /// A node with ids on the tables it adds or changes relative to `previous`,
@@ -586,12 +583,10 @@ pub fn table_fields(node: Input<'_>) -> BindingResult<FlowValue> {
 /// The rows do not parse, or are not a list.
 pub fn ordered_rows(rows: Input<'_>) -> BindingResult<FlowValue> {
     let rows: Vec<FlowValue> = list(rows, "rows")?;
-    Ok(FlowValue::Array(
-        table_input::ordered_rows(&rows)
-            .into_iter()
-            .cloned()
-            .collect(),
-    ))
+    Ok(table_input::ordered_rows(&rows)
+        .into_iter()
+        .cloned()
+        .collect())
 }
 
 /// Parse JSON text, reporting a parse failure as an invalid graph.
@@ -667,7 +662,7 @@ mod tests {
 
     #[test]
     fn list_arguments_accept_lists() {
-        let empty = FlowValue::Array(Vec::new());
+        let empty = crate::flow_value!([]);
         assert_eq!(assign_row_ids("[]".into(), None, false).unwrap(), empty);
         assert_eq!(ordered_rows("[]".into()).unwrap(), empty);
         assert_eq!(append_table_rows("[]".into(), "[]".into()).unwrap(), empty);

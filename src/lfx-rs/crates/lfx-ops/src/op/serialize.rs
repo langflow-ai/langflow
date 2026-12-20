@@ -44,7 +44,7 @@ impl Operation {
             Self::UpdateNodes(updates) => (
                 "update_nodes",
                 "updates",
-                FlowValue::Array(updates.into_iter().map(FieldUpdate::into_value).collect()),
+                updates.into_iter().map(FieldUpdate::into_value).collect(),
             ),
             Self::DeleteNodes(ids) => ("delete_nodes", "ids", strings(ids)),
             Self::AddEdges(edges) => ("add_edges", "edges", objects(edges, Edge::into_map)),
@@ -58,16 +58,11 @@ impl Operation {
 }
 
 fn objects<T>(objects: Vec<T>, into_map: fn(T) -> FlowObject) -> FlowValue {
-    FlowValue::Array(
-        objects
-            .into_iter()
-            .map(|object| FlowValue::Object(into_map(object)))
-            .collect(),
-    )
+    objects.into_iter().map(into_map).collect()
 }
 
 fn strings(strings: Vec<FlowString>) -> FlowValue {
-    FlowValue::Array(strings.into_iter().map(FlowValue::String).collect())
+    strings.into_iter().map(FlowValue::String).collect()
 }
 
 impl FieldUpdate {
@@ -75,7 +70,7 @@ impl FieldUpdate {
     #[must_use]
     pub fn to_value(&self) -> FlowValue {
         let id = self.id.as_str();
-        let path = FlowValue::Array(self.path.iter().map(Segment::to_value).collect());
+        let path: FlowValue = self.path.iter().map(Segment::to_value).collect();
         match &self.change {
             Change::Set(value) => {
                 let value = value.clone();
@@ -94,13 +89,11 @@ impl FieldUpdate {
         update.insert("id".into(), FlowValue::String(self.id));
         update.insert(
             "path".into(),
-            FlowValue::Array(
-                self.path
-                    .into_segments()
-                    .into_iter()
-                    .map(Segment::into_value)
-                    .collect(),
-            ),
+            self.path
+                .into_segments()
+                .into_iter()
+                .map(Segment::into_value)
+                .collect(),
         );
         match self.change {
             Change::Set(value) => {

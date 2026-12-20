@@ -129,16 +129,12 @@ impl GraphState {
         let mut out = FlowObject::with_capacity(self.root.len());
         for (key, value) in self.root.iter() {
             let value = match key.as_str() {
-                "nodes" => FlowValue::Array(
-                    values(&self.graph.nodes.base)
-                        .map(|node| node.as_value().clone())
-                        .collect(),
-                ),
-                "edges" => FlowValue::Array(
-                    values(&self.graph.edges.base)
-                        .map(|edge| FlowValue::Object(edge.as_map().clone()))
-                        .collect(),
-                ),
+                "nodes" => values(&self.graph.nodes.base)
+                    .map(|node| node.as_value().clone())
+                    .collect(),
+                "edges" => values(&self.graph.edges.base)
+                    .map(|edge| FlowValue::Object(edge.as_map().clone()))
+                    .collect(),
                 _ => value.clone(),
             };
             out.insert(key.clone(), value);
@@ -265,8 +261,8 @@ impl GraphState {
                 .into_entries()
                 .map(|(_, edge)| FlowValue::Object(edge.into_map())),
         );
-        root.insert("nodes".into(), FlowValue::Array(nodes));
-        root.insert("edges".into(), FlowValue::Array(edges));
+        root.insert("nodes".into(), nodes.into());
+        root.insert("edges".into(), edges.into());
         FlowValue::Object(root)
     }
 
@@ -516,7 +512,7 @@ impl<'s> Edges<'s> {
 /// The list at `key`, moved out.
 fn take_list(root: &mut FlowObject, key: &str) -> Vec<FlowValue> {
     match root.get_mut(key).map(std::mem::take) {
-        Some(FlowValue::Array(items)) => items,
+        Some(FlowValue::Array(items)) => Arc::unwrap_or_clone(items),
         _ => unreachable!("the load check refuses nodes and edges that are not lists"),
     }
 }

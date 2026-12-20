@@ -416,9 +416,7 @@ fn items_by_key<'v>(
     keyed: &KeyedList,
     items: &'v FlowValue,
 ) -> Option<IndexMap<&'v str, &'v FlowValue>> {
-    let FlowValue::Array(items) = items else {
-        return None;
-    };
+    let items = items.as_array()?;
     let mut by_key = IndexMap::with_capacity_and_hasher(items.len(), State::default());
     for item in items {
         let key = keyed.key_of(item).filter(|key| !key.is_empty())?;
