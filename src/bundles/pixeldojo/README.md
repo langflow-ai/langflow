@@ -1,6 +1,6 @@
 # PixelDojo Media for Langflow
 
-Install with `pip install .` in the Langflow environment and restart Langflow. Check discovery with `lfx extension list`. With pytest installed, run `python -m pytest tests/test_media.py` from this directory for offline tests.
+Install with `pip install .` in the Langflow environment and restart Langflow. Check discovery with `lfx extension list`. With pytest installed, run `python -m pytest tests/` from this directory for offline tests.
 
 Add PixelDojo Media to a flow and select a secret variable for the API key. Choose Generate Image, Edit Image, Generate Video or Animate Image and enter a prompt. Edits and animation require an HTTPS image URL. Video runs for 1–20 seconds at 720p. Generation sends prompts and reference URLs to PixelDojo and spends credits.
 

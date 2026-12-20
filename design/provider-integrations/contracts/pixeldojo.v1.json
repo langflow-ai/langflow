@@ -88,6 +88,7 @@
     "src/bundles/pixeldojo/src/lfx_pixeldojo/components/pixeldojo/capabilities.v1.json",
     "src/bundles/pixeldojo/src/lfx_pixeldojo/client.py",
     "src/bundles/pixeldojo/src/lfx_pixeldojo/components/pixeldojo/media.py",
+    "src/bundles/pixeldojo/tests/test_client.py",
     "src/bundles/pixeldojo/tests/test_media.py"
   ],
   "owner_acceptance": {
