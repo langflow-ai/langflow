@@ -151,20 +151,34 @@ impl PartialEq<FlowValue> for &str {
 
 // --- Conversions ---------------------------------------------
 
-/// `From` each listed type for [`FlowValue`], converted into
-/// the variant that holds it.
-macro_rules! value_from {
-    ($($variant:ident: $($from:ty),+;)*) => {$($(
-        impl From<$from> for FlowValue {
-            fn from(value: $from) -> Self {
-                FlowValue::$variant(value.into())
-            }
-        }
-    )+)*};
+impl From<&str> for FlowValue {
+    fn from(value: &str) -> Self {
+        FlowValue::String(value.into())
+    }
 }
-value_from! {
-    String: &str, String;
-    Number: i64, u64, usize;
+
+impl From<String> for FlowValue {
+    fn from(value: String) -> Self {
+        FlowValue::String(value.into())
+    }
+}
+
+impl From<i64> for FlowValue {
+    fn from(value: i64) -> Self {
+        FlowValue::Number(value.into())
+    }
+}
+
+impl From<u64> for FlowValue {
+    fn from(value: u64) -> Self {
+        FlowValue::Number(value.into())
+    }
+}
+
+impl From<usize> for FlowValue {
+    fn from(value: usize) -> Self {
+        FlowValue::Number(value.into())
+    }
 }
 
 impl From<f64> for FlowValue {
