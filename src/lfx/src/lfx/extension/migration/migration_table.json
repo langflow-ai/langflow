@@ -5325,6 +5325,21 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "SupaBirdGenerateIdeasComponent",
+      "target": "ext:supabird:SupaBirdGenerateIdeasComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "SupaBirdListPostsComponent",
+      "target": "ext:supabird:SupaBirdListPostsComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "SupaBirdSchedulePostComponent",
+      "target": "ext:supabird:SupaBirdSchedulePostComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [

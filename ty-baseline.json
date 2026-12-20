@@ -17651,6 +17651,62 @@
         "lineCount": 1
       }
     ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/supabird/__init__.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 68,
+        "endColumn": 83,
+        "lineCount": 1
+      }
+    ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/supabird/supabird_generate_ideas.py": [
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 34,
+        "endColumn": 75,
+        "lineCount": 1
+      },
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 16,
+        "endColumn": 64,
+        "lineCount": 1
+      }
+    ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/supabird/supabird_list_posts.py": [
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 34,
+        "endColumn": 75,
+        "lineCount": 1
+      },
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 16,
+        "endColumn": 84,
+        "lineCount": 1
+      },
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 23,
+        "endColumn": 64,
+        "lineCount": 1
+      }
+    ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/supabird/supabird_schedule_post.py": [
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 23,
+        "endColumn": 64,
+        "lineCount": 1
+      },
+      {
+        "rule": "pydantic-discarded-extra-argument",
+        "startColumn": 21,
+        "endColumn": 56,
+        "lineCount": 1
+      }
+    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/tavily/tavily_search.py": [
       {
         "rule": "pydantic-discarded-extra-argument",
