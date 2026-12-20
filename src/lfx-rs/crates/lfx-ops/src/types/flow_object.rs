@@ -157,14 +157,13 @@ fn iter_kv_from_owned_map(
     })
 }
 
-/// The keys and values of an object, in insertion order.
 #[derive(Debug, Clone)]
-enum Entries {
+enum DataLayout {
     Array(Arc<KVArray>),
     Map(Arc<Map<FlowString, FlowValue>>),
 }
 
-impl Default for Entries {
+impl Default for DataLayout {
     fn default() -> Self {
         Self::Array(Arc::new(KVArray::default()))
     }
@@ -176,7 +175,7 @@ impl Default for Entries {
 /// objects on its path.
 #[derive(Debug, Clone, Default)]
 pub struct FlowObject {
-    entries: Entries,
+    data: DataLayout,
 }
 
 /// Two objects are equal when
@@ -184,7 +183,7 @@ pub struct FlowObject {
 /// in the same order.
 impl PartialEq for FlowObject {
     fn eq(&self, other: &Self) -> bool {
-        self.entries_ptr() == other.entries_ptr()
+        self.as_ptr() == other.as_ptr()
             || (self.len() == other.len() && self.iter().eq(other.iter()))
     }
 }
@@ -194,10 +193,10 @@ impl FlowObject {
     /// inner object containing
     /// the key-value pairs.
     #[must_use]
-    pub(crate) fn entries_ptr(&self) -> usize {
-        match &self.entries {
-            Entries::Array(v) => Arc::as_ptr(v) as usize,
-            Entries::Map(v) => Arc::as_ptr(v) as usize,
+    pub(crate) fn as_ptr(&self) -> usize {
+        match &self.data {
+            DataLayout::Array(v) => Arc::as_ptr(v) as usize,
+            DataLayout::Map(v) => Arc::as_ptr(v) as usize,
         }
     }
 
@@ -215,7 +214,7 @@ impl FlowObject {
         }
         let map = Map::with_capacity_and_hasher(capacity, State::default());
         Self {
-            entries: Entries::Map(Arc::new(map)),
+            data: DataLayout::Map(Arc::new(map)),
         }
     }
 
@@ -225,11 +224,11 @@ impl FlowObject {
     /// binding's drop thread needs it.
     #[doc(hidden)]
     #[must_use]
-    pub fn into_unshared_entries(self) -> Option<impl Send + 'static> {
-        let mut entries = self.entries;
-        match &mut entries {
-            Entries::Array(v) => Arc::get_mut(v).is_some().then_some(entries),
-            Entries::Map(v) => Arc::get_mut(v).is_some().then_some(entries),
+    pub fn into_unshared(self) -> Option<impl Send + 'static> {
+        let mut data = self.data;
+        match &mut data {
+            DataLayout::Array(v) => Arc::get_mut(v).is_some().then_some(data),
+            DataLayout::Map(v) => Arc::get_mut(v).is_some().then_some(data),
         }
     }
 
@@ -245,9 +244,9 @@ impl FlowObject {
     /// The number of keys.
     #[must_use]
     pub fn len(&self) -> usize {
-        match &self.entries {
-            Entries::Array(v) => v.len,
-            Entries::Map(v) => v.len(),
+        match &self.data {
+            DataLayout::Array(v) => v.len,
+            DataLayout::Map(v) => v.len(),
         }
     }
 
@@ -260,17 +259,17 @@ impl FlowObject {
     /// The value at `key`.
     #[must_use]
     pub fn get(&self, key: &str) -> Option<&FlowValue> {
-        match &self.entries {
-            Entries::Array(v) => v.get(key),
-            Entries::Map(v) => v.get(key),
+        match &self.data {
+            DataLayout::Array(v) => v.get(key),
+            DataLayout::Map(v) => v.get(key),
         }
     }
 
     /// The value at `key`, to change it.
     pub fn get_mut(&mut self, key: &str) -> Option<&mut FlowValue> {
-        match &mut self.entries {
-            Entries::Array(v) => v.get_mut(key),
-            Entries::Map(v) => Arc::make_mut(v).get_mut(key),
+        match &mut self.data {
+            DataLayout::Array(v) => v.get_mut(key),
+            DataLayout::Map(v) => Arc::make_mut(v).get_mut(key),
         }
     }
 
@@ -283,9 +282,9 @@ impl FlowObject {
     /// Insert or replace. A replaced key keeps its place. A new
     /// key goes last.
     pub fn insert(&mut self, key: FlowString, value: FlowValue) -> Option<FlowValue> {
-        let array = match &mut self.entries {
-            Entries::Array(array) => array,
-            Entries::Map(map) => return Arc::make_mut(map).insert(key, value),
+        let array = match &mut self.data {
+            DataLayout::Array(array) => array,
+            DataLayout::Map(map) => return Arc::make_mut(map).insert(key, value),
         };
         if let Some(index) = array.position(key.as_str()) {
             let pair = &mut Arc::make_mut(array).items[index];
@@ -300,35 +299,35 @@ impl FlowObject {
         let mut map = Map::with_capacity_and_hasher(KV_ARRAY_SIZE * 2, State::default());
         map.extend(array.items.iter().map(|(k, v)| (k.clone(), v.clone())));
         map.insert(key, value);
-        self.entries = Entries::Map(Arc::new(map));
+        self.data = DataLayout::Map(Arc::new(map));
         None
     }
 
     /// Remove a key, keeping the order of the others.
     pub fn remove(&mut self, key: &str) -> Option<FlowValue> {
-        match &mut self.entries {
-            Entries::Array(array) => array.shift_remove(key),
-            Entries::Map(v) => Arc::make_mut(v).shift_remove(key),
+        match &mut self.data {
+            DataLayout::Array(array) => array.shift_remove(key),
+            DataLayout::Map(v) => Arc::make_mut(v).shift_remove(key),
         }
     }
 
     /// The keys and values, in order.
     #[must_use]
     pub fn iter(&self) -> impl Iterator<Item = (&FlowString, &FlowValue)> {
-        (0..self.len()).map(|index| match &self.entries {
-            Entries::Array(array) => {
+        (0..self.len()).map(|index| match &self.data {
+            DataLayout::Array(array) => {
                 let (key, value) = &array.items[index];
                 (key, value)
             }
-            Entries::Map(map) => map.get_index(index).expect("index within object length"),
+            DataLayout::Map(map) => map.get_index(index).expect("index within object length"),
         })
     }
 
     /// Consume the object and yield its keys and values in order.
     pub fn into_iter(self) -> Box<dyn Iterator<Item = (FlowString, FlowValue)>> {
-        match self.entries {
-            Entries::Array(arr) => Box::new(iter_kv_from_owned_arr(arr)),
-            Entries::Map(map) => Box::new(iter_kv_from_owned_map(map)),
+        match self.data {
+            DataLayout::Array(arr) => Box::new(iter_kv_from_owned_arr(arr)),
+            DataLayout::Map(map) => Box::new(iter_kv_from_owned_map(map)),
         }
     }
 
@@ -368,9 +367,9 @@ mod tests {
 
     /// A weak reference to a small object's keys and values.
     fn weak(map: &FlowObject) -> std::sync::Weak<KVArray> {
-        match &map.entries {
-            Entries::Array(v) => Arc::downgrade(v),
-            Entries::Map(_) => panic!("expected array entries"),
+        match &map.data {
+            DataLayout::Array(v) => Arc::downgrade(v),
+            DataLayout::Map(_) => panic!("expected array storage"),
         }
     }
 
@@ -381,11 +380,11 @@ mod tests {
         let mut map = FlowObject::new();
         map.insert("child".into(), FlowValue::Object(child));
         let shared = map.clone();
-        assert!(map.into_unshared_entries().is_none());
+        assert!(map.into_unshared().is_none());
         assert!(weak.upgrade().is_some());
         let payload = shared
-            .into_unshared_entries()
-            .expect("the last owner takes the entries");
+            .into_unshared()
+            .expect("the last owner takes the data");
         assert!(weak.upgrade().is_some());
         drop(payload);
         assert!(weak.upgrade().is_none());
@@ -405,7 +404,7 @@ mod tests {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    map.into_unshared_entries()
+                    map.into_unshared()
                 })
             })
             .collect();
@@ -435,9 +434,9 @@ mod tests {
             FlowValue::Object(map.clone()).to_string(),
             r#"{"b":2,"c":3}"#
         );
-        let ptr = map.entries_ptr();
+        let ptr = map.as_ptr();
         assert_eq!(map.insert("".into(), FlowValue::Null), None);
-        assert_eq!(map.entries_ptr(), ptr);
+        assert_eq!(map.as_ptr(), ptr);
         assert_eq!(
             FlowValue::Object(map).to_string(),
             r#"{"b":2,"c":3,"":null}"#
@@ -491,12 +490,12 @@ mod tests {
         for i in 0..KV_ARRAY_SIZE {
             map.insert(format!("k{i}").into(), FlowValue::Null);
         }
-        assert!(matches!(&map.entries, Entries::Array(_)));
+        assert!(matches!(&map.data, DataLayout::Array(_)));
         map.insert("k0".into(), FlowValue::Bool(true));
-        assert!(matches!(&map.entries, Entries::Array(_)));
+        assert!(matches!(&map.data, DataLayout::Array(_)));
         let original = map.clone();
         map.insert("one more".into(), FlowValue::Null);
-        assert!(matches!(&map.entries, Entries::Map(_)));
+        assert!(matches!(&map.data, DataLayout::Map(_)));
         assert_eq!(map.keys().last().unwrap().as_str(), "one more");
         assert!(original.iter().eq(map.iter().take(KV_ARRAY_SIZE)));
     }

@@ -112,10 +112,7 @@ fn diff_proving(
             // equal node.
             if before == node {
                 if let Some(known_equal) = known_equal.as_deref_mut() {
-                    known_equal.insert(
-                        before.entries_ptr(),
-                        (FlowObject::clone(before), node.entries_ptr()),
-                    );
+                    known_equal.insert(before.as_ptr(), (FlowObject::clone(before), node.as_ptr()));
                 }
                 continue;
             }
