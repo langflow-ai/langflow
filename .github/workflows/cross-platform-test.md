@@ -60,7 +60,7 @@ jobs:
 - **Python versions**:
   - **Supported application versions**: 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking)
   - **Experimental preview version**: Python 3.15 runs in isolated **Experimental** jobs
-    (`test-installation-experimental` and `test-base-runtime-experimental`) on Linux AMD64,
+    in `cross-platform-test-experimental.yml` (`test-installation-experimental` and `test-base-runtime-experimental`) on Linux AMD64,
     Windows AMD64, and macOS ARM64 with `continue-on-error: true` and `fail-fast: false`.
     Preview leg outcomes are surfaced separately in `test-summary` without masking or
     downgrading required 3.11-3.14 failures.
@@ -83,7 +83,7 @@ Known Python 3.15 preview limitations:
 
 Additional Python 3.15 preview checks also run non-blockingly in
 [`release-inventory-gate.yml`](./release-inventory-gate.yml),
-[`python_test.yml`](./python_test.yml), [`sqlite-runtime.yml`](./sqlite-runtime.yml),
+[`python_test_experimental.yml`](./python_test_experimental.yml), [`sqlite-runtime.yml`](./sqlite-runtime.yml),
 [`cross-bundle-test.yml`](./cross-bundle-test.yml), and [`release_bundles.yml`](./release_bundles.yml).
 
 ## What Gets Tested
