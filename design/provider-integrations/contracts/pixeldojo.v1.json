@@ -50,6 +50,26 @@
         ],
         "risk": "write",
         "component_ref": "PixelDojoMedia"
+      },
+      {
+        "id": "pixeldojo.media.status",
+        "display_name": "PixelDojo Check Job",
+        "auth_profile_id": "pixeldojo-api-key",
+        "identity": "service",
+        "required_scopes": [],
+        "policy_keys": [
+          "integrations.pixeldojo.media.status"
+        ],
+        "substrate": "rest",
+        "maturity": "preview",
+        "deployment_contexts": [
+          "hosted",
+          "self_managed",
+          "desktop",
+          "headless"
+        ],
+        "risk": "read",
+        "component_ref": "PixelDojoMedia"
       }
     ]
   },

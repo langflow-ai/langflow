@@ -31,9 +31,13 @@ class PixelDojoMedia(Component):
         IntInput(name="seconds", display_name="Video Duration (seconds)", value=5),
         MessageTextInput(name="job_id", display_name="Job ID (Check Job only)"),
     ]
-    outputs = [Output(name="result", display_name="Job and Media", method="build")]
+    outputs = [Output(name="result", display_name="Job and Media", method="build_result")]
 
-    def build(self) -> Data:
+    def select_integration_capabilities(self, capability_ids: tuple[str, ...]) -> tuple[str, ...]:
+        action = "status" if self.operation == "Check Job" else "generate"
+        return tuple(key for key in capability_ids if key == f"pixeldojo.media.{action}")
+
+    def build_result(self) -> Data:
         key = self.api_key.get_secret_value() if hasattr(self.api_key, "get_secret_value") else self.api_key
         client = PixelDojo(key or "")
         if self.operation == "Check Job":
