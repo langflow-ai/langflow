@@ -32,11 +32,7 @@ fn strip(case: &FlowObject) -> Result<(), Failed> {
 fn ordered(case: &FlowObject) -> Result<(), Failed> {
     let rows = rows(case, "rows");
     let ordered: Vec<FlowValue> = ordered_rows(&rows).into_iter().cloned().collect();
-    assert_json_matches(
-        "ordered rows",
-        &FlowValue::Array(ordered),
-        &case["expected"],
-    )
+    assert_json_matches("ordered rows", &ordered.into(), &case["expected"])
 }
 
 fn fill_positions(case: &FlowObject) -> Result<(), Failed> {
@@ -56,7 +52,7 @@ fn assign(case: &FlowObject) -> Result<(), Failed> {
         case.get("previous").filter(|previous| !previous.is_null()),
         Renumber::Never,
     );
-    assert_json_matches("assigned rows", &FlowValue::Array(rows), &case["expected"])
+    assert_json_matches("assigned rows", &rows.into(), &case["expected"])
 }
 
 fn assign_node(case: &FlowObject) -> Result<(), Failed> {

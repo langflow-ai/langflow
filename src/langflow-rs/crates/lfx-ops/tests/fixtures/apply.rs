@@ -89,7 +89,7 @@ fn apply_case(case: &FlowObject) -> Result<(), Failed> {
     if state.to_json() != json_text(&state.to_value()) {
         return Err("graph_json does not write the text of to_value".into());
     }
-    let forward = FlowValue::Array(applied.forward.iter().map(Operation::to_value).collect());
+    let forward = applied.forward.iter().map(Operation::to_value).collect();
     let expected_forward = case
         .get("forward_operations")
         .unwrap_or(&case["operations"]);
@@ -116,9 +116,7 @@ fn backward_round_trip(case: &FlowObject) -> Result<(), Failed> {
         )
         .map_err(|error| format!("refused: {error}"))?;
     for backward in applied.backward.into_iter().rev() {
-        let shown = compact(&FlowValue::Array(
-            backward.iter().map(Operation::to_value).collect(),
-        ));
+        let shown = compact(&backward.iter().map(Operation::to_value).collect());
         state
             .replay(backward, ReplayOptions::default())
             .map_err(|error| format!("backward operations {shown} refused: {error}"))?;

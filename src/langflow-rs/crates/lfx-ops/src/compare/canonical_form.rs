@@ -58,7 +58,7 @@ fn keyed_items<'a>(keyed: &KeyedList, list: &'a FlowValue) -> CanonicalForm<'a> 
         return CanonicalForm::Raw(list);
     };
     let mut by_key = HashMap::with_capacity_and_hasher(items.len(), State::default());
-    for item in items {
+    for item in items.iter() {
         match keyed.key_of(item) {
             Some(key) if !by_key.contains_key(key) => {
                 by_key.insert(key, CanonicalForm::Raw(item));
@@ -157,7 +157,7 @@ pub(super) fn canonical_edge(edge: &FlowValue) -> CanonicalForm<'_> {
 pub(crate) fn handle_with_type_sets(mut handle: FlowValue) -> FlowValue {
     if let FlowValue::Object(map) = &mut handle {
         for key in TYPE_LIST_KEYS {
-            if let Some(FlowValue::Array(types)) = map.get_mut(key) {
+            if let Some(types) = map.get_mut(key).and_then(FlowValue::as_vec_mut) {
                 let mut by_text = std::mem::take(types)
                     .into_iter()
                     .map(|item| (canonical_json(&item), item))

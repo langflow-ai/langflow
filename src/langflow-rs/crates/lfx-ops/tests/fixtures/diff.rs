@@ -39,7 +39,7 @@ fn diff_case(case: &FlowObject) -> Result<(), Failed> {
     let (base, target) = (&case["base"], &case["target"]);
     let operations =
         diff_flow_data(base, target).map_err(|error| format!("diff failed: {error}"))?;
-    let dumped = FlowValue::Array(operations.iter().map(Operation::to_value).collect());
+    let dumped = operations.iter().map(Operation::to_value).collect();
     assert_json_eq("operations", &dumped, &case["operations"])?;
     let derived = derive_flow_operations(base.clone(), target)
         .map_err(|error| format!("derive failed: {error}"))?;

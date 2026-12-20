@@ -56,7 +56,7 @@ fn backward_case(case: &FlowObject) -> Result<(), Failed> {
     let backward: FlowValue = applied
         .backward
         .iter()
-        .map(|list| FlowValue::Array(list.iter().map(Operation::to_value).collect()))
+        .map(|list| list.iter().map(Operation::to_value).collect::<FlowValue>())
         .collect();
     assert_json_matches(
         "backward operations",
@@ -94,7 +94,7 @@ fn undo_case(case: &FlowObject) -> Result<(), Failed> {
         .apply(operations, options)
         .map_err(|error| format!("refused: {error}"))?;
     let undo: Vec<Operation> = applied.backward.into_iter().rev().flatten().collect();
-    let shown = FlowValue::Array(undo.iter().map(Operation::to_value).collect());
+    let shown: FlowValue = undo.iter().map(Operation::to_value).collect();
     assert_json_matches(
         "undo",
         &unordered(&flow_value!([shown])),
@@ -120,13 +120,13 @@ fn rows(case: &FlowObject, key: &str) -> Vec<FlowValue> {
 fn assign(case: &FlowObject) -> Result<(), Failed> {
     let mut assigned = rows(case, "rows");
     assign_row_ids(&mut assigned, case.get("previous"), Renumber::WhenNoRoom);
-    assert_json_matches("rows", &FlowValue::Array(assigned), &case["expected"])
+    assert_json_matches("rows", &assigned.into(), &case["expected"])
 }
 
 fn append(case: &FlowObject) -> Result<(), Failed> {
     let mut appended = rows(case, "rows");
     append_table_rows(&mut appended, &rows(case, "new_rows"));
-    assert_json_matches("rows", &FlowValue::Array(appended), &case["expected"])
+    assert_json_matches("rows", &appended.into(), &case["expected"])
 }
 
 fn assign_nodes(case: &FlowObject) -> Result<(), Failed> {
@@ -146,7 +146,7 @@ fn assign_nodes(case: &FlowObject) -> Result<(), Failed> {
 fn fixes(case: &FlowObject) -> Result<(), Failed> {
     let fixes =
         edge_fixes(&rows(case, "read"), &rows(case, "shown")).map_err(|error| error.to_string())?;
-    let fixes = FlowValue::Array(fixes.iter().map(Operation::to_value).collect());
+    let fixes = fixes.iter().map(Operation::to_value).collect();
     assert_json_matches("fixes", &fixes, &case["fixes"])
 }
 
@@ -157,12 +157,10 @@ fn for_edges(case: &FlowObject) -> Result<(), Failed> {
         .iter()
         .filter_map(|id| id.as_str().map(Into::into))
         .collect();
-    let kept = FlowValue::Array(
-        fixes_for_edges(&all, &ids)
-            .iter()
-            .map(Operation::to_value)
-            .collect(),
-    );
+    let kept = fixes_for_edges(&all, &ids)
+        .iter()
+        .map(Operation::to_value)
+        .collect();
     assert_json_matches("fixes", &kept, &case["expected"])
 }
 

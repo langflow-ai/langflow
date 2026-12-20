@@ -112,7 +112,7 @@ fn log_replay(base: &FlowValue, batches: &[FlowValue]) -> Result<(), Failed> {
 fn derived_replay(case: &FlowObject) -> Result<(), Failed> {
     let derived = lfx_ops::derive_flow_operations(case["base"].clone(), &case["target"])
         .map_err(|error| format!("derive fails: {error}"))?;
-    let operations = FlowValue::Array(derived.operations.iter().map(Operation::to_value).collect());
+    let operations = derived.operations.iter().map(Operation::to_value).collect();
     let replayed = one_call_per_operation(&case["base"], &operations)?;
     if graphs_equal(&replayed, &case["target"]) {
         return Ok(());
@@ -167,7 +167,7 @@ fn forward_replay(case: &FlowObject) -> Result<(), Failed> {
     let applied = state
         .apply(operations, options)
         .map_err(|error| format!("refused: {error}"))?;
-    let forward = FlowValue::Array(applied.forward.iter().map(Operation::to_value).collect());
+    let forward = applied.forward.iter().map(Operation::to_value).collect();
     let replayed = one_call_per_operation(base, &forward)?;
     if graphs_equal(&replayed, &state.to_value()) {
         return Ok(());
@@ -219,7 +219,7 @@ fn replay_case(case: &FlowObject) -> Result<(), Failed> {
     let backward: FlowValue = replayed
         .backward
         .iter()
-        .map(|list| FlowValue::Array(list.iter().map(Operation::to_value).collect()))
+        .map(|list| list.iter().map(Operation::to_value).collect::<FlowValue>())
         .collect();
     assert_json_matches(
         "backward operations",

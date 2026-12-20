@@ -1,8 +1,10 @@
 //! Reading typed values out of a parsed JSON value.
 //!
 //! Each type moves the parts it keeps out of an owned
-//! [`FlowValue`], so parsing copies nothing. Example:
+//! [`FlowValue`] and clones shared array items when needed. Example:
 //! `Vec<FlowString>` refuses `["a", 5]`.
+
+use std::sync::Arc;
 
 use crate::flow::path::Segment;
 use crate::json::{FlowObject, FlowString, FlowValue};
@@ -89,7 +91,7 @@ impl<T: FromFlowValue> FromFlowValue for Vec<T> {
         let FlowValue::Array(items) = value else {
             return Err(DeserializeError::new("must be a list"));
         };
-        items
+        Arc::unwrap_or_clone(items)
             .into_iter()
             .enumerate()
             .map(|(index, item)| T::from_value(item).map_err(|error| error.at_index(index)))

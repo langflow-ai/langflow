@@ -40,12 +40,10 @@ fn without_row_keys(row: &FlowValue) -> FlowValue {
 #[must_use]
 pub fn strip_row_keys(rows: &FlowValue) -> FlowValue {
     match rows {
-        FlowValue::Array(rows) => FlowValue::Array(
-            ordered_rows(rows)
-                .into_iter()
-                .map(without_row_keys)
-                .collect(),
-        ),
+        FlowValue::Array(rows) => ordered_rows(rows)
+            .into_iter()
+            .map(without_row_keys)
+            .collect(),
         other => other.clone(),
     }
 }
@@ -69,22 +67,19 @@ pub fn table_fields(node: &FlowValue) -> Vec<String> {
         .collect()
 }
 
-fn table_value_mut<'n>(node: &'n mut FlowValue, field: &str) -> Option<&'n mut Vec<FlowValue>> {
+fn table_value_mut<'n>(node: &'n mut FlowValue, field: &str) -> Option<&'n mut FlowValue> {
     let data = node.as_object_mut()?.get_mut("data")?.as_object_mut()?;
     let node = data.get_mut("node")?.as_object_mut()?;
     let template = node.get_mut("template")?.as_object_mut()?;
     let field = template.get_mut(field)?.as_object_mut()?;
-    field.get_mut("value")?.as_vec_mut()
+    field.get_mut("value").filter(|value| value.is_array())
 }
 
 /// Order the rows of every table value of a node and strip `__id__` and `__pos__`, in place.
 pub fn strip_node_table_row_keys(node: &mut FlowValue) {
     for field in table_fields(node) {
         if let Some(rows) = table_value_mut(node, &field) {
-            let stripped = strip_row_keys(&FlowValue::Array(std::mem::take(rows)));
-            if let FlowValue::Array(stripped) = stripped {
-                *rows = stripped;
-            }
+            *rows = strip_row_keys(rows);
         }
     }
 }
@@ -159,7 +154,7 @@ pub(crate) fn assign_missing_row_ids(rows: &mut [FlowValue], previous: Option<&F
 /// Give each table of a new node row ids and positions, in place.
 pub fn assign_table_row_ids(node: &mut FlowValue, renumber: Renumber) {
     for field in table_fields(node) {
-        if let Some(rows) = table_value_mut(node, &field) {
+        if let Some(rows) = table_value_mut(node, &field).and_then(FlowValue::as_array_mut) {
             assign_row_ids(rows, None, renumber);
         }
     }
@@ -188,7 +183,7 @@ pub fn assign_changed_node_table_row_ids(
         {
             continue;
         }
-        if let Some(rows) = table_value_mut(node, &field) {
+        if let Some(rows) = table_value_mut(node, &field).and_then(FlowValue::as_array_mut) {
             assign_row_ids(rows, previous_value, renumber);
         }
     }

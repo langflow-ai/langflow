@@ -103,7 +103,7 @@ impl<'de> Visitor<'de> for FlowValueVisitor<'_> {
         while let Some(item) = seq.next_element_seed(FlowValueVisitor(&mut *builder))? {
             builder.items.push(item);
         }
-        Ok(FlowValue::Array(builder.items.drain(start..).collect()))
+        Ok(builder.items.drain(start..).collect())
     }
 
     fn visit_map<A: MapAccess<'de>>(self, mut access: A) -> Result<FlowValue, A::Error> {

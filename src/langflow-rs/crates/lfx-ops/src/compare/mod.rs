@@ -62,7 +62,7 @@ impl From<&FlowValue> for JsonType {
 pub fn values_equal(left: &FlowValue, right: &FlowValue) -> bool {
     match (left, right) {
         (FlowValue::Array(a), FlowValue::Array(b)) => {
-            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| values_equal(a, b))
+            a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| values_equal(a, b))
         }
         (FlowValue::Object(a), FlowValue::Object(b)) => {
             a.len() == b.len()

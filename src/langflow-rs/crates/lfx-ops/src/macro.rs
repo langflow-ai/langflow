@@ -16,9 +16,9 @@ macro_rules! flow_value {
     };
     // Match token trees so nested objects, arrays, and `null` can match again.
     ([ $( $item:tt ),* $(,)? ]) => {
-        $crate::types::FlowValue::Array(::std::vec![
+        $crate::types::FlowValue::Array(::std::sync::Arc::new(::std::vec![
             $( $crate::flow_value!($item) ),*
-        ])
+        ]))
     };
     ({}) => {
         $crate::types::FlowValue::Object($crate::types::FlowObject::new())

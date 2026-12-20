@@ -160,9 +160,10 @@ fn graphs<'v>(value: &'v FlowValue, out: &mut Vec<&'v FlowValue>) {
 /// on each node.
 fn reshuffled(graph: &FlowValue, key: &str, number: &FlowValue) -> FlowValue {
     let mut graph = graph.clone();
-    if let Some(FlowValue::Array(nodes)) = graph
+    if let Some(nodes) = graph
         .as_object_mut()
         .and_then(|graph| graph.get_mut("nodes"))
+        .and_then(FlowValue::as_array_mut)
     {
         nodes.reverse();
         for node in nodes.iter_mut().filter_map(FlowValue::as_object_mut) {

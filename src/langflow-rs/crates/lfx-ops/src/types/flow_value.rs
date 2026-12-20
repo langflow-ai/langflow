@@ -1,5 +1,7 @@
 //! [`FlowValue`]: a deserialized JSON value.
 
+use std::sync::Arc;
+
 use super::{FlowNumber, FlowObject, FlowString};
 
 /// The representations for all
@@ -16,7 +18,7 @@ pub enum FlowValue {
     /// A string.
     String(FlowString),
     /// An array.
-    Array(Vec<FlowValue>), // TODO: wrap this in an Arc
+    Array(Arc<Vec<FlowValue>>),
     /// An object, its keys in insertion order.
     Object(FlowObject),
 }
@@ -93,17 +95,14 @@ impl FlowValue {
     /// The array's items, when the value is an array, to change
     /// them in place.
     pub fn as_array_mut(&mut self) -> Option<&mut [FlowValue]> {
-        match self {
-            FlowValue::Array(items) => Some(items),
-            _ => None,
-        }
+        self.as_vec_mut().map(Vec::as_mut_slice)
     }
 
     /// The array, when the value is one, to add or remove
-    /// items.
+    /// items. A write copies the items if another value shares them.
     pub fn as_vec_mut(&mut self) -> Option<&mut Vec<FlowValue>> {
         match self {
-            FlowValue::Array(items) => Some(items),
+            FlowValue::Array(items) => Some(Arc::make_mut(items)),
             _ => None,
         }
     }
@@ -182,8 +181,7 @@ impl From<bool> for FlowValue {
     }
 }
 
-/// A copy of the value. Copies share their objects and long
-/// strings.
+/// A copy of the value. Copies share their arrays, objects, and long strings.
 impl From<&FlowValue> for FlowValue {
     fn from(value: &FlowValue) -> Self {
         value.clone()
@@ -192,7 +190,7 @@ impl From<&FlowValue> for FlowValue {
 
 impl<T: Into<FlowValue>> From<Vec<T>> for FlowValue {
     fn from(items: Vec<T>) -> Self {
-        FlowValue::Array(items.into_iter().map(Into::into).collect())
+        items.into_iter().collect()
     }
 }
 
@@ -204,7 +202,7 @@ impl From<FlowObject> for FlowValue {
 
 impl<T: Into<FlowValue>> FromIterator<T> for FlowValue {
     fn from_iter<I: IntoIterator<Item = T>>(items: I) -> Self {
-        FlowValue::Array(items.into_iter().map(Into::into).collect())
+        FlowValue::Array(Arc::new(items.into_iter().map(Into::into).collect()))
     }
 }
 
@@ -215,6 +213,9 @@ mod tests {
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn a_value_takes_the_room_of_a_string() {
-        assert_eq!(std::mem::size_of::<FlowValue>(), 32);
+        assert_eq!(
+            std::mem::size_of::<FlowValue>(),
+            std::mem::size_of::<FlowString>()
+        );
     }
 }

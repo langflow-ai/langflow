@@ -107,8 +107,7 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
         return list
             .iter()
             .map(|item| read(&item, depth + 1, strings))
-            .collect::<PyResult<_>>()
-            .map(FlowValue::Array);
+            .collect::<PyResult<FlowValue>>();
     }
     if object.is_none() {
         return Ok(FlowValue::Null);
@@ -137,8 +136,7 @@ fn read(object: &Bound<'_, PyAny>, depth: usize, strings: &mut Interner) -> PyRe
         return tuple
             .iter()
             .map(|item| read(&item, depth + 1, strings))
-            .collect::<PyResult<_>>()
-            .map(FlowValue::Array);
+            .collect::<PyResult<FlowValue>>();
     }
     Err(PyTypeError::new_err(format!(
         "{} is not a JSON value",
@@ -391,7 +389,7 @@ impl Work {
                 break;
             }
             match value {
-                FlowValue::Array(items) => stack.extend(items),
+                FlowValue::Array(items) => stack.extend(items.iter()),
                 FlowValue::Object(map) => stack.extend(map.values()),
                 _ => {}
             }
@@ -578,8 +576,8 @@ struct GraphState {
 /// leaves in its place.
 fn empty_graph() -> FlowValue {
     let mut root = FlowObject::new();
-    root.insert("nodes".into(), FlowValue::Array(Vec::new()));
-    root.insert("edges".into(), FlowValue::Array(Vec::new()));
+    root.insert("nodes".into(), lfx_ops::flow_value!([]));
+    root.insert("edges".into(), lfx_ops::flow_value!([]));
     FlowValue::Object(root)
 }
 
