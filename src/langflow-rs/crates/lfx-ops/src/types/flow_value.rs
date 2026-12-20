@@ -219,10 +219,8 @@ impl<T: Into<FlowValue>> FromIterator<T> for FlowValue {
     }
 }
 
-/// Builds a [`FlowValue`] from JSON-like syntax. Values can also be Rust
-/// expressions whose results convert with [`FlowValue::from`]. For a
-/// multi-token array item, object key, or object value, use a local variable
-/// or wrap the expression in parentheses.
+/// Builds a [`FlowValue`] from JSON-like syntax.
+/// Mostly for convenience and readability of tests.
 ///
 /// ```
 /// use lfx_ops::flow_value;
