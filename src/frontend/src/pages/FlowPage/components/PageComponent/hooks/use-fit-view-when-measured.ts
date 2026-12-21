@@ -60,10 +60,15 @@ export function useFitViewWhenMeasured(fitViewOptions?: FitViewOptions) {
     // A flow applied over a measured one reaches ReactFlow a render later, and
     // until then "initialized" describes the old graph: a fit now would frame
     // the old nodes and spend the request before the new ones arrive.
+    // Hidden nodes are never measured, as useNodesInitialized assumes; a node can
+    // measure 0 wide, so "measured" means the dimensions exist.
     const flowNodes = useFlowStore.getState().nodes;
-    if (!flowNodes.every((node) => getInternalNode(node.id)?.measured?.width)) {
-      return;
-    }
+    const waitingForNodes = flowNodes.some((node) => {
+      if (node.hidden) return false;
+      const measured = getInternalNode(node.id)?.measured;
+      return measured?.width === undefined || measured?.height === undefined;
+    });
+    if (waitingForNodes) return;
     // Request 0 is the store's initial value — no one has asked for a fit.
     if (fitViewRequest.id === 0) return;
 

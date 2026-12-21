@@ -7,7 +7,10 @@ const mockFitView = jest.fn();
 let mockNodesInitialized = false;
 let mockCanvasSize = { width: 1000, height: 800 };
 let mockViewport = { x: 0, y: 0, zoom: 1 };
-let mockLookup = new Map<string, { measured: { width?: number } }>();
+let mockLookup = new Map<
+  string,
+  { measured: { width?: number; height?: number } }
+>();
 
 /** Stands in for the viewport ReactFlow lands on after a fit. */
 function fitLandsOn(viewport: { x: number; y: number; zoom: number }) {
@@ -53,7 +56,7 @@ describe("useFitViewWhenMeasured", () => {
   // frames only them and spends the request.
   it("should hold a requested fit until the canvas has every node of the flow", () => {
     openFlow("flow-1");
-    mockLookup.set("ChatInput-1", { measured: { width: 246 } });
+    mockLookup.set("ChatInput-1", { measured: { width: 246, height: 120 } });
     setNodesInitialized(true);
     const { rerender } = renderHook(() =>
       useFitViewWhenMeasured(FIT_VIEW_OPTIONS),
@@ -68,8 +71,43 @@ describe("useFitViewWhenMeasured", () => {
     rerender();
     expect(mockFitView).not.toHaveBeenCalled();
 
-    mockLookup.set("Agent-2", { measured: { width: 246 } });
+    mockLookup.set("Agent-2", { measured: { width: 246, height: 120 } });
     rerender();
+    expect(mockFitView).toHaveBeenCalledTimes(1);
+  });
+
+  it("should fit when a node of the flow measures 0 wide", () => {
+    openFlow("flow-1");
+    mockLookup.set("Note-1", { measured: { width: 0, height: 0 } });
+    setNodesInitialized(true);
+    renderHook(() => useFitViewWhenMeasured(FIT_VIEW_OPTIONS));
+
+    act(() => {
+      useFlowStore.setState({ nodes: [{ id: "Note-1" }] as never });
+      useFlowStore.getState().requestFitView();
+    });
+
+    expect(mockFitView).toHaveBeenCalledTimes(1);
+  });
+
+  // ReactFlow never measures a hidden node, and useNodesInitialized skips it too.
+  it("should not wait for a hidden node to be measured", () => {
+    openFlow("flow-1");
+    mockLookup.set("ChatInput-1", { measured: { width: 246, height: 120 } });
+    mockLookup.set("Hidden-2", { measured: {} });
+    setNodesInitialized(true);
+    renderHook(() => useFitViewWhenMeasured(FIT_VIEW_OPTIONS));
+
+    act(() => {
+      useFlowStore.setState({
+        nodes: [
+          { id: "ChatInput-1" },
+          { id: "Hidden-2", hidden: true },
+        ] as never,
+      });
+      useFlowStore.getState().requestFitView();
+    });
+
     expect(mockFitView).toHaveBeenCalledTimes(1);
   });
 
