@@ -139,13 +139,22 @@ def _apply_user_agent(kwargs: dict[str, Any], *, model_class_name: str) -> None:
     Uses the existing ``user_agent`` setting (``LANGFLOW_USER_AGENT``, default
     ``langflow``) that web and URL loaders already send, and keeps the SDK token
     so the header reads ``langflow OpenAI/Python <version>``. A ``User-Agent``
-    already present in ``default_headers`` (any casing) is left untouched, and
-    the caller's dict is copied rather than mutated.
+    already present in ``default_headers`` wins; a differently cased key is
+    normalized to ``User-Agent`` so the SDK does not send both values.
     """
     if model_class_name not in _OPENAI_SDK_MODEL_CLASSES:
         return
     headers = dict(kwargs.get("default_headers") or {})
-    if any(str(name).lower() == "user-agent" for name in headers):
+    user_agent_keys = [name for name in headers if str(name).lower() == "user-agent"]
+    if user_agent_keys:
+        # Prefer the exact-case key; remove every casing so the SDK does not send
+        # both values.
+        preferred = "User-Agent" if "User-Agent" in user_agent_keys else user_agent_keys[0]
+        value = headers[preferred]
+        for name in user_agent_keys:
+            headers.pop(name)
+        headers["User-Agent"] = value
+        kwargs["default_headers"] = headers
         return
 
     from lfx.utils.request_utils import get_user_agent

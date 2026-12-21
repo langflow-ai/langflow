@@ -111,7 +111,7 @@ def test_get_llm_keeps_caller_supplied_user_agent(header_name, user_agent_settin
         overrides={"default_headers": {header_name: "my-client/1.0", "X-Trace": "abc"}},
     )
 
-    assert captured["default_headers"] == {header_name: "my-client/1.0", "X-Trace": "abc"}
+    assert captured["default_headers"] == {"User-Agent": "my-client/1.0", "X-Trace": "abc"}
 
 
 def test_get_llm_merges_user_agent_with_openrouter_attribution_headers(user_agent_setting):
