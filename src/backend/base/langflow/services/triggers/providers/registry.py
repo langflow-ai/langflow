@@ -19,7 +19,8 @@ if TYPE_CHECKING:
     from langflow.services.connection.oauth.adapter import OAuthAdapter
     from langflow.services.database.models.connection.schemas import ConnectionCreate
     from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerSubscription
-    from langflow.services.triggers.ingress.verifiers import IngressSecrets, Verified
+    from langflow.services.triggers.ingress.shared import SharedDelivery
+    from langflow.services.triggers.ingress.verifiers import IngressRequest, IngressSecrets, Verified
     from langflow.services.triggers.listeners.adapters import ListenerAdapter, ListenerTrigger
     from langflow.services.triggers.source_poll import SourceRound
 
@@ -74,6 +75,12 @@ class TriggerProvider:
     prepare: Callable[[AsyncSession, Trigger], Awaitable[None]] | None = None
     validate_source: Callable[[Trigger, CredentialLease], Awaitable[None]] | None = None
     prepare_delivery: Callable[[Trigger, CredentialLease, dict[str, Any]], Awaitable[bool]] | None = None
+    #: Receives every delivery for this provider when one callback address is
+    #: shared by several triggers. See ``services/triggers/ingress/shared.py``.
+    shared_ingress: Callable[[AsyncSession, IngressRequest, str], Awaitable[SharedDelivery | None]] | None = None
+    #: Asked before a leaving trigger's subscription is retired. ``True`` means
+    #: another trigger took the subscription over, so it stays live.
+    release: Callable[[AsyncSession, TriggerSubscription | None, Trigger], Awaitable[bool]] | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -127,6 +134,9 @@ class TriggerProvider:
                 raise ValueError(msg)
             seen.add(spec.kind)
             components.add(spec.component)
+        if self.shared_ingress is not None and not any(spec.push_mechanism for spec in self.kinds):
+            msg = "Shared ingress requires a push trigger kind."
+            raise ValueError(msg)
 
 
 _cache_key: tuple[tuple[str, int], ...] | None = None
