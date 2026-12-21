@@ -1,6 +1,6 @@
 {
-  "version": 1,
-  "description": "Where the units of a flow graph are, for every engine that records, diffs, merges or applies flow operations. The stored flow JSON keeps its shape; this file only says how to address it. Paths are lists of object keys; '*' matches any key. The editor keeps a byte-identical copy.",
+  "version": 2,
+  "description": "Where the parts of a flow graph are, for every engine that records, diffs or applies flow operations: its view state and its keyed lists. The stored flow JSON keeps its shape; this file only says how to address it. Paths are lists of object keys; '*' matches any key. The editor keeps a byte-identical copy.",
   "view_state": {
     "description": "Keys never recorded, diffed, merged or compared. Saves still store them. Every top-level key of a flow is view state, except the keys that 'flow.except' lists.",
     "flow": {"except": ["nodes", "edges"]},
@@ -26,36 +26,13 @@
     ],
     "edge": ["selected", "animated", "className"]
   },
-  "field_units": {
-    "description": "A template field is split into units, each written whole. 'value' keys are written together; each toggle is its own value; every other key that is not view state is the field's 'definition' unit.",
-    "value": ["value", "load_from_db", "file_path", "_connection_mode"],
-    "toggles": ["advanced", "tool_mode"]
-  },
-  "whole_values": {
-    "description": "Node paths written whole, never recursed. Any other key below data.node that is not 'template', 'outputs' or view state is also written whole.",
-    "paths": [
-      ["data", "node", "field_order"],
-      ["data", "node", "base_classes"],
-      ["data", "node", "output_types"],
-      ["data", "node", "metadata"],
-      ["data", "node", "documentation"],
-      ["data", "node", "custom_fields"],
-      ["data", "node", "flow"]
-    ],
-    "recursed": [
-      [],
-      ["data"],
-      ["data", "node"],
-      ["data", "node", "template"]
-    ]
-  },
   "keyed_lists": {
-    "description": "Lists whose items are addressed by key instead of by index. 'key' is the path of the item's key inside the item (an integer is a list index there). Items of both are selected with {\"key\": ...}, a table row by its 'id'. Natural-key lists are ordered by the component; tables are ordered by 'position' then 'id'. The engine owns both row keys, so no table column may take the name of either.",
-    "natural": [
-      {"path": ["data", "node", "outputs"], "key": ["name"]},
-      {"path": ["data", "node", "template", "tools_metadata", "value"], "key": ["tags", 0]}
+    "description": "Lists whose items are addressed by key instead of by index. 'key' is the path of the item's key inside the item (an integer is a list index there). Items of every list are selected with {\"key\": ...}, a table input row by its 'id'. Every keyed list is ordered by 'position', then key; the array order is not state. The engine owns both row keys, so no table input column may take the name of either.",
+    "named": [
+      {"path": ["data", "node", "outputs"], "key": ["name"], "position": "__pos__"},
+      {"path": ["data", "node", "template", "tools_metadata", "value"], "key": ["tags", 0], "position": "__pos__"}
     ],
-    "tables": {
+    "table_input": {
       "path": ["data", "node", "template", "*", "value"],
       "when_field": [{"type": "table"}, {"_input_type": "TableInput"}],
       "id": "__id__",

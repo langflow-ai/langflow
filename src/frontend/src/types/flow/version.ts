@@ -12,6 +12,10 @@ export type FlowVersionEntry = {
   retained?: boolean;
   /** Why the version is retained. The list endpoint omits it when null. */
   retained_reason?: string | null;
+  /** The history revision this version's graph belongs to; null if saved before the flow had history. */
+  operation_revision?: number | null;
+  /** The kept original of a repaired flow: viewable and exportable, not restorable. */
+  view_only?: boolean;
 };
 
 export type FlowVersionEntryWithData = FlowVersionEntry & {

@@ -47,6 +47,8 @@ export type ApplyOptions = {
   mode?: ApplyMode;
   /** Also compute each operation's inverse; see `ApplyResult`. */
   inverse?: boolean;
+  /** Accept legacy list items when applying previously recorded operations. */
+  allowLegacyPositions?: boolean;
 };
 
 // Every node carries these as objects for its whole lifetime; operations patch
@@ -121,7 +123,13 @@ export class GraphState {
   listIndex(list: KeyedList, items: unknown[], context: string): ListIndex {
     let index = this.listIndexes.get(items);
     if (!index) {
-      index = new ListIndex(list, items, context, invalidOperation);
+      index = new ListIndex(
+        list,
+        items,
+        context,
+        invalidOperation,
+        this.options.mode !== "preview" && !this.options.allowLegacyPositions,
+      );
       this.listIndexes.set(items, index);
     }
     return index;

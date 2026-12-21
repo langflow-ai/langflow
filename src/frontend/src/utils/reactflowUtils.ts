@@ -69,6 +69,7 @@ import {
   type MCPServerValue,
 } from "./helpers/clean-mcp-config";
 import { getFallbackGridPositions, getLayoutedNodes } from "./layoutUtils";
+import { stripTableRowIdsFromGraph } from "./table-row-ids";
 import { isTriggerComponent } from "./trigger-component";
 import { createRandomKey, toTitleCase } from "./utils";
 

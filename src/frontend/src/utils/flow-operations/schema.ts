@@ -1,5 +1,5 @@
 /**
- * The node schema: where the view state, units and keyed lists of a flow are.
+ * The node schema defines the view state and keyed lists of a flow.
  *
  * `node_schema.json` is a byte-identical copy of the engine's file in
  * `lfx.services.flow_operations`, so the editor and the server address a flow
@@ -13,16 +13,14 @@ const WILDCARD = "*";
 type KeyPath = (string | number)[];
 
 /**
- * A list whose items are addressed by a key instead of an index. Natural
- * lists (outputs, tool actions) are selected with `{key}` and keep the order
- * writes leave them in; table rows are selected with `{key}` too, where a row's
- * key is its `__id__`. Rows are ordered by their numeric `__pos__`, then
- * `__id__`, not by their places in the array.
+ * A list addressed by item key. Outputs use their name, tool actions use
+ * their first tag, and table input rows use their `__id__`.
+ * All three are ordered by numeric position, then by item key.
  */
 export type KeyedList = {
   kind: "natural" | "table";
   key: KeyPath;
-  position?: string;
+  position: string;
 };
 
 /** An item's key, or null when it has none. */
@@ -46,10 +44,17 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-const tables = raw.keyed_lists.tables;
-const NATURAL_LISTS = raw.keyed_lists.natural.map(
+const tables = raw.keyed_lists.table_input;
+const NATURAL_LISTS = raw.keyed_lists.named.map(
   (entry) =>
-    [entry.path, { kind: "natural", key: entry.key } as KeyedList] as const,
+    [
+      entry.path,
+      {
+        kind: "natural",
+        key: entry.key,
+        position: entry.position,
+      } as KeyedList,
+    ] as const,
 );
 const TABLE_PATH: string[] = tables.path;
 const TABLE_WHEN_FIELD: Record<string, unknown>[] = tables.when_field;
