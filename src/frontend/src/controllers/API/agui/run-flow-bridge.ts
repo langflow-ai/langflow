@@ -22,6 +22,7 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import { useHitlStore } from "@/stores/hitlStore";
 import { useMessagesStore } from "@/stores/messagesStore";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 import type {
   LogsLogType,
   VertexBuildTypeAPI,
@@ -52,6 +53,22 @@ const AGUI_STATUS_TO_BUILD_STATUS: Record<string, BuildStatus> = {
   // canvas can render them as skipped instead of leaving them on ``pending``.
   inactive: BuildStatus.INACTIVE,
 };
+
+/**
+ * Tell the canvas run inspector which run this is, so it can follow the newest
+ * run. The run ID is the ID the server records the run's components under.
+ * Shareable-playground runs record under a visitor's flow ID, so they are left
+ * out, with the same default as the run request itself.
+ */
+function announceLiveRun(
+  opts: { flowId: string; usePublicEndpoint?: boolean },
+  runId: string,
+): void {
+  const publicRun =
+    opts.usePublicEndpoint ?? useFlowStore.getState().playgroundPage;
+  if (publicRun || !runId) return;
+  useRunInspectionStore.getState().noteLiveRun(opts.flowId, runId);
+}
 
 function showWorkflowWarning(message: string): void {
   useAlertStore.getState().setNoticeData({
@@ -458,6 +475,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun({ ...opts, usePublicEndpoint }, r);
     },
     applyDelta: (ops) =>
       applyStateDelta(
@@ -623,10 +641,13 @@ export async function consumeBackgroundEvents(
   let runId = jobId;
   let suspended = false;
   let terminalSeen = false;
+  // A background run is recorded under its job ID.
+  announceLiveRun(opts, jobId);
 
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun(opts, r);
     },
     applyDelta: (ops) => applyStateDelta(ops, runId, touchedNodeIds),
     handleCustomEvent: (eventType, data) =>
