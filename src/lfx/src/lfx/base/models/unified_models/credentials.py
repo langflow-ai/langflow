@@ -757,7 +757,7 @@ def validate_model_provider_key(
             if base_url:
                 from lfx.utils.util import transform_localhost_url
 
-                transformed_base_url = transform_localhost_url(base_url)
+                transformed_base_url = transform_localhost_url(base_url) or base_url
                 ensure_credential_endpoint_allowed(
                     api_key,
                     transformed_base_url,

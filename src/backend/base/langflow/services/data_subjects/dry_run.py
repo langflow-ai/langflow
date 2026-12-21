@@ -81,10 +81,8 @@ async def builder_dry_run(session: AsyncSession, user: User) -> DryRunSummary:
 
 
 async def end_user_dry_run(session: AsyncSession, keys: EndUserKeys, scope: tuple[UUID, ...]) -> DryRunSummary:
-    message_where = [
-        MessageTable.user_id == keys.message_owner_id,
-        col(MessageTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE),
-    ]
+    # Owner id only, as the erase step matches: a renamed session no longer carries the end user's prefix.
+    message_where = [MessageTable.user_id == keys.message_owner_id]
     trace_where = [col(TraceTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE)]
     job_where = [col(Job.job_metadata)["end_user_id"].as_string() == keys.raw_id]
     if scope:
