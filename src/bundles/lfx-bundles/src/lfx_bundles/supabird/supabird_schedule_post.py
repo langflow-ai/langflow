@@ -163,6 +163,9 @@ class SupaBirdSchedulePostComponent(Component):
             await logger.aerror(str(exc))
             self.status = str(exc)
             return Data(text=str(exc), data={"error": str(exc)})
+        # A call that ran as a job comes back as the job; the post is its `result`.
+        if answer.get("status") == "completed" and isinstance(answer.get("result"), dict):
+            answer = answer["result"]
         result = Data(text=text_of(answer), data=answer)
         self.status = result
         return result

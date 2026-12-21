@@ -112,7 +112,7 @@ class SupaBirdGenerateIdeasComponent(Component):
         if idea_source not in IDEA_SOURCES:
             msg = f"Choose Idea Source from: {', '.join(IDEA_SOURCES)}; got {idea_source!r}."
             raise SupaBirdAPIError(msg)
-        count = int(self.number_of_posts or 10)
+        count = 10 if self.number_of_posts is None else int(self.number_of_posts)
         if not MIN_IDEAS <= count <= MAX_IDEAS:
             msg = f"Number of Ideas must be from 5 to 20; got {count}."
             raise SupaBirdAPIError(msg)

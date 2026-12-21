@@ -208,7 +208,9 @@ class TestSchedulePost:
             result = await _schedule().schedule_post()
         assert http.call_count == 3
         assert http.call_args.args == ("GET", f"{API_BASE_URL}/v1/jobs/{job['job_id']}")
-        assert result.data["status"] == "completed"
+        assert result.data["id"] == SCHEDULED["id"]
+        assert result.data["status"] == "scheduled"
+        assert result.text == f"Scheduled post {SCHEDULED['id']} for {SCHEDULED['scheduled_at']}"
 
 
 class TestGenerateIdeas:
@@ -257,6 +259,7 @@ class TestGenerateIdeas:
     @pytest.mark.parametrize(
         ("values", "message"),
         [
+            ({"number_of_posts": 0}, "from 5 to 20"),
             ({"number_of_posts": 4}, "from 5 to 20"),
             ({"number_of_posts": 21}, "from 5 to 20"),
             ({"writing_style": "weird"}, "Writing Style"),
@@ -330,9 +333,10 @@ class TestListPosts:
 
     async def test_error_is_shown_on_both_outputs(self):
         component = _posts()
-        with _mock_http(_error(402, "plan_required", "Start a trial."), _error(402, "plan_required", "Start a trial.")):
+        with _mock_http(_error(402, "plan_required", "Start a trial."), _response(200, PAGE)) as http:
             frame = await component.get_posts()
             info = await component.get_page_info()
+        assert http.call_count == 1
         assert frame["text"][0].startswith("SupaBird Pro or trial needed (402)")
         assert info.data["error"].startswith("SupaBird Pro or trial needed (402)")
 

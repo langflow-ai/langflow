@@ -95,7 +95,7 @@ class SupaBirdListPostsComponent(Component):
         self._page_key = None
 
     async def _fetch_page(self) -> dict[str, Any]:
-        """Fetch the page once per run; both outputs read the same answer."""
+        """Fetch the page once per run; both outputs read the same answer, or the same error."""
         kind = str(self.kind or "").strip().lower()
         if kind not in KIND_PATHS:
             msg = f"Choose Posts from: {', '.join(KIND_PATHS)}; got {kind!r}."
@@ -110,21 +110,27 @@ class SupaBirdListPostsComponent(Component):
             "cursor": str(self.cursor or "").strip(),
         }
         key = (kind, *params.values())
-        if getattr(self, "_page_key", None) == key:
-            return self._page
-        page = await supabird_request(
-            "GET",
-            KIND_PATHS[kind],
-            api_key=self.api_key,
-            timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
-            params=params,
-        )
-        if not isinstance(page.get("data"), list):
-            msg = "SupaBird API returned a list answer without a data list."
-            raise SupaBirdAPIError(msg)
-        self._page = page
-        self._page_key = key
-        return page
+        if getattr(self, "_page_key", None) != key:
+            self._page_key = key
+            try:
+                page = await supabird_request(
+                    "GET",
+                    KIND_PATHS[kind],
+                    api_key=self.api_key,
+                    timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
+                    params=params,
+                )
+                if not isinstance(page.get("data"), list):
+                    msg = "SupaBird API returned a list answer without a data list."
+                    raise SupaBirdAPIError(msg)
+                self._page = page
+                self._page_error = None
+            except SupaBirdAPIError as exc:
+                self._page = None
+                self._page_error = exc
+        if self._page_error is not None:
+            raise self._page_error
+        return self._page
 
     async def get_posts(self) -> DataFrame:
         """Return one row per post, with the post text as ``text``."""
