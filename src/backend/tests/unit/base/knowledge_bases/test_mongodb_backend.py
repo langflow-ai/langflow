@@ -1362,6 +1362,19 @@ class TestStaging:
         assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
         assert await staged.count() == 2  # staging kept, so the deploy can be fixed or cancelled
 
+    @pytest.mark.parametrize("limit", [None, 10])
+    async def test_mixed_dimensions_in_staging_leave_live_unchanged(self, staged_pair, limit):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))  # live index is 8 wide
+        await staged.add_embedded_documents(_embedded(range(2, 4), text="v2"))  # the first staged chunk fits
+        await staged.add_embedded_documents(_embedded(range(4, 6), text="v2", width=4))
+        with pytest.raises(BackendConfigurationError, match="mix 8-dimension and 4-dimension"):
+            await live.merge_staging("op-1", limit=limit)
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await staged.count() == 4
+
     async def test_a_cut_between_merge_and_delete_is_safe_to_rerun(self, staged_pair, monkeypatch):
         from pymongo.asynchronous.collection import AsyncCollection
 
@@ -1388,6 +1401,60 @@ class TestStaging:
         live = make_backend("mongodb://localhost")
         with pytest.raises(ValueError, match="at least 1"):
             await live.merge_staging("op-1", limit=limit)
+
+
+class _FakeCollection:
+    """Answers just the queries a merge makes, so the width check runs without Atlas."""
+
+    def __init__(self, widths: dict[str, int]):
+        self.docs = [{"_id": i, "embedding": [0.1] * width} for i, width in sorted(widths.items())]
+        self.merged: list[list[dict]] = []
+
+    async def find_one(self, query, _projection=None, **_options):
+        ids = query.get("_id", {}).get("$in")
+        size = query.get("embedding", {}).get("$not", {}).get("$size")
+        for doc in self.docs:
+            if (ids is None or doc["_id"] in ids) and (size is None or len(doc["embedding"]) != size):
+                return doc
+        return None
+
+    async def aggregate(self, pipeline):
+        self.merged.append(pipeline)
+
+        class Cursor:
+            async def to_list(self):
+                return []
+
+        return Cursor()
+
+
+@pytest.mark.parametrize(
+    ("widths", "match", "refused"),
+    [
+        ({"c0": 8, "c1": 8}, None, False),
+        ({"c0": 8, "c1": 4}, None, True),
+        ({"c0": 8, "c1": 0}, None, True),
+        ({"c0": 8, "c1": 4}, {"_id": {"$in": ["c0", "c1"]}}, True),
+        ({"c0": 8, "c1": 4}, {"_id": {"$in": ["c0"]}}, False),  # c1 is refused when its own slice comes
+    ],
+)
+async def test_a_merge_refuses_chunks_of_mixed_dimensions(widths, match, refused):
+    from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+    indexed: list[int] = []
+
+    async def ensure_index(dimension: int) -> None:
+        indexed.append(dimension)
+
+    source = _FakeCollection(widths)
+    merger = mongodb.MongoAtlasMerger("db", "live", ensure_index)
+    if refused:
+        with pytest.raises(BackendConfigurationError, match="mix 8-dimension"):
+            await merger.merge_from(source, match)
+        assert (source.merged, indexed) == ([], [])  # nothing went live, and no index was built for it
+    else:
+        assert await merger.merge_from(source, match) is True
+        assert (len(source.merged), indexed) == (1, [8])
 
 
 async def test_merge_gets_its_own_longer_time_limit():
