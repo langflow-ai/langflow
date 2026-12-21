@@ -1,5 +1,6 @@
 import {
   eventSummaryOf,
+  inspectRunBlockedKeyOf,
   isEventRunning,
   lineageOf,
   openRunBlockedKeyOf,
@@ -201,5 +202,29 @@ describe("openRunBlockedKeyOf", () => {
     ["completed", "triggers.events.noRunStarted"],
   ] as const)("explains a %s event without a run", (state, key) => {
     expect(openRunBlockedKeyOf(makeEvent({ state, job_id: null }))).toBe(key);
+  });
+});
+
+describe("inspectRunBlockedKeyOf", () => {
+  it.each(["completed", "failed", "dead"] as const)(
+    "offers a %s event's run",
+    (state) => {
+      expect(inspectRunBlockedKeyOf(makeEvent({ state }))).toBeNull();
+    },
+  );
+
+  it.each(["claimed", "dispatched"] as const)(
+    "waits for a %s event's run to end",
+    (state) => {
+      expect(inspectRunBlockedKeyOf(makeEvent({ state }))).toBe(
+        "triggers.events.runInProgress",
+      );
+    },
+  );
+
+  it("gives the Open flow reason when there is no run", () => {
+    expect(
+      inspectRunBlockedKeyOf(makeEvent({ state: "claimed", job_id: null })),
+    ).toBe("triggers.events.runNotStarted");
   });
 });

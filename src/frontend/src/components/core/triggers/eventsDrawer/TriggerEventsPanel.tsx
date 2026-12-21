@@ -10,6 +10,7 @@ import {
 } from "@/controllers/API/queries/triggers";
 import useAlertStore from "@/stores/alertStore";
 import { cn } from "@/utils/utils";
+import { useInspectRunOnCanvas } from "../hooks/use-inspect-run-on-canvas";
 import { useTriggerActionRunner } from "../hooks/use-trigger-action-runner";
 import TriggerStateBadge from "../TriggerStateBadge";
 import TriggerTransportLabel from "../TriggerTransportLabel";
@@ -28,6 +29,7 @@ export interface TriggerEventsPanelProps {
   /** The surface's heading: a dialog title or a page heading. */
   title: ReactNode;
   detailClassName?: string;
+  onExit: () => void;
 }
 
 /**
@@ -38,6 +40,7 @@ export function TriggerEventsPanel({
   trigger,
   title,
   detailClassName,
+  onExit,
 }: TriggerEventsPanelProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -50,6 +53,7 @@ export function TriggerEventsPanel({
   );
   const replay = useReplayTriggerEventMutation();
   const runner = useTriggerActionRunner();
+  const inspectRunOnCanvas = useInspectRunOnCanvas();
 
   const triggerId = trigger.id;
   useEffect(() => {
@@ -198,6 +202,11 @@ export function TriggerEventsPanel({
             }}
             onReplay={setReplayTarget}
             onOpenRun={setRunFor}
+            onInspectRun={(event) => {
+              if (!event.job_id) return;
+              onExit();
+              inspectRunOnCanvas(trigger.flow_id, event.job_id);
+            }}
             replaying={replay.isPending}
           />
         ) : (

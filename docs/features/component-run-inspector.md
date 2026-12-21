@@ -13,7 +13,7 @@ The feature lands in steps:
 3. A **Run data** tab in the canvas inspection panel, with run selection.
 4. Links from the trigger events drawer and end-to-end tests.
 
-Steps 1 through 3 are described below.
+All four steps are described below.
 
 ## Structured value tree
 
@@ -451,3 +451,103 @@ such as "Durchlauf" in German and "Pasada" in Spanish.
 - `src/frontend/src/utils/__tests__/buildUtils-run-id.test.ts` and
   `src/frontend/src/controllers/API/agui/__tests__/consume-background-events.test.ts`:
   the live run ID from both build streams.
+
+## Inspect on canvas
+
+The trigger events drawer offers **Inspect on canvas** next to **Open flow** for
+each event. It opens the trigger's flow with the event's run pinned, so the
+builder can select a component and read what it received and returned in that
+run. The button shows only when `ENABLE_INSPECTION_PANEL` is on.
+
+A trigger run is recorded under the event's job ID, so the link uses
+`job_id` as the run ID. The button stays focusable but inert, with the same
+reason as **Open flow**, when the event has not started a run yet. It also
+waits while the event's run is in progress (`claimed` or `dispatched`) and
+says so, because the run's record is written only when the run ends. Until
+then the **Run data** tab would report the run as finished but not saved. The
+drawer polls its events, so the button turns on when the run ends. The reason
+comes from `inspectRunBlockedKeyOf`.
+
+The link closes the drawer, then navigates:
+
+- From another page, such as **Settings** > **Triggers**, or from another
+  flow, it opens `/flow/<flow ID>?run=<job ID>`.
+- From the trigger's own canvas, it changes only the query string. The folder
+  route and any other query parameters stay, and the canvas does not reload.
+- From the trigger's own canvas with that run already pinned, it does not
+  navigate. The address would not change, so the `?run=` sync would not react,
+  and the flow page's leave guard would treat the navigation as leaving. The
+  button calls `showRunDataPanel` instead, the helper the sync also uses.
+
+Either way the `?run=` link pins the run, selects the **Run data** tab, and
+shows the inspection panel, as described in
+[Run selection](#run-selection). The trigger node is not selected for the
+builder, because the run can involve any component in the flow.
+
+The hook lives in
+`src/frontend/src/components/core/triggers/hooks/use-inspect-run-on-canvas.ts`,
+and the URL helpers live in `src/frontend/src/pages/FlowPage/run-link.ts`.
+
+### Leaving the flow
+
+The flow page blocks navigation while the flow has unsaved changes or is
+building. A blocked navigation asks to save or, during a build, stops the
+build. Pinning or clearing a run changes only `?run=`, so the page lets it
+through: picking a run in the selector, clearing the pin, and the canvas link
+above neither ask to save nor stop a running build. `changesOnlyPinnedRun`
+decides this. A change to the path, the hash, or any other query parameter is
+still blocked. The guard is `useFlowLeaveBlocker` in
+`src/frontend/src/pages/FlowPage/hooks/use-flow-leave-blocker.ts`, which the
+flow page calls, and its tests render that hook.
+
+### Escape in Run data overlays
+
+The canvas unselects every component when the builder presses Escape, and an
+unselected component closes the inspection panel. Without a guard, pressing
+Escape to close the run selector or the wide Run data dialog also closed the
+panel, and focus fell to the page body. Both overlays stop the Escape event
+after Radix handles it, so the overlay closes, the panel stays, and focus
+returns to the control that opened it. The guard is `keepSelectionOnEscape`
+in the `RunData` folder.
+
+### Strings
+
+`triggers.events.inspectRun` and `triggers.events.inspectRunHint` are in all
+nine locale catalogs. Korean and Turkish keep "Component" in English, as the
+rest of their catalogs do.
+
+### End-to-end tests
+
+The Playwright stack starts the backend with `LANGFLOW_DEACTIVATE_TRACING`
+set, so it records no runs. The specs fake the two run inspection routes and
+turn `native_tracing_enabled` on in `/api/v1/config` with
+`installRunInspectionMocks` in `src/frontend/tests/utils/run-inspection-mocks.ts`.
+Records are keyed by run ID and component type, because canvas component IDs
+end in a random suffix. The backend tests cover the real routes.
+
+- `src/frontend/tests/core/features/run-data-inspector.spec.ts`:
+  - On a flow with Chat Input and Chat Output, the **Run data** tab shows the
+    latest run. Picking an older run pins it, another component keeps it, a
+    reload keeps it, and **Clear** returns to the latest run.
+  - **Inspect on canvas** pins a trigger event's run from the trigger's canvas
+    without leaving the page, and from **Settings** > **Triggers** by opening
+    the flow.
+- `src/frontend/tests/a11y/run-data.a11y.spec.ts`: IBM accessibility scans of
+  the **Run data** tab, the run menu, and the wide dialog, plus keyboard use of
+  the run selector and focus return when the dialog closes. The run menu scan
+  has a baseline, `tests/a11y/baselines/chromium__canvas-run-data-run-menu__1.json`,
+  for the known Radix portal finding (`aria_content_in_landmark`) that the
+  other dropdown menu scans also record.
+
+### Unit tests
+
+- `src/frontend/src/pages/FlowPage/__tests__/run-link.test.tsx`: the URL
+  helpers, and a data router with the flow page's blocker that lets a pinned
+  run through and still blocks leaving.
+- `src/frontend/src/components/core/triggers/__tests__/use-inspect-run-on-canvas.test.tsx`:
+  the link from Settings, from the same flow, and from another flow.
+- `src/frontend/src/components/core/triggers/__tests__/TriggerEventsDrawer.test.tsx`:
+  the button, the navigation from Settings and from the canvas, and the inert
+  state when the event has no run.
+- `src/frontend/src/pages/FlowPage/components/InspectionPanel/__tests__/RunDataTab.test.tsx`:
+  Escape closes the dialog and the run menu without reaching the canvas.

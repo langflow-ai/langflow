@@ -4,11 +4,13 @@ import TriggerEventsPanel from "@/components/core/triggers/eventsDrawer/TriggerE
 import { useFlowTriggers } from "@/components/core/triggers/hooks/use-node-trigger";
 import { Button } from "@/components/ui/button";
 import Loading from "@/components/ui/loading";
+import { useSidebar } from "@/components/ui/sidebar";
 import useFlowStore from "@/stores/flowStore";
 
 /** The flow page's Trigger events section: its trigger's events, full page. */
 export default function TriggerEventsMainContent() {
   const { t } = useTranslation();
+  const { setActiveSection } = useSidebar();
   const nodes = useFlowStore((state) => state.nodes);
   const { data: triggers, isLoading, isError, refetch } = useFlowTriggers();
   // A flow has one trigger node, but its history can contain several removed
@@ -69,7 +71,11 @@ export default function TriggerEventsMainContent() {
       className="h-full w-full bg-muted/30"
       data-testid="trigger-events-page"
     >
-      <TriggerEventsPanel trigger={trigger} title={title} />
+      <TriggerEventsPanel
+        trigger={trigger}
+        title={title}
+        onExit={() => setActiveSection("components")}
+      />
     </div>
   );
 }
