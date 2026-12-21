@@ -33,7 +33,7 @@ from sqlmodel import select, update
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import session_scope
-from langflow.services.knowledge_base_storage.runtime import operation, unfenced_backend
+from langflow.services.knowledge_base_storage.runtime import StorageUnavailableError, operation, unfenced_backend
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -311,6 +311,16 @@ async def _relocate_one(
                     "stop ingestion and memory capture, then re-run"
                 )
                 return result
+            # Another run that failed may have dropped this same target since it was counted.
+            with _failing_as(result, "kb_target_unreachable", _UNREACHABLE):
+                target_now = await target.count()
+            if target_now != result.target_count:
+                result.code = "kb_changed"
+                result.reason = (
+                    f"target changed during the copy ({result.target_count} -> {target_now} chunks); "
+                    "check that no other relocate-kb is running, then re-run"
+                )
+                return result
 
             repoint = await _repoint(record, target_backend_type, target_backend_config, result.source_count)
         if repoint == "deleted":
@@ -340,24 +350,32 @@ async def _relocate_one(
             await logger.awarning("Relocating knowledge base %s for %s failed: %s", record.name, owner, result.reason)
     finally:
         if created_target and target is not None and result.status != "relocated":
-            await _drop_partial_target(target, result)
+            await _drop_partial_target(target, record, result)
         for backend in (source, target):
             if backend is not None:
                 await backend.teardown()
     return result
 
 
-async def _drop_partial_target(target: BaseVectorStoreBackend, result: KBRelocationResult) -> None:
+async def _drop_partial_target(
+    target: BaseVectorStoreBackend, record: KnowledgeBaseRecord, result: KBRelocationResult
+) -> None:
     """Drop a target store this run created when the move did not finish.
 
-    The row still points at the source, so nothing reads the half-copied store. A failure
-    here only adds a warning: the move has already failed for its own reason.
+    Another run may have created the same store and pointed the row at it, whatever this run
+    failed with. So the drop holds the lock the repoint holds, which refuses a row that no longer
+    routes where ``record`` said. A failure here only adds a warning: the move has already failed
+    for its own reason.
     """
-    if result.code == "kb_routing_changed":
-        # Another run may have pointed the row at this very store; leave it alone.
-        return
     try:
-        await target.delete_collection()
+        if await _row_since_read(record) == "deleted":
+            # No row is left to point at the store, and a later KB of the same name would inherit it.
+            await target.delete_collection()
+            return
+        async with operation(record):
+            await target.delete_collection()
+    except StorageUnavailableError as exc:
+        result.warnings.append(f"left the copied target in place, as it may be in use: {_describe(exc)}")
     except Exception as exc:  # noqa: BLE001 - the move's own failure is the one reported
         result.warnings.append(f"could not remove the partly copied target: {_describe(exc)}")
 
