@@ -759,20 +759,13 @@ async def _announce_run_to_canvas(flow: Flow | FlowRead, run_id: str) -> None:
 
 async def _canvas_run(
     flow: Flow | FlowRead | None, api_key_user: User | UserRead | None, run_id: str
-) -> tuple[EventManager, str] | None:
+) -> tuple[EventManager, CanvasMirrorQueue] | None:
     """Announce an API run to the flow's open canvas; return the event manager that mirrors it there."""
     if flow is None or not _shows_on_open_canvas(flow, api_key_user):
         return None
     await _announce_run_to_canvas(flow, run_id)
-    flow_id = str(flow.id)
-    return create_stream_tokens_event_manager(queue=CanvasMirrorQueue(None, flow_id, run_id)), flow_id
-
-
-async def _report_run_verdict_to_canvas(flow_id: str, run_id: str, *, success: bool) -> None:
-    payload: dict[str, Any] = {"run_id": run_id, "success": success}
-    if not success:
-        payload["error"] = "The run failed"
-    await webhook_event_manager.emit(flow_id, "end", payload)
+    mirror = CanvasMirrorQueue(None, str(flow.id), run_id)
+    return create_stream_tokens_event_manager(queue=mirror), mirror
 
 
 def _get_vertex_ids_from_flow(flow: Flow | FlowRead) -> list[str]:
@@ -1342,7 +1335,7 @@ async def _run_flow_internal(
         )
     finally:
         if canvas_run is not None:
-            await _report_run_verdict_to_canvas(canvas_run[1], run_id, success=run_succeeded)
+            canvas_run[1].report_verdict(success=run_succeeded)
 
     return _v1_run_response(result)
 

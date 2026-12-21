@@ -16,6 +16,10 @@ def _item(event_type: str, data: Any) -> tuple[str, bytes, float]:
     return EventManager._queue_item(event_type, data)
 
 
+# What run_flow_generator puts on the queue last, after the run ends or stops.
+STREAM_END: Any = (None, None, 0.0)
+
+
 async def _canvas_events(queue: asyncio.Queue, *, until_verdict: bool = True) -> list[dict]:
     events = []
     with anyio.fail_after(30):
@@ -55,6 +59,7 @@ async def test_the_mirror_shows_progress_and_the_verdict_on_the_canvas():
         mirror.put_nowait(_item("build_start", {"id": "A"}))
         mirror.put_nowait(_item("end_vertex", {"build_data": {"id": "A", "valid": True}}))
         mirror.put_nowait(_item("end", {"result": {}}))
+        mirror.put_nowait(STREAM_END)
 
         events = await _canvas_events(canvas)
 
@@ -67,10 +72,57 @@ async def test_the_mirror_reports_a_failed_run_on_the_canvas():
     async with _open_canvas(flow_id) as canvas:
         mirror = CanvasMirrorQueue(None, flow_id, "run-1")
         mirror.put_nowait(_item("error", {"error": "Component failed"}))
+        mirror.put_nowait(STREAM_END)
 
         events = await _canvas_events(canvas)
 
     assert events[-1]["data"] == {"run_id": "run-1", "success": False, "error": "Component failed"}
+
+
+async def _no_more_events(queue: asyncio.Queue) -> bool:
+    await asyncio.sleep(0.2)
+    return queue.empty()
+
+
+async def test_a_component_error_message_does_not_end_the_run_on_the_canvas():
+    flow_id = str(uuid4())
+    async with _open_canvas(flow_id) as canvas:
+        mirror = CanvasMirrorQueue(asyncio.Queue(), flow_id, "run-1")
+        mirror.put_nowait(_item("error", {"text": "Tool call failed, retrying"}))
+        mirror.put_nowait(_item("end", {"result": {}}))
+        mirror.put_nowait(STREAM_END)
+
+        events = await _canvas_events(canvas)
+
+        assert [e["event"] for e in events] == ["end"]
+        assert events[0]["data"] == {"run_id": "run-1", "success": True}
+        assert await _no_more_events(canvas)
+
+
+async def test_a_stream_that_stops_before_its_end_fails_on_the_canvas():
+    flow_id = str(uuid4())
+    async with _open_canvas(flow_id) as canvas:
+        mirror = CanvasMirrorQueue(asyncio.Queue(), flow_id, "run-1")
+        mirror.put_nowait(_item("build_start", {"id": "A"}))
+        await mirror.put(STREAM_END)
+
+        events = await _canvas_events(canvas)
+
+    assert events[-1]["data"] == {"run_id": "run-1", "success": False, "error": "The run stopped"}
+
+
+async def test_a_run_without_a_stream_reports_one_verdict():
+    flow_id = str(uuid4())
+    async with _open_canvas(flow_id) as canvas:
+        mirror = CanvasMirrorQueue(None, flow_id, "run-1")
+        mirror.put_nowait(_item("error", {"text": "Tool call failed, retrying"}))
+        mirror.report_verdict(success=True)
+        mirror.report_verdict(success=False)
+
+        events = await _canvas_events(canvas)
+
+        assert [e["data"] for e in events] == [{"run_id": "run-1", "success": True}]
+        assert await _no_more_events(canvas)
 
 
 async def test_an_owner_streamed_run_shows_on_the_open_canvas(

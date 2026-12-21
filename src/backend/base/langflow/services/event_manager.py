@@ -228,9 +228,10 @@ class CanvasMirrorQueue:
     """Queue for an API run that also shows the run on the flow's open canvas.
 
     Every event reaches the caller's queue unchanged. Build progress is copied to
-    the flow's SSE, and the run's end or error becomes the canvas verdict
-    ``{"run_id", "success"}`` that the UI reads; the stream's own ``end`` carries
-    the result instead, which the UI would read as a failure.
+    the flow's SSE, and the canvas gets one verdict ``{"run_id", "success"}`` per
+    run: when the stream ends, or from ``report_verdict`` for a run without one.
+    The stream's own ``end`` carries the result instead, which the UI would read
+    as a failure, and a component's error message does not end the run.
     """
 
     def __init__(self, queue: asyncio.Queue | None, flow_id: str, run_id: str) -> None:
@@ -238,6 +239,9 @@ class CanvasMirrorQueue:
         self._flow_id = flow_id
         self._run_id = run_id
         self._progress = WebhookForwardingQueue(flow_id, run_id)
+        self._ended = False
+        self._error: str | None = None
+        self._reported = False
 
     def put_nowait(self, item: tuple[str, bytes, float]) -> None:
         if self._queue is not None:
@@ -249,15 +253,29 @@ class CanvasMirrorQueue:
             await self._queue.put(item)
         self._mirror(item)
 
+    def report_verdict(self, *, success: bool, default_error: str = "The run failed") -> None:
+        """Tell the canvas how the run ended; only the first verdict counts."""
+        if self._reported:
+            return
+        self._reported = True
+        payload: dict[str, Any] = {"run_id": self._run_id, "success": success}
+        if not success:
+            payload["error"] = self._error or default_error
+        _emit_soon(self._flow_id, "end", payload)
+
     def _mirror(self, item: tuple[str, bytes, float]) -> None:
+        # The stream ends with (None, None, ...); a run that never reached its end was stopped.
+        if not item[0]:
+            self.report_verdict(success=self._ended, default_error="The run stopped")
+            return
         # EventManager names each item "<event type>-<uuid>"; tokens skip decoding.
         event_type = item[0].partition("-")[0]
         if event_type in _CANVAS_PROGRESS_EVENTS:
             self._progress.put_nowait(item)
         elif event_type == "end":
-            _emit_soon(self._flow_id, "end", {"run_id": self._run_id, "success": True})
+            self._ended = True
         elif event_type == "error":
-            _emit_soon(self._flow_id, "end", {"run_id": self._run_id, "success": False, "error": _error_text(item)})
+            self._error = _error_text(item)
 
 
 def _error_text(item: tuple[str, bytes, float]) -> str:
