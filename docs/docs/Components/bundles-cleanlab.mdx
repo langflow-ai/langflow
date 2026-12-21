@@ -6,6 +6,7 @@ slug: /bundles-cleanlab
 import Icon from "@site/src/components/icon";
 import PartialParams from '@site/docs/_partial-hidden-params.mdx';
 import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+import RunInLangflow from '@site/src/components/RunInLangflow';
 
 <PartialLfxBundlesInstall />
 
@@ -108,6 +109,9 @@ The following example flows show how to use the **Cleanlab Evaluator** and **Cle
 This flow evaluates and remediates the trustworthiness of a response from any LLM using the **Cleanlab Evaluator** and **Cleanlab Remediator** components.
 
 You can [download the Evaluate and Remediate flow](/files/eval_and_remediate_cleanlab.json), and then [import the flow](/concepts-flows-import) to your Langflow instance.
+
+<RunInLangflow source="/files/eval_and_remediate_cleanlab.json" />
+
 Or, you can build the flow from scratch by connecting the following components:
 
 * Connect the `Message` output from any **Language Model** or **Agent** component to the **Response** input of the **Cleanlab Evaluator** component.
