@@ -9,7 +9,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-lfx-ops = { path = "../lfx-ops", features = ["bindings"] }
+lfwriter = { path = "../lfwriter", features = ["bindings"] }
 rustix = { version = "1", features = ["time"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }

@@ -1,7 +1,7 @@
 """Every shared fixture file the server needs, run through both engine objects.
 
 The fixtures are the engine's specification. These are the checks of the Rust
-binding's runner (``src/lfx-rs/crates/lfx-python/tests/test_fixtures.py``),
+binding's runner (``src/lfx-rs/crates/lfwriter-py/tests/test_fixtures.py``),
 run through the engine objects of ``lfx.services.flow_operations.engine``: the
 Python engine and the Rust engine, with one interface. Every test runs with
 each engine, and with its arguments as JSON text (bytes), which keeps each

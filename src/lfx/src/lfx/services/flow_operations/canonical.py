@@ -43,7 +43,39 @@ import orjson
 from lfx.services.flow_operations.exceptions import FlowDataValidationError
 from lfx.services.flow_operations.json_io import copy_json
 from lfx.services.flow_operations.limits import broken_limit, check_graph_limits
-from lfx.services.flow_operations.schema import KeyedList, load_node_schema
+from lfx.services.flow_operations.schema import (
+    DOUBLE_OVERFLOW,
+    OUTPUTS_PATH,
+    KeyedList,
+    field_value_path,
+    is_finite_number,
+    is_row_position,
+    load_node_schema,
+)
+
+__all__ = [
+    "EDGE_HANDLE_KEYS",
+    "EDGE_VIEW_STATE_KEYS",
+    "NODE_VIEW_STATE_KEYS",
+    "TYPE_LIST_KEYS",
+    "canonical_edge",
+    "canonical_graph",
+    "canonical_graph_json",
+    "canonical_json",
+    "canonical_node",
+    "edge_data_with_type_sets",
+    "graph_hash",
+    "graphs_equal",
+    "handle_with_type_sets",
+    "is_finite_number",
+    "is_row_position",
+    "item_order",
+    "json_type",
+    "ordered_rows",
+    "parse_handle",
+    "utf16_sort_key",
+    "values_equal",
+]
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -305,18 +337,7 @@ def ordered_rows(rows: list[Any]) -> list[Any]:
     Positions compare as the doubles JavaScript holds and ids by UTF-16 code
     units, as the editor sorts them.
     """
-    return _ordered_items(_SCHEMA.table, rows)
-
-
-def _ordered_items(keyed: KeyedList, items: list[Any]) -> list[Any]:
-    order = []
-    for item in items:
-        key = keyed.key_of(item)
-        if key is None or not is_row_position(item.get(keyed.position)):
-            return list(items)
-        position = float(item[keyed.position])
-        order.append((position, math.copysign(1.0, position), utf16_sort_key(key)))
-    return [items[slot] for slot in sorted(range(len(items)), key=order.__getitem__)]
+    return [rows[slot] for slot in item_order(_SCHEMA.table, rows)]
 
 
 # --- Handles ------------------------------------------------------------------------------------
@@ -444,8 +465,8 @@ def _canonical_field(node: Any, key: str, field: Any, *, keyed: bool) -> Any:
     return canon
 
 
-def canonical_node(node: Any, *, keyed: bool = True, legacy_named_order: bool = False) -> Any:
-    """Return a node without view state and with its table rows as a collection.
+def canonical_node(node: Any, *, keyed: bool = True) -> Any:
+    """Return a node without view state and with its keyed lists as collections.
 
     Shares unchanged values with ``node``. With ``keyed``, the items of a keyed
     list whose keys are unique become a mapping from key to item; otherwise
@@ -456,19 +477,18 @@ def canonical_node(node: Any, *, keyed: bool = True, legacy_named_order: bool = 
         return node
     canon = _without(node, NODE_VIEW_STATE_KEYS)
     data = node.get("data")
-    if not isinstance(data, dict) or not isinstance(data.get("node"), dict):
-        return node
-    node_data = _without(data["node"], _NODE_DATA_VIEW_STATE)
-    outputs = node_data.get("outputs")
-    output_list = _SCHEMA.keyed_list_at(node, ("data", "node", "outputs"))
-    if not legacy_named_order and output_list is not None and isinstance(outputs, list):
-        node_data["outputs"] = _keyed_items(output_list, outputs, keyed=keyed)
-    template = node_data.get("template")
+    if not isinstance(data, dict):
+        return canon
+    body = data.get("node")
+    if not isinstance(body, dict):
+        return canon
+    canon_body = _without(body, _NODE_DATA_VIEW_STATE)
+    if "outputs" in body:
+        canon_body["outputs"] = _keyed_items(_OUTPUTS_LIST, body["outputs"], keyed_mode=keyed)
+    template = body.get("template")
     if isinstance(template, dict):
-        node_data["template"] = {
-            key: _field_as_collection(
-                node, key, canonical_template_field(field), keyed=keyed, legacy_named_order=legacy_named_order
-            )
+        canon_body["template"] = {
+            key: _canonical_field(node, key, field, keyed=keyed)
             for key, field in template.items()
             if key not in _TEMPLATE_VIEW_STATE
         }
@@ -478,42 +498,12 @@ def canonical_node(node: Any, *, keyed: bool = True, legacy_named_order: bool = 
     return canon
 
 
-def _field_as_collection(node: dict[str, Any], key: str, field: Any, *, keyed: bool, legacy_named_order: bool) -> Any:
-    if not (isinstance(field, dict) and isinstance(field.get("value"), list)):
-        return field
-    keyed_list = _SCHEMA.keyed_list_at(node, ("data", "node", "template", key, "value"))
-    if keyed_list is None or (legacy_named_order and keyed_list.kind == "natural"):
-        return field
-    return {**field, "value": _keyed_items(keyed_list, field["value"], keyed=keyed)}
-
-
-def _keyed_items(keyed_list: KeyedList, items: list[Any], *, keyed: bool) -> Any:
-    if not keyed:
-        return _ordered_items(keyed_list, items)
-    by_key = {}
-    for item in items:
-        key = keyed_list.key_of(item)
-        if key is None or key in by_key:
-            return items
-        by_key[key] = item
-    return by_key
-
-
-def handle_with_type_sets(handle: Any) -> Any:
-    """Normalize handle type lists for comparisons."""
-    if not isinstance(handle, dict):
-        return handle
-    normalized = dict(handle)
-    for key in ("inputTypes", "output_types"):
-        types = handle.get(key)
-        if isinstance(types, list):
-            by_text = {_canonical_text(item): item for item in types}
-            normalized[key] = [by_text[text] for text in sorted(by_text)]
-    return normalized
-
-
 def canonical_edge(edge: Any, *, keyed: bool = True) -> Any:
-    """Return an edge without view state, its handle strings replaced by the objects they encode."""
+    """Return an edge without view state, its handle strings replaced by the objects they encode.
+
+    With ``keyed``, for comparison, each handle's type lists are sets. The hash
+    keeps their order, so that no stored hash changes.
+    """
     if not isinstance(edge, dict):
         return edge
     canon = _without(edge, EDGE_VIEW_STATE_KEYS)
@@ -521,42 +511,17 @@ def canonical_edge(edge: Any, *, keyed: bool = True) -> Any:
         if key in edge:
             parsed = read_handle(edge[key])
             if parsed is not None:
-                edge[key] = handle_with_type_sets(parsed) if keyed else parsed
-    if keyed and isinstance(edge.get("data"), dict):
-        data = dict(edge["data"])
-        for key in EDGE_HANDLE_KEYS:
-            if key in data:
-                data[key] = handle_with_type_sets(data[key])
-        edge["data"] = data
-    return edge
+                canon[key] = handle_with_type_sets(parsed) if keyed else parsed
+    if keyed and "data" in edge:
+        canon["data"] = edge_data_with_type_sets(edge["data"])
+    return canon
 
 
-def canonical_graph(
-    flow_data: dict[str, Any], *, keyed: bool = True, legacy_named_order: bool = False
-) -> dict[str, Any]:
-    """Return flow data in canonical form.
-
-    With ``keyed``, nodes, edges and table rows whose ids are unique become
-    mappings from id to entry, for comparison. Without it they stay lists,
-    ordered by id (rows by ``(__pos__, __id__)``), for serialization. The result
-    shares nested values with ``flow_data``; it is meant to be compared or
-    serialized, not mutated.
-    """
-    graph = {key: value for key, value in flow_data.items() if not _SCHEMA.is_flow_view_state(key)}
-    for key in ("nodes", "edges"):
-        entries = graph.get(key)
-        if not isinstance(entries, list):
-            continue
-        if key == "nodes":
-            entries = [canonical_node(entry, keyed=keyed, legacy_named_order=legacy_named_order) for entry in entries]
-        else:
-            entries = [canonical_edge(entry, keyed=keyed) for entry in entries]
-        if keyed:
-            by_id = _by_id(entries, "id")
-            graph[key] = by_id if by_id is not None else entries
-        else:
-            graph[key] = sorted(entries, key=_id_sort_key)
-    return graph
+def _entry_id(entry: Any, id_key: str) -> str | None:
+    if entry.__class__ is _Node:
+        entry = entry.node
+    entry_id = entry.get(id_key) if isinstance(entry, dict) else None
+    return entry_id if isinstance(entry_id, str) else None
 
 
 def _by_id(entries: list[Any], id_key: str) -> dict[str, Any] | None:
@@ -642,19 +607,12 @@ def graph_hash(flow_data: Any) -> str:
     return hashlib.sha256(canonical_graph_json(flow_data).encode("utf-8")).hexdigest()
 
 
-def graph_hash_matches(flow_data: dict[str, Any], expected: str | None) -> bool:
-    """Verify a checkpoint hash, including checkpoints written before named lists were sorted."""
-    if expected is None:
-        return False
-    if graph_hash(flow_data) == expected:
-        return True
-    legacy = _canonical_text(canonical_graph(flow_data, keyed=False, legacy_named_order=True))
-    return hashlib.sha256(legacy.encode("utf-8")).hexdigest() == expected
+def graph_hash_checked(flow_data: Any) -> str:
+    """``graph_hash`` for a graph that is known to meet the JSON limits."""
+    return hashlib.sha256(canonical_graph_text(flow_data).encode("utf-8")).hexdigest()
 
 
-def graphs_equal(left: dict[str, Any], right: dict[str, Any]) -> bool:
-    """Return whether two flow data mappings are the same graph, stopping at the first difference."""
-    return values_equal(canonical_graph(left), canonical_graph(right))
+# --- Equality -------------------------------------------------------------------------------------
 
 
 def values_equal(left: Any, right: Any) -> bool:

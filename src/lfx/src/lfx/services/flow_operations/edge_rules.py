@@ -32,7 +32,14 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any, NamedTuple, Protocol
 
-from lfx.services.flow_operations.canonical import canonical_edge, parse_handle, values_equal
+from lfx.services.flow_operations.canonical import (
+    EDGE_VIEW_STATE_KEYS,
+    edge_data_with_type_sets,
+    handle_with_type_sets,
+    parse_handle,
+    read_handle,
+    values_equal,
+)
 from lfx.services.flow_operations.codes import GraphViolationCode
 from lfx.services.flow_operations.exceptions import FlowDataValidationError, FlowOperationValidationError
 from lfx.services.flow_operations.keyed_lists import ListIndex
@@ -332,7 +339,30 @@ def edge_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
     handle, or another order of a handle's type list. A changed edge is
     deleted and added again, so the edge rules check it like a new one.
     """
-    return not values_equal(canonical_edge(before), canonical_edge(after))
+    keys = dict.fromkeys(before)
+    keys.update(dict.fromkeys(after))
+    for key in keys:
+        if key in EDGE_VIEW_STATE_KEYS:
+            continue
+        if key not in before or key not in after:
+            return True
+        old, new = before[key], after[key]
+        if key in HANDLE_KEYS:
+            old, new = _handle_value(old), _handle_value(new)
+            same = values_equal(old, new) or values_equal(handle_with_type_sets(old), handle_with_type_sets(new))
+        elif key == "data":
+            same = values_equal(old, new) or values_equal(edge_data_with_type_sets(old), edge_data_with_type_sets(new))
+        else:
+            same = values_equal(old, new)
+        if not same:
+            return True
+    return False
+
+
+def _handle_value(handle: Any) -> Any:
+    """Compare a handle string by the object it encodes."""
+    parsed = read_handle(handle)
+    return parsed if parsed is not None else handle
 
 
 def escape_handle(handle: Any) -> str:

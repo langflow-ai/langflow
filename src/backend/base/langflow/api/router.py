@@ -67,6 +67,8 @@ from langflow.api.v2 import policy_bundle_router as policy_bundle_router_v2
 from langflow.api.v2 import registration_router as registration_router_v2
 from langflow.api.v2 import workflow_background_router as workflow_background_router_v2
 from langflow.api.v2 import workflow_public_router as workflow_public_router_v2
+from langflow.api.v2.flows import bench_router as flow_ops_bench_router_v2
+from langflow.api.v2.flows import router as flows_router_v2
 from langflow.api.v2.workflow import reject_legacy_global_var_headers
 from langflow.api.v2.workflow_host import LangflowWorkflowHost
 

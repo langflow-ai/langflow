@@ -153,12 +153,7 @@ def repair_checked(flow_data: Any, *, base: Any = None, violations: list[GraphVi
         for table in changed_tables(base, repaired):
             node_id = repaired["nodes"][table.path[1]]["id"]
             _repair_table(table.rows, table.path, fix, stored.get((node_id, table.path[-2])))
-        position_key = load_node_schema().table.position
-        for path, items in changed_keyed_lists(base, repaired):
-            if any(not isinstance(item, dict) for item in items):
-                continue
-            for index in fill_missing_positions(items):
-                fix(GraphViolationCode.LIST_ITEM_MISSING_POS, (*path, index, position_key))
+        _repair_list_positions(repaired, base, fix)
         _repair_changed_edges(repaired, base, fix)
 
     # Repair must never return a graph the strict path would refuse. Every number is finite now.

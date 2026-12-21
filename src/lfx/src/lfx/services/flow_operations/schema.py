@@ -1,4 +1,4 @@
-"""The node schema defines the view state and keyed lists of a flow.
+"""The node schema: where the units, view state and keyed lists of a flow are.
 
 ``node_schema.json`` is the single description of where things are in a node,
 so no code hard-codes those paths. The Rust engine embeds a byte-identical
@@ -63,8 +63,10 @@ def is_row_position(value: Any) -> bool:
 class KeyedList:
     """A list whose items are addressed by a key instead of an index.
 
-    Items are selected with ``{"key": ...}`` and ordered by numeric position,
-    then item key.
+    Items of every kind are selected with ``{"key": ...}``: an output by its
+    ``name``, a tool action by its first tag, a table row by its ``__id__``.
+    Every keyed list is ordered by its items' numeric ``position``, then key;
+    its array order is not state.
     """
 
     kind: Literal["natural", "table"]

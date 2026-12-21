@@ -33,6 +33,7 @@ from lfx.observability import (
 )
 from pydantic import PydanticDeprecatedSince20
 from pydantic_core import PydanticSerializationError
+from starlette.datastructures import URL, Headers, MutableHeaders, QueryParams
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
@@ -220,7 +221,7 @@ async def check_boundary(request: Request, call_next: RequestResponseEndpoint) -
 
     if not content_type or "multipart/form-data" not in content_type or "boundary=" not in content_type:
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
             content={"detail": "Content-Type header must be 'multipart/form-data' with a boundary parameter."},
         )
 
@@ -228,7 +229,7 @@ async def check_boundary(request: Request, call_next: RequestResponseEndpoint) -
 
     if not re.match(r"^[\w\-]{1,70}$", boundary):
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
             content={"detail": "Invalid boundary format"},
         )
 
@@ -242,7 +243,7 @@ async def check_boundary(request: Request, call_next: RequestResponseEndpoint) -
 
     if not body.startswith(boundary_start) or not body.endswith((boundary_end, boundary_end_no_newline)):
         return JSONResponse(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=HTTPStatus.UNPROCESSABLE_ENTITY,
             content={"detail": "Invalid multipart formatting"},
         )
 
@@ -1288,86 +1289,9 @@ def create_app():
     )
     app.add_middleware(JavaScriptMIMETypeMiddleware)
     app.add_middleware(AuditRequestContextMiddleware)
-
-    @app.middleware("http")
-    async def bind_execution_client(request: Request, call_next):
-        """Bind the caller's self-declared client for the life of the request.
-
-        Middleware rather than per-route wiring because every surface wants it and a route that
-        forgot would silently report nothing. The value is read from a header rather than the
-        request body: the v2 run model rejects extra fields, so a body field would be a public
-        schema change, and this is advisory metadata rather than part of the contract.
-
-        Self-reported, so it is spoofable, and execution_client drops anything outside the known
-        vocabulary. Never use it for authorization.
-        """
-        with execution_client(request.headers.get(EXECUTION_CLIENT_HEADER)):
-            return await call_next(request)
-
-    @app.middleware("http")
-    async def forwarded_prefix_middleware(request: Request, call_next):
-        """Honour X-Forwarded-Prefix set by a reverse proxy.
-
-        When a reverse proxy (e.g. Nginx) strips a URL prefix before forwarding
-        the request, it can advertise the original prefix via X-Forwarded-Prefix.
-        We propagate this into the ASGI ``root_path`` so that transports like
-        MCP SSE include the prefix in the POST-back URLs they hand to clients.
-
-        This middleware is only active when ``root_path`` is configured in
-        settings (i.e. the operator has explicitly opted into reverse-proxy
-        mode).  The header value takes precedence over the static setting
-        because the proxy is the runtime source of truth for the prefix.
-        """
-        if not settings.root_path:
-            return await call_next(request)
-
-        prefix = request.headers.get("X-Forwarded-Prefix", "").rstrip("/")
-        # Restrict transport URLs to path segments that cannot change their origin.
-        if re.fullmatch(r"(?:/[a-zA-Z0-9._~-]+)+", prefix) and not any(
-            part in {".", ".."} for part in prefix.split("/")
-        ):
-            request.scope["root_path"] = prefix
-        return await call_next(request)
-
-    @app.middleware("http")
-    async def flatten_query_string_lists(request: Request, call_next):
-        """Expand comma-separated query values into repeated query parameters."""
-        flattened: list[tuple[str, str]] = []
-        for key, value in request.query_params.multi_items():
-            if key in VERBATIM_QUERY_PARAMS:
-                flattened.append((key, value))
-            else:
-                flattened.extend((key, entry) for entry in value.split(","))
-
-        request.scope["query_string"] = urlencode(flattened, doseq=True).encode("utf-8")
-
-        return await call_next(request)
-
-    _supported_locales: frozenset[str] | None = None
-
-    @app.middleware("http")
-    async def set_locale(request: Request, call_next):
-        """Parse Accept-Language header and store normalised locale in request.state.
-
-        Handles quality values ("fr-FR,fr;q=0.9,en;q=0.8" → "fr") and preserves
-        zh-Hans as a full tag. All other locales are reduced to the language code.
-        Validates against the loaded locale files and falls back to "en" for unknown
-        values — prevents client-supplied headers from polluting the per-locale cache.
-        Result is available as request.state.locale in any endpoint.
-        """
-        nonlocal _supported_locales
-        if _supported_locales is None:
-            from langflow.utils.i18n import get_supported_locales
-
-            _supported_locales = frozenset(get_supported_locales())
-
-        accept_lang = request.headers.get("Accept-Language", "en")
-        primary = accept_lang.split(",")[0].strip()
-        locale = "zh-Hans" if primary.lower().startswith("zh-hans") else primary.split("-")[0]
-        if locale not in _supported_locales:
-            locale = "en"
-        request.state.locale = locale
-        return await call_next(request)
+    # One pure ASGI layer for locale, query lists, forwarded prefix, upload boundary and
+    # execution client (formerly five @app.middleware("http") layers, in the same order).
+    app.add_middleware(RequestContextMiddleware, settings=settings)
 
     if prome_port_str := os.environ.get("LANGFLOW_PROMETHEUS_PORT"):
         # set here for create_app() entry point

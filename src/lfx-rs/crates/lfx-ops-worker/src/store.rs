@@ -3,8 +3,8 @@ use std::env;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
-use lfx_ops::bindings::{self, BindingError, Input};
-use lfx_ops::{ApplyOptions, GraphState, ReplayOptions};
+use lfwriter::bindings::{self, BindingError, Input};
+use lfwriter::{ApplyOptions, GraphState, ReplayOptions};
 use rustix::time::{ClockId, clock_gettime};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -1087,7 +1087,7 @@ fn append_to_group<'a>(
     rows: &mut Vec<WriteRow<'a>>,
     request: &'a Request,
     hash: &'a str,
-    forward: Vec<lfx_ops::Operation>,
+    forward: Vec<lfwriter::Operation>,
     head: &mut i64,
     settings: &Settings,
 ) -> Result<()> {
@@ -1182,10 +1182,10 @@ mod replay_tests {
             without_secrets(raw).unwrap(),
             json!({"type":"update_nodes","updates":[{"id":"a","value":1}]})
         );
-        let other = r#"{"type":"add_nodes","nodes":[{"id":"a","secrets":"kept"}]}"#;  // pragma: allowlist secret
+        let other = r#"{"type":"add_nodes","nodes":[{"id":"a","secrets":"kept"}]}"#; // pragma: allowlist secret
         assert_eq!(
             without_secrets(other).unwrap(),
-            json!({"type":"add_nodes","nodes":[{"id":"a","secrets":"kept"}]})  // pragma: allowlist secret
+            json!({"type":"add_nodes","nodes":[{"id":"a","secrets":"kept"}]}) // pragma: allowlist secret
         );
     }
 }
