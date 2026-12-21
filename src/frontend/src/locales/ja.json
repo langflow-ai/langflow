@@ -4212,5 +4212,20 @@
   "settings.upgrade.applyNeedsPreview": "先にフローを選択してプレビューしてください。",
   "settings.upgrade.applyNothingReady": "プレビューしたフローはどれも自動で更新できません。",
   "settings.upgrade.applyNeedsConfirmation": "更新を確認し、最新のバックアップがあることを確認してください。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "フローをインポート",
+  "importFlow.loading": "フローを読み込み中…",
+  "importFlow.name": "名前",
+  "importFlow.source": "ソース",
+  "importFlow.components": "コンポーネント",
+  "importFlow.warning": "フローはこのマシン上でコードを実行できます。信頼できるソースのフローのみをインポートしてください。",
+  "importFlow.confirm": "フローをインポート",
+  "importFlow.cancel": "キャンセル",
+  "importFlow.goToFlows": "フロー一覧へ",
+  "importFlow.error.missing": "このリンクにはインポートするフローがありません。",
+  "importFlow.error.malformed": "このリンク内のフローのアドレスは有効な URL ではありません。",
+  "importFlow.error.untrusted": "Langflow がリンクからインポートできるのは docs.langflow.org と langflow.org のフローのみです。フローをダウンロードしてから、ファイルをインポートしてください。",
+  "importFlow.error.unreachable": "フローをダウンロードできませんでした。接続を確認してから、もう一度お試しください。",
+  "importFlow.error.tooLarge": "フローのファイルが大きすぎるため、リンクからインポートできません。",
+  "importFlow.error.invalid": "このアドレスのファイルは Langflow のフローではありません。"
 }

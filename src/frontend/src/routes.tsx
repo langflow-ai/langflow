@@ -26,6 +26,7 @@ import { AppAuthenticatedPage } from "./pages/AppAuthenticatedPage";
 import { AppInitPage } from "./pages/AppInitPage";
 import { AppWrapperPage } from "./pages/AppWrapperPage";
 import FlowPage from "./pages/FlowPage";
+import ImportFlowPage from "./pages/ImportFlowPage";
 import LoginPage from "./pages/LoginPage";
 import DatasetDetailPage from "./pages/MainPage/pages/evalsPage/DatasetDetailPage";
 import DatasetsPage from "./pages/MainPage/pages/evalsPage/DatasetsPage";
@@ -230,6 +231,9 @@ const router = createBrowserRouter(
                   {CustomRoutesStore()}
                 </Route>
                 {CustomRoutesStorePages()}
+              </Route>
+              <Route path="" element={<CustomDashboardWrapperPage />}>
+                <Route path="import" element={<ImportFlowPage />} />
               </Route>
               <Route path="flow/:id/">
                 <Route path="" element={<CustomDashboardWrapperPage />}>

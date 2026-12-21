@@ -4211,5 +4211,20 @@
   "settings.upgrade.applyNeedsPreview": "Select flows and preview them first.",
   "settings.upgrade.applyNothingReady": "None of the previewed flows can be updated automatically.",
   "settings.upgrade.applyNeedsConfirmation": "Confirm that you reviewed the updates and have a current backup.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Import flow",
+  "importFlow.loading": "Loading the flow…",
+  "importFlow.name": "Name",
+  "importFlow.source": "Source",
+  "importFlow.components": "Components",
+  "importFlow.warning": "A flow can run code on this machine. Import only flows from a source that you trust.",
+  "importFlow.confirm": "Import flow",
+  "importFlow.cancel": "Cancel",
+  "importFlow.goToFlows": "Go to flows",
+  "importFlow.error.missing": "This link has no flow to import.",
+  "importFlow.error.malformed": "The flow address in this link isn't a valid URL.",
+  "importFlow.error.untrusted": "Langflow imports flows by link only from docs.langflow.org and langflow.org. Download the flow, and then import the file instead.",
+  "importFlow.error.unreachable": "Langflow couldn't download the flow. Check your connection, and then try again.",
+  "importFlow.error.tooLarge": "The flow file is too large to import by link.",
+  "importFlow.error.invalid": "The file at this address isn't a Langflow flow."
 }

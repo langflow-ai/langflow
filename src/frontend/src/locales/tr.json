@@ -4211,5 +4211,20 @@
   "settings.upgrade.applyNeedsPreview": "Önce Flow'ları seçip önizleyin.",
   "settings.upgrade.applyNothingReady": "Önizlenen Flow'ların hiçbiri otomatik olarak güncellenemiyor.",
   "settings.upgrade.applyNeedsConfirmation": "Güncellemeleri gözden geçirdiğinizi ve güncel bir yedeğiniz olduğunu onaylayın.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Flow'u içe aktar",
+  "importFlow.loading": "Flow yükleniyor…",
+  "importFlow.name": "Ad",
+  "importFlow.source": "Kaynak",
+  "importFlow.components": "Component'ler",
+  "importFlow.warning": "Bir Flow bu makinede kod çalıştırabilir. Yalnızca güvendiğiniz bir kaynaktaki Flow'ları içe aktarın.",
+  "importFlow.confirm": "Flow'u içe aktar",
+  "importFlow.cancel": "İptal",
+  "importFlow.goToFlows": "Flow'lara git",
+  "importFlow.error.missing": "Bu bağlantıda içe aktarılacak bir Flow yok.",
+  "importFlow.error.malformed": "Bu bağlantıdaki Flow adresi geçerli bir URL değil.",
+  "importFlow.error.untrusted": "Langflow, bağlantıyla yalnızca docs.langflow.org ve langflow.org adreslerindeki Flow'ları içe aktarır. Flow'u indirin ve ardından dosyayı içe aktarın.",
+  "importFlow.error.unreachable": "Langflow, Flow'u indiremedi. Bağlantınızı kontrol edip yeniden deneyin.",
+  "importFlow.error.tooLarge": "Flow dosyası bağlantıyla içe aktarılamayacak kadar büyük.",
+  "importFlow.error.invalid": "Bu adresteki dosya bir Langflow Flow'u değil."
 }

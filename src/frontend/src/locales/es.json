@@ -4212,5 +4212,20 @@
   "settings.upgrade.applyNeedsPreview": "Primero seleccione flujos y previsualícelos.",
   "settings.upgrade.applyNothingReady": "Ninguno de los flujos previsualizados se puede actualizar automáticamente.",
   "settings.upgrade.applyNeedsConfirmation": "Confirme que revisó las actualizaciones y que tiene una copia de seguridad reciente.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Importar flujo",
+  "importFlow.loading": "Cargando el flujo…",
+  "importFlow.name": "Nombre",
+  "importFlow.source": "Origen",
+  "importFlow.components": "Componentes",
+  "importFlow.warning": "Un flujo puede ejecutar código en este equipo. Importa solo flujos de un origen en el que confíes.",
+  "importFlow.confirm": "Importar flujo",
+  "importFlow.cancel": "Cancelar",
+  "importFlow.goToFlows": "Ir a los flujos",
+  "importFlow.error.missing": "Este enlace no tiene ningún flujo para importar.",
+  "importFlow.error.malformed": "La dirección del flujo en este enlace no es una URL válida.",
+  "importFlow.error.untrusted": "Langflow importa flujos por enlace solo desde docs.langflow.org y langflow.org. Descarga el flujo e importa el archivo.",
+  "importFlow.error.unreachable": "Langflow no pudo descargar el flujo. Comprueba tu conexión e inténtalo de nuevo.",
+  "importFlow.error.tooLarge": "El archivo del flujo es demasiado grande para importarlo por enlace.",
+  "importFlow.error.invalid": "El archivo de esta dirección no es un flujo de Langflow."
 }

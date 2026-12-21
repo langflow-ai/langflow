@@ -4211,5 +4211,20 @@
   "settings.upgrade.applyNeedsPreview": "请先选择流程并预览。",
   "settings.upgrade.applyNothingReady": "预览的流程都无法自动更新。",
   "settings.upgrade.applyNeedsConfirmation": "请确认你已检查更新并有最新的备份。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "导入流程",
+  "importFlow.loading": "正在加载流程…",
+  "importFlow.name": "名称",
+  "importFlow.source": "来源",
+  "importFlow.components": "组件",
+  "importFlow.warning": "流程可以在此计算机上运行代码。请仅导入来自可信来源的流程。",
+  "importFlow.confirm": "导入流程",
+  "importFlow.cancel": "取消",
+  "importFlow.goToFlows": "前往流程",
+  "importFlow.error.missing": "此链接中没有可导入的流程。",
+  "importFlow.error.malformed": "此链接中的流程地址不是有效的 URL。",
+  "importFlow.error.untrusted": "Langflow 仅支持通过链接导入来自 docs.langflow.org 和 langflow.org 的流程。请下载流程，然后导入该文件。",
+  "importFlow.error.unreachable": "Langflow 无法下载流程。请检查网络连接，然后重试。",
+  "importFlow.error.tooLarge": "流程文件过大，无法通过链接导入。",
+  "importFlow.error.invalid": "此地址的文件不是 Langflow 流程。"
 }
