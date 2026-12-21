@@ -201,6 +201,10 @@ export function useWebhookEvents() {
     eventSource.addEventListener(SSE_EVENTS.END_VERTEX, handleEndVertex);
     eventSource.addEventListener(SSE_EVENTS.END, handleEnd);
     eventSource.addEventListener(SSE_EVENTS.ERROR, handleError);
+    // EventSource also fires "error" for its own connection failures; only the server's says it is alive.
+    eventSource.addEventListener(SSE_EVENTS.ERROR, (event: Event) => {
+      if (event instanceof MessageEvent) heard();
+    });
 
     return () => {
       clearTimeout(watchdog);

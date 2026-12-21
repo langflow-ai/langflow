@@ -36,7 +36,7 @@ const eventSource: {
   readyState: 1,
 };
 
-function listenerFor(type: string): () => void {
+function listenerFor(type: string): (event?: Event) => void {
   const call = [...eventSource.addEventListener.mock.calls]
     .reverse()
     .find(([name]) => name === type);
@@ -125,6 +125,32 @@ describe("while the tab is in view", () => {
       });
 
       expect(createEventSource).toHaveBeenCalledTimes(1);
+    });
+
+    it("counts an error the server sends as a sign of life", () => {
+      currentFlow = { id: "flow", data: { nodes: [] } };
+      renderHook(() => useWebhookEvents());
+
+      act(() => {
+        jest.advanceTimersByTime(30_000);
+        listenerFor("error")(new MessageEvent("error", { data: "{}" }));
+        jest.advanceTimersByTime(30_000);
+      });
+
+      expect(createEventSource).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not count the browser's own connection errors as a sign of life", () => {
+      currentFlow = { id: "flow", data: { nodes: [] } };
+      renderHook(() => useWebhookEvents());
+
+      act(() => {
+        jest.advanceTimersByTime(30_000);
+        listenerFor("error")(new Event("error"));
+        jest.advanceTimersByTime(15_000);
+      });
+
+      expect(createEventSource).toHaveBeenCalledTimes(2);
     });
 
     it("tries again shortly after the server closes the stream", () => {
