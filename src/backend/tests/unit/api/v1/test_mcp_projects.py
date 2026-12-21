@@ -2,7 +2,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -1653,16 +1653,19 @@ async def test_init_mcp_servers_rolls_back_auth_update_when_reconciliation_fails
         assert project.auth_settings is None
 
 
-async def test_init_mcp_servers_logs_denial_reason_not_missing_greenlet(
+async def test_init_mcp_servers_skips_registration_when_api_key_is_denied(
     user_test_project,
     monkeypatch,
 ):
-    """A denied API key issuance must be logged as itself, not as MissingGreenlet.
+    """A refused API key skips the project's server registration without logging an error.
+
+    A deployer account cannot hold an API key, so every Serving Plane start used to log
+    one traceback per project. The denial is a policy decision: the project keeps its
+    stored auth, its in-process MCP server still starts, and the skip names the reason.
 
     The savepoint rollback triggered by the denial expires the project's
-    attributes; logging project.id afterward used to lazy-load outside the
-    async greenlet context and raise MissingGreenlet, clobbering the original
-    denial in the log.
+    attributes; reading project.id afterward would lazy-load outside the
+    async greenlet context and raise MissingGreenlet.
     """
     project_sse_transports.clear()
     project_mcp_servers.clear()
@@ -1680,22 +1683,31 @@ async def test_init_mcp_servers_logs_denial_reason_not_missing_greenlet(
         session.add(project)
 
     with (
-        patch("langflow.api.v1.mcp_projects.get_project_sse"),
-        patch("langflow.api.v1.mcp_projects.get_project_mcp_server"),
+        patch("langflow.api.v1.mcp_projects.get_project_sse") as mock_get_sse,
+        patch("langflow.api.v1.mcp_projects.get_project_mcp_server") as mock_get_server,
         patch("langflow.api.v1.mcp_projects.auto_configure_starter_projects_mcp", new=AsyncMock()),
         patch(
             "langflow.api.v1.projects_mcp_helpers.create_api_key",
-            new=AsyncMock(side_effect=ApiKeyIssuanceDeniedError("account requires SSO")),
+            new=AsyncMock(side_effect=ApiKeyIssuanceDeniedError("A deployer cannot hold an API key.")),
         ),
         patch("langflow.api.v1.mcp_projects.logger.aexception", new=AsyncMock()) as mock_log_exception,
+        patch("langflow.api.v1.mcp_projects.logger.adebug", new=AsyncMock()) as mock_log_debug,
     ):
         await init_mcp_servers()
 
-    mock_log_exception.assert_awaited_once()
-    logged_message = mock_log_exception.await_args.args[0]
-    assert str(user_test_project.id) in logged_message
-    assert "account requires SSO" in logged_message
-    assert "MissingGreenlet" not in logged_message
+    mock_log_exception.assert_not_awaited()
+    skips = [call.args for call in mock_log_debug.await_args_list if call.args[0].startswith("Skipped MCP server")]
+    assert skips == [
+        ("Skipped MCP server registration for project %s: %s", user_test_project.id, ANY),
+    ]
+    assert str(skips[0][2]) == "A deployer cannot hold an API key."
+    mock_get_sse.assert_any_call(user_test_project.id)
+    mock_get_server.assert_any_call(user_test_project.id)
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        assert project.auth_settings is None
 
 
 async def test_list_project_tools_with_mcp_enabled_filter(

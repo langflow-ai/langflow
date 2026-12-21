@@ -59,8 +59,13 @@ import {
 import ModelList from "./components/ModelList";
 import ModelTrigger, { isSetupProviderState } from "./components/ModelTrigger";
 import { buildGroupedOptions } from "./helpers/build-grouped-options";
+import {
+  isSavedModelDeprecated,
+  withoutDeprecatedModels,
+} from "./helpers/deprecated-models";
 import { deriveSelectedModel } from "./helpers/derive-selected-model";
 import { matchesModelIdentity } from "./helpers/model-option-identity";
+import { recoverModelOption } from "./helpers/recover-model-option";
 import { useAutoSelectModel } from "./hooks/useAutoSelectModel";
 import { useModelConnectionLogic } from "./hooks/useModelConnectionLogic";
 import { useRefreshAfterProviderClose } from "./hooks/useRefreshAfterProviderClose";
@@ -183,16 +188,22 @@ export default function ModelInputComponent({
     ? hasValidExplicitProviderScope
     : Boolean(currentFlowId);
 
+  // Deprecated rows are fetched only so a saved deprecated model is recognized
+  // and kept; every other check reads the catalog without them.
   const {
-    data: providersData = [],
+    data: catalogData = [],
     isLoading: isLoadingProviders,
     isFetching: isFetchingProviders,
     fetchStatus: providersFetchStatus,
     error: providersError,
     refetch: refetchProviders,
   } = useGetModelProviders(
-    { ...resolvedProviderScope, purpose: "use" },
+    { ...resolvedProviderScope, purpose: "use", includeDeprecated: true },
     { enabled: hasProviderPolicyContext },
+  );
+  const providersData = useMemo(
+    () => withoutDeprecatedModels(catalogData),
+    [catalogData],
   );
   const {
     data: enabledModelsData,
@@ -250,6 +261,16 @@ export default function ModelInputComponent({
     );
   }, [modelStatusIsReliable, providersData, modelType]);
 
+  const savedModelIsDeprecated = useMemo(
+    () =>
+      isSavedModelDeprecated({
+        savedValue: value?.[0],
+        providers: catalogData,
+        modelType,
+      }),
+    [value, catalogData, modelType],
+  );
+
   const groupedOptions = useMemo(() => {
     // Query data remains cached during background refreshes and after
     // refresh errors. Do not turn that potentially revoked snapshot into
@@ -260,9 +281,12 @@ export default function ModelInputComponent({
       enabledModels: enabledModelsForType,
       providers: providersData,
       modelType,
-      savedValue: value?.[0],
+      // The identity the deprecation check reads, so a legacy JSON-in-name
+      // value is grouped as the model it names.
+      savedValue: recoverModelOption(value?.[0]),
       modelFilters,
       providerStatusIsReliable,
+      savedModelIsDeprecated,
     });
   }, [
     options,
@@ -274,6 +298,7 @@ export default function ModelInputComponent({
     providerStatusIsReliable,
     modelStatusIsReliable,
     isUnsupportedKind,
+    savedModelIsDeprecated,
   ]);
 
   const flatOptions = useMemo(
@@ -538,52 +563,70 @@ export default function ModelInputComponent({
         optionCount: flatOptions.length,
       }));
 
+  // Same wording as the OpenAI component's retirement notice, without a date:
+  // the catalog does not record when a model shuts down.
+  const showDeprecatedNotice =
+    !disabled &&
+    !isConnectionMode &&
+    selectedModel?.metadata?.deprecated === true;
+
   // Main render
   return (
     <>
       <Popover open={open} onOpenChange={setOpen}>
-        <div className="flex w-full items-center gap-2">
-          <div className="min-w-0 flex-1 truncate">
-            <ModelTrigger
-              open={open}
-              disabled={disabled}
-              options={flatOptions}
-              selectedModel={selectedModel}
-              placeholder={resolvedPlaceholder}
-              hasEnabledProviders={hasEnabledProviders ?? false}
-              onOpenManageProviders={() => setOpenManageProvidersDialog(true)}
-              keepsSavedModel={keepsSavedModel}
-              id={id}
-              refButton={refButton}
-              showEmptyState={showEmptyState}
-              aria-label={ariaLabel}
-              ariaLabelledBy={ariaLabelledBy}
-              ariaDescribedBy={ariaDescribedBy}
-              ariaInvalid={ariaInvalid}
-            />
+        {/* A column, so the notice sits under the trigger in any container. */}
+        <div className="flex w-full flex-col">
+          <div className="flex w-full items-center gap-2">
+            <div className="min-w-0 flex-1 truncate">
+              <ModelTrigger
+                open={open}
+                disabled={disabled}
+                options={flatOptions}
+                selectedModel={selectedModel}
+                placeholder={resolvedPlaceholder}
+                hasEnabledProviders={hasEnabledProviders ?? false}
+                onOpenManageProviders={() => setOpenManageProvidersDialog(true)}
+                keepsSavedModel={keepsSavedModel}
+                id={id}
+                refButton={refButton}
+                showEmptyState={showEmptyState}
+                aria-label={ariaLabel}
+                ariaLabelledBy={ariaLabelledBy}
+                ariaDescribedBy={ariaDescribedBy}
+                ariaInvalid={ariaInvalid}
+              />
+            </div>
+            {showConfigureAffordance && (
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setOpenManageProvidersDialog(true);
+                }}
+                data-testid={`${id}-configure`}
+                aria-label={
+                  selectedModel?.metadata?.switched_off === true
+                    ? t("model.turnOnInProviders")
+                    : t("model.configureProvider")
+                }
+                title={
+                  selectedModel?.metadata?.switched_off === true
+                    ? t("model.switchedOffTitle")
+                    : t("model.notEnabledTitle")
+                }
+                className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-primary"
+              >
+                <ForwardedIconComponent name="Wrench" className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
-          {showConfigureAffordance && (
-            <button
-              type="button"
-              onClick={() => {
-                setOpen(false);
-                setOpenManageProvidersDialog(true);
-              }}
-              data-testid={`${id}-configure`}
-              aria-label={
-                selectedModel?.metadata?.switched_off === true
-                  ? t("model.turnOnInProviders")
-                  : t("model.configureProvider")
-              }
-              title={
-                selectedModel?.metadata?.switched_off === true
-                  ? t("model.switchedOffTitle")
-                  : t("model.notEnabledTitle")
-              }
-              className="shrink-0 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-primary"
+          {showDeprecatedNotice && (
+            <p
+              data-testid={`${id}-deprecated-notice`}
+              className="pt-2 text-xs text-muted-foreground"
             >
-              <ForwardedIconComponent name="Wrench" className="h-3.5 w-3.5" />
-            </button>
+              {t("model.deprecatedNotice", { model: selectedModel?.name })}
+            </p>
           )}
         </div>
         {renderPopoverContent()}
