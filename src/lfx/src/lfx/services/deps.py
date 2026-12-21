@@ -47,7 +47,7 @@ def get_service(service_type: ServiceType, default=None):
     Returns:
         The service instance or None if not available.
     """
-    from lfx.services.manager import get_service_manager
+    from lfx.services.manager import NoFactoryRegisteredError, get_service_manager
 
     service_manager = get_service_manager()
 
@@ -64,10 +64,17 @@ def get_service(service_type: ServiceType, default=None):
 
     try:
         return service_manager.get(service_type, default)
-    except Exception:  # noqa: BLE001
-        # Preserve the traceback in logs so callers seeing a None return have something to grep
-        # for. Returning None remains the contract because several callers (e.g. get_db_service)
-        # treat absence as "not configured" and substitute a noop implementation.
+    except Exception as exc:  # noqa: BLE001
+        # Bare lfx omits optional services. A registered service can raise the same
+        # error when one of its dependencies is missing, which still needs a traceback.
+        if (
+            isinstance(exc, NoFactoryRegisteredError)
+            and default is None
+            and service_type not in service_manager.service_classes
+            and service_type not in service_manager.factories
+        ):
+            logger.debug("No service registered for %s", service_type)
+            return None
         logger.exception("Failed to resolve service %s", service_type)
         return None
 

@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from enum import Enum
 
+from langflow.agentic.helpers.error_handling import OUT_OF_CREDIT_MESSAGE
+
 
 class RunErrorKind(Enum):
     """Why a verification run failed, from the loop's point of view."""
@@ -71,6 +73,11 @@ _EXTERNAL_MARKERS: tuple[str, ...] = (
     "rate limit",
     "429",
     "too many requests",
+    # The provider account is out of credit. Only the user can add credit, so a
+    # fix turn cannot help. Match that message alone: the generic "API quota
+    # exceeded" text also covers component bugs whose name or error mentions
+    # billing or quota, and those still need their fix turns.
+    OUT_OF_CREDIT_MESSAGE.casefold(),
     # The selected model isn't callable for this account (the friendly
     # mapping of an OpenAI/Anthropic ``model_not_found`` / "does not have
     # access to model" → "Model not available. Please select a different
