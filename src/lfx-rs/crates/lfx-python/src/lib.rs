@@ -1041,10 +1041,10 @@ impl Drop for GraphPlain {
         let value = plain.into_value();
         let deferred: Dropped = match value {
             FlowValue::Object(map) => {
-                let Some(data) = map.into_unshared() else {
+                let Some(data) = map.into_inner() else {
                     return;
                 };
-                Box::new(data)
+                data
             }
             value => Box::new(value),
         };

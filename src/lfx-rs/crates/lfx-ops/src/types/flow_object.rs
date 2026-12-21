@@ -63,14 +63,29 @@ struct KVArray {
     len: usize,
 }
 
+enum KVArrayInsertResult {
+    // the key-value pair was new
+    // and successfully appended
+    Append,
+    // the old value held under the
+    // provided key was replaced,
+    // and it is returned in this variant
+    Replace(FlowValue),
+    // The key-value pair is new
+    // but there is no more room left,
+    // so the provided (and owned)
+    // key-value pair is handed back to the caller
+    NoRoom(FlowString, FlowValue),
+}
+
+/// Try not to expose
+/// any methods which take
+/// a mutable reference to self
+/// without an Arc.
 impl KVArray {
     /// a read-only slice of the occupied array entries
     fn as_slice(&self) -> &[KeyValuePair] {
         &self.items[..self.len]
-    }
-    /// a mutable slice of the occupied array entries
-    fn as_mut_slice(&mut self) -> &mut [KeyValuePair] {
-        &mut self.items[..self.len]
     }
     /// the index in the array occupied by `key`, if found
     fn position(&self, key: &str) -> Option<usize> {
@@ -106,9 +121,32 @@ impl KVArray {
         // to the end of the array
         // and shift the other elements
         // to its left side, in-place
-        array.as_mut_slice()[index..].rotate_left(1);
-        array.len -= 1;
-        Some(std::mem::take(&mut array.items[array.len]).1)
+        let shift = &mut array.items[index..array.len];
+        shift.rotate_left(1);
+        // the item-to-remove is at
+        // the end of the array,
+        // so set its value to
+        // the default placeholder
+        let (_, v) = std::mem::take(&mut array.items[array.len]);
+        array.len -= 1; // update the length w.r.t occupied array entries
+
+        Some(v)
+    }
+
+    fn insert(self: &mut Arc<Self>, key: FlowString, value: FlowValue) -> KVArrayInsertResult {
+        // key already exists, so overwrite its data
+        if let Some(old_value) = self.get_mut(key.as_str()) {
+            return KVArrayInsertResult::Replace(std::mem::replace(old_value, value));
+        }
+        // key doesnt exist, so try appending
+        if self.len < KV_ARRAY_SIZE {
+            let array = Arc::make_mut(self);
+            array.items[array.len] = (key, value);
+            array.len += 1;
+            return KVArrayInsertResult::Append;
+        }
+        // no room found, give back the owned key-value pair
+        KVArrayInsertResult::NoRoom(key, value)
     }
 }
 
@@ -169,37 +207,13 @@ impl Default for DataLayout {
     }
 }
 
-/// An object whose keys keep insertion order.
-///
-/// A clone shares the keys and values. A write copies only the
-/// objects on its path.
+/// Representation of a JSON object.
 #[derive(Debug, Clone, Default)]
 pub struct FlowObject {
     data: DataLayout,
 }
 
-/// Two objects are equal when
-/// they hold equal keys and values
-/// in the same order.
-impl PartialEq for FlowObject {
-    fn eq(&self, other: &Self) -> bool {
-        self.as_ptr() == other.as_ptr()
-            || (self.len() == other.len() && self.iter().eq(other.iter()))
-    }
-}
-
 impl FlowObject {
-    /// The address of the
-    /// inner object containing
-    /// the key-value pairs.
-    #[must_use]
-    pub(crate) fn as_ptr(&self) -> usize {
-        match &self.data {
-            DataLayout::Array(v) => Arc::as_ptr(v) as usize,
-            DataLayout::Map(v) => Arc::as_ptr(v) as usize,
-        }
-    }
-
     /// An empty object.
     #[must_use]
     pub fn new() -> Self {
@@ -215,20 +229,6 @@ impl FlowObject {
         let map = Map::with_capacity_and_hasher(capacity, State::default());
         Self {
             data: DataLayout::Map(Arc::new(map)),
-        }
-    }
-
-    /// Consume this object. Return its keys and values when it
-    /// is their only owner, so a caller can drop them on a
-    /// worker. Otherwise return `None`. Only the Python
-    /// binding's drop thread needs it.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn into_unshared(self) -> Option<impl Send + 'static> {
-        let mut data = self.data;
-        match &mut data {
-            DataLayout::Array(v) => Arc::get_mut(v).is_some().then_some(data),
-            DataLayout::Map(v) => Arc::get_mut(v).is_some().then_some(data),
         }
     }
 
@@ -279,28 +279,26 @@ impl FlowObject {
         self.get(key).is_some()
     }
 
-    /// Insert or replace. A replaced key keeps its place. A new
-    /// key goes last.
+    /// Insert the `key`-`value` pair.
+    /// If `key` already exists,
+    /// its existing value will be
+    /// replaced and returned.
     pub fn insert(&mut self, key: FlowString, value: FlowValue) -> Option<FlowValue> {
         let array = match &mut self.data {
             DataLayout::Array(array) => array,
             DataLayout::Map(map) => return Arc::make_mut(map).insert(key, value),
         };
-        if let Some(index) = array.position(key.as_str()) {
-            let pair = &mut Arc::make_mut(array).items[index];
-            return Some(std::mem::replace(&mut pair.1, value));
+        match array.insert(key, value) {
+            KVArrayInsertResult::Append => None,
+            KVArrayInsertResult::Replace(old_value) => Some(old_value),
+            KVArrayInsertResult::NoRoom(key, value) => {
+                let mut map = Map::with_capacity_and_hasher(KV_ARRAY_SIZE * 2, State::default());
+                map.extend(array.items.iter().map(|(k, v)| (k.clone(), v.clone())));
+                map.insert(key, value);
+                self.data = DataLayout::Map(Arc::new(map));
+                None
+            }
         }
-        if array.len < KV_ARRAY_SIZE {
-            let array = Arc::make_mut(array);
-            array.items[array.len] = (key, value);
-            array.len += 1;
-            return None;
-        }
-        let mut map = Map::with_capacity_and_hasher(KV_ARRAY_SIZE * 2, State::default());
-        map.extend(array.items.iter().map(|(k, v)| (k.clone(), v.clone())));
-        map.insert(key, value);
-        self.data = DataLayout::Map(Arc::new(map));
-        None
     }
 
     /// Remove a key, keeping the order of the others.
@@ -340,6 +338,50 @@ impl FlowObject {
     pub fn values(&self) -> impl Iterator<Item = &FlowValue> {
         self.iter().map(|(_, value)| value)
     }
+
+    /// Consume this object
+    /// and return its
+    /// collection of key-value
+    /// pairs if there are
+    /// no other `Arc` pointers
+    /// to its allocation.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn into_inner(self) -> Option<Box<dyn Send + 'static>> {
+        match self.data {
+            DataLayout::Array(v) => {
+                let Some(arr) = Arc::into_inner(v) else {
+                    return None;
+                };
+                Some(Box::new(arr))
+            }
+            DataLayout::Map(v) => {
+                let Some(map) = Arc::into_inner(v) else {
+                    return None;
+                };
+                Some(Box::new(map))
+            }
+        }
+    }
+
+    /// The address of the inner object as `usize`
+    #[must_use]
+    pub(crate) fn as_ptr(&self) -> usize {
+        match &self.data {
+            DataLayout::Array(v) => Arc::as_ptr(v) as usize,
+            DataLayout::Map(v) => Arc::as_ptr(v) as usize,
+        }
+    }
+}
+
+/// Two objects are equal when
+/// they hold equal keys and values
+/// in the same order.
+impl PartialEq for FlowObject {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_ptr() == other.as_ptr()
+            || (self.len() == other.len() && self.iter().eq(other.iter()))
+    }
 }
 
 impl FromIterator<KeyValuePair> for FlowObject {
@@ -350,6 +392,7 @@ impl FromIterator<KeyValuePair> for FlowObject {
 }
 
 /// `map[key]`: panics when the key is missing.
+/// make sure only tests use this.
 impl Index<&str> for FlowObject {
     type Output = FlowValue;
     fn index(&self, key: &str) -> &FlowValue {
@@ -380,11 +423,9 @@ mod tests {
         let mut map = FlowObject::new();
         map.insert("child".into(), FlowValue::Object(child));
         let shared = map.clone();
-        assert!(map.into_unshared().is_none());
+        assert!(map.into_inner().is_none());
         assert!(weak.upgrade().is_some());
-        let payload = shared
-            .into_unshared()
-            .expect("the last owner takes the data");
+        let payload = shared.into_inner().expect("the last owner takes the data");
         assert!(weak.upgrade().is_some());
         drop(payload);
         assert!(weak.upgrade().is_none());
@@ -404,7 +445,7 @@ mod tests {
                 let barrier = barrier.clone();
                 std::thread::spawn(move || {
                     barrier.wait();
-                    map.into_unshared()
+                    map.into_inner()
                 })
             })
             .collect();
