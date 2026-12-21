@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:b6963118b1e3b835",
+  "profile_digest": "sha256:ee0e428b1851b426",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -298,6 +298,6 @@
     "lfx-vllm",
     "lfx-whatsapp"
   ],
-  "python": ">=3.11,<3.15",
+  "python": ">=3.11,<3.16",
   "schema_version": 1
 }
