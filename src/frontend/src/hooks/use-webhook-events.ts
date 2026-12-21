@@ -93,6 +93,36 @@ function handleEndVertex(event: MessageEvent): void {
   }
 }
 
+function failedBuild(
+  id: string,
+  error: string,
+  runId: string,
+): VertexBuildTypeAPI {
+  return {
+    id,
+    run_id: runId,
+    inactivated_vertices: null,
+    next_vertices_ids: [],
+    top_level_vertices: [],
+    valid: false,
+    data: {
+      results: {},
+      outputs: {
+        error: {
+          type: "error",
+          message: { errorMessage: error, stackTrace: "" },
+        },
+      },
+      logs: {},
+      messages: [],
+    },
+    timestamp: new Date().toISOString(),
+    params: null,
+    messages: [],
+    artifacts: null,
+  };
+}
+
 function handleEnd(event: MessageEvent): void {
   const data = JSON.parse(event.data);
   const store = useFlowStore.getState();
@@ -104,8 +134,17 @@ function handleEnd(event: MessageEvent): void {
   if (data.success) {
     store.setBuildInfo({ success: true });
   } else {
+    const error = data.error || "Build failed";
+    // A component that fails sends no end_vertex, so it would keep spinning after the run ended.
+    const unfinished = Object.entries(store.flowBuildStatus)
+      .filter(([, { status }]) => status === BuildStatus.BUILDING)
+      .map(([id]) => id);
+    for (const id of unfinished) {
+      store.addDataToFlowPool(failedBuild(id, error, data.run_id || ""), id);
+    }
+    store.updateBuildStatus(unfinished, BuildStatus.ERROR);
     store.setBuildInfo({
-      error: [data.error || "Build failed"],
+      error: [error],
       success: false,
     });
   }

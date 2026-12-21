@@ -1,5 +1,7 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
+import { BuildStatus } from "@/constants/enums";
 import { BASE_URL_API } from "@/customization/config-constants";
+import useFlowStore from "@/stores/flowStore";
 import { useWebhookEvents } from "../use-webhook-events";
 
 type TestNode = { id: string; data?: { type?: string } | null };
@@ -176,6 +178,80 @@ describe("while the tab is in view", () => {
 
     setTabVisibility("visible");
     expect(createEventSource).toHaveBeenCalledTimes(2);
+  });
+});
+
+// A component that fails sends no end_vertex: only the run's end tells the canvas.
+describe("when a run ends", () => {
+  const flowBuildStatus: Record<string, { status: BuildStatus }> = {};
+  const setBuildInfo = jest.fn();
+  const addDataToFlowPool = jest.fn();
+
+  beforeEach(() => {
+    Object.assign(flowBuildStatus, {
+      input: { status: BuildStatus.BUILT },
+      model: { status: BuildStatus.BUILDING },
+      output: { status: BuildStatus.TO_BUILD },
+    });
+    Object.assign(useFlowStore, {
+      getState: () => ({
+        flowBuildStatus,
+        updateBuildStatus: (ids: string[], status: BuildStatus) => {
+          for (const id of ids) flowBuildStatus[id] = { status };
+        },
+        setIsBuilding: jest.fn(),
+        clearEdgesRunningByNodes: jest.fn(),
+        setCurrentBuildingNodeId: jest.fn(),
+        setBuildInfo,
+        addDataToFlowPool,
+      }),
+    });
+    setTabVisibility("visible");
+    currentFlow = { id: "flow", data: { nodes: [] } };
+    renderHook(() => useWebhookEvents());
+  });
+
+  const endRun = (data: object) =>
+    act(() =>
+      listenerFor("end")(
+        new MessageEvent("end", { data: JSON.stringify(data) }),
+      ),
+    );
+
+  it("shows the component that was still running as failed when the run fails", () => {
+    endRun({ success: false, error: "401 - invalid_api_key" });
+
+    expect(flowBuildStatus.model.status).toBe(BuildStatus.ERROR);
+    expect(flowBuildStatus.input.status).toBe(BuildStatus.BUILT);
+    expect(flowBuildStatus.output.status).toBe(BuildStatus.TO_BUILD);
+    expect(setBuildInfo).toHaveBeenCalledWith({
+      error: ["401 - invalid_api_key"],
+      success: false,
+    });
+  });
+
+  it("records the run's error on the failed component, which is what its status shows", () => {
+    endRun({ run_id: "run", success: false, error: "401 - invalid_api_key" });
+
+    expect(addDataToFlowPool).toHaveBeenCalledTimes(1);
+    const [build, nodeId] = addDataToFlowPool.mock.calls[0];
+    expect(nodeId).toBe("model");
+    expect(build).toMatchObject({ id: "model", run_id: "run", valid: false });
+    expect(Object.values(build.data.outputs)).toEqual([
+      {
+        type: "error",
+        message: { errorMessage: "401 - invalid_api_key", stackTrace: "" },
+      },
+    ]);
+  });
+
+  it("marks no component as failed when the run succeeds", () => {
+    endRun({ success: true });
+
+    expect(addDataToFlowPool).not.toHaveBeenCalled();
+    expect(
+      Object.values(flowBuildStatus).map(({ status }) => status),
+    ).not.toContain(BuildStatus.ERROR);
   });
 });
 
