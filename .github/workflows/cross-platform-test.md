@@ -59,21 +59,32 @@ jobs:
 - **Windows**: AMD64
 - **Python versions**:
   - **Supported application versions**: 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking)
-  - **Python 3.15**: Excluded from application installation and startup tests because
-    Langflow and Langflow Base advertise `>=3.11,<3.15`. The release inventory workflow
-    tests this metadata exclusion separately; an expected rejection does not validate
-    application runtime support.
+  - **Experimental preview version**: Python 3.15 runs in isolated **Experimental** jobs
+    (`test-installation-experimental` and `test-base-runtime-experimental`) on Linux AMD64,
+    Windows AMD64, and macOS ARM64 with `continue-on-error: true` and `fail-fast: false`.
+    Preview leg outcomes are surfaced separately in `test-summary` without masking or
+    downgrading required 3.11-3.14 failures.
   - **Note**: macOS Intel (x86_64) is tested only on Python 3.12. macOS x86_64 is
     being dropped across the ecosystem — PyTorch ships no x86_64 wheels for py>=3.13
     and onnxruntime shipped none after 1.23 — and langflow requires `onnxruntime>=1.26`
-    on py>=3.14, so macOS Intel + py>=3.14 cannot resolve. Python 3.13/3.14 application
-    tests therefore run on Linux, Windows, and macOS arm64 only.
+    on py>=3.14, so macOS Intel + py>=3.14 cannot resolve. Python 3.13/3.14 stable and
+    Python 3.15 experimental application tests therefore run on Linux x64, Windows x64,
+    and macOS ARM64 only.
 
-Independent Python 3.15 runtime checks remain experimental and non-blocking in
-[`sqlite-runtime.yml`](./sqlite-runtime.yml), [`cross-bundle-test.yml`](./cross-bundle-test.yml),
-and the SDK/LFX/bundle wheel smoke tests in [`release_bundles.yml`](./release_bundles.yml).
-They test those dependencies and packages in separate environments; they do not
-claim Langflow application compatibility.
+Known Python 3.15 preview limitations:
+- `cleanlab-tlm` requires pandas 2 and is excluded on Python 3.15 (`CleanlabEvaluator`
+  and `CleanlabRAGEvaluator` raise a clear runtime message guiding users to Python
+  3.11-3.14; `CleanlabRemediator` and component discovery continue to work).
+- `markitdown` (`URL` component `Markdown` format) and local Docling RapidOCR
+  (`onnxruntime`) are unavailable on Python 3.15 (`URL` `Text` and `HTML` formats work).
+- Windows x64 Python 3.15 installs compile `lz4` and `cassandra-driver` from source
+  (requiring MSVC C++ Build Tools and `libev`); `faiss-cpu` does not yet publish
+  Windows x64 Python 3.15 wheels for the opt-in `langflow[bundles]` profile.
+
+Additional Python 3.15 preview checks also run non-blockingly in
+[`release-inventory-gate.yml`](./release-inventory-gate.yml),
+[`python_test.yml`](./python_test.yml), [`sqlite-runtime.yml`](./sqlite-runtime.yml),
+[`cross-bundle-test.yml`](./cross-bundle-test.yml), and [`release_bundles.yml`](./release_bundles.yml).
 
 ## What Gets Tested
 
@@ -116,10 +127,11 @@ gh workflow run cross-platform-test.yml \
 - **Timeout**: Configurable timeout with proper cross-platform handling
 
 ### Platform-Specific Optimizations
-- **Stable versions**: Python 3.11, 3.12, 3.13, and 3.14 provide reliable package ecosystem support
-- **Metadata exclusion**: The release inventory workflow verifies that candidate application
-  wheels reject Python 3.15. Independent SQLite and LFX/bundle runtime checks remain
-  experimental and non-blocking in their own workflows.
+- **Stable versions**: Python 3.11, 3.12, 3.13, and 3.14 provide required, blocking release coverage
+- **Experimental preview & range contract**: Candidate wheels advertise `>=3.11,<3.16` (verified
+  by `release-inventory-gate.yml` to accept Python 3.15 and reject Python 3.16), while dedicated
+  **Experimental** jobs test Python 3.15 installation and `/health_check` startup on Linux x64,
+  Windows x64, and macOS ARM64 without blocking stable releases.
 - **Virtual Environments**: Uses `uv venv --seed` for consistent pip availability
 
 ### Workflow Architecture
@@ -203,9 +215,9 @@ error: command '/usr/bin/clang++' failed with exit code 1
 
 **Current Status**:
 - **Stable testing**: Python 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking jobs)
-- **Metadata exclusion**: The release inventory workflow verifies that candidate application
-  wheels reject Python 3.15. Independent SQLite and LFX/bundle runtime checks remain
-  experimental and non-blocking in their own workflows.
+- **Experimental Python 3.15 preview**: `langflow` and `langflow-base` run isolated, non-blocking
+  Python 3.15 preview installation and startup checks on Linux x64, Windows x64, and macOS ARM64,
+  while `release-inventory-gate.yml` enforces the `>=3.11,<3.16` candidate range contract.
 - **Compilation issues**: the historical `chroma-hnswlib` failure is avoided on the tested install
   paths (workspace/source builds exclude `chromadb`). Failures on the supported application
   Python versions remain blocking.
