@@ -451,6 +451,36 @@ def test_remove_message_purges_buffered_message():
     assert m2_events == [], f"removed message's buffered text leaked: {m2_events}"
 
 
+def test_remove_open_message_closes_it_and_releases_parallel_text():
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    out = t.start()
+    out.extend(t.translate("token", {"id": "m1", "chunk": "partial"}))
+    assert t.translate("token", {"id": "m2", "chunk": "kept"}) == []
+
+    removed = t.translate("remove_message", {"id": "m1"})
+    assert removed == [
+        TextMessageEndEvent(message_id="m1"),
+        CustomEvent(name="langflow.message.removed", value={"message_id": "m1"}),
+        TextMessageStartEvent(message_id="m2", role="assistant"),
+        TextMessageContentEvent(message_id="m2", delta="kept"),
+    ]
+    assert t.translate("token", {"id": "m1", "chunk": "late"}) == []
+    assert t.translate("add_message", {"id": "m1", "text": "partial late"}) == []
+    out.extend(removed)
+    out.extend(t.translate("token", {"id": "m2", "chunk": " streaming"}))
+    out.extend(t.translate("end", {}))
+    _assert_well_formed(out)
+
+
+def test_remove_message_before_first_token_suppresses_late_text():
+    t = AGUITranslator(run_id="r1", thread_id="t1")
+    t.start()
+    t.translate("remove_message", {"id": "m1"})
+
+    assert t.translate("token", {"id": "m1", "chunk": "late"}) == []
+    assert t.translate("add_message", {"id": "m1", "text": "late"}) == []
+
+
 def test_vertices_sorted_emits_state_snapshot_of_all_nodes():
     t = AGUITranslator(run_id="r1", thread_id="t1")
     t.start()
