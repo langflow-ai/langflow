@@ -6,7 +6,7 @@ import orjson
 from fastapi.encoders import jsonable_encoder
 from langchain_core.documents import Document
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, dataframe_to_markdown
 from lfx.serialization.constants import NUMPY_ENCODERS
 from lfx.utils.format_security import format_template
 
@@ -188,7 +188,7 @@ def safe_convert(data: Any, *, clean_data: bool = False) -> str:
             # Replace pipe characters to avoid markdown table issues
             processed_data = data.replace(r"\|", r"\\|", regex=True)
 
-            return processed_data.to_markdown(index=False)
+            return dataframe_to_markdown(processed_data)
 
         return clean_string(str(data))
     except (ValueError, TypeError, AttributeError) as e:
