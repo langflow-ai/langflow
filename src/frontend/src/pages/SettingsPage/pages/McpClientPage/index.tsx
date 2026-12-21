@@ -14,8 +14,9 @@ const agents: { id: AgentTab; title: string; icon: string }[] = [
   { id: "claude-code", title: "Claude Code", icon: "Terminal" },
 ];
 
-// Every tool group, so the agent can do what the person does in Langflow.
-const TOOLSETS = "all";
+// The server's own default: building and core workspace tools, without API keys
+// or schedules. Shown so people see where to turn on more groups.
+const TOOLSETS = "default";
 
 export function buildMcpJson(serverUrl: string): string {
   return JSON.stringify(

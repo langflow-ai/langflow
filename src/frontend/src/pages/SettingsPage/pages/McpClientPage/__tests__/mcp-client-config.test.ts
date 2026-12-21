@@ -29,7 +29,7 @@ describe("Langflow MCP Client setup", () => {
       "lfx-mcp",
     ]);
     expect(words).toContain(`LANGFLOW_SERVER_URL=${SERVER_URL}`);
-    expect(words).toContain("LANGFLOW_MCP_TOOLSETS=all");
+    expect(words).toContain("LANGFLOW_MCP_TOOLSETS=default");
   });
 
   it("serves every tool group in the JSON config", () => {
@@ -38,7 +38,7 @@ describe("Langflow MCP Client setup", () => {
     expect(config.mcpServers.langflow.env).toEqual({
       LANGFLOW_SERVER_URL: SERVER_URL,
       LANGFLOW_API_KEY: "YOUR_API_KEY", // pragma: allowlist secret
-      LANGFLOW_MCP_TOOLSETS: "all",
+      LANGFLOW_MCP_TOOLSETS: "default",
     });
   });
 
