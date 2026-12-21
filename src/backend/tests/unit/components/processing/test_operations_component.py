@@ -415,10 +415,19 @@ class TestTableOperations:
             (["TBD", "unknown"], "6", [], []),
             ([Decimal(10), Decimal(9), Decimal(5)], "6", [Decimal(10), Decimal(9)], [Decimal(5)]),
             (["9007199254740993", "TBD"], "9007199254740992", ["9007199254740993"], []),
+            (["18446744073709551616", "5", "TBD"], "6", ["18446744073709551616"], ["5"]),
             (["2023-12-31", "2024-05-01", "TBD"], "2024", ["2024-05-01"], ["2023-12-31"]),
             (["Ann", "Mike", "Zed"], "M", ["Mike", "Zed"], ["Ann"]),
         ],
-        ids=["text-numbers", "no-numbers", "decimals", "big-integers", "iso-dates-by-year", "text-filter"],
+        ids=[
+            "text-numbers",
+            "no-numbers",
+            "decimals",
+            "big-integers",
+            "over-64-bits",
+            "iso-dates-by-year",
+            "text-filter",
+        ],
     )
     def test_should_order_number_cells_as_numbers_when_the_column_is_not_numeric(self, cells, value, greater, less):
         for operator, expected in (("greater than", greater), ("less than", less)):

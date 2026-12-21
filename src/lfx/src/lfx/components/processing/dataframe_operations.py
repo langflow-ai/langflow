@@ -364,7 +364,7 @@ class DataFrameOperationsComponent(Component):
         is_number = pd.to_numeric(text, errors="coerce").notna().to_numpy()
         mask = compare(text, str(filter_value)) & text.str.match(r"\d{4}-\d{2}")
         # Convert only the number cells: one text cell would turn large integers into rounded floats.
-        mask[is_number] = compare(pd.to_numeric(text[is_number]), number).to_numpy()
+        mask[is_number] = compare(pd.to_numeric(text[is_number], errors="coerce"), number).to_numpy()
         return mask
 
     def filter_rows_by_value(self, df: DataFrame) -> DataFrame:
