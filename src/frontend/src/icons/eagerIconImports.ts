@@ -49,6 +49,7 @@ import { HomeAssistantIcon } from "@/icons/HomeAssistant";
 import { HuggingFaceIcon } from "@/icons/HuggingFace";
 import { HackerNewsIcon } from "@/icons/hackerNews";
 import {
+  IBMBobIcon,
   IBMIcon,
   WatsonxAiIcon,
   WatsonxDataIcon,
@@ -179,6 +180,7 @@ export const eagerIconsMapping = {
   HomeAssistant: HomeAssistantIcon,
   HuggingFace: HuggingFaceIcon,
   IBM: IBMIcon,
+  IBMBob: IBMBobIcon,
   Icosa: IcosaIcon,
   IFixIt: IFixIcon,
   javascript: JSIcon,

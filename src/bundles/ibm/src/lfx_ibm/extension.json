@@ -1,9 +1,9 @@
 {
   "$schema": "https://schemas.langflow.org/extension/v1.json",
   "id": "lfx-ibm",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "name": "IBM",
-  "description": "IBM components (Db2 Vector Store, watsonx.ai LLM and embeddings, watsonx.data Presto and MCP) as a standalone Langflow Extension Bundle.",
+  "description": "IBM Bob inference, Db2 Vector Store, watsonx.ai models and embeddings, and watsonx.data components for Langflow.",
   "lfx": {
     "compat": ["1"]
   },
@@ -11,6 +11,44 @@
     {
       "name": "ibm",
       "path": "components/ibm"
+    }
+  ],
+  "providers": [
+    {
+      "name": "IBM Bob",
+      "provider_id": "ibm-bob",
+      "metadata": {
+        "icon": "IBMBob",
+        "variables": [
+          {
+            "variable_name": "Inference API Key",
+            "variable_key": "BOB_API_KEY",
+            "description": "Inference API key scoped to your IBM Bob subscription instance and team.",
+            "required": true,
+            "is_secret": true,
+            "is_list": false,
+            "options": [],
+            "langchain_param": "api_key",
+            "component_metadata": {
+              "mapping_field": "api_key",
+              "required": false,
+              "advanced": true,
+              "info": "Configure your IBM Bob Inference API key in Settings → Model Providers."
+            }
+          }
+        ],
+        "api_docs_url": "https://bob.ibm.com/docs/ide/account/api-keys",
+        "mapping": {
+          "model_class": "ChatIBMBob",
+          "model_param": "model"
+        }
+      },
+      "model_class": {
+        "module": "lfx_ibm.bob",
+        "attr": "ChatIBMBob"
+      },
+      "catalog_loader": "lfx_ibm.bob_provider:load_models",
+      "validator": "lfx_ibm.bob_provider:validate_credentials"
     }
   ]
 }
