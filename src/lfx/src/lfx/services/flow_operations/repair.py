@@ -40,6 +40,7 @@ from lfx.services.flow_operations.state import NODE_OBJECT_PATHS
 from lfx.services.flow_operations.table_rows import fill_missing_positions, match_row_ids
 from lfx.services.flow_operations.validation import (
     GraphPath,
+    changed_keyed_lists,
     changed_tables,
     find_edge_violations,
     validate_flow_data,
@@ -64,6 +65,7 @@ REPAIRS: dict[GraphViolationCode, str] = {
     GraphViolationCode.TABLE_ROW_ID_MISSING: "assigned a generated row id",
     GraphViolationCode.TABLE_ROW_ID_DUPLICATE: "assigned a generated row id; the first row keeps the id",
     GraphViolationCode.TABLE_ROW_POS_INVALID: "assigned a position that keeps the row where it is stored",
+    GraphViolationCode.LIST_ITEM_MISSING_POS: "assigned the midpoint of its array neighbours' positions",
     GraphViolationCode.EDGE_HANDLE_FORM_MISSING: "derived the missing form of the handle from the one present",
     GraphViolationCode.EDGE_TOUCHES_NOTE: "dropped the edge",
 }
@@ -131,6 +133,12 @@ def repair_flow_data(flow_data: Any, *, base: Any = None) -> RepairResult:
         for table in changed_tables(base, repaired):
             node_id = repaired["nodes"][table.path[1]]["id"]
             _repair_table(table.rows, table.path, fix, stored.get((node_id, table.path[-2])))
+        position_key = load_node_schema().table.position
+        for path, items in changed_keyed_lists(base, repaired):
+            if any(not isinstance(item, dict) for item in items):
+                continue
+            for index in fill_missing_positions(items):
+                fix(GraphViolationCode.LIST_ITEM_MISSING_POS, (*path, index, position_key))
         _repair_changed_edges(repaired, base, fix)
 
     # Repair must never return a graph the strict path would refuse.
