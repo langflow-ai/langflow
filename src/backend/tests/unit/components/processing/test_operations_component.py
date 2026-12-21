@@ -600,6 +600,19 @@ class TestTextOperations:
         assert result["name"].tolist() == ["Alice", "Bob"]
         assert result["age"].tolist() == [30, 25]
 
+    def test_text_to_dataframe_reads_escaped_separator_as_cell_text(self):
+        component = OperationsComponent(
+            text_input="| Plan | Label |\n| --- | --- |\n| Plus | One \\| Two |\n| Pro | Three \\| |",
+            operation=[{"name": "Text to DataFrame"}],
+            table_separator="|",
+            has_header=True,
+        )
+
+        result = component.as_dataframe()
+
+        assert list(result.columns) == ["Plan", "Label"]
+        assert result.to_numpy().tolist() == [["Plus", "One | Two"], ["Pro", "Three |"]]
+
     def test_text_to_dataframe_preserves_headerless_delimiter_like_rows(self):
         component = OperationsComponent(
             text_input="Alice|30\n---|:--\nBob|25",
