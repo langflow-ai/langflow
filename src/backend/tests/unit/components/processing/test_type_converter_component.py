@@ -4,6 +4,7 @@ from io import StringIO
 import pandas as pd
 import pytest
 from lfx.components.processing.converter import TypeConverterComponent
+from lfx.helpers.data import safe_convert
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
@@ -297,6 +298,29 @@ class TestTypeConverterComponent(ComponentTestBaseWithoutClient):
         assert records[0] == {"order_id": "00123", "qty": 2}
         assert pd.isna(records[1]["order_id"])
         assert records[1]["qty"] == 1
+
+    def test_message_with_csv_table_keeps_leading_zeros_in_markdown_output(self, component_class):
+        """Test Table markdown rendering keeps zeros with blank cells and zero-padded decimals."""
+        empty_cell_csv = "id,qty\n00123,2\n,1\n007,3\n"
+        empty_table = component_class(
+            input_data=Message(text=empty_cell_csv),
+            output_type="Table",
+            auto_parse=True,
+        ).convert_to_dataframe()
+        for markdown in (safe_convert(empty_table, clean_data=True), empty_table.to_message().text):
+            rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in markdown.splitlines()[2:]]
+            assert rows == [["00123", "2"], ["", "1"], ["007", "3"]]
+            assert "nan" not in markdown.lower()
+
+        decimal_csv = "id,qty\na,2\nb,00.1\n"
+        decimal_table = component_class(
+            input_data=Message(text=decimal_csv),
+            output_type="Table",
+            auto_parse=True,
+        ).convert_to_dataframe()
+        for markdown in (safe_convert(decimal_table, clean_data=True), decimal_table.to_message().text):
+            rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in markdown.splitlines()[2:]]
+            assert rows == [["a", "2"], ["b", "00.1"]]
 
     def test_message_with_valid_csv_to_dataframe(self, component_class):
         """Test converting Message to DataFrame."""
