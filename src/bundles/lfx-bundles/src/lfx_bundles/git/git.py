@@ -469,12 +469,17 @@ class GitLoaderComponent(Component):
         )
 
     async def load_documents(self) -> list[Data]:
+        def _load_all(gitloader: GitLoader) -> list[Data]:
+            return [Data.from_document(doc) for doc in gitloader.lazy_load()]
+
+        # Keep abandon_on_cancel=False so cancellation waits for the clone worker
+        # to finish (and close the Repo) before temp_clone_dir removes the directory.
         if getattr(self, "repo_source", None) == "Local":
             gitloader = await self.build_gitloader()
-            data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
+            data = await run_sync(_load_all, gitloader, abandon_on_cancel=False)
         else:
             async with self.temp_clone_dir() as temp_dir:
                 gitloader = await self.build_gitloader(repo_path=temp_dir)
-                data = [Data.from_document(doc) async for doc in gitloader.alazy_load()]
+                data = await run_sync(_load_all, gitloader, abandon_on_cancel=False)
         self.status = data
         return data

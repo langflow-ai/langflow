@@ -396,6 +396,87 @@ class TestGitLoaderComponent:
         assert len(clone_dirs) == 1
         assert not await anyio.Path(clone_dirs[0]).exists()
 
+    async def test_remote_load_documents_waits_for_clone_worker_before_cleanup(self, monkeypatch):
+        import threading
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        import anyio
+        import git
+        import lfx.components.git.git as git_module
+
+        events: list[str] = []
+        worker_started = threading.Event()
+        allow_worker_finish = threading.Event()
+        clone_dirs: list[Path] = []
+        real_remove = git_module._remove_temp_directory
+
+        def slow_clone(_url, repo_path, env=None):  # noqa: ARG001
+            events.append("worker_started")
+            worker_started.set()
+            assert allow_worker_finish.wait(timeout=5)
+            repo = git.Repo.init(repo_path, initial_branch="main")
+            (Path(repo_path) / "README.md").write_text("late write\n", encoding="utf-8")
+            repo.index.add(["README.md"])
+            with repo.config_writer() as config:
+                config.set_value("user", "name", "Test User")
+                config.set_value("user", "email", "test@example.com")
+            repo.index.commit("init")
+            events.append("worker_finished")
+            return repo
+
+        def tracked_remove(temp_dir: str) -> None:
+            events.append("cleanup_started")
+            real_remove(temp_dir)
+
+        monkeypatch.setattr(git_module, "validate_git_repository_url", lambda _: None)
+        monkeypatch.setattr(git_module, "_remove_temp_directory", tracked_remove)
+        monkeypatch.setattr(git.Repo, "clone_from", slow_clone)
+
+        component = git_module.GitLoaderComponent(
+            repo_source="Remote",
+            clone_url="https://example.com/repo.git",
+            branch="main",
+        )
+        original_temp_clone_dir = component.temp_clone_dir
+
+        @asynccontextmanager
+        async def tracked_temp_clone_dir():
+            async with original_temp_clone_dir() as temp_dir:
+                clone_dirs.append(Path(temp_dir))
+                yield temp_dir
+
+        monkeypatch.setattr(component, "temp_clone_dir", tracked_temp_clone_dir)
+
+        inner_scope_ready = anyio.Event()
+        inner_scope: anyio.CancelScope | None = None
+
+        async def run_load():
+            nonlocal inner_scope
+            with anyio.CancelScope() as scope:
+                inner_scope = scope
+                inner_scope_ready.set()
+                await component.load_documents()
+
+        async with anyio.create_task_group() as tg:
+            tg.start_soon(run_load)
+            await inner_scope_ready.wait()
+            await anyio.to_thread.run_sync(worker_started.wait, 5)
+            try:
+                assert inner_scope is not None
+                inner_scope.cancel()
+                await anyio.sleep(0.05)
+                # Cleanup must not start until the in-flight clone worker exits.
+                assert events == ["worker_started"]
+                assert clone_dirs
+                assert clone_dirs[0].exists()
+            finally:
+                allow_worker_finish.set()
+
+        assert events == ["worker_started", "worker_finished", "cleanup_started"]
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
     async def test_load_documents_combines_confinement_and_filters(self, gitloader_repo_with_symlinks):
         from lfx.components.git.git import GitLoaderComponent
 
