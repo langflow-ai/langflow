@@ -132,6 +132,24 @@ class TestAccumulateUpstreamTokenUsage:
         assert result.output_tokens == 50
         assert result.total_tokens == 150
 
+    def test_scans_edges_once_for_upstream_cycle(self):
+        """Walking a cycle should count each vertex once without rescanning the graph."""
+        llm = _make_vertex_stub("LLM-1", token_usage=Usage(input_tokens=10, output_tokens=5, total_tokens=15))
+        loop = _make_vertex_stub("Loop-1")
+        output = _make_vertex_stub("ChatOutput-1", is_output=True)
+        edges = MagicMock(spec=list)
+        edges.__iter__.return_value = [
+            _make_edge("LLM-1", "Loop-1"),
+            _make_edge("Loop-1", "LLM-1"),
+            _make_edge("Loop-1", "ChatOutput-1"),
+        ]
+        _wire_graph(output, {"LLM-1": llm, "Loop-1": loop}, edges)
+
+        result = output._accumulate_upstream_token_usage()
+
+        assert result == Usage(input_tokens=10, output_tokens=5, total_tokens=15)
+        edges.__iter__.assert_called_once()
+
     def test_includes_own_token_usage(self):
         """Output vertex with its own _token_usage includes it in the total."""
         llm = _make_vertex_stub(
