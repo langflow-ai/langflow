@@ -16,6 +16,10 @@ describe("isComponentsGroupCategory", () => {
     expect(isComponentsGroupCategory("openai", ITEMS)).toBe(false);
   });
 
+  it("excludes the FunASR bundle", () => {
+    expect(isComponentsGroupCategory("funasr", ITEMS)).toBe(false);
+  });
+
   it("excludes MCP", () => {
     expect(isComponentsGroupCategory("MCP", ITEMS)).toBe(false);
   });

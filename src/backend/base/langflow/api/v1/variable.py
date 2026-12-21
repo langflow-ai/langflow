@@ -16,6 +16,7 @@ from lfx.base.models.unified_models import (
 from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
 from lfx.services.settings.constants import AGENTIC_VARIABLES
 from sqlalchemy.exc import NoResultFound
+from sqlmodel import col
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.model_provider_policy_scope import ProviderPolicyAttributesDependency
@@ -393,9 +394,9 @@ async def update_variable(
         existing_variable = await authorized_or_owner_scoped(
             session,
             Variable,
-            id_column=Variable.id,
+            id_column=col(Variable.id),
             resource_id=variable_id,
-            owner_column=Variable.user_id,
+            owner_column=col(Variable.user_id),
             owner_id=current_user.id,
         )
         if existing_variable is None or is_oauth_registration_variable(existing_variable.name):
@@ -518,9 +519,9 @@ async def delete_variable(
         variable_to_delete = await authorized_or_owner_scoped(
             session,
             Variable,
-            id_column=Variable.id,
+            id_column=col(Variable.id),
             resource_id=variable_id,
-            owner_column=Variable.user_id,
+            owner_column=col(Variable.user_id),
             owner_id=current_user.id,
         )
         if variable_to_delete is None or is_oauth_registration_variable(variable_to_delete.name):
