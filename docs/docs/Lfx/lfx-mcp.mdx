@@ -174,11 +174,12 @@ For more information, see [Call Langflow Assistant with `lfx-mcp`](/langflow-ass
 ## Install the Langflow plugin
 
 Instead of adding the server by hand, you can install the Langflow plugin for your agent.
-The plugin adds `lfx-mcp`, pinned to a tested `lfx` version, and a `langflow` skill that teaches the agent the build workflow.
-The workspace tools in [Manage your workspace from the agent](#manage-your-workspace-from-the-agent) need `lfx` 1.15.0 or later.
+The plugin adds `lfx-mcp`, pinned to a tested `lfx` version, and a `langflow` skill that teaches the agent how to build, undo, debug, and check flows.
+The plugin works with Langflow 1.14 and later. Against a 1.14 server, `get_open_flows` and `open_page` are not available; every other tool works.
+Each plugin also takes the tool groups to load, as described in [Manage your workspace from the agent](#manage-your-workspace-from-the-agent).
 The plugins live in the [langflow-agent-plugins](https://github.com/langflow-ai/langflow-agent-plugins) repository.
 
-The first start downloads `lfx` and its dependencies, about 750 MB, which can take longer than an agent waits for an MCP server.
+The first start downloads `lfx` and its dependencies, about 700 MB, which can take longer than an agent waits for an MCP server.
 Download it once before you install the plugin:
 
 ```bash
@@ -193,7 +194,7 @@ claude plugin marketplace add langflow-ai/langflow-agent-plugins
 claude plugin install langflow@langflow
 ```
 
-Then, in a Claude Code session, run `/plugin configure langflow@langflow` and enter the server URL and the API key.
+Then, in a Claude Code session, run `/plugin configure langflow@langflow` and enter the server URL, the API key, and optionally the tool groups.
 Claude Code stores the key in its credential store.
 
 </TabItem>
@@ -215,13 +216,15 @@ Codex passes only the variables the plugin lists to the server: these two, `LANG
 gemini extensions install https://github.com/langflow-ai/langflow-agent-plugins
 ```
 
-Gemini CLI asks for the server URL and the API key during the install, and stores the key in the system keychain.
+Gemini CLI asks for the server URL, the API key, and the tool groups during the install, and stores the key in the system keychain.
+Leave the tool groups empty for the default groups.
 
 </TabItem>
 <TabItem value="bob" label="Bob">
 
 Bob 2.3.0 or later loads plugins from `~/.bob/plugins/`.
 Clone the repository, copy `bob/mcp.json` and the `skills` folder to `~/.bob/plugins/langflow/`, and set `LANGFLOW_SERVER_URL` and `LANGFLOW_API_KEY` as user environment variables.
+On macOS, quit Bob and start it from a terminal where both variables are set, so Bob receives them.
 For the full steps, see the repository's README.
 
 </TabItem>
