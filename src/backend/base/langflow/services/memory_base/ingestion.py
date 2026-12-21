@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from lfx.log.logger import logger
+from lfx.workflow.end_user_identity import ANONYMOUS_SESSION_PREFIX
 from sqlmodel import col, func, select
 
 from langflow.api.utils.kb_helpers import (
@@ -155,7 +156,11 @@ async def on_flow_output(
     1. Record the workflow run in the tracking table (inside _maybe_trigger).
     2. Count uncovered WORKFLOW runs for this session.
     3. If count >= threshold, fire ingestion task.
+
+    An anonymous serving run is never captured: its ``anon::`` session is a throwaway that persists nothing.
     """
+    if session_id.startswith(ANONYMOUS_SESSION_PREFIX):
+        return
     async with session_scope() as db:
         stmt = (
             select(MemoryBase).where(MemoryBase.flow_id == flow_id).where(MemoryBase.auto_capture == True)  # noqa: E712

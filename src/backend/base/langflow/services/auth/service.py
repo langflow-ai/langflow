@@ -1501,8 +1501,17 @@ class AuthService(BaseAuthService):
             logger.error(f"Webhook API key validation error: {exc}")
             raise HTTPException(status_code=403, detail="API key authentication failed") from exc
 
-        # The helper already enforces ownership and raises 404 if not found or not owned
-        await get_user_by_flow_id_or_endpoint_name(flow_id, user_id=authenticated_user.id)
+        # The helper already enforces ownership and raises 404 if not found or not owned. A plane that registered an
+        # owner-equivalence predicate (a service account running its deployer's flows) may accept a non-owner here.
+        try:
+            await get_user_by_flow_id_or_endpoint_name(flow_id, user_id=authenticated_user.id)
+        except HTTPException as exc:
+            from langflow.api.utils.owner_equivalence import webhook_caller_may_act_as_owner
+
+            if exc.status_code != status.HTTP_404_NOT_FOUND or not await webhook_caller_may_act_as_owner(
+                flow_id, authenticated_user
+            ):
+                raise
 
         return authenticated_user
 

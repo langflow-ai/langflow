@@ -1,3 +1,5 @@
+from typing import Any
+
 import httpx
 from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
@@ -108,7 +110,7 @@ class WorldRouterComponent(LCModelComponent):
             msg = "Please select a model"
             raise ValueError(msg)
 
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "model": self.model_name,
             "openai_api_key": SecretStr(self.api_key).get_secret_value(),
             "openai_api_base": WORLDROUTER_API_BASE,

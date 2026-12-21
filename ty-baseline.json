@@ -2493,12 +2493,6 @@
         "lineCount": 1
       },
       {
-        "rule": "invalid-argument-type",
-        "startColumn": 45,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
         "rule": "deprecated",
         "startColumn": 1,
         "endColumn": 31,
@@ -2508,18 +2502,6 @@
         "rule": "deprecated",
         "startColumn": 1,
         "endColumn": 31,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 93,
-        "endColumn": 100,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 20,
-        "endColumn": 27,
         "lineCount": 1
       },
       {
