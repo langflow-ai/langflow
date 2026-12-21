@@ -4,7 +4,7 @@
  * A flow graph that the engine keeps loaded, to apply or replay many
  * batches on it. A refused batch changes nothing.
  */
-class GraphState {
+export class GraphState {
     __destroy_into_raw() {
         const ptr = this.__wbg_ptr;
         this.__wbg_ptr = 0;
@@ -140,7 +140,6 @@ class GraphState {
     }
 }
 if (Symbol.dispose) GraphState.prototype[Symbol.dispose] = GraphState.prototype.free;
-exports.GraphState = GraphState;
 
 /**
  * r" Rows with `new_rows` appended, each with a new id one position past the last.
@@ -148,7 +147,7 @@ exports.GraphState = GraphState;
  * @param {string} new_rows
  * @returns {string}
  */
-function appendTableRows(rows, new_rows) {
+export function appendTableRows(rows, new_rows) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -176,7 +175,6 @@ function appendTableRows(rows, new_rows) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.appendTableRows = appendTableRows;
 
 /**
  * Apply operations to a graph, with every rule. Returns `{"flow_data", ...}`
@@ -190,7 +188,7 @@ exports.appendTableRows = appendTableRows;
  * @param {any} options
  * @returns {string}
  */
-function apply(flow, operations, options) {
+export function apply(flow, operations, options) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -219,7 +217,6 @@ function apply(flow, operations, options) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.apply = apply;
 
 /**
  * r" A revision with a restore's fixes applied, after checking each one.
@@ -228,7 +225,7 @@ exports.apply = apply;
  * @param {string} fixes
  * @returns {string}
  */
-function applyRestoreFixes(revision_graph, stored, fixes) {
+export function applyRestoreFixes(revision_graph, stored, fixes) {
     let deferred5_0;
     let deferred5_1;
     try {
@@ -258,7 +255,6 @@ function applyRestoreFixes(revision_graph, stored, fixes) {
         wasm.__wbindgen_export4(deferred5_0, deferred5_1, 1);
     }
 }
-exports.applyRestoreFixes = applyRestoreFixes;
 
 /**
  * r" A node with ids on the tables it adds or changes relative to `previous`.
@@ -267,7 +263,7 @@ exports.applyRestoreFixes = applyRestoreFixes;
  * @param {boolean | null} [editor]
  * @returns {string}
  */
-function assignChangedNodeTableRowIds(node, previous, editor) {
+export function assignChangedNodeTableRowIds(node, previous, editor) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -295,7 +291,6 @@ function assignChangedNodeTableRowIds(node, previous, editor) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.assignChangedNodeTableRowIds = assignChangedNodeTableRowIds;
 
 /**
  * r" `target` with ids on the tables it adds or changes relative to `base`.
@@ -304,7 +299,7 @@ exports.assignChangedNodeTableRowIds = assignChangedNodeTableRowIds;
  * @param {boolean | null} [editor]
  * @returns {string}
  */
-function assignChangedTableRowIds(base, target, editor) {
+export function assignChangedTableRowIds(base, target, editor) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -332,7 +327,6 @@ function assignChangedTableRowIds(base, target, editor) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.assignChangedTableRowIds = assignChangedTableRowIds;
 
 /**
  * r" Rows with the ids and positions a write needs. With `editor`, a gap with
@@ -342,7 +336,7 @@ exports.assignChangedTableRowIds = assignChangedTableRowIds;
  * @param {boolean | null} [editor]
  * @returns {string}
  */
-function assignRowIds(rows, previous, editor) {
+export function assignRowIds(rows, previous, editor) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -370,7 +364,6 @@ function assignRowIds(rows, previous, editor) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.assignRowIds = assignRowIds;
 
 /**
  * r" A node being added, with ids on every table.
@@ -378,7 +371,7 @@ exports.assignRowIds = assignRowIds;
  * @param {boolean | null} [editor]
  * @returns {string}
  */
-function assignTableRowIds(node, editor) {
+export function assignTableRowIds(node, editor) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -404,14 +397,13 @@ function assignTableRowIds(node, editor) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.assignTableRowIds = assignTableRowIds;
 
 /**
- * r" A JSON value in RFC 8785 canonical form.
+ * r" A JSON value as canonical text: keys sorted, no spaces.
  * @param {string} value
  * @returns {string}
  */
-function canonicalJson(value) {
+export function canonicalJson(value) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -437,7 +429,6 @@ function canonicalJson(value) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.canonicalJson = canonicalJson;
 
 /**
  * r" The fixes that turn a revision's edges as read into the edges its preview shows.
@@ -445,7 +436,7 @@ exports.canonicalJson = canonicalJson;
  * @param {string} shown
  * @returns {string}
  */
-function edgeFixes(read, shown) {
+export function edgeFixes(read, shown) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -473,7 +464,6 @@ function edgeFixes(read, shown) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.edgeFixes = edgeFixes;
 
 /**
  * r" The part of the fixes that touches the given edges.
@@ -481,7 +471,7 @@ exports.edgeFixes = edgeFixes;
  * @param {string} edge_ids
  * @returns {string}
  */
-function fixesForEdges(fixes, edge_ids) {
+export function fixesForEdges(fixes, edge_ids) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -509,14 +499,13 @@ function fixesForEdges(fixes, edge_ids) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.fixesForEdges = fixesForEdges;
 
 /**
  * r" The SHA-256 hex digest of a graph's canonical form.
  * @param {string} flow
  * @returns {string}
  */
-function graphHash(flow) {
+export function graphHash(flow) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -542,7 +531,6 @@ function graphHash(flow) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.graphHash = graphHash;
 
 /**
  * r" Whether two graphs are the same graph.
@@ -550,7 +538,7 @@ exports.graphHash = graphHash;
  * @param {string} right
  * @returns {boolean}
  */
-function graphsEqual(left, right) {
+export function graphsEqual(left, right) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(left, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
@@ -569,13 +557,12 @@ function graphsEqual(left, right) {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
 }
-exports.graphsEqual = graphsEqual;
 
 /**
  * A new random edge id in the editor's format.
  * @returns {string}
  */
-function newEdgeId() {
+export function newEdgeId() {
     let deferred1_0;
     let deferred1_1;
     try {
@@ -591,13 +578,12 @@ function newEdgeId() {
         wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
     }
 }
-exports.newEdgeId = newEdgeId;
 
 /**
  * A new random table row id in the editor's format.
  * @returns {string}
  */
-function newTableRowId() {
+export function newTableRowId() {
     let deferred1_0;
     let deferred1_1;
     try {
@@ -613,13 +599,12 @@ function newTableRowId() {
         wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
     }
 }
-exports.newTableRowId = newTableRowId;
 
 /**
  * The node schema the engine reads, as JSON text.
  * @returns {string}
  */
-function nodeSchema() {
+export function nodeSchema() {
     let deferred1_0;
     let deferred1_1;
     try {
@@ -635,7 +620,6 @@ function nodeSchema() {
         wasm.__wbindgen_export4(deferred1_0, deferred1_1, 1);
     }
 }
-exports.nodeSchema = nodeSchema;
 
 /**
  * r" The operations that turn `base` into `target`, checked by replay.
@@ -643,7 +627,7 @@ exports.nodeSchema = nodeSchema;
  * @param {string} target
  * @returns {string}
  */
-function opsDiff(base, target) {
+export function opsDiff(base, target) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -671,14 +655,13 @@ function opsDiff(base, target) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.opsDiff = opsDiff;
 
 /**
  * r" Rows in order, by `(__pos__, __id__)`, or as stored for a legacy table.
  * @param {string} rows
  * @returns {string}
  */
-function orderedRows(rows) {
+export function orderedRows(rows) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -704,7 +687,6 @@ function orderedRows(rows) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.orderedRows = orderedRows;
 
 /**
  * r#" Repair what has one fix. Returns `{"flow_data", "fixes"}`. It throws"#
@@ -713,7 +695,7 @@ exports.orderedRows = orderedRows;
  * @param {string | null} [base]
  * @returns {string}
  */
-function repair(flow, base) {
+export function repair(flow, base) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -741,7 +723,6 @@ function repair(flow, base) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.repair = repair;
 
 /**
  * Replay stored operations on a graph, with no rule. Returns
@@ -755,7 +736,7 @@ exports.repair = repair;
  * @param {any} options
  * @returns {string}
  */
-function replay(flow, operations, options) {
+export function replay(flow, operations, options) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -784,14 +765,13 @@ function replay(flow, operations, options) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.replay = replay;
 
 /**
  * r" A flow whose top-level tables have their rows in order and without `__id__` and `__pos__`.
  * @param {string} flow
  * @returns {string}
  */
-function stripFlowTableRowKeys(flow) {
+export function stripFlowTableRowKeys(flow) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -817,14 +797,13 @@ function stripFlowTableRowKeys(flow) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.stripFlowTableRowKeys = stripFlowTableRowKeys;
 
 /**
  * r" Rows in order and without `__id__` and `__pos__`.
  * @param {string} rows
  * @returns {string}
  */
-function stripRowKeys(rows) {
+export function stripRowKeys(rows) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -850,14 +829,13 @@ function stripRowKeys(rows) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.stripRowKeys = stripRowKeys;
 
 /**
  * r" The names of a node's template fields whose value is a table.
  * @param {string} node
  * @returns {string}
  */
-function tableFields(node) {
+export function tableFields(node) {
     let deferred3_0;
     let deferred3_1;
     try {
@@ -883,16 +861,14 @@ function tableFields(node) {
         wasm.__wbindgen_export4(deferred3_0, deferred3_1, 1);
     }
 }
-exports.tableFields = tableFields;
 
 /**
  * r" Every rule a graph breaks, as a JSON list of violations.
  * @param {string} flow
  * @param {string | null} [base]
- * @param {boolean | null} [check_values]
  * @returns {string}
  */
-function validate(flow, base, check_values) {
+export function validate(flow, base) {
     let deferred4_0;
     let deferred4_1;
     try {
@@ -901,7 +877,7 @@ function validate(flow, base, check_values) {
         const len0 = WASM_VECTOR_LEN;
         var ptr1 = isLikeNone(base) ? 0 : passStringToWasm0(base, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
         var len1 = WASM_VECTOR_LEN;
-        wasm.validate(retptr, ptr0, len0, ptr1, len1, isLikeNone(check_values) ? 0xFFFFFF : check_values ? 1 : 0);
+        wasm.validate(retptr, ptr0, len0, ptr1, len1);
         var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
         var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
         var r2 = getDataViewMemory0().getInt32(retptr + 4 * 2, true);
@@ -920,7 +896,6 @@ function validate(flow, base, check_values) {
         wasm.__wbindgen_export4(deferred4_0, deferred4_1, 1);
     }
 }
-exports.validate = validate;
 
 /**
  * r" Whether two JSON values are the same value.
@@ -928,7 +903,7 @@ exports.validate = validate;
  * @param {string} right
  * @returns {boolean}
  */
-function valuesEqual(left, right) {
+export function valuesEqual(left, right) {
     try {
         const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
         const ptr0 = passStringToWasm0(left, wasm.__wbindgen_export2, wasm.__wbindgen_export3);
@@ -947,7 +922,6 @@ function valuesEqual(left, right) {
         wasm.__wbindgen_add_to_stack_pointer(16);
     }
 }
-exports.valuesEqual = valuesEqual;
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
@@ -1105,7 +1079,15 @@ function takeObject(idx) {
 
 let cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
 cachedTextDecoder.decode();
+const MAX_SAFARI_DECODE_BYTES = 2146435072;
+let numBytesDecoded = 0;
 function decodeText(ptr, len) {
+    numBytesDecoded += len;
+    if (numBytesDecoded >= MAX_SAFARI_DECODE_BYTES) {
+        cachedTextDecoder = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true });
+        cachedTextDecoder.decode();
+        numBytesDecoded = len;
+    }
     return cachedTextDecoder.decode(getUint8ArrayMemory0().subarray(ptr, ptr + len));
 }
 
@@ -1124,8 +1106,99 @@ if (!('encodeInto' in cachedTextEncoder)) {
 
 let WASM_VECTOR_LEN = 0;
 
-const wasmPath = `${__dirname}/lfx_native_bg.wasm`;
-const wasmBytes = require('fs').readFileSync(wasmPath);
-const wasmModule = new WebAssembly.Module(wasmBytes);
-let wasmInstance = new WebAssembly.Instance(wasmModule, __wbg_get_imports());
-let wasm = wasmInstance.exports;
+let wasmModule, wasmInstance, wasm;
+function __wbg_finalize_init(instance, module) {
+    wasmInstance = instance;
+    wasm = instance.exports;
+    wasmModule = module;
+    cachedDataViewMemory0 = null;
+    cachedUint8ArrayMemory0 = null;
+    return wasm;
+}
+
+async function __wbg_load(module, imports) {
+    if (typeof Response === 'function' && module instanceof Response) {
+        if (!module.ok) {
+            throw new Error(`failed to fetch Wasm: ${module.status} ${module.statusText} fetching '${module.url}'`);
+        }
+
+        if (typeof WebAssembly.instantiateStreaming === 'function') {
+            try {
+                return await WebAssembly.instantiateStreaming(module, imports);
+            } catch (e) {
+                const validResponse = expectedResponseType(module.type);
+
+                if (validResponse && module.headers.get('Content-Type') !== 'application/wasm') {
+                    console.warn("`WebAssembly.instantiateStreaming` failed because your server does not serve Wasm with `application/wasm` MIME type. Falling back to `WebAssembly.instantiate` which is slower. Original error:\n", e);
+
+                } else { throw e; }
+            }
+        }
+
+        const bytes = await module.arrayBuffer();
+        return await WebAssembly.instantiate(bytes, imports);
+    } else {
+        const instance = await WebAssembly.instantiate(module, imports);
+
+        if (instance instanceof WebAssembly.Instance) {
+            return { instance, module };
+        } else {
+            return instance;
+        }
+    }
+
+    function expectedResponseType(type) {
+        switch (type) {
+            case 'basic': case 'cors': case 'default': return true;
+        }
+        return false;
+    }
+}
+
+function initSync(module) {
+    if (wasm !== undefined) return wasm;
+
+
+    if (module !== undefined) {
+        if (Object.getPrototypeOf(module) === Object.prototype) {
+            ({module} = module)
+        } else {
+            console.warn('using deprecated parameters for `initSync()`; pass a single object instead')
+        }
+    }
+
+    const imports = __wbg_get_imports();
+    if (!(module instanceof WebAssembly.Module)) {
+        module = new WebAssembly.Module(module);
+    }
+    const instance = new WebAssembly.Instance(module, imports);
+    return __wbg_finalize_init(instance, module);
+}
+
+async function __wbg_init(module_or_path) {
+    if (wasm !== undefined) return wasm;
+
+
+    if (module_or_path !== undefined) {
+        if (Object.getPrototypeOf(module_or_path) === Object.prototype) {
+            ({module_or_path} = module_or_path)
+        } else {
+            console.warn('using deprecated parameters for the initialization function; pass a single object instead')
+        }
+    }
+
+    if (module_or_path === undefined) {
+        module_or_path = new URL('lfx_native_bg.wasm', import.meta.url);
+    }
+    const imports = __wbg_get_imports();
+
+    if (typeof module_or_path === 'string' || (typeof Request === 'function' && module_or_path instanceof Request) || (typeof URL === 'function' && module_or_path instanceof URL)) {
+        module_or_path = fetch(module_or_path);
+    }
+
+    const { instance, module } = await __wbg_load(await module_or_path, imports);
+
+    return __wbg_finalize_init(instance, module);
+}
+
+export { initSync, __wbg_init as default };

@@ -82,7 +82,7 @@ export function assignRowIds(rows: string, previous?: string | null, editor?: bo
 export function assignTableRowIds(node: string, editor?: boolean | null): string;
 
 /**
- * r" A JSON value in RFC 8785 canonical form.
+ * r" A JSON value as canonical text: keys sorted, no spaces.
  */
 export function canonicalJson(value: string): string;
 
@@ -165,9 +165,71 @@ export function tableFields(node: string): string;
 /**
  * r" Every rule a graph breaks, as a JSON list of violations.
  */
-export function validate(flow: string, base?: string | null, check_values?: boolean | null): string;
+export function validate(flow: string, base?: string | null): string;
 
 /**
  * r" Whether two JSON values are the same value.
  */
 export function valuesEqual(left: string, right: string): boolean;
+
+export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
+
+export interface InitOutput {
+    readonly memory: WebAssembly.Memory;
+    readonly __wbg_graphstate_free: (a: number, b: number) => void;
+    readonly appendTableRows: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly apply: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly applyRestoreFixes: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => void;
+    readonly assignChangedNodeTableRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly assignChangedTableRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly assignRowIds: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly assignTableRowIds: (a: number, b: number, c: number, d: number) => void;
+    readonly canonicalJson: (a: number, b: number, c: number) => void;
+    readonly edgeFixes: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly fixesForEdges: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly graphHash: (a: number, b: number, c: number) => void;
+    readonly graphsEqual: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly graphstate_apply: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly graphstate_new: (a: number, b: number, c: number) => void;
+    readonly graphstate_replay: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly graphstate_toJson: (a: number, b: number) => void;
+    readonly newEdgeId: (a: number) => void;
+    readonly newTableRowId: (a: number) => void;
+    readonly nodeSchema: (a: number) => void;
+    readonly opsDiff: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly orderedRows: (a: number, b: number, c: number) => void;
+    readonly repair: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly replay: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+    readonly stripFlowTableRowKeys: (a: number, b: number, c: number) => void;
+    readonly stripRowKeys: (a: number, b: number, c: number) => void;
+    readonly tableFields: (a: number, b: number, c: number) => void;
+    readonly validate: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly valuesEqual: (a: number, b: number, c: number, d: number, e: number) => void;
+    readonly __wbindgen_export: (a: number) => void;
+    readonly __wbindgen_add_to_stack_pointer: (a: number) => number;
+    readonly __wbindgen_export2: (a: number, b: number) => number;
+    readonly __wbindgen_export3: (a: number, b: number, c: number, d: number) => number;
+    readonly __wbindgen_export4: (a: number, b: number, c: number) => void;
+}
+
+export type SyncInitInput = BufferSource | WebAssembly.Module;
+
+/**
+ * Instantiates the given `module`, which can either be bytes or
+ * a precompiled `WebAssembly.Module`.
+ *
+ * @param {{ module: SyncInitInput }} module - Passing `SyncInitInput` directly is deprecated.
+ *
+ * @returns {InitOutput}
+ */
+export function initSync(module: { module: SyncInitInput } | SyncInitInput): InitOutput;
+
+/**
+ * If `module_or_path` is {RequestInfo} or {URL}, makes a request and
+ * for everything else, calls `WebAssembly.instantiate` directly.
+ *
+ * @param {{ module_or_path: InitInput | Promise<InitInput> }} module_or_path - Passing `InitInput` directly is deprecated.
+ *
+ * @returns {Promise<InitOutput>}
+ */
+export default function __wbg_init (module_or_path?: { module_or_path: InitInput | Promise<InitInput> } | InitInput | Promise<InitInput>): Promise<InitOutput>;
