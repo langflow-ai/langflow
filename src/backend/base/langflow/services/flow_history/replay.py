@@ -12,7 +12,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from lfx.services.flow_operations import FlowOperationError, apply_flow_operations, graph_hash
+from lfx.services.flow_operations import FlowOperationError, apply_flow_operations
+from lfx.services.flow_operations.canonical import graph_hash_matches
 
 from langflow.services.flow_history.envelope import decode_row
 from langflow.services.flow_history.errors import FlowHistoryCorruptionError, FlowRevisionNotFoundError
@@ -56,7 +57,7 @@ async def reconstruct_graph(
 def verify_checkpoint(checkpoint: FlowVersion) -> None:
     """Raise when a checkpoint's graph no longer hashes to its stored hash."""
     try:
-        matches = graph_hash(checkpoint.data) == checkpoint.graph_hash
+        matches = graph_hash_matches(checkpoint.data, checkpoint.graph_hash)
     except FlowOperationError:
         matches = False
     if not matches:

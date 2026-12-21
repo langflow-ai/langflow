@@ -1,7 +1,7 @@
 """add flow operation history
 
 Revision ID: e3a7b9c1d5f2
-Revises: 310c015b3c92
+Revises: 2588178406cc
 Create Date: 2026-09-28
 
 Phase: EXPAND
@@ -38,7 +38,7 @@ from sqlalchemy.dialects import postgresql
 
 # revision identifiers, used by Alembic.
 revision: str = "e3a7b9c1d5f2"  # pragma: allowlist secret
-down_revision: str | None = "310c015b3c92"  # pragma: allowlist secret
+down_revision: str | None = "2588178406cc"  # pragma: allowlist secret
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

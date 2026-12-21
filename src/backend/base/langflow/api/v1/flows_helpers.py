@@ -11,7 +11,7 @@ import re
 import zipfile
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import aiofiles
 from anyio import Path
@@ -42,6 +42,7 @@ from langflow.services.database.models.flow.guards import (
     lock_flow_for_update,
 )
 from langflow.services.database.models.flow.model import (
+    GRAPH_WRITE_OPTION_FIELDS,
     AccessTypeEnum,
     Flow,
     FlowCreate,
@@ -188,6 +189,37 @@ async def _update_anonymous_access(session: AsyncSession, flow: Flow, update_dat
             )
         )
     ).first()
+
+
+async def _write_graph(
+    session: AsyncSession,
+    flow: Flow,
+    update_data: dict[str, Any],
+    *,
+    actor_id: UUID,
+    options: FlowCreate | FlowUpdate,
+    expected_version_token: UUID | None,
+) -> GraphWriteResult | None:
+    """Move ``data`` out of *update_data* and write it through the flow's history.
+
+    Only a graph change takes the writer's turn. A write without a graph, or one
+    that leaves the graph as it is, is not checked against ``If-Match``.
+    """
+    if "data" not in update_data:
+        return None
+    if update_data["data"] != flow.data:
+        await require_repaired_flow_token(session, flow, expected_version_token)
+    try:
+        return await write_flow_graph(
+            session,
+            flow,
+            update_data.pop("data"),
+            actor_id=actor_id,
+            options=options,
+            expected_version_token=expected_version_token,
+        )
+    except FlowHistoryError as exc:
+        raise history_http_error(exc) from exc
 
 
 def _refuse_unreadable_graph(flow_data: Any) -> None:
@@ -835,10 +867,18 @@ async def _update_existing_flow(
     if settings_service.settings.remove_api_keys:
         update_data = remove_api_keys(update_data)
 
-    graph_changed = "data" in update_data and update_data["data"] != existing_flow.data
-    previous_data = existing_flow.data
-
     await _update_anonymous_access(session, existing_flow, update_data)
+
+    # Taken before the graph moves into its history write, which removes ``data``.
+    written_fields = update_data.keys() & _UPDATABLE_FLOW_FIELDS
+    graph_write = await _write_graph(
+        session,
+        existing_flow,
+        update_data,
+        actor_id=actor_user_id,
+        options=flow,
+        expected_version_token=expected_version_token,
+    )
     _apply_update_data(existing_flow, update_data)
 
     await _validate_and_assign_folder(
@@ -967,12 +1007,18 @@ async def _patch_flow(
     if settings_service.settings.remove_api_keys:
         update_data = remove_api_keys(update_data)
 
-    # Only a graph change takes the writer's turn. A rename or a no-op save leaves
-    # the token alone on purpose — see the scope note in ``flow_conflict``.
-    graph_changed = "data" in update_data and update_data["data"] != db_flow.data
-    previous_data = db_flow.data
-
     await _update_anonymous_access(session, db_flow, update_data)
+
+    # Taken before the graph moves into its history write, which removes ``data``.
+    written_fields = update_data.keys() & _UPDATABLE_FLOW_FIELDS
+    graph_write = await _write_graph(
+        session,
+        db_flow,
+        update_data,
+        actor_id=user_id,
+        options=flow,
+        expected_version_token=expected_version_token,
+    )
     _apply_update_data(db_flow, update_data)
 
     # Validate fs_path if it was changed (will raise HTTPException if invalid).

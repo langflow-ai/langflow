@@ -24,7 +24,7 @@ from sqlmodel import Session
 from .test_migration_execution import _engine_url, _make_alembic_cfg, db_url  # noqa: F401
 
 HISTORY_REVISION = "e3a7b9c1d5f2"  # pragma: allowlist secret
-PREVIOUS_REVISION = "d4f1a6c8e2b7"  # pragma: allowlist secret
+PREVIOUS_REVISION = "2588178406cc"  # pragma: allowlist secret
 
 
 @pytest.fixture

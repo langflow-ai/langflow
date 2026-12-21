@@ -12,6 +12,7 @@ from fastapi_pagination import Params
 from lfx.base.mcp.constants import GLOBAL_VARIABLE_PLACEHOLDER_PATTERN
 from lfx.log.logger import logger
 from lfx.services.deps import injectable_session_scope, injectable_session_scope_readonly
+from lfx.services.flow_operations import strip_flow_table_row_keys
 from lfx.utils import exceptions as _exceptions
 from lfx.utils import flow_code as _flow_code
 from lfx.utils.validate_cloud import raise_error_if_astra_cloud_disable_component

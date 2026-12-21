@@ -29,7 +29,7 @@ from uuid import UUID
 
 from fastapi import HTTPException
 from pydantic import BaseModel
-from sqlmodel import col, select, update
+from sqlmodel import select
 
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
@@ -169,58 +169,3 @@ async def build_version_state(session: AsyncSession, db_flow: Flow) -> FlowVersi
         last_modified_by_username=await resolve_author_name(session, db_flow.last_modified_by),
         updated_at=db_flow.updated_at,
     )
-
-
-async def claim_version_token(
-    session: AsyncSession,
-    db_flow: Flow,
-    expected: UUID | None,
-) -> UUID | None:
-    """Take the right to write, atomically, and return the token that was claimed.
-
-    Comparing in Python after a ``SELECT ... FOR UPDATE`` is not enough: SQLite
-    ignores ``FOR UPDATE`` entirely, so concurrent writers all read the same token,
-    all pass the comparison, and all write — six simultaneous saves were accepted
-    where one should have been, which is precisely the lost update this exists to
-    stop. A single conditional UPDATE is indivisible on every backend: only the
-    writer that moves the row off *expected* proceeds.
-
-    Returns the newly claimed token, or None when there was nothing to claim
-    (no precondition sent, or a row an older release created without a token).
-    """
-    await _require_repaired_flow_token(session, db_flow, expected)
-    if expected is None or db_flow.version_token is None:
-        return None
-
-    claimed = uuid4()
-    # Callers assign *claimed* on success; syncing would also copy it onto a refused caller's cached row.
-    result = await session.exec(
-        update(Flow)
-        .where(col(Flow.id) == db_flow.id, col(Flow.version_token) == expected)
-        .values(version_token=claimed)
-        .execution_options(synchronize_session=False)
-    )
-    if result.rowcount == 0:
-        # No rollback here: rowcount 0 means nothing was written, and rolling back
-        # expires the caller's ORM objects — a later attribute access then raised
-        # MissingGreenlet and a loser got an opaque 500 instead of its conflict.
-
-        # Columns, not the cached Flow: it still holds the token this caller read, not the winner's.
-        row = (
-            await session.exec(
-                select(Flow.version_token, Flow.last_modified_by, Flow.updated_at).where(Flow.id == db_flow.id)
-            )
-        ).first()
-        current, author_id, modified_at = row if row else (None, None, None)
-        raise HTTPException(
-            status_code=409,
-            detail=build_conflict_detail(
-                flow_id=db_flow.id,
-                expected=expected,
-                current=current,
-                author_id=author_id,
-                author_name=await resolve_author_name(session, author_id),
-                modified_at=modified_at,
-            ),
-        )
-    return claimed
