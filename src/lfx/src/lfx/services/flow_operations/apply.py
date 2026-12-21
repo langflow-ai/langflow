@@ -272,6 +272,13 @@ def _apply_field_update(
             msg = f"{context}.path[{missing_at}]: list item does not exist: {part.key!r}"
         raise FlowOperationValidationError(msg)
 
+    if update.op == "set_field" and isinstance(path[-1], str) and not isinstance(parent, (dict, list)):
+        # A key on a scalar replaces its immediate parent.
+        prefix = path[:-1]
+        _validate_node_field_path(prefix, context=f"{context}.path")
+        replacement = update.model_copy(update={"path": prefix, "value": {path[-1]: update.value}})
+        return _apply_field_update(state, root, node, replacement, context=context)
+
     before = _write_last(state, node, parent, update, context=context)
     # A write inside a keyed list item must preserve its key and numeric position.
     for step in reversed(steps):

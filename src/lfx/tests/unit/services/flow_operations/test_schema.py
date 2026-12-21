@@ -18,7 +18,7 @@ def test_schema_file_is_versioned_json():
     raw = json.loads(NODE_SCHEMA_PATH.read_text(encoding="utf-8"))
 
     native_model = (
-        Path(__file__).resolve().parents[5] / "lfx-rs" / "crates" / "lfx-ops" / "src" / "flow" / "model.json"
+        Path(__file__).resolve().parents[5] / "lfx-rs" / "crates" / "lfwriter" / "src" / "flow" / "model.json"
     )
     assert NODE_SCHEMA_PATH.read_bytes() == native_model.read_bytes()
     assert raw["version"] == 2
