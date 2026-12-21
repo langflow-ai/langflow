@@ -12,7 +12,8 @@ from uuid import uuid4
 
 import pytest
 from ag_ui.core import StepFinishedEvent, StepStartedEvent
-from lfx.components.input_output import ChatInput
+from langchain_core.messages import AIMessage
+from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.custom.custom_component.component import Component
 from lfx.graph import Graph
 from lfx.graph.edge.base import Edge
@@ -1294,6 +1295,29 @@ def test_vertex_raw_event_metrics_no_optional_fields():
 
     # The metrics should contain only timestamp when no optional fields are provided
     assert len(metrics) == 1
+
+
+_MULTIMODAL_CONTENT = [
+    {"type": "text", "text": "a\nb"},
+    {"type": "image_url", "image_url": {"url": "https://example.com/c.png"}},
+]
+
+
+@pytest.mark.parametrize(("content", "expected"), [(_MULTIMODAL_CONTENT, _MULTIMODAL_CONTENT), ("a\nb", "a\n\nb")])
+def test_interface_vertex_builds_artifacts_from_ai_message(content, expected):
+    """A chat output whose text result is an AIMessage builds artifacts through from_message."""
+    chat_input = ChatInput(_id="chat_input")
+    chat_output = ChatOutput(_id="chat_output")
+    chat_output.set(input_value=chat_input.message_response)
+    vertex = Graph(chat_input, chat_output, flow_id="test_flow").get_vertex("chat_output")
+    assert isinstance(vertex, vertex_types_module.InterfaceVertex)
+    vertex.results = {"text": AIMessage(content=content)}
+
+    vertex._process_chat_component()
+
+    assert vertex.artifacts["message"] == expected
+    assert vertex.artifacts["type"] == "message"
+    assert vertex.artifacts["sender"] == "Machine"
 
 
 def test_component_vertex_extract_messages_coerces_uuid_session_id():
