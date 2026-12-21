@@ -187,3 +187,20 @@ def test_apply_elevenlabs_config_preserves_explicit_voice_on_toggle():
 
     vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": None})
     assert config.elevenlabs_voice == "chosen-voice"
+
+
+def test_elevenlabs_audio_active_requires_selected_voice():
+    """Enabled without a voice keeps OpenAI audio; explicit voice activates ElevenLabs."""
+    config = vm.VoiceConfig("session-1")
+
+    assert vm.elevenlabs_audio_active(config) is False
+
+    vm.apply_elevenlabs_config(config, {"enabled": True})
+    assert config.use_elevenlabs is True
+    assert vm.elevenlabs_audio_active(config) is False
+
+    vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": "chosen-voice"})
+    assert vm.elevenlabs_audio_active(config) is True
+
+    vm.apply_elevenlabs_config(config, {"enabled": False})
+    assert vm.elevenlabs_audio_active(config) is False
