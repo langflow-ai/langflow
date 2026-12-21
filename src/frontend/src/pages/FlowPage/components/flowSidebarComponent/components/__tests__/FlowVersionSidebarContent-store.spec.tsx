@@ -607,6 +607,7 @@ describe("FlowVersionSidebarContent store behavior", () => {
       "recovery",
       "entry-1",
       null,
+      [],
     );
     expect(onVersionLinkConsumed).toHaveBeenCalledTimes(1);
     expect(require("@/controllers/API/api").api.post).not.toHaveBeenCalled();

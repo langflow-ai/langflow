@@ -384,7 +384,11 @@ describe("inverse operations", () => {
         id: "k",
         data: {
           node: {
-            outputs: [{ name: "a" }, { name: "b" }, { name: "c" }],
+            outputs: [
+              { name: "a", __pos__: 1 },
+              { name: "b", __pos__: 2 },
+              { name: "c", __pos__: 3 },
+            ],
             template: {
               rows: {
                 type: "table",
@@ -415,7 +419,7 @@ describe("inverse operations", () => {
     };
   };
 
-  it("puts a removed output back where it was", () => {
+  it("puts a removed output back at its original position", () => {
     const { after, undone, before } = roundTrip([
       {
         id: "k",
@@ -425,7 +429,7 @@ describe("inverse operations", () => {
     ]);
 
     expect(canonical(after)).not.toBe(canonical(before));
-    expect(undone.nodes[0]).toEqual(before.nodes[0]);
+    expect(graphsEqual(undone, before)).toBe(true);
   });
 
   it("appends an added row and removes it again", () => {
@@ -471,7 +475,7 @@ describe("inverse operations", () => {
         id: "k",
         op: "set_field",
         path: ["data", "node", "outputs", { key: "d" }],
-        value: { name: "d" },
+        value: { name: "d", __pos__: 4 },
       },
       {
         id: "k",
@@ -486,7 +490,7 @@ describe("inverse operations", () => {
       },
     ]);
 
-    expect(undone.nodes[0]).toEqual(before.nodes[0]);
+    expect(graphsEqual(undone, before)).toBe(true);
   });
 
   it("restores the edges a removed node took with it, even stale ones", () => {

@@ -256,12 +256,23 @@ const useSaveFlow = () => {
             setSaveLoading(false);
             reject(e);
           };
-          const persistFlow = () => {
-            mutateAsync(updatePayload).then((response) => {
-              const updatedFlow = keepBuiltOnGraph(
-                response,
-                updatePayload,
-                useFlowsManagerStore.getState().currentFlow,
+          const handleSaved = (response: FlowType) => {
+            const updatedFlow = keepBuiltOnGraph(
+              response,
+              updatePayload,
+              useFlowsManagerStore.getState().currentFlow,
+            );
+            const flows = useFlowsManagerStore.getState().flows;
+            setSaveLoading(false);
+            if (flows) {
+              // updates flow in state
+              setFlows(
+                flows.map((flow) => {
+                  if (flow.id === updatedFlow.id) {
+                    return updatedFlow;
+                  }
+                  return flow;
+                }),
               );
               // Only update useFlowStore.currentFlow when on the flow page.
               // When saving from the list page (e.g., renaming via settings modal),
