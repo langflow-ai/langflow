@@ -5,12 +5,20 @@ from __future__ import annotations
 import asyncio
 import os
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
 from langflow.services.database.models.traces.model import SpanStatus, SpanType
-from langflow.services.tracing.native import NativeTracer
+from langflow.services.tracing.native import (
+    COMPONENT_EXECUTION_ATTRIBUTE,
+    COMPONENT_ID_ATTRIBUTE,
+    COMPONENT_LOGS_KEY,
+    COMPONENT_OUTPUT_NAMES_ATTRIBUTE,
+    NativeTracer,
+    component_execution_number,
+)
 from langflow.services.tracing.span_sorting import resolve_span_uuids, topological_sort_spans
 
 # ---------------------------------------------------------------------------
@@ -252,6 +260,145 @@ class TestFinalizePendingSpans:
         span = tracer.completed_spans[0]
         assert "prompt_tokens" not in span["attributes"]
         assert "total_tokens" not in span["attributes"]
+
+
+# ---------------------------------------------------------------------------
+# Component identity attributes (read by the run inspector)
+# ---------------------------------------------------------------------------
+
+
+def _vertex(vertex_id: str) -> SimpleNamespace:
+    return SimpleNamespace(id=vertex_id)
+
+
+class TestComponentIdentityAttributes:
+    def test_component_span_records_its_vertex_execution_and_output_names(self):
+        tracer = _make_tracer()
+        span_id = tracer.reserve_component_span("ChatInput-ab12c")
+        tracer.add_trace(span_id, "Chat Input (ChatInput-ab12c)", "chain", {}, vertex=_vertex("ChatInput-ab12c"))
+        tracer.end_trace(span_id, "Chat Input", outputs={"message": {"text": "hi"}})
+
+        attributes = tracer.completed_spans[0]["attributes"]
+        assert attributes[COMPONENT_ID_ATTRIBUTE] == "ChatInput-ab12c"
+        assert attributes[COMPONENT_EXECUTION_ATTRIBUTE] == 1
+        assert attributes[COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["message"]
+
+    def test_repeated_builds_count_executions_from_one(self):
+        tracer = _make_tracer()
+        for value in ("one", "two", "three"):
+            span_id = tracer.reserve_component_span("Echo-x1")
+            tracer.add_trace(span_id, "Echo (Echo-x1)", "chain", {"row": value}, vertex=_vertex("Echo-x1"))
+            tracer.end_trace(span_id, "Echo", outputs={"echo": value})
+
+        spans = tracer.completed_spans
+        assert [span["id"] for span in spans] == ["Echo-x1", "Echo-x1#2", "Echo-x1#3"]
+        assert [span["attributes"][COMPONENT_EXECUTION_ATTRIBUTE] for span in spans] == [1, 2, 3]
+        assert {span["attributes"][COMPONENT_ID_ATTRIBUTE] for span in spans} == {"Echo-x1"}
+
+    def test_output_names_leave_out_the_merged_error_and_logs(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Check-1", "Check (Check-1)", "chain", {}, vertex=_vertex("Check-1"))
+        tracer.end_trace(
+            "Check-1", "Check", outputs={"result": "ok"}, error=ValueError("boom"), logs=[{"message": "checked"}]
+        )
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] == {"result": "ok", "error": "boom", "logs": [{"message": "checked"}]}
+        assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["result"]
+
+    def test_output_names_include_an_output_named_error(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Check-1", "Check (Check-1)", "chain", {}, vertex=_vertex("Check-1"))
+        tracer.end_trace("Check-1", "Check", outputs={"error": "a value, not a failure"})
+
+        span = tracer.completed_spans[0]
+        assert span["error"] is None
+        assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["error"]
+
+    def test_an_output_named_logs_keeps_its_value_when_the_component_also_logs(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Audit-1", "Audit (Audit-1)", "chain", {}, vertex=_vertex("Audit-1"))
+        tracer.end_trace("Audit-1", "Audit", outputs={"logs": "an output value"}, logs=[{"message": "audited"}])
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] == {"logs": "an output value", COMPONENT_LOGS_KEY: [{"message": "audited"}]}
+        assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == ["logs"]
+
+    def test_an_output_named_error_keeps_its_value_when_the_component_fails(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Check-1", "Check (Check-1)", "chain", {}, vertex=_vertex("Check-1"))
+        tracer.end_trace("Check-1", "Check", outputs={"error": "an output value"}, error=ValueError("boom"))
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] == {"error": "an output value"}
+        assert span["error"] == "boom"
+
+    def test_event_spans_keep_merging_error_and_logs_under_their_usual_keys(self):
+        tracer = _make_tracer()
+        tracer.add_trace("hitl-1", "Human In The Loop", "chain", {}, {}, None)
+        tracer.end_trace(
+            "hitl-1", "Human In The Loop", outputs={"logs": "value"}, error=ValueError("boom"), logs=[{"message": "m"}]
+        )
+
+        assert tracer.completed_spans[0]["outputs"] == {"logs": [{"message": "m"}], "error": "boom"}
+
+    def test_a_build_without_outputs_records_an_empty_name_list(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Note-1", "Note (Note-1)", "chain", {}, vertex=_vertex("Note-1"))
+        tracer.end_trace("Note-1", "Note", outputs={})
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] is None
+        assert span["attributes"][COMPONENT_OUTPUT_NAMES_ATTRIBUTE] == []
+
+    def test_event_spans_without_a_vertex_carry_no_component_identity(self):
+        tracer = _make_tracer()
+        tracer.add_trace("hitl-1", "Human In The Loop", "chain", {}, {}, None)
+        tracer.end_trace("hitl-1", "Human In The Loop", outputs={"decision": "approve"})
+
+        attributes = tracer.completed_spans[0]["attributes"]
+        assert COMPONENT_ID_ATTRIBUTE not in attributes
+        assert COMPONENT_OUTPUT_NAMES_ATTRIBUTE not in attributes
+
+    def test_an_unended_build_keeps_its_identity_but_no_output_names(self):
+        tracer = _make_tracer()
+        span_id = tracer.reserve_component_span("ChatOutput-z9")
+        tracer.add_trace(span_id, "Chat Output (ChatOutput-z9)", "chain", {}, vertex=_vertex("ChatOutput-z9"))
+
+        tracer._finalize_pending_spans()
+
+        span = tracer.completed_spans[0]
+        assert span["outputs"] is None
+        assert span["attributes"] == {COMPONENT_ID_ATTRIBUTE: "ChatOutput-z9", COMPONENT_EXECUTION_ATTRIBUTE: 1}
+
+    def test_token_rollups_sit_beside_component_identity(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Agent-1", "Agent (Agent-1)", "agent", {}, vertex=_vertex("Agent-1"))
+        tracer._component_tokens["Agent-1"] = {"gen_ai.usage.input_tokens": 7, "gen_ai.usage.output_tokens": 3}
+        tracer.end_trace("Agent-1", "Agent", outputs={"response": "done"})
+
+        attributes = tracer.completed_spans[0]["attributes"]
+        assert attributes["gen_ai.usage.input_tokens"] == 7
+        assert attributes["gen_ai.usage.output_tokens"] == 3
+        assert attributes[COMPONENT_ID_ATTRIBUTE] == "Agent-1"
+
+    def test_langchain_spans_carry_no_component_identity(self):
+        tracer = _make_tracer()
+        tracer.add_trace("Agent-1", "Agent (Agent-1)", "agent", {}, vertex=_vertex("Agent-1"))
+        span_id = uuid4()
+        tracer.add_langchain_span(span_id, "ChatOpenAI", "llm", {"prompt": "hi"})
+        tracer.end_langchain_span(span_id, outputs={"text": "hello"}, component_span_id="Agent-1")
+
+        langchain_span = tracer.completed_spans[0]
+        assert langchain_span["span_source"] == "langchain"
+        assert not any(key.startswith("langflow.component.") for key in langchain_span["attributes"])
+
+    @pytest.mark.parametrize(
+        ("span_id", "expected"),
+        [("Echo-x1", 1), ("Echo-x1#2", 2), ("Echo-x1#12", 12), ("Echo-x1#", 1), ("Other-1#3", 1)],
+    )
+    def test_component_execution_number(self, span_id, expected):
+        assert component_execution_number(span_id, "Echo-x1") == expected
 
 
 # ---------------------------------------------------------------------------
