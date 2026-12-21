@@ -1,7 +1,10 @@
 import { expect, type LangflowPage, test } from "../fixtures";
 import { awaitBootstrapTest } from "../utils/await-bootstrap-test";
 import { TIMEOUTS } from "../utils/constants/timeouts";
-import { placeScheduleTrigger } from "../utils/trigger-canvas";
+import {
+  placeScheduleTrigger,
+  placeWebhookTrigger,
+} from "../utils/trigger-canvas";
 import {
   buildMockConnection,
   buildMockTrigger,
@@ -418,6 +421,61 @@ test.describe("Trigger node badge accessibility", () => {
       await expect(badge).toHaveAccessibleName(
         "Trigger state: Active. Show details.",
       );
+    },
+  );
+});
+
+test.describe("Listen for a test event accessibility", () => {
+  test(
+    "Listen and Stop listening work from the keyboard and announce each state once",
+    { tag: ["@release", "@workspace"] },
+    async ({ page }) => {
+      const server = await installTriggerMocks(page);
+      const node = await placeWebhookTrigger(page, server, {
+        triggerId: "a11y-listen",
+        flowName: "Partner intake",
+      });
+      const listen = node.getByTestId("trigger-listen");
+      const status = node.getByTestId("trigger-listen-status");
+
+      const badge = node.getByTestId("trigger-node-badge");
+      await badge.focus();
+      await page.keyboard.press("Enter");
+      const popover = node.getByTestId("trigger-node-popover");
+      await expect(popover).toBeFocused();
+      await page.keyboard.press("Tab");
+      await expect(popover.getByTestId("trigger-node-test")).toBeFocused();
+      await page.keyboard.press("Tab");
+      const start = popover.getByRole("button", {
+        name: "Listen for test event",
+      });
+      await expect(start).toBeVisible({ timeout: 10_000 });
+      // The live region is there before anything happens, so the first
+      // change is announced.
+      await expect(status).toHaveAttribute("aria-live", "polite");
+      await expect(start).toBeFocused();
+      await page.keyboard.press("Enter");
+      await expect(popover).toBeHidden();
+      await expect(badge).toBeFocused();
+      await expect(listen).toHaveAttribute("data-state", "listening");
+      await expect(status).toContainText("Listening for an event…");
+      // The countdown is a timer, outside the live region, so it is not read
+      // aloud every second.
+      const timer = node.getByRole("timer");
+      await expect(timer).toBeVisible();
+      await expect(status.getByRole("timer")).toHaveCount(0);
+
+      await page.runA11yScan("canvas-trigger-listening");
+
+      const stop = listen.getByRole("button", { name: "Stop listening" });
+      await stop.focus();
+      await page.keyboard.press("Enter");
+      await expect(listen).toHaveAttribute("data-state", "canceled");
+      await expect(status).toContainText("Stopped listening.");
+      await expect(stop).toBeHidden();
+      await badge.focus();
+      await page.keyboard.press("Enter");
+      await expect(start).toBeVisible();
     },
   );
 });

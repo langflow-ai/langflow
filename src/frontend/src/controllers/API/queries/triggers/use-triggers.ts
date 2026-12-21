@@ -9,10 +9,12 @@ import { useMemo } from "react";
 import { useUtilityStore } from "@/stores/utilityStore";
 import {
   bulkTriggers,
+  cancelTriggerCapture,
   deleteTrigger,
   disableTrigger,
   enableTrigger,
   getTrigger,
+  getTriggerEvent,
   getTriggerIngress,
   listAllTriggers,
   listTriggerEvents,
@@ -20,6 +22,7 @@ import {
   listTriggers,
   replayTriggerEvent,
   rotateTriggerSigningSecret,
+  startTriggerCapture,
   testTrigger,
 } from "./api";
 import { triggersKeys } from "./keys";
@@ -27,6 +30,7 @@ import type {
   TriggerBulkAction,
   TriggerBulkRequest,
   TriggerBulkResult,
+  TriggerCaptureRead,
   TriggerEventFilterParam,
   TriggerEventRead,
   TriggerIngressRead,
@@ -194,6 +198,25 @@ export const useDeleteTriggerMutation = () =>
 export const useTestTriggerMutation = () =>
   useTriggerMutation<TriggerEventRead, string>(testTrigger);
 
+/**
+ * Starts listening; the refreshed trigger then carries the open window as
+ * `capture`. `onStarted` runs before that refresh, so a caller can note the
+ * window before any poll can report it ended.
+ */
+export const useStartTriggerCaptureMutation = (options?: {
+  onStarted?: (capture: TriggerCaptureRead) => void;
+}) => {
+  const invalidate = useInvalidateTriggers();
+  return useMutation<TriggerCaptureRead, unknown, string>({
+    mutationFn: (id) => startTriggerCapture(id),
+    onSuccess: (capture) => options?.onStarted?.(capture),
+    onSettled: invalidate,
+  });
+};
+
+export const useCancelTriggerCaptureMutation = () =>
+  useTriggerMutation<void, string>(cancelTriggerCapture);
+
 export const useReplayTriggerEventMutation = () =>
   useTriggerMutation<TriggerEventRead, { triggerId: string; eventId: string }>(
     ({ triggerId, eventId }) => replayTriggerEvent(triggerId, eventId),
@@ -232,6 +255,26 @@ export const useTriggerQuery = (triggerId: string | undefined) => {
     queryKey: triggersKeys.one(triggerId ?? "none"),
     queryFn: () => getTrigger(triggerId as string),
     enabled: Boolean(triggerId),
+    refetchInterval: interval > 0 ? interval : false,
+    refetchIntervalInBackground: false,
+    retry: 1,
+  });
+};
+
+/**
+ * One event by id, for a sample that is not on the loaded page of events.
+ * Polled like the list, so its run state keeps up.
+ */
+export const useTriggerEventQuery = (
+  triggerId: string | undefined,
+  eventId: string | null | undefined,
+  enabled = true,
+) => {
+  const interval = useTriggerPollingInterval();
+  return useQuery<TriggerEventRead>({
+    queryKey: triggersKeys.event(triggerId ?? "none", eventId ?? "none"),
+    queryFn: () => getTriggerEvent(triggerId as string, eventId as string),
+    enabled: Boolean(triggerId) && Boolean(eventId) && enabled,
     refetchInterval: interval > 0 ? interval : false,
     refetchIntervalInBackground: false,
     retry: 1,

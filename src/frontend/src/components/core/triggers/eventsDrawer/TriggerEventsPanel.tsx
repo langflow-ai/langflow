@@ -6,6 +6,7 @@ import {
   type TriggerEventRead,
   type TriggerRead,
   useReplayTriggerEventMutation,
+  useTriggerEventQuery,
   useTriggerEventsQuery,
 } from "@/controllers/API/queries/triggers";
 import useAlertStore from "@/stores/alertStore";
@@ -28,6 +29,7 @@ export interface TriggerEventsPanelProps {
   /** The surface's heading: a dialog title or a page heading. */
   title: ReactNode;
   detailClassName?: string;
+  initialEventId?: string | null;
 }
 
 /**
@@ -38,12 +40,13 @@ export function TriggerEventsPanel({
   trigger,
   title,
   detailClassName,
+  initialEventId = null,
 }: TriggerEventsPanelProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const [filter, setFilter] = useState<TriggerEventFilter>("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(initialEventId);
   const [runFor, setRunFor] = useState<TriggerEventRead | null>(null);
   const [replayTarget, setReplayTarget] = useState<TriggerEventRead | null>(
     null,
@@ -54,10 +57,10 @@ export function TriggerEventsPanel({
   const triggerId = trigger.id;
   useEffect(() => {
     setFilter("all");
-    setSelectedId(null);
+    setSelectedId(initialEventId);
     setRunFor(null);
     setReplayTarget(null);
-  }, [triggerId]);
+  }, [triggerId, initialEventId]);
 
   // The newest events, always loaded: lineage and the open run read them.
   const allQuery = useTriggerEventsQuery(triggerId);
@@ -70,19 +73,46 @@ export function TriggerEventsPanel({
   });
   const eventsQuery = serverFilter ? filteredQuery : allQuery;
   const visible = eventsQuery.data ?? [];
+  // The event the panel was opened on, such as a captured sample, while it
+  // is still selected. When it is older than the loaded page it is fetched on
+  // its own, and the panel waits for it rather than flash the newest event.
+  const requestedId =
+    serverFilter === undefined &&
+    selectedId !== null &&
+    selectedId === initialEventId
+      ? selectedId
+      : null;
+  const requestedLoaded = requestedId
+    ? allQuery.data?.find((event) => event.id === requestedId)
+    : undefined;
+  const requestedQuery = useTriggerEventQuery(
+    triggerId,
+    requestedId,
+    requestedId !== null && !requestedLoaded && !allQuery.isLoading,
+  );
+  const requested = requestedLoaded ?? requestedQuery.data;
+  const awaitingRequested =
+    requestedId !== null &&
+    !requested &&
+    (allQuery.isLoading || requestedQuery.isLoading);
   const events = useMemo(
     () =>
       Array.from(
         new Map(
-          [...(allQuery.data ?? []), ...(filteredQuery.data ?? [])].map(
-            (event) => [event.id, event],
-          ),
+          [
+            ...(allQuery.data ?? []),
+            ...(filteredQuery.data ?? []),
+            ...(requestedQuery.data ? [requestedQuery.data] : []),
+          ].map((event) => [event.id, event]),
         ).values(),
       ),
-    [allQuery.data, filteredQuery.data],
+    [allQuery.data, filteredQuery.data, requestedQuery.data],
   );
   const selected =
-    visible.find((event) => event.id === selectedId) ?? visible[0] ?? null;
+    visible.find((event) => event.id === selectedId) ??
+    requested ??
+    (awaitingRequested ? null : visible[0]) ??
+    null;
   // The open run follows the polled ledger, so the dialog sees the run end.
   const liveRunFor = runFor
     ? (events.find((event) => event.id === runFor.id) ?? runFor)
@@ -157,6 +187,7 @@ export function TriggerEventsPanel({
                 selectedId={selected?.id ?? null}
                 onSelect={(event) => setSelectedId(event.id)}
                 maxAttempts={trigger.max_attempts}
+                sampleEventId={trigger.sample_event_id ?? null}
               />
             )
           )}
@@ -185,6 +216,11 @@ export function TriggerEventsPanel({
           detailClassName,
         )}
       >
+        {awaitingRequested && !eventsQuery.isLoading && (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("triggers.events.loading")}
+          </p>
+        )}
         {selected ? (
           <TriggerEventDetail
             trigger={trigger}
@@ -201,6 +237,7 @@ export function TriggerEventsPanel({
             replaying={replay.isPending}
           />
         ) : (
+          !awaitingRequested &&
           !eventsQuery.isLoading &&
           !loadError && (
             <TriggerEventsEmpty

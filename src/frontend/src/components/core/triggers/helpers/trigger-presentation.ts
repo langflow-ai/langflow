@@ -339,6 +339,8 @@ const KNOWN_EVENT_ERRORS = new Set([
   "connection_not_authorized",
   "lease_expired",
   "sender_not_allowed",
+  // Kept as a sample while listening on a trigger that is not on.
+  "sample_only",
 ]);
 
 export const eventErrorKeyOf = (error: string | null): string | null => {

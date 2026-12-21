@@ -85,8 +85,12 @@ export const eventTitleOf = (
   if (labelKey) return { title: t(labelKey), namesOrigin: false };
   const summary = eventSummaryOf(event);
   if (summary) return { title: summary, namesOrigin: false };
+  const origin = eventOriginOf(event);
   return {
-    title: t(`triggers.events.origin.${eventOriginOf(event)}`),
+    title:
+      origin === "test"
+        ? t("triggers.events.tag.test")
+        : t(`triggers.events.origin.${origin}`),
     namesOrigin: true,
   };
 };

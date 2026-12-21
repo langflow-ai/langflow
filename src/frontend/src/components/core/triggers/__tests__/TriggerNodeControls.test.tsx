@@ -2,6 +2,9 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ConnectionRead } from "@/controllers/API/queries/connections";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
+import * as flags from "@/customization/feature-flags";
+import useTriggerEventsStore from "@/stores/triggerEventsStore";
+import { useTriggerInspectorStore } from "@/stores/triggerInspectorStore";
 import TriggerNodeControls from "../TriggerNodeControls";
 import { makeTrigger } from "./fixtures";
 
@@ -10,17 +13,33 @@ let mockConnections: Partial<ConnectionRead>[] = [];
 const mockEnable = jest.fn();
 const mockDisable = jest.fn();
 const mockUpdateConnection = jest.fn();
+const mockStartCapture = jest.fn();
 
 jest.mock("../hooks/use-node-trigger", () => ({
   useNodeTrigger: () => ({ trigger: mockTrigger, isLoading: false }),
 }));
 jest.mock("@/controllers/API/queries/triggers", () => ({
+  useTriggerIngressQuery: () => ({
+    data: {
+      ingress_url: "https://example.com/trigger",
+      has_signing_secret: true,
+    },
+  }),
+  useRotateSigningSecretMutation: () => ({ reset: jest.fn() }),
   useEnableTriggerMutation: () => ({
     mutateAsync: mockEnable,
     isPending: false,
   }),
   useDisableTriggerMutation: () => ({
     mutateAsync: mockDisable,
+    isPending: false,
+  }),
+  useStartTriggerCaptureMutation: () => ({
+    mutateAsync: mockStartCapture,
+    isPending: false,
+  }),
+  useCancelTriggerCaptureMutation: () => ({
+    mutateAsync: jest.fn(),
     isPending: false,
   }),
 }));
@@ -47,6 +66,8 @@ describe("TriggerNodeControls", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockConnections = [];
+    useTriggerInspectorStore.getState().close();
+    useTriggerEventsStore.getState().clearOpenRequest();
   });
 
   it("asks for a save before the trigger row exists", () => {
@@ -218,6 +239,88 @@ describe("TriggerNodeControls", () => {
     ).toHaveAccessibleDescription(
       "You don't have permission to do this on this flow.",
     );
+  });
+
+  it("distinguishes the signed Inbound Webhook URL from the flow webhook", () => {
+    mockTrigger = makeTrigger({
+      kind: "inbound_webhook",
+      connection_id: null,
+      provider: null,
+      allowed_actions: ["listen", "pause", "test", "rotate_secret"],
+    });
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(
+      screen.getByText(/Inbound Webhook has its own URL/),
+    ).toHaveTextContent(
+      "Inbound Webhook has its own URL for signed requests. Webhook uses the flow’s webhook URL.",
+    );
+    expect(screen.getByLabelText("Endpoint URL")).toHaveValue(
+      "https://example.com/trigger",
+    );
+  });
+
+  it("opens the drawer on the newest event when the new sidebar is off", async () => {
+    const user = userEvent.setup();
+    const sidebarFlags: { ENABLE_NEW_SIDEBAR: boolean } = flags;
+    const flag = jest.replaceProperty(
+      sidebarFlags,
+      "ENABLE_NEW_SIDEBAR",
+      false,
+    );
+    try {
+      mockTrigger = makeTrigger({ sample_event_id: "evt-9" });
+      mockConnections = [connection(true)];
+      render(<TriggerNodeControls nodeId="n1" />);
+
+      await user.click(screen.getByRole("button", { name: "View Events" }));
+
+      expect(useTriggerInspectorStore.getState()).toMatchObject({
+        triggerId: "trg-1",
+        eventId: null,
+      });
+      expect(useTriggerEventsStore.getState().openRequested).toBe(false);
+    } finally {
+      flag.restore();
+    }
+  });
+
+  it("explains automatic delivery and opens the event history from the node", async () => {
+    mockTrigger = makeTrigger({
+      allowed_actions: ["pause", "test", "listen", "delete"],
+      sample_event_id: "evt-9",
+    });
+    mockConnections = [connection(true)];
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(screen.queryByText(/Inbound Webhook has its own URL/)).toBeNull();
+    expect(screen.getByText(/runs the flow automatically/)).toHaveTextContent(
+      "Open the status badge to sample the next real event.",
+    );
+    expect(
+      screen.queryByRole("button", {
+        name: /listen for test event|view sample/i,
+      }),
+    ).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "View Events" }));
+    expect(useTriggerEventsStore.getState().openRequested).toBe(true);
+    expect(useTriggerInspectorStore.getState().triggerId).toBeNull();
+    expect(mockStartCapture).not.toHaveBeenCalled();
+  });
+
+  it("has no Listen control for a trigger that cannot listen", () => {
+    mockTrigger = makeTrigger({
+      connection_id: null,
+      provider: null,
+      kind: "schedule",
+      allowed_actions: ["pause", "test", "delete"],
+    });
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(screen.queryByTestId("trigger-listen")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "View Events" }),
+    ).toBeInTheDocument();
   });
 
   it("has no consent row for a trigger without a connection", () => {
