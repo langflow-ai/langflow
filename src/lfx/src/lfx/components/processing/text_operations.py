@@ -32,8 +32,23 @@ def _split_table_row(line: str, separator: str) -> list[str]:
     trimmed_tail = line[len(line.rstrip(separator)) :]
     if cleaned_line.endswith("\\") and trimmed_tail.startswith(separator):
         cleaned_line += separator
-    cells = re.split(r"(?<!\\)" + re.escape(separator), cleaned_line)
-    return [cell.replace("\\" + separator, separator).strip() for cell in cells]
+    # Scan left to right so each backslash escapes only the separator right after it.
+    escaped = "\\" + separator
+    pattern = re.compile(f"{re.escape(escaped)}|{re.escape(separator)}")
+    cells, start = [], 0
+    for match in pattern.finditer(cleaned_line):
+        if match.group() == separator:
+            cells.append(cleaned_line[start : match.start()])
+            start = match.end()
+    cells.append(cleaned_line[start:])
+    parsed = []
+    for cell in cells:
+        # Strip only the raw cell edges, so an escaped whitespace separator there stays as text.
+        parts = cell.split(escaped)
+        parts[0] = parts[0].lstrip()
+        parts[-1] = parts[-1].rstrip()
+        parsed.append(separator.join(parts))
+    return parsed
 
 
 class TextOperations(Component):

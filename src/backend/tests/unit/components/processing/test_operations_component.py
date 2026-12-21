@@ -667,6 +667,17 @@ class TestTextOperations:
             pytest.param(
                 "| Label |\n| a \\\\| b |", "|", ["Label"], [["a \\| b"]], id="double_backslash_reads_as_escape"
             ),
+            pytest.param(
+                "Left::Middle::Right\nx::a\\::::b",
+                "::",
+                ["Left", "Middle", "Right"],
+                [["x", "a::", "b"]],
+                id="multi_char_escape_before_real_separator",
+            ),
+            pytest.param("Label\na\\:::b", "::", ["Label"], [["a:::b"]], id="multi_char_escape_then_lone_colon"),
+            pytest.param("A\tB\na\t\\\tb", "\t", ["A", "B"], [["a", "\tb"]], id="escaped_tab_at_cell_start"),
+            pytest.param("A\tB\na\\\t\tb", "\t", ["A", "B"], [["a\t", "b"]], id="escaped_tab_at_cell_end"),
+            pytest.param("A B\na \\ b", " ", ["A", "B"], [["a", " b"]], id="escaped_space_at_cell_start"),
         ],
     )
     def test_text_to_dataframe_reads_escaped_separator_as_cell_text(

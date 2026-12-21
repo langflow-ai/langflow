@@ -546,6 +546,13 @@ class TestTextOperationsToDataFrame:
             pytest.param("| Path | Note |\n| C:\\temp | ok |", "|", [["C:\\temp", "ok"]], id="plain_backslash"),
             # Decided edge: "\\|" is read as an escaped pipe, not as a literal backslash before a real separator.
             pytest.param("| Label |\n| a \\\\| b |", "|", [["a \\| b"]], id="double_backslash"),
+            pytest.param(
+                "Left::Middle::Right\nx::a\\::::b", "::", [["x", "a::", "b"]], id="multi_char_escape_before_separator"
+            ),
+            pytest.param("Label\na\\:::b", "::", [["a:::b"]], id="multi_char_escape_then_lone_colon"),
+            pytest.param("A\tB\na\t\\\tb", "\t", [["a", "\tb"]], id="escaped_tab_at_cell_start"),
+            pytest.param("A\tB\na\\\t\tb", "\t", [["a\t", "b"]], id="escaped_tab_at_cell_end"),
+            pytest.param("A B\na \\ b", " ", [["a", " b"]], id="escaped_space_at_cell_start"),
         ],
     )
     def test_dataframe_reads_escaped_separator_as_cell_text(self, text, separator, expected_rows):
