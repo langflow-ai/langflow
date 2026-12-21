@@ -120,16 +120,18 @@ def _openai_compatible_chat(monkeypatch, handler, base_url):
 
 
 @pytest.mark.parametrize(
-    "base_url",
+    ("base_url", "expected_url"),
     [
-        "https://compatible.example",
-        "https://compatible.example/",
-        "https://compatible.example/v1",
-        "https://compatible.example/v1/",
+        ("https://compatible.example", "https://compatible.example/v1/chat/completions"),
+        ("https://compatible.example/", "https://compatible.example/v1/chat/completions"),
+        ("https://compatible.example/v1", "https://compatible.example/v1/chat/completions"),
+        ("https://compatible.example/v1/", "https://compatible.example/v1/chat/completions"),
+        ("https://compatible.example/v2", "https://compatible.example/v2/chat/completions"),
+        ("https://compatible.example/v2/", "https://compatible.example/v2/chat/completions"),
     ],
 )
-def test_chat_runtime_normalizes_openai_compatible_base_url(monkeypatch, base_url):
-    """A URL accepted by validation must use the same /v1 API root at runtime."""
+def test_chat_runtime_normalizes_openai_compatible_base_url(monkeypatch, base_url, expected_url):
+    """A URL accepted by validation must use the same API root at runtime."""
     captured_urls = []
 
     def handle_request(request: httpx.Request) -> httpx.Response:
@@ -157,20 +159,22 @@ def test_chat_runtime_normalizes_openai_compatible_base_url(monkeypatch, base_ur
     with _openai_compatible_chat(monkeypatch, handle_request, base_url) as chat_model:
         chat_model.invoke("hello world")
 
-    assert captured_urls == ["https://compatible.example/v1/chat/completions"]
+    assert captured_urls == [expected_url]
 
 
 @pytest.mark.parametrize(
-    "base_url",
+    ("base_url", "expected_url"),
     [
-        "https://compatible.example",
-        "https://compatible.example/",
-        "https://compatible.example/v1",
-        "https://compatible.example/v1/",
+        ("https://compatible.example", "https://compatible.example/v1/embeddings"),
+        ("https://compatible.example/", "https://compatible.example/v1/embeddings"),
+        ("https://compatible.example/v1", "https://compatible.example/v1/embeddings"),
+        ("https://compatible.example/v1/", "https://compatible.example/v1/embeddings"),
+        ("https://compatible.example/v2", "https://compatible.example/v2/embeddings"),
+        ("https://compatible.example/v2/", "https://compatible.example/v2/embeddings"),
     ],
 )
-def test_embeddings_runtime_normalizes_openai_compatible_base_url(monkeypatch, base_url):
-    """Embedding requests use the same normalized /v1 API root as chat requests."""
+def test_embeddings_runtime_normalizes_openai_compatible_base_url(monkeypatch, base_url, expected_url):
+    """Embedding requests use the same normalized API root as chat requests."""
     captured_urls = []
 
     def handle_request(request: httpx.Request) -> httpx.Response:
@@ -189,7 +193,7 @@ def test_embeddings_runtime_normalizes_openai_compatible_base_url(monkeypatch, b
     with _openai_compatible_embeddings(monkeypatch, handle_request, base_url) as embeddings:
         embeddings.embed_query("hello world")
 
-    assert captured_urls == ["https://compatible.example/v1/embeddings"]
+    assert captured_urls == [expected_url]
 
 
 def test_embeddings_send_string_input_to_compatible_endpoint(monkeypatch):
@@ -377,8 +381,10 @@ def test_fetch_sorts_alphabetically():
         ("https://api.sarvam.ai/v2", "https://api.sarvam.ai/v2/models"),
         ("https://api.sarvam.ai/v2/", "https://api.sarvam.ai/v2/models"),
         # A host named like a version is still a bare host.
+        ("http://v1", "http://v1/v1/models"),
         ("http://v2", "http://v2/v1/models"),
         ("http://v2:8000/", "http://v2:8000/v1/models"),
+        ("https://api.sarvam.ai/v\u00b2", "https://api.sarvam.ai/v\u00b2/v1/models"),
     ],
 )
 def test_fetch_models_url_normalization(base_url, expected):
@@ -487,6 +493,28 @@ def test_fetch_embeddings_tagged_embeddings():
 def test_validate_raises_when_no_base_url():
     with pytest.raises(ValueError, match="Invalid OpenAI-compatible base URL"):
         discovery.validate_openai_compatible_credentials("OpenAI Compatible", {})
+
+
+def test_validate_raises_on_malformed_base_url():
+    with pytest.raises(ValueError, match="Invalid OpenAI-compatible base URL"):
+        discovery.validate_openai_compatible_credentials(
+            "OpenAI Compatible", {"OPENAI_COMPATIBLE_BASE_URL": "http://[invalid"}
+        )
+
+
+def test_validate_preserves_explicit_v2_models_url():
+    response = _ok_response({"data": []})
+    captured: list[str] = []
+
+    def fake_get(url, **_kwargs):
+        captured.append(url)
+        return response
+
+    with patch.object(discovery, "ssrf_safe_httpx_get", side_effect=fake_get):
+        discovery.validate_openai_compatible_credentials(
+            "OpenAI Compatible", {"OPENAI_COMPATIBLE_BASE_URL": "https://api.sarvam.ai/v2"}
+        )
+    assert captured[0] == "https://api.sarvam.ai/v2/models"
 
 
 def test_validate_happy_path_uses_v1_models():

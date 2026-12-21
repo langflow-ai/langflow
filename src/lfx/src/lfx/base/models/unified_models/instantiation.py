@@ -51,7 +51,7 @@ def _env_if_allowed(key: str) -> str | None:
 
 
 def _is_api_version_segment(segment: str) -> bool:
-    return bool(segment) and segment[0] in "vV" and segment[1:].isdigit()
+    return bool(segment) and segment[0] in "vV" and segment[1:].isascii() and segment[1:].isdigit()
 
 
 def _has_api_version_suffix(url: str) -> bool:
@@ -114,11 +114,12 @@ def _apply_registered_provider_connection(provider: str, user_id: UUID | str | N
             if isinstance(base_url_suffix, str) and base_url_suffix:
                 normalized_suffix = f"/{base_url_suffix.strip('/')}"
                 value = value.rstrip("/")
+                path = urlsplit(value).path.rstrip("/")
                 # An explicit version in the base URL (e.g. /v2) wins over a bare
-                # version suffix (e.g. /v1); a path suffix (e.g. /api/v1) is still
-                # appended.
+                # version suffix (e.g. /v1), while a path suffix (e.g. /api/v1) is
+                # still appended.
                 keeps_explicit_version = _is_single_version_suffix(normalized_suffix) and _has_api_version_suffix(value)
-                if not value.endswith(normalized_suffix) and not keeps_explicit_version:
+                if not path.endswith(normalized_suffix) and not keeps_explicit_version:
                     value = f"{value}{normalized_suffix}"
         kwargs[langchain_param] = value
     if default_headers:

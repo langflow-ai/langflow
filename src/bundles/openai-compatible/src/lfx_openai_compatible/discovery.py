@@ -37,7 +37,7 @@ def _has_api_version_suffix(url: str) -> bool:
     last = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
     if not last:
         return False
-    return last[0] in "vV" and last[1:].isdigit()
+    return last[0] in "vV" and last[1:].isascii() and last[1:].isdigit()
 
 
 def _models_url(base_url: str) -> str:

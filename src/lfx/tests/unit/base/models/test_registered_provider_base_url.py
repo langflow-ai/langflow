@@ -132,3 +132,31 @@ def test_registered_provider_appends_a_non_version_suffix_to_a_versioned_base_ur
     instantiation._apply_registered_provider_connection("Test Provider", None, kwargs)
 
     assert kwargs["base_url"] == "https://gateway.example.com/v2/openai"
+
+
+@pytest.mark.usefixtures("registered_provider")
+def test_registered_provider_appends_v1_to_a_bare_host_named_v1(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        unified_models,
+        "get_all_variables_for_provider",
+        lambda *_args, **_kwargs: {"TEST_BASE_URL": "http://v1"},
+    )
+    kwargs: dict[str, str] = {}
+
+    instantiation._apply_registered_provider_connection("Test Provider", None, kwargs)
+
+    assert kwargs["base_url"] == "http://v1/v1"
+
+
+@pytest.mark.usefixtures("registered_provider")
+def test_registered_provider_appends_v1_to_a_non_ascii_version_segment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        unified_models,
+        "get_all_variables_for_provider",
+        lambda *_args, **_kwargs: {"TEST_BASE_URL": "https://gateway.example.com/v\u00b2"},
+    )
+    kwargs: dict[str, str] = {}
+
+    instantiation._apply_registered_provider_connection("Test Provider", None, kwargs)
+
+    assert kwargs["base_url"] == "https://gateway.example.com/v\u00b2/v1"
