@@ -296,6 +296,62 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         assert "param1=value1" in result
         assert "param2=value2" in result
 
+    async def test_add_query_params_keeps_repeated_and_empty_url_params(self, component):
+        url = "https://example.com/api/test?tag=red&tag=blue&in_stock="
+        result = component.add_query_params(url, {"page": "2"})
+        assert result == "https://example.com/api/test?tag=red&tag=blue&in_stock=&page=2"
+
+    async def test_add_query_params_replaces_all_occurrences_of_overridden_key(self, component):
+        url = "https://example.com/api/test?page=1&page=9&tag=red&tag=blue&in_stock="
+        result = component.add_query_params(url, {"page": "2"})
+        assert result == "https://example.com/api/test?tag=red&tag=blue&in_stock=&page=2"
+
+    async def test_add_query_params_accepts_pair_sequence_and_preserves_fragment(self, component):
+        url = "https://example.com/api/test?tag=red&in_stock=#top"
+        result = component.add_query_params(url, [("flag", ""), ("tag", "green"), ("tag", "blue")])
+        assert result == "https://example.com/api/test?in_stock=&flag=&tag=green&tag=blue#top"
+
+    async def test_make_api_request_keeps_repeated_and_empty_query_params(self, component):
+        component.url_input = "https://example.com/api/test?tag=red&tag=blue&in_stock="
+        component.query_params = Data(data={"page": "2"})
+
+        with respx.mock:
+            route = respx.get("https://example.com/api/test").mock(return_value=Response(200, json={}))
+            await component.make_api_request()
+
+        assert str(route.calls.last.request.url) == "https://example.com/api/test?tag=red&tag=blue&in_stock=&page=2"
+
+    async def test_make_api_request_keeps_repeated_and_empty_query_params_string(self, component):
+        component.query_params = "tag=red&tag=blue&in_stock="
+
+        with respx.mock:
+            route = respx.get("https://example.com/api/test").mock(return_value=Response(200, json={}))
+            await component.make_api_request()
+
+        assert str(route.calls.last.request.url) == "https://example.com/api/test?tag=red&tag=blue&in_stock="
+
+        component.url_input = "https://example.com/api/test?sort=asc&sort=desc&empty="
+        component.query_params = "tag=red&tag=blue&in_stock="
+
+        with respx.mock:
+            route = respx.get("https://example.com/api/test").mock(return_value=Response(200, json={}))
+            await component.make_api_request()
+
+        assert (
+            str(route.calls.last.request.url)
+            == "https://example.com/api/test?sort=asc&sort=desc&empty=&tag=red&tag=blue&in_stock="
+        )
+
+    async def test_make_api_request_keeps_repeated_and_empty_url_params_with_dict(self, component):
+        component.url_input = "https://example.com/api/test?tag=red&tag=blue&in_stock="
+        component.query_params = {"page": "2"}
+
+        with respx.mock:
+            route = respx.get("https://example.com/api/test").mock(return_value=Response(200, json={}))
+            await component.make_api_request()
+
+        assert str(route.calls.last.request.url) == "https://example.com/api/test?tag=red&tag=blue&in_stock=&page=2"
+
     async def test_make_api_request(self, component):
         # Test making API requests
         url = "https://example.com/api/test"
