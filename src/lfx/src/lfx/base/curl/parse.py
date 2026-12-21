@@ -90,7 +90,12 @@ def parse_curl_command(curl_command):
             args["data"] = tokens[i]
         elif token in {"-b", "--cookie"}:
             i += 1
-            args["cookies"].update({key: morsel.value for key, morsel in SimpleCookie(tokens[i]).items()})
+            # SimpleCookie rejects names that browsers accept, such as "AMCVS_1@AdobeOrg".
+            # Without a "=", curl takes the value as the name of a cookie file.
+            for pair in tokens[i].split(";"):
+                name, separator, value = pair.strip().partition("=")
+                if separator:
+                    args["cookies"][name] = value
         elif token in {"--data-binary", "--data-raw"}:
             i += 1
             args["data_binary"] = tokens[i]

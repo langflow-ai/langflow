@@ -36,3 +36,11 @@ def test_parse_context_does_not_use_cookies_as_the_body():
 
     assert parsed.data is None
     assert parsed.cookies == {"session": "1", "theme": "dark"}
+
+
+def test_parse_context_accepts_cookie_names_that_browsers_send():
+    parsed = parse_context(f"curl '{URL}' -b 'AMCVS_1234@AdobeOrg=1; token=a=b'")
+
+    assert parsed.method == "get"
+    assert parsed.url == URL
+    assert parsed.cookies == {"AMCVS_1234@AdobeOrg": "1", "token": "a=b"}
