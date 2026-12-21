@@ -677,9 +677,9 @@ mod tests {
             .map(|thread| thread.join().unwrap())
             .collect();
         assert_eq!(payloads.iter().flatten().count(), 1);
-        assert!(old_map.clone().into_unshared().is_none());
+        assert!(old_map.clone().into_inner().is_none());
         drop(payloads);
-        assert!(old_map.into_unshared().is_some());
+        assert!(old_map.into_inner().is_some());
     }
 
     #[test]
@@ -794,13 +794,13 @@ mod tests {
         state.remove_node("a");
         state.commit();
         drop(state.take_released());
-        assert!(deleted.into_unshared().is_some());
+        assert!(deleted.into_inner().is_some());
         let replaced = state.graph.nodes.base.get("b").unwrap().as_map().clone();
         state.remove_node("b");
         state.insert_node(snapshot_node("b"));
         state.commit();
         drop(state.take_released());
-        assert!(replaced.into_unshared().is_some());
+        assert!(replaced.into_inner().is_some());
         assert_snapshot_matches_state(&state);
     }
 
