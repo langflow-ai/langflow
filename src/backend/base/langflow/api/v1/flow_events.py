@@ -47,7 +47,7 @@ class FinishedFlow(BaseModel):
 
 class OpenFlowResponse(BaseModel):
     id: str
-    name: str
+    name: str | None
     on_screen: bool = Field(description="The tab showing this flow was in view at its last poll")
     seen_seconds_ago: float
 
@@ -73,8 +73,9 @@ async def get_open_flows(
             continue
     if not ids:
         return OpenFlowsResponse(flows=[])
-    rows = await session.exec(select(Flow.id, Flow.name).where(col(Flow.id).in_(ids)))
-    names = {str(flow_id): name for flow_id, name in rows.all()}
+    rows = await session.exec(select(Flow.id, Flow.name, Flow.user_id).where(col(Flow.id).in_(ids)))
+    # Access to a shared flow can end while its tab is still listed; only owned flows are named.
+    names = {str(flow_id): name if owner_id == current_user.id else None for flow_id, name, owner_id in rows.all()}
     now = time.time()
     return OpenFlowsResponse(
         flows=[

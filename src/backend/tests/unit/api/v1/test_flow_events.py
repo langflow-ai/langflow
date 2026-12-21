@@ -416,6 +416,27 @@ async def test_open_flows_hides_other_users_tabs(client: AsyncClient, logged_in_
     assert flow_id not in [f["id"] for f in response.json()["flows"]]
 
 
+async def test_open_flows_never_names_a_flow_the_user_does_not_own(
+    client: AsyncClient, logged_in_headers, active_user, user_two
+):
+    async with session_scope() as session:
+        flow = Flow(name="someone-elses-flow", data={}, user_id=user_two.id)
+        session.add(flow)
+        await session.flush()
+        flow_id = str(flow.id)
+
+    try:
+        get_flow_events_service().mark_viewed(str(active_user.id), flow_id, on_screen=True)
+
+        response = await client.get("api/v1/flows/events/open", headers=logged_in_headers)
+
+        flows = {f["id"]: f for f in response.json()["flows"]}
+        assert flows[flow_id]["name"] is None
+    finally:
+        async with session_scope() as session:
+            await session.delete(await session.get(Flow, UUID(flow_id)))
+
+
 async def test_open_flows_skips_a_flow_that_was_deleted(client: AsyncClient, logged_in_headers, active_user):
     deleted_flow_id = "5d1e2f3a-4b5c-4d6e-8f70-8192a3b4c5d6"
     get_flow_events_service().mark_viewed(str(active_user.id), deleted_flow_id, on_screen=True)

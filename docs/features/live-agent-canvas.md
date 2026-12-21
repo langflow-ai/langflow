@@ -50,7 +50,7 @@ When the flow's owner runs it through `POST /api/v1/run/{flow}`, as an agent's `
 An agent can ask which flows the person has open in the UI, so "this flow" or "the flow on my screen" needs no guessing.
 
 - The flow page's poll of `GET /api/v1/flows/{flow_id}/events` sends `visible` (the tab is in view). Each poll records the user, the flow, the time and `visible` in a `flow_viewers` table of the event store, written at most every 4 seconds per tab and worker unless `visible` changes.
-- `GET /api/v1/flows/events/open` returns the user's flows polled in the last 15 seconds, the one in view first: `{flows: [{id, name, on_screen, seen_seconds_ago}]}`. Other users' tabs are never listed, and a deleted flow is left out.
+- `GET /api/v1/flows/events/open` returns the user's flows polled in the last 15 seconds, the one in view first: `{flows: [{id, name, on_screen, seen_seconds_ago}]}`. Other users' tabs are never listed, and a deleted flow is left out. `name` is `null` for a flow the user does not own, such as a shared flow whose access ended while its tab was open.
 - The `lfx-mcp` tool `get_open_flows` (group `builder`, read-only) calls that route. With no flow open, it says to ask the person or call `list_flows`. Against an older Langflow without the route, it says the server cannot tell.
 
 ## Open a page
