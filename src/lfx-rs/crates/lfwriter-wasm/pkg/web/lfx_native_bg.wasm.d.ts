@@ -28,7 +28,7 @@ export const replay: (a: number, b: number, c: number, d: number, e: number, f: 
 export const stripFlowTableRowKeys: (a: number, b: number, c: number) => void;
 export const stripRowKeys: (a: number, b: number, c: number) => void;
 export const tableFields: (a: number, b: number, c: number) => void;
-export const validate: (a: number, b: number, c: number, d: number, e: number, f: number) => void;
+export const validate: (a: number, b: number, c: number, d: number, e: number) => void;
 export const valuesEqual: (a: number, b: number, c: number, d: number, e: number) => void;
 export const __wbindgen_export: (a: number) => void;
 export const __wbindgen_add_to_stack_pointer: (a: number) => number;

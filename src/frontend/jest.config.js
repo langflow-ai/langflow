@@ -57,7 +57,7 @@ module.exports = {
     "^lfx-native/lfx_native_bg\\.wasm\\?url$":
       "<rootDir>/src/__mocks__/styleMock.js",
     "^lfx-native$":
-      "<rootDir>/../lfx-rs/crates/lfx-wasm/pkg/node/lfx_native.js",
+      "<rootDir>/../lfx-rs/crates/lfwriter-wasm/pkg/node/lfx_native.js",
   },
   setupFilesAfterEnv: ["<rootDir>/src/setupTests.ts"],
   setupFiles: ["<rootDir>/jest.setup.js"],
