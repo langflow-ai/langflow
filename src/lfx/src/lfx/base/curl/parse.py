@@ -16,7 +16,7 @@ import re
 import shlex
 from collections import OrderedDict
 from http.cookies import SimpleCookie
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 class ParsedArgs(NamedTuple):
@@ -24,7 +24,7 @@ class ParsedArgs(NamedTuple):
     url: str | None
     data: str | None
     data_binary: str | None
-    method: str
+    method: str | None
     headers: list[str]
     compressed: bool
     insecure: bool
@@ -57,12 +57,12 @@ def parse_curl_command(curl_command):
     if tokens and "curl" not in tokens[0]:
         msg = "Invalid curl command"
         raise ValueError(msg)
-    args_template = {
+    args_template: dict[str, Any] = {
         "command": None,
         "url": None,
         "data": None,
         "data_binary": None,
-        "method": "get",
+        "method": None,
         "headers": [],
         "compressed": False,
         "insecure": False,
@@ -74,18 +74,24 @@ def parse_curl_command(curl_command):
         "cookies": {},
     }
     args = args_template.copy()
-    method_on_curl = None
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if token == "-X":
+        if token in {"-X", "--request"}:
             i += 1
             args["method"] = tokens[i].lower()
-            method_on_curl = tokens[i].lower()
+        elif token.startswith("-X"):
+            args["method"] = token.removeprefix("-X").lower()
+        elif token in {"-G", "--get"}:
+            # An explicit -X/--request wins over -G, wherever it appears.
+            args["method"] = args["method"] or "get"
         elif token in {"-d", "--data"}:
             i += 1
             args["data"] = tokens[i]
-        elif token in {"-b", "--data-binary", "--data-raw"}:
+        elif token in {"-b", "--cookie"}:
+            i += 1
+            args["cookies"].update({key: morsel.value for key, morsel in SimpleCookie(tokens[i]).items()})
+        elif token in {"--data-binary", "--data-raw"}:
             i += 1
             args["data_binary"] = tokens[i]
         elif token in {"-H", "--header"}:
@@ -115,8 +121,6 @@ def parse_curl_command(curl_command):
                 args["url"] = token
         i += 1
 
-    args["method"] = method_on_curl or args["method"]
-
     return ParsedArgs(**args)
 
 
@@ -136,11 +140,11 @@ def parse_context(curl_command):
     if post_data:
         method = "post"
 
-    # Prioritize explicit method from -X flag
-    if getattr(parsed_args, "method", None):
+    # An explicit method wins over the POST that a body implies
+    if parsed_args.method:
         method = parsed_args.method.lower()
 
-    cookie_dict = OrderedDict()
+    cookie_dict = OrderedDict(parsed_args.cookies)
     quoted_headers = OrderedDict()
 
     # Process headers safely

@@ -1,0 +1,38 @@
+import pytest
+from lfx.base.curl.parse import parse_context
+
+URL = "https://example.com/items"
+
+
+@pytest.mark.parametrize(
+    ("command", "method"),
+    [
+        (f"curl {URL}", "get"),
+        (f"curl -X PUT {URL}", "put"),
+        (f"curl -XDELETE {URL}", "delete"),
+        (f"curl --location --request POST '{URL}'", "post"),
+        (f"curl {URL} --request DELETE", "delete"),
+        (f"curl {URL} --request PATCH -d '{{}}'", "patch"),
+        # curl switches to POST when a body is given without an explicit method.
+        (f"curl {URL} -d '{{}}'", "post"),
+        (f"curl --location '{URL}' --data '{{}}'", "post"),
+        (f"curl '{URL}' --data-raw '{{}}'", "post"),
+        (f"curl -X GET {URL} -d '{{}}'", "get"),
+        (f"curl -G {URL} -d 'q=1'", "get"),
+        (f"curl {URL} --get -d 'q=1'", "get"),
+        # A cookie is not a body.
+        (f"curl '{URL}' -b 'session=1'", "get"),
+    ],
+)
+def test_parse_context_uses_the_method_curl_would_send(command, method):
+    parsed = parse_context(command)
+
+    assert parsed.method == method
+    assert parsed.url == URL
+
+
+def test_parse_context_does_not_use_cookies_as_the_body():
+    parsed = parse_context(f"curl '{URL}' -b 'session=1; theme=dark'")
+
+    assert parsed.data is None
+    assert parsed.cookies == {"session": "1", "theme": "dark"}
