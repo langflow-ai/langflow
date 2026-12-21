@@ -3,6 +3,7 @@ import type { Message } from "@/types/messages";
 import {
   addUserMessage,
   findLastBotMessage,
+  removeMessages,
   removePlaceholderUserMessage,
   updateMessage,
   updateMessageProperties,
@@ -114,6 +115,20 @@ describe("findLastBotMessage", () => {
     expect(resultS1!.message.id).toBe("m-s1");
     expect(resultS2).not.toBeNull();
     expect(resultS2!.message.id).toBe("m-s2");
+  });
+});
+
+describe("removeMessages", () => {
+  it("should_remove_the_message_when_the_event_carries_only_its_id", () => {
+    // LE-3489-26: the backend's remove_message event holds only the id, so a paused agent
+    // bubble stayed in the chat with its "Summarizing..." line until a reload.
+    const paused = buildMessage({ id: "paused", text: "" });
+    const kept = buildMessage({ id: "kept" });
+    queryClient.setQueryData(QUERY_KEY, [paused, kept]);
+
+    removeMessages(["paused"], "", "");
+
+    expect(queryClient.getQueryData<Message[]>(QUERY_KEY)).toEqual([kept]);
   });
 });
 
