@@ -1,0 +1,27 @@
+[package]
+name = "lfwriter-types"
+description = "Shared flow values and ordered data structures for Langflow."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = "1"
+# Preserve double precision when reading the engine's JSON output.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+indexmap = "2"
+hashbrown = { version = "0.17", default-features = false }
+ahash = "0.8.12"
+compact_str = "0.9"
+triomphe = { version = "0.1.17", default-features = false, features = ["std"] }
+thiserror = "2"
+
+# ahash seeds its maps from the browser's random source on WebAssembly.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+[lints]
+workspace = true
