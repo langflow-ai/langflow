@@ -858,12 +858,19 @@ class MongoAtlasMerger:
             True when chunks were moved, False (writing nothing) when ``source`` is empty.
 
         Raises:
-            BackendConfigurationError: The chunks' dimension doesn't match the live index.
+            BackendConfigurationError: The chunks' dimension doesn't match the live index, or
+                they don't all have the same one.
         """
         first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
         if first is None:
             return False
-        await self._ensure_index(len(first[EMBEDDING_FIELD]))
+        dimension = len(first[EMBEDDING_FIELD])
+        # Atlas silently leaves a vector of another size out of the index, so its chunk would go live
+        # but never be found. Checked before the index, which a refused merge must not build.
+        other = await self.find_other_width(source, dimension, match)
+        if other is not None:
+            raise MongoAtlasErrors.mixed_dimensions(dimension, len(other.get(EMBEDDING_FIELD) or []))
+        await self._ensure_index(dimension)
         merge = {"into": self._into, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
         pipeline = [{"$match": match}] if match is not None else []
         await self.run(source, [*pipeline, {"$merge": merge}])
@@ -895,6 +902,26 @@ class MongoAtlasMerger:
         if await staging.find_one({}, {"_id": 1}) is None:
             await staging.drop()
         return len(ids)
+
+    @staticmethod
+    async def find_other_width(source: Any, dimension: int, match: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Find a chunk about to move whose vector isn't ``dimension`` long.
+
+        No index answers this, so Atlas reads every chunk: it gets the merge's time limit.
+
+        Args:
+            source: The collection the chunks are read from.
+            dimension: The length every vector should have.
+            match: The same query the merge uses, or None for all chunks.
+
+        Returns:
+            One such chunk, or None when all of them fit.
+        """
+        import pymongo
+
+        wrong_width = {EMBEDDING_FIELD: {"$not": {"$size": dimension}}}
+        with pymongo.timeout(MERGE_TIMEOUT_S):
+            return await source.find_one({**(match or {}), **wrong_width}, {EMBEDDING_FIELD: 1})
 
     @staticmethod
     async def run(source: Any, pipeline: list[dict[str, Any]]) -> None:
@@ -1050,6 +1077,22 @@ class MongoAtlasErrors:
         return BackendConfigurationError(
             f"Knowledge base {kb_name!r} was built with {stored}-dimension embeddings, but the current "
             f"model makes {current}. Use the original embedding model or a new knowledge base."
+        )
+
+    @staticmethod
+    def mixed_dimensions(first: int, other: int) -> BackendConfigurationError:
+        """Build the error for a merge whose chunks don't all have vectors of one size.
+
+        Args:
+            first: The dimension of the first chunk.
+            other: The dimension of a chunk that differs.
+
+        Returns:
+            The error to raise.
+        """
+        return BackendConfigurationError(
+            f"The chunks to merge mix {first}-dimension and {other}-dimension embeddings. "
+            "Embed them all with one model, then try again."
         )
 
 
