@@ -50,6 +50,10 @@ def _env_if_allowed(key: str) -> str | None:
     return os.environ.get(key)
 
 
+def _is_api_version_segment(segment: str) -> bool:
+    return bool(segment) and segment[0] in "vV" and segment[1:].isdigit()
+
+
 def _has_api_version_suffix(url: str) -> bool:
     """Return True when the URL's last path segment is an API version such as v1 or v2.
 
@@ -57,9 +61,17 @@ def _has_api_version_suffix(url: str) -> bool:
     still counts as having no version.
     """
     last = urlsplit(url).path.rstrip("/").rsplit("/", 1)[-1]
-    if not last:
-        return False
-    return last[0] in "vV" and last[1:].isdigit()
+    return _is_api_version_segment(last)
+
+
+def _is_single_version_suffix(suffix: str) -> bool:
+    """Return True for a suffix that is only an API version, such as ``/v1``.
+
+    A multi-segment suffix such as ``/api/v1`` carries a path as well as a
+    version, so it is appended rather than treated as a duplicate version.
+    """
+    parts = [part for part in suffix.split("/") if part]
+    return len(parts) == 1 and _is_api_version_segment(parts[0])
 
 
 def _apply_registered_provider_connection(provider: str, user_id: UUID | str | None, kwargs: dict[str, Any]) -> None:
@@ -102,9 +114,10 @@ def _apply_registered_provider_connection(provider: str, user_id: UUID | str | N
             if isinstance(base_url_suffix, str) and base_url_suffix:
                 normalized_suffix = f"/{base_url_suffix.strip('/')}"
                 value = value.rstrip("/")
-                # An explicit version in the base URL (e.g. /v2) wins over a version
-                # suffix (e.g. /v1); a non-version suffix (e.g. /openai) is still appended.
-                keeps_explicit_version = _has_api_version_suffix(normalized_suffix) and _has_api_version_suffix(value)
+                # An explicit version in the base URL (e.g. /v2) wins over a bare
+                # version suffix (e.g. /v1); a path suffix (e.g. /api/v1) is still
+                # appended.
+                keeps_explicit_version = _is_single_version_suffix(normalized_suffix) and _has_api_version_suffix(value)
                 if not value.endswith(normalized_suffix) and not keeps_explicit_version:
                     value = f"{value}{normalized_suffix}"
         kwargs[langchain_param] = value

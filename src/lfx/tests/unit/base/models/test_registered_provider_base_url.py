@@ -78,6 +78,34 @@ def test_registered_provider_appends_v1_to_a_bare_host_named_like_a_version(monk
     assert kwargs["base_url"] == "http://v2/v1"
 
 
+def test_registered_provider_appends_a_multi_segment_suffix_to_a_versioned_base_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setitem(
+        instantiation.model_provider_metadata,
+        "Test Provider",
+        {
+            "variables": [
+                {
+                    "variable_key": "TEST_BASE_URL",
+                    "langchain_param": "base_url",
+                    "base_url_suffix": "/api/v1",
+                }
+            ]
+        },
+    )
+    monkeypatch.setattr(
+        unified_models,
+        "get_all_variables_for_provider",
+        lambda *_args, **_kwargs: {"TEST_BASE_URL": "https://gateway.example.com/v2"},
+    )
+    kwargs: dict[str, str] = {}
+
+    instantiation._apply_registered_provider_connection("Test Provider", None, kwargs)
+
+    assert kwargs["base_url"] == "https://gateway.example.com/v2/api/v1"
+
+
 def test_registered_provider_appends_a_non_version_suffix_to_a_versioned_base_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

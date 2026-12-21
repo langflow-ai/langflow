@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:e27cf342a1c563ec",
+  "profile_digest": "sha256:8af5fe4150c6b1c6",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

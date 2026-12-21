@@ -121,7 +121,12 @@ def validate_openai_compatible_credentials(
         logger.error(msg)
         raise ValueError(msg)
 
-    models_url = _models_url(base_url)
+    try:
+        models_url = _models_url(base_url)
+    except ValueError as e:
+        msg = f"Invalid OpenAI-compatible base URL: {base_url}"
+        logger.error(msg)
+        raise ValueError(msg) from e
     headers: dict[str, str] = {}
     api_key = variables.get("OPENAI_COMPATIBLE_API_KEY")
     if api_key:
