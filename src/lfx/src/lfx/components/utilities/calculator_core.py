@@ -9,16 +9,33 @@ from lfx.io import Output
 from lfx.schema.data import Data
 
 # Decimal arithmetic has no binary rounding noise, and its fixed precision bounds the work: 9**9**9 is refused
-# at once. Results keep the range of a float, and any integer in that range is exact.
-CALCULATOR_CONTEXT = Context(prec=320, Emin=-308, Emax=308)
+# at once. The range covers every float, and any integer in it is exact.
+CALCULATOR_CONTEXT = Context(prec=320, Emin=-400, Emax=308)
 CALCULATOR_CONTEXT.traps[Underflow] = True
 SIGNIFICANT_DIGITS = 15
+# A sum this many digits below its terms is the rounding error of an exact 0, as in 1/3*3-1.
+CANCELLED_DIGITS = 300
 OUT_OF_RANGE_MESSAGE = "the result is too large, too small or not a real number"
 
 
 def to_decimal(value: float) -> Decimal:
-    # repr is the shortest text that identifies a float, so 0.1 becomes exactly 0.1.
-    return Decimal(repr(value)) if isinstance(value, float) else Decimal(value)
+    if isinstance(value, float):
+        # repr is the shortest text that identifies a float, so 0.1 becomes exactly 0.1.
+        return Decimal(repr(value))
+    # Refuses an integer literal over the range at once: Decimal takes seconds on a huge hexadecimal one.
+    float(value)
+    return Decimal(value)
+
+
+def add(left: Decimal, right: Decimal) -> Decimal:
+    total = left + right
+    if left and right and total.adjusted() < max(left.adjusted(), right.adjusted()) - CANCELLED_DIGITS:
+        return Decimal(0)
+    return total
+
+
+def subtract(left: Decimal, right: Decimal) -> Decimal:
+    return add(left, -right)
 
 
 def divide(left: Decimal, right: Decimal) -> Decimal:
@@ -50,8 +67,8 @@ class CalculatorComponent(Component):
 
     # Cache operators dictionary as a class variable
     OPERATORS: dict[type[ast.operator], Callable] = {
-        ast.Add: operator.add,
-        ast.Sub: operator.sub,
+        ast.Add: add,
+        ast.Sub: subtract,
         ast.Mult: operator.mul,
         ast.Div: divide,
         ast.Pow: power,

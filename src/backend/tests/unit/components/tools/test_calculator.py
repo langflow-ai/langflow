@@ -111,16 +111,28 @@ class TestCalculatorPrecision:
             ("0**0", "1"),
             ("1/3*0*(1/3)", "0"),
             ("0*(0-1)", "0"),
+            ("1/3*3-1", "0"),
+            ("(1/3*3-1)*10**308", "0"),
+            ("0+10**(0-305)", f"0.{'0' * 304}1"),
+            ("1e-308/3*10**308", "0.333333333333333"),
         ],
     )
     def test_should_keep_the_significant_digits(self, evaluate, expression, expected):
         assert evaluate(expression) == {"result": expected}
 
-    @pytest.mark.parametrize("expression", ["1/0", "0/0", "0**(0-1)"])
+    @pytest.mark.parametrize("expression", ["1/0", "0/0", "0**(0-1)", "1/(1/3*3-1)"])
     def test_should_report_a_division_by_zero(self, evaluate, expression):
         assert evaluate(expression)["error"] == "Error: Division by zero"
 
-    @pytest.mark.parametrize("expression", ["9**9**9", "(1/9)**(9**9)", "(0-8)**0.5"])
+    @pytest.mark.parametrize(
+        "expression",
+        [
+            "9**9**9",
+            "(1/9)**(9**9)",
+            "(0-8)**0.5",
+            pytest.param(f"0x{'f' * 500_000}", id="huge-hex-literal"),
+        ],
+    )
     def test_should_refuse_a_result_it_cannot_represent(self, evaluate, expression):
         """9**9**9 as an exact integer would use all the memory, and a tiny result must not become 0."""
         assert "too large, too small or not a real number" in evaluate(expression)["error"]
