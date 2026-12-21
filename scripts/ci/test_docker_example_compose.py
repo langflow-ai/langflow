@@ -6,7 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -133,3 +133,18 @@ def test_startup_percent_encodes_reserved_password_characters(compose_file: Path
     parsed_url = urlsplit(database_url)
     assert (parsed_url.hostname, parsed_url.port) == ("postgres", 5432)
     assert unquote(parsed_url.password) == RESERVED_PASSWORD
+
+
+@pytest.mark.parametrize("compose_file", COMPOSE_FILES, ids=lambda path: path.name)
+def test_knowledge_bases_dir_is_inside_mounted_volume(compose_file: Path, tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("POSTGRES_PASSWORD", TEST_PASSWORD)
+    result = _compose_config(compose_file, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    config = yaml.safe_load(result.stdout)
+    langflow = config["services"]["langflow"]
+    kb_dir = langflow["environment"]["LANGFLOW_KNOWLEDGE_BASES_DIR"]
+    assert kb_dir == "/app/langflow/knowledge_bases"
+    kb_path = PurePosixPath(kb_dir)
+    mounted_targets = [PurePosixPath(volume["target"]) for volume in langflow["volumes"]]
+    assert any(kb_path.is_relative_to(target) for target in mounted_targets)
