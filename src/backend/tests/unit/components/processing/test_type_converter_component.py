@@ -201,6 +201,103 @@ class TestTypeConverterComponent(ComponentTestBaseWithoutClient):
         assert isinstance(result, Data)
         assert result.data == expected_data
 
+    def test_message_with_csv_keeps_leading_zeros(self, component_class):
+        """Test that auto parse keeps zero-padded CSV values as text for JSON and Table outputs."""
+        csv_text = "order_id,zip,qty\n00123,02134,2\n00456,10001,1\n"
+        data_component = component_class(input_data=Message(text=csv_text), output_type="JSON", auto_parse=True)
+        assert data_component.convert_to_data().data == {
+            "records": [
+                {"order_id": "00123", "zip": "02134", "qty": 2},
+                {"order_id": "00456", "zip": "10001", "qty": 1},
+            ]
+        }
+
+        table_component = component_class(input_data=Message(text=csv_text), output_type="Table", auto_parse=True)
+        table_result = table_component.convert_to_dataframe()
+        assert table_result["order_id"].tolist() == ["00123", "00456"]
+        assert table_result["zip"].tolist() == ["02134", "10001"]
+        assert table_result["qty"].tolist() == [2, 1]
+
+    def test_message_with_csv_keeps_whitespace_and_signed_zero_padded_values(self, component_class):
+        """Test whitespace-padded and signed zero-padded CSV values remain strings."""
+        csv_text = "id, zip,neg,pos\n1, 02134,-007,+008\n2,10001,12,34\n"
+        component = component_class(input_data=Message(text=csv_text), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"id": 1, " zip": " 02134", "neg": "-007", "pos": "+008"},
+                {"id": 2, " zip": "10001", "neg": "12", "pos": "34"},
+            ]
+        }
+
+    def test_message_with_csv_preserves_plain_zero_and_decimal_floats(self, component_class):
+        """Test plain 0 and decimal values stay numeric while 00 and 00.5 stay strings."""
+        csv_text = "z,f,lz,lf\n0,0.5,00,00.5\n0,-0.25,01,1.0\n"
+        component = component_class(input_data=Message(text=csv_text), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"z": 0, "f": 0.5, "lz": "00", "lf": "00.5"},
+                {"z": 0, "f": -0.25, "lz": "01", "lf": "1.0"},
+            ]
+        }
+
+    def test_message_with_csv_handles_implicit_index_columns(self, component_class):
+        """Test zero-padded column selection stays aligned when CSV has implicit index columns."""
+        one_level_csv = "a,b\n1,7,01\n2,8,02\n"
+        component = component_class(input_data=Message(text=one_level_csv), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"a": 7, "b": "01"},
+                {"a": 8, "b": "02"},
+            ]
+        }
+
+        two_level_csv = "a,b\n1,2,7,01\n3,4,8,02\n"
+        component = component_class(input_data=Message(text=two_level_csv), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"a": 7, "b": "01"},
+                {"a": 8, "b": "02"},
+            ]
+        }
+
+    def test_message_with_csv_handles_duplicate_headers_with_leading_zeros(self, component_class):
+        """Test only the column with leading zeros stays string when headers repeat."""
+        first_padded = "id,id\n001,2\n003,4\n"
+        component = component_class(input_data=Message(text=first_padded), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"id": "001", "id.1": 2},
+                {"id": "003", "id.1": 4},
+            ]
+        }
+
+        second_padded = "id,id\n2,001\n4,003\n"
+        component = component_class(input_data=Message(text=second_padded), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"id": 2, "id.1": "001"},
+                {"id": 4, "id.1": "003"},
+            ]
+        }
+
+    def test_message_with_csv_leading_zeros_later_row_and_blank_cell(self, component_class):
+        """Test leading zeros are preserved when appearing only in later rows or with blank cells."""
+        later_row = "order_id,qty\n10001,2\n00456,1\n"
+        component = component_class(input_data=Message(text=later_row), output_type="JSON", auto_parse=True)
+        assert component.convert_to_data().data == {
+            "records": [
+                {"order_id": "10001", "qty": 2},
+                {"order_id": "00456", "qty": 1},
+            ]
+        }
+
+        blank_cell = "order_id,qty\n00123,2\n,1\n"
+        component = component_class(input_data=Message(text=blank_cell), output_type="JSON", auto_parse=True)
+        records = component.convert_to_data().data["records"]
+        assert records[0] == {"order_id": "00123", "qty": 2}
+        assert pd.isna(records[1]["order_id"])
+        assert records[1]["qty"] == 1
+
     def test_message_with_valid_csv_to_dataframe(self, component_class):
         """Test converting Message to DataFrame."""
         valid_csv_text = (
