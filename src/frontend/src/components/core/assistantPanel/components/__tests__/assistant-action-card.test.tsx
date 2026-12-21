@@ -122,6 +122,32 @@ describe("AssistantActionCard", () => {
     expect(onResolve).toHaveBeenCalledWith("done");
   });
 
+  it("should_stay_open_when_the_server_returns_no_key", async () => {
+    const onResolve = jest.fn();
+    mockCreateApiKey.mockResolvedValue({});
+    render(
+      <AssistantActionCard
+        proposal={proposal({
+          kind: "create_api_key",
+          payload: { name: "mcp-agent: ci (2026-12-14)", expires_in_days: 7 },
+        })}
+        onResolve={onResolve}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Create key$/i }));
+
+    await waitFor(() =>
+      expect(useAlertStore.getState().errorData.title).toBe(
+        "The action failed",
+      ),
+    );
+    expect(onResolve).not.toHaveBeenCalled();
+    expect(
+      screen.queryByTestId("assistant-action-api-key-value"),
+    ).not.toBeInTheDocument();
+  });
+
   it("should_resolve_a_restore_only_after_it_succeeds", async () => {
     const onResolve = jest.fn();
     mockRevert.mockResolvedValue(undefined);

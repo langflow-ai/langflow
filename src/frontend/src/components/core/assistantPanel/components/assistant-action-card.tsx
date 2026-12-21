@@ -195,7 +195,10 @@ export function AssistantActionCard({
           Date.now() + asNumber(payload.expires_in_days) * DAY_MS,
         ).toISOString();
         const created = await createApiKey(asText(payload.name), expiresAt);
-        setCreatedKey(asText(created?.api_key));
+        const key = asText(created?.api_key);
+        // A key the person never sees cannot be used, so the card stays open.
+        if (!key) throw new Error("The server returned no API key");
+        setCreatedKey(key);
       }
       onResolve("done");
     } catch (error) {
