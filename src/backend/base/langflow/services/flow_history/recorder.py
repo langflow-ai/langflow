@@ -58,7 +58,6 @@ from lfx.services.flow_operations import (
     dump_flow_operation,
     parse_flow_operation,
 )
-from lfx.services.flow_operations.canonical import graph_hash_matches
 from lfx.services.flow_operations.limits import check_graph_limits
 from sqlalchemy import JSON, Text, bindparam, cast
 from sqlalchemy.orm.attributes import set_committed_value
@@ -512,8 +511,16 @@ async def projection_matches(session: AsyncSession, flow: Flow) -> bool:
         raise FlowHistoryCorruptionError(flow.id, "no checkpoint to replay from", revision=flow.current_revision)
     try:
         if anchor.operation_revision == flow.current_revision:
-            return graph_hash_matches(flow.data, anchor.graph_hash)
-        return graphs_equal(await replay_from(session, flow.id, anchor, flow.current_revision), flow.data)
+            from langflow.services.database.models.flow.model import Flow
+            from langflow.services.flow_multiplayer.cache import call, text_hash
+
+            stored = (await session.exec(select(cast(Flow.data, Text)).where(Flow.id == flow.id))).first()
+            if stored is not None and await call(text_hash, stored, large=True, name="hash") == anchor.graph_hash:
+                return True
+            return await _engine("graphs_equal", anchor.data, flow.data)
+        return await _engine(
+            "graphs_equal", await replay_from(session, flow.id, anchor, flow.current_revision), flow.data
+        )
     except FlowOperationError:
         # Stored data that cannot even be canonicalized is not the recorded graph.
         return False

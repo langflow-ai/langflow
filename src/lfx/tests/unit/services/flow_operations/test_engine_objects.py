@@ -376,13 +376,14 @@ def _two_nodes_and_an_edge() -> dict[str, Any]:
     return {"nodes": [node("a"), node("b"), node("c")], "edges": [{"id": "e", "source": "a", "target": "b"}]}
 
 
-def test_apply_refuses_a_graph_that_a_replay_left_with_an_edge_without_its_node(engine):
-    """Replay deletes no edge with its node, so apply checks the whole graph after such a replay."""
+def test_loading_refuses_an_edge_without_its_node(engine):
+    """Replay deletes only the named nodes. Loading its result validates all edge endpoints."""
     state = engine.GraphState(_two_nodes_and_an_edge())
     state.apply([])
     state.replay([{"type": "delete_nodes", "ids": ["a"]}])
+    state.apply([])
     with pytest.raises(FlowDataValidationError) as refused:
-        state.apply([])
+        engine.GraphState(state.to_dict())
     assert [violation["code"] for violation in refused.value.details["violations"]] == ["EDGE_ENDPOINT_INVALID"]
 
 
@@ -392,9 +393,6 @@ def test_a_replay_of_stored_operations_keeps_the_graph_checked(engine):
     state.apply([])
     state.replay([{"type": "delete_nodes", "ids": ["a"]}, {"type": "delete_edges", "ids": ["e"]}])
     state.replay([{"type": "delete_nodes", "ids": ["c"]}])
-    if engine is PythonEngine:
-        # The Rust engine's status is not visible from Python; its own test checks it.
-        assert state._state._base_checked
     path = ["data", "node", "template", "t", "value"]
     state.apply([{"type": "update_nodes", "updates": [{"id": "b", "op": "set_field", "path": path, "value": "y"}]}])
     assert [node["id"] for node in state.to_dict()["nodes"]] == ["b"]

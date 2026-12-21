@@ -205,7 +205,7 @@ class PythonEngine:
 
         flow = read_data(flow, finite=True)
         parsed = parse_operations(read_operations(operations))
-        state = _state.GraphState.checked(flow)
+        state = _state.GraphState(flow)
         result = apply_batch(state, parsed, forward=forward, backward=backward)
         state.commit()
         result["flow_data"] = state.to_value()
@@ -404,15 +404,11 @@ class RustGraphState:
             raise _error_from_native(error) from None
 
     def stage_json(self, operations: Any) -> list[bytes]:
-        """``stage(operations, forward_json=True)["forward_operations_json"]``, without the rest of the result.
-
-        The native ``stage`` with only ``forward_json`` returns just that list, so no other part is built.
-        """
+        """Stage a batch and return just the forward operations as JSON text."""
         try:
-            result = self._state.stage(operations, forward_json=True)
+            return self._state.stage_json(operations)
         except _native().EngineError as error:
             raise _error_from_native(error) from None
-        return result.get("forward_operations_json") or []
 
     def keep(self) -> None:
         self._state.keep()
@@ -464,7 +460,9 @@ class RustGraphPlain:
         self.core = core if core is not None else _call(_native().GraphPlain, flow)
 
     def validate(self, base: RustGraphPlain | None = None, *, check_values: bool = True) -> list[dict[str, Any]]:
-        return _call(self.core.validate, None if base is None else base.core, check_values=check_values)
+        # Only the Python engine needs a separate pass over untyped values.
+        del check_values
+        return _call(self.core.validate, None if base is None else base.core)
 
     def repair(self, base: RustGraphPlain | None = None) -> tuple[RustGraphPlain, list[dict[str, Any]]]:
         repaired, fixes = _call(self.core.repair, None if base is None else base.core)
@@ -506,7 +504,13 @@ class RustEngine:
     apply = _rust_function("apply")
     replay = _rust_function("replay")
     ops_diff = _rust_function("ops_diff")
-    validate = _rust_function("validate")
+
+    @staticmethod
+    def validate(flow: Any, base: Any = None, *, check_values: bool = True) -> list[dict[str, Any]]:
+        # The native decoder checks values as it builds the graph.
+        del check_values
+        return _call(_native().validate, flow, base)
+
     repair = _rust_function("repair")
     graph_hash = _rust_function("graph_hash")
     graphs_equal = _rust_function("graphs_equal")

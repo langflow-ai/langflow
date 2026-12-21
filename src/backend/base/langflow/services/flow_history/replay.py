@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from lfx.services.flow_operations import FlowOperationError, apply_flow_operations
-from lfx.services.flow_operations.canonical import graph_hash_matches
+from lfx.services.flow_operations import FlowOperationError, dump_flow_operation
+from sqlalchemy import Text, cast
 from sqlmodel import func, select
 
 from langflow.services.database.models.flow_operation import FlowOperation
@@ -100,13 +100,13 @@ async def _reconstruct(
         raise
 
 
-async def verify_checkpoint(checkpoint: FlowVersion) -> None:
-    """Raise when a checkpoint's graph no longer hashes to its stored hash (worker thread: a whole graph)."""
-    try:
-        matches = graph_hash_matches(checkpoint.data, checkpoint.graph_hash)
-    except FlowOperationError:
-        matches = False
-    if not matches:
+async def verify_checkpoint(session: AsyncSession, checkpoint: FlowVersion) -> None:
+    """Raise when a checkpoint's stored text no longer hashes to its stored hash (worker thread: a whole graph)."""
+    from langflow.services.flow_multiplayer.cache import call, text_hash
+
+    statement = select(cast(FlowVersion.data, Text)).where(FlowVersion.id == checkpoint.id)
+    stored = (await session.exec(statement)).first()
+    if stored is None or await call(text_hash, stored, large=True, name="hash") != checkpoint.graph_hash:
         raise FlowHistoryCorruptionError(
             checkpoint.flow_id, "checkpoint does not match its hash", revision=checkpoint.operation_revision
         )

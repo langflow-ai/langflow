@@ -17,11 +17,13 @@ record the same history:
   sorted;
 - nodes, edges and table rows are matched by id, and array order is never a
   change;
-- inside a node, objects are diffed key by key. A new key is one write
-  and a removed key is one delete;
-- keyed lists (outputs, tool actions, table rows) are written per item by
-  selector, and per key inside an item. A list without unique keys and
-  numeric positions on both sides is written whole;
+- inside a node, an object is diffed key by key. A new key is one write
+  and a removed key is one delete. Other values are written whole when
+  they change, except for the keyed lists below;
+- keyed lists (outputs, tool actions, table rows) are written per item, at the
+  item's key, and per key inside an item. Their order is their items'
+  ``__pos__``, so a move is a write to ``__pos__``. A list whose items do not
+  all carry a unique key and a position on both sides is written whole;
 - an edge that changed in any way is deleted and added again;
 - view state is never recorded, and two spellings of one handle are not a
   change. Every top-level key other than ``nodes`` and ``edges`` is view
@@ -58,12 +60,12 @@ from lfx.services.flow_operations.parse import (
     checked_node_path,
     operation_json,
 )
-from lfx.services.flow_operations.schema import OUTPUTS_PATH, TEMPLATE_PATH, KeyedList, load_node_schema
+from lfx.services.flow_operations.schema import MISSING, TEMPLATE_PATH, KeyedList, load_node_schema
 from lfx.services.flow_operations.validation import validate_flow_data
 
 _SCHEMA = load_node_schema()
-_TEMPLATE_PATH: NodeFieldPath = ("data", "node", "template")
-_NODE_DATA_VIEW_STATE = frozenset(path[-1] for path in _SCHEMA.node_view_state_paths if path[:-1] == ("data", "node"))
+_NODE_DATA_VIEW_STATE = _SCHEMA.node_data_view_state
+_FIELD_VIEW_STATE = _SCHEMA.field_view_state
 
 
 @dataclass(frozen=True)
@@ -186,44 +188,64 @@ class _NodeDiff:
 
     __slots__ = ("id", "updates")
 
-def _diff_node(node_id: str, base: dict[str, Any], target: dict[str, Any]) -> Updates:
-    updates: Updates = []
-    _diff_object(node_id, base, target, (), updates, target)
-    return updates
+    def __init__(self, node_id: str, updates: list[FieldUpdate]) -> None:
+        self.id = node_id
+        self.updates = updates
 
     def set(self, path: tuple[Any, ...], value: Any) -> None:
         self.updates.append(FieldUpdate(self.id, checked_node_path(path), value))
 
-def _diff_object(
-    node_id: str,
-    base: dict[str, Any],
-    target: dict[str, Any],
-    path: NodeFieldPath,
-    updates: Updates,
-    target_node: dict[str, Any],
-) -> None:
-    """Diff an object key by key, skipping view state."""
-    skip = _SKIPPED_AT.get(path, frozenset())
-    if len(path) == len(_TEMPLATE_PATH) + 1 and path[:-1] == _TEMPLATE_PATH:
-        skip = _SCHEMA.field_view_state
-    for key, value in target.items():
-        if key in skip:
-            continue
-        key_path = (*path, key)
-        if key not in base:
-            updates.append(_set(node_id, key_path, value))
-            continue
-        previous = base[key]
-        keyed = _SCHEMA.keyed_list_at(target_node, key_path)
-        if keyed is not None:
-            if _diff_keyed_list(node_id, keyed, previous, value, key_path, updates):
+    def delete(self, path: tuple[Any, ...]) -> None:
+        self.updates.append(FieldUpdate(self.id, checked_node_path(path), delete=True))
+
+    @staticmethod
+    def skipped(path: tuple[Any, ...], key: str) -> bool:
+        """The keys never written at a path the diff splits, besides a node's identity."""
+        if not path:
+            return key == "id" or key in NODE_VIEW_STATE_KEYS
+        if path == ("data", "node"):
+            return key in _NODE_DATA_VIEW_STATE
+        if path == TEMPLATE_PATH:
+            return key in _SCHEMA.template_view_state
+        if len(path) == len(TEMPLATE_PATH) + 1 and path[:-1] == TEMPLATE_PATH:
+            return key in _FIELD_VIEW_STATE
+        return False
+
+    def object(self, base: dict[str, Any], target: dict[str, Any], path: tuple[Any, ...]) -> None:
+        """Diff an object key by key, skipping view state."""
+        for key, value in target.items():
+            if self.skipped(path, key):
                 continue
-        elif isinstance(previous, dict) and isinstance(value, dict):
-            _diff_object(node_id, previous, value, key_path, updates, target_node)
-            continue
-        if not values_equal(previous, value):
-            updates.append(_set(node_id, key_path, value))
-    updates.extend(_delete(node_id, (*path, key)) for key in base if key not in target and key not in skip)
+            key_path = (*path, key)
+            if key not in base:
+                self.set(key_path, value)
+                continue
+            previous = base[key]
+            if not self.split(previous, value, target, key_path) and not values_equal(previous, value):
+                self.set(key_path, value)
+        for key in base:
+            if key not in target and not self.skipped(path, key):
+                self.delete((*path, key))
+
+    def split(self, base: Any, target: Any, parent: dict[str, Any], path: tuple[Any, ...]) -> bool:
+        """Diff an object or a keyed list. Returns False when a value is written whole."""
+        keyed = _SCHEMA.keyed_list_by(path, lambda _field_path, key: parent.get(key, MISSING))
+        if keyed is not None:
+            writes: list[tuple[tuple[Any, ...], Any]] = []
+            if _keyed_list(keyed, base, target, path, writes):
+                self.write_all(writes)
+                return True
+        elif isinstance(base, dict) and isinstance(target, dict):
+            self.object(base, target, path)
+            return True
+        return False
+
+    def write_all(self, writes: list[tuple[tuple[Any, ...], Any]]) -> None:
+        for path, value in writes:
+            if value is _DELETE:
+                self.delete(path)
+            else:
+                self.set(path, value)
 
 
 # --- Keyed lists -----------------------------------------------------------------------
@@ -258,7 +280,9 @@ def _keyed_list(
 def _items_by_key(keyed: KeyedList, items: Any) -> dict[str, dict[str, Any]] | None:
     """A list by item key, or None when it cannot be written item by item.
 
-    A legacy list that lacks unique keys or numeric positions is written whole.
+    That is a list whose items do not all carry a unique key and a numeric
+    position: such a list (a legacy list) is written whole, which brings it
+    within the rules.
     """
     if not isinstance(items, list):
         return None
@@ -268,7 +292,7 @@ def _items_by_key(keyed: KeyedList, items: Any) -> dict[str, dict[str, Any]] | N
         key = keyed.key_of(item)
         if not key or not isinstance(item, dict) or key in by_key:
             return None
-        if not is_row_position(item.get(keyed.position)):
+        if position_key not in item or not is_row_position(item[position_key]):
             return None
         by_key[key] = item
     return by_key

@@ -127,7 +127,7 @@ fn report_error(stage: &str, error: &(dyn std::error::Error + Send + Sync + 'sta
                 "lfx-ops-worker {stage} failed: database connection or protocol error"
             )
         }
-    } else if let Some(engine) = error.downcast_ref::<lfx_ops::bindings::BindingError>() {
+    } else if let Some(engine) = error.downcast_ref::<lfwriter::bindings::BindingError>() {
         writeln!(
             stderr,
             "lfx-ops-worker {stage} failed: engine {}",

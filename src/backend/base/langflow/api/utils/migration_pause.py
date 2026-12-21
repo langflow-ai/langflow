@@ -47,6 +47,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.responses import JSONResponse
 
 from langflow.services.deps import get_settings_service, session_scope_readonly
+from langflow.services.flow_multiplayer import admission_checkout, bench
 from langflow.services.maintenance.state import MAINTENANCE_REFUSAL, changes_here, maintenance_enabled
 
 try:
@@ -137,6 +138,20 @@ async def _database_pause_status() -> bool | None:
     reads again.
     """
     global _maintenance_reading  # noqa: PLW0603
+    # A request-scoped checkout cannot outlive the request or be shared with another task.
+    if admission_checkout.active():
+        bench.put("admission_db_phase", "maintenance")
+        try:
+            with bench.timed("maintenance_check_ms"):
+                async with admission_checkout.session(readonly=True) as session:
+                    prefetched = await admission_checkout.prefetch_maintenance(session)
+                    if prefetched is not None:
+                        return prefetched
+                    with bench.timed("maintenance_select_ms"):
+                        return await maintenance_enabled(session)
+        except SQLAlchemyError:
+            await logger.awarning("Maintenance status is unavailable. New changes are paused.")
+            return None
     loop = asyncio.get_running_loop()
     changes = changes_here()
     now = time.monotonic()

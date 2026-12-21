@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import orjson
-import psycopg
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 if TYPE_CHECKING:
+    import psycopg
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 LOCK_NAMESPACE = "flow_oplog:"
@@ -227,7 +227,6 @@ def retry_path(request_ids: list[str]) -> str:
     return " || ".join(f"$[*] == {orjson.dumps(request_id).decode()}" for request_id in request_ids)
 
 
-_IDLE = psycopg.pq.TransactionStatus.IDLE
 # Connections that ``lock_and_read_group`` put in autocommit mode, until ``end_group``.
 _GROUP_AUTOCOMMIT: weakref.WeakSet[psycopg.AsyncConnection] = weakref.WeakSet()
 
@@ -247,9 +246,11 @@ async def lock_and_read_group(session: AsyncSession, flow_id: UUID, request_ids:
     it sends none, so on an idle connection this BEGIN goes with the lock and the read.
     ``end_group`` restores the mode. A connection already in a transaction keeps it.
     """
+    import psycopg
+
     params = {"key": lock_key(flow_id), "flow_id": flow_id, "request_path": retry_path(request_ids)}
     pg = await _driver_connection(session)
-    begin = not pg.autocommit and pg.info.transaction_status == _IDLE
+    begin = not pg.autocommit and pg.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
     if begin:
         await pg.set_autocommit(True)
         _GROUP_AUTOCOMMIT.add(pg)
@@ -514,6 +515,8 @@ async def append_group_rows_and_commit(session: AsyncSession, flow_id: UUID, bat
     The rows keep the existing log envelopes. When the insert fails, the server skips the
     COMMIT and the caller rolls back.
     """
+    import psycopg
+
     ids: list[UUID] = []
     starts: list[int] = []
     ends: list[int] = []
@@ -559,8 +562,10 @@ async def append_group_rows_and_commit(session: AsyncSession, flow_id: UUID, bat
 
 async def end_group(session: AsyncSession) -> None:
     """Restore the connection's mode after ``lock_and_read_group``, once its transaction has ended."""
+    import psycopg
+
     pg = await _driver_connection(session)
-    if pg in _GROUP_AUTOCOMMIT and pg.info.transaction_status == _IDLE:
+    if pg in _GROUP_AUTOCOMMIT and pg.info.transaction_status == psycopg.pq.TransactionStatus.IDLE:
         _GROUP_AUTOCOMMIT.discard(pg)
         await pg.set_autocommit(False)
 
