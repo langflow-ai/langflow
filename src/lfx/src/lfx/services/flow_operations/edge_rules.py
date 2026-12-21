@@ -25,7 +25,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from lfx.services.flow_operations.canonical import EDGE_VIEW_STATE_KEYS, parse_handle, values_equal
+from lfx.services.flow_operations.canonical import canonical_edge, parse_handle, values_equal
 from lfx.services.flow_operations.codes import GraphViolationCode
 from lfx.services.flow_operations.exceptions import FlowDataValidationError, FlowOperationValidationError
 from lfx.services.flow_operations.keyed_lists import ListIndex
@@ -111,21 +111,7 @@ def edge_changed(before: dict[str, Any], after: dict[str, Any]) -> bool:
     handle. A changed edge is deleted and added again, so the edge rules check
     it like a new one.
     """
-    for key in (before.keys() | after.keys()) - EDGE_VIEW_STATE_KEYS:
-        if key not in before or key not in after:
-            return True
-        old, new = before[key], after[key]
-        if key in HANDLE_KEYS:
-            old, new = _handle_value(old), _handle_value(new)
-        if not values_equal(old, new):
-            return True
-    return False
-
-
-def _handle_value(handle: Any) -> Any:
-    """Compare a handle string by the object it encodes."""
-    parsed = parse_handle(handle)
-    return parsed if parsed is not None else handle
+    return not values_equal(canonical_edge(before), canonical_edge(after))
 
 
 def derive_missing_handle_forms(edge: dict[str, Any]) -> None:

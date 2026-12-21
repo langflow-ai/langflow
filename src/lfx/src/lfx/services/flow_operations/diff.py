@@ -17,19 +17,11 @@ record the same history:
   sorted, so the same two graphs always give the same operations;
 - nodes, edges and table rows are matched by ID, and array order is never a
   change;
-- inside a node, the diff follows ``node_schema.json``: it splits only the
-  paths the schema lists under ``whole_values.recursed`` (the node, ``data``,
-  ``data.node`` and ``data.node.template``) into their keys. Every other value
-  is written whole when it changes;
-- a template field is written in units: its value (``value`` with the keys
-  that qualify it), its definition (every other key), and each toggle. When
-  any key of a unit changes, the whole unit is written, so concurrent writers
-  never mix two versions of one unit. A new field is one write, a removed
-  field one delete;
+- inside a node, objects are diffed key by key. A new key is one write
+  and a removed key is one delete;
 - keyed lists (outputs, tool actions, table rows) are written per item by
-  selector, and per key inside an item. A natural-key list whose order
-  changed, and a table that is not keyed by row ids on both sides, is written
-  whole;
+  selector, and per key inside an item. A list without unique keys and
+  numeric positions on both sides is written whole;
 - an edge that changed in any way is deleted and added again;
 - view state is never recorded, and two spellings of one handle are not a
   change. Every top-level key other than ``nodes`` and ``edges`` is view
@@ -69,10 +61,7 @@ from lfx.services.flow_operations.validation import validate_flow_data
 
 _SCHEMA = load_node_schema()
 _TEMPLATE_PATH: NodeFieldPath = ("data", "node", "template")
-_OUTPUTS_PATH: NodeFieldPath = ("data", "node", "outputs")
 _NODE_DATA_VIEW_STATE = frozenset(path[-1] for path in _SCHEMA.node_view_state_paths if path[:-1] == ("data", "node"))
-_VALUE_UNIT = frozenset(_SCHEMA.value_unit)
-_TOGGLES = frozenset(_SCHEMA.toggles)
 
 
 @dataclass(frozen=True)
@@ -164,7 +153,7 @@ _SKIPPED_AT: dict[NodeFieldPath, frozenset[str]] = {
 
 def _diff_node(node_id: str, base: dict[str, Any], target: dict[str, Any]) -> Updates:
     updates: Updates = []
-    _diff_object(node_id, base, target, (), updates)
+    _diff_object(node_id, base, target, (), updates, target)
     return updates
 
 
@@ -174,9 +163,12 @@ def _diff_object(
     target: dict[str, Any],
     path: NodeFieldPath,
     updates: Updates,
+    target_node: dict[str, Any],
 ) -> None:
-    """Diff an object the schema splits: split its children where the schema does, write the others whole."""
+    """Diff an object key by key, skipping view state."""
     skip = _SKIPPED_AT.get(path, frozenset())
+    if len(path) == len(_TEMPLATE_PATH) + 1 and path[:-1] == _TEMPLATE_PATH:
+        skip = _SCHEMA.field_view_state
     for key, value in target.items():
         if key in skip:
             continue
@@ -185,69 +177,16 @@ def _diff_object(
             updates.append(_set(node_id, key_path, value))
             continue
         previous = base[key]
-        if _diff_child(node_id, previous, value, key_path, updates):
+        keyed = _SCHEMA.keyed_list_at(target_node, key_path)
+        if keyed is not None:
+            if _diff_keyed_list(node_id, keyed, previous, value, key_path, updates):
+                continue
+        elif isinstance(previous, dict) and isinstance(value, dict):
+            _diff_object(node_id, previous, value, key_path, updates, target_node)
             continue
         if not values_equal(previous, value):
             updates.append(_set(node_id, key_path, value))
     updates.extend(_delete(node_id, (*path, key)) for key in base if key not in target and key not in skip)
-
-
-def _diff_child(node_id: str, base: Any, target: Any, path: NodeFieldPath, updates: Updates) -> bool:
-    """Diff a value the schema splits further. Returns False when it is written whole."""
-    if path in _SCHEMA.recursed_paths:
-        # Validation keeps the node's data, data.node and template objects.
-        _diff_object(node_id, base, target, path, updates)
-        return True
-    if len(path) == len(_TEMPLATE_PATH) + 1 and path[:-1] == _TEMPLATE_PATH:
-        return _diff_field(node_id, base, target, path, updates)
-    if path == _OUTPUTS_PATH:
-        return _diff_keyed_list(node_id, _SCHEMA.keyed_list_at({}, path), base, target, path, updates)
-    return False
-
-
-def _diff_field(node_id: str, base: Any, target: Any, path: NodeFieldPath, updates: Updates) -> bool:
-    """Diff a template field unit by unit. Returns False for a key that is not a field."""
-    if not (isinstance(base, dict) and isinstance(target, dict)):
-        return False
-    hidden = _SCHEMA.field_view_state
-    base = _without(base, hidden)
-    target = _without(target, hidden)
-
-    def changed(keys: set[str]) -> bool:
-        return any(
-            (key in base) != (key in target) or (key in base and not values_equal(base[key], target[key]))
-            for key in keys
-        )
-
-    all_keys = set(base) | set(target)
-    definition = {key for key in all_keys if key not in _VALUE_UNIT and key not in _TOGGLES}
-    written: set[str] = set()
-    if changed(definition):
-        written |= definition
-    written |= {key for key in _TOGGLES & all_keys if changed({key})}
-
-    value_path = (*path, "value")
-    keyed = _SCHEMA.keyed_list_at({"data": {"node": {"template": {path[-1]: target}}}}, value_path)
-    items_diff: Updates = []
-    per_item = (
-        keyed is not None
-        and "value" in base
-        and "value" in target
-        and _diff_keyed_list(node_id, keyed, base["value"], target["value"], value_path, items_diff)
-    )
-    value_keys = set(_VALUE_UNIT & all_keys)
-    if per_item:
-        value_keys.discard("value")
-    if changed(value_keys):
-        written |= value_keys
-
-    for key, value in target.items():
-        if key == "value" and per_item:
-            updates.extend(items_diff)
-        elif key in written:
-            updates.append(_set(node_id, (*path, key), value))
-    updates.extend(_delete(node_id, (*path, key)) for key in base if key not in target and key in written)
-    return True
 
 
 # --- Keyed lists -----------------------------------------------------------------------
@@ -266,13 +205,6 @@ def _diff_keyed_list(
     target_items = _items_by_key(keyed, target)
     if base_items is None or target_items is None:
         return False
-    if keyed.kind != "table":
-        # A natural list's order is state; a table's order is its rows' positions.
-        kept = [key for key in base_items if key in target_items]
-        added = [key for key in target_items if key not in base_items]
-        if list(target_items) != kept + added:
-            return False
-
     for key, item in target_items.items():
         item_path = (*path, KeySelector(key=key))
         if key not in base_items:
@@ -291,9 +223,7 @@ def _diff_keyed_list(
 def _items_by_key(keyed: KeyedList, items: Any) -> dict[str, dict[str, Any]] | None:
     """Index a list by item key, or return None when it cannot be written item by item.
 
-    That is a list whose items do not all carry a unique key, or a table whose
-    rows do not all carry a numeric position: such a list (a legacy table) is
-    written whole, which brings it within the rules.
+    A legacy list that lacks unique keys or numeric positions is written whole.
     """
     if not isinstance(items, list):
         return None
@@ -302,7 +232,7 @@ def _items_by_key(keyed: KeyedList, items: Any) -> dict[str, dict[str, Any]] | N
         key = keyed.key_of(item)
         if not key or key in by_key:
             return None
-        if keyed.kind == "table" and not is_row_position(item.get(keyed.position)):
+        if not is_row_position(item.get(keyed.position)):
             return None
         by_key[key] = item
     return by_key

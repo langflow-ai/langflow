@@ -29,6 +29,7 @@ class GraphViolationCode(str, Enum):
     TABLE_ROW_ID_MISSING = "TABLE_ROW_ID_MISSING"
     TABLE_ROW_ID_DUPLICATE = "TABLE_ROW_ID_DUPLICATE"
     TABLE_ROW_POS_INVALID = "TABLE_ROW_POS_INVALID"
+    LIST_ITEM_MISSING_POS = "LIST_ITEM_MISSING_POS"
     # A table's column definition names a column after a row key the engine owns.
     TABLE_COLUMN_RESERVED = "TABLE_COLUMN_RESERVED"
     # A handle has one of its two forms, and the other is valid.

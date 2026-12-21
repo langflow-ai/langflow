@@ -168,26 +168,11 @@ def index_graph(flow_data: dict[str, Any]) -> GraphState:
     """
     state = GraphState(flow_data=dict(flow_data))
     for node in state.nodes:
-        node_id = require_node_id(node, context="flow.data.nodes", error_cls=FlowDataValidationError)
-        require_node_objects(node, context="flow.data.nodes", error_cls=FlowDataValidationError)
-        if node_id in state.nodes_by_id:
-            msg = f"flow.data.nodes: duplicate node id: {node_id!r}"
-            raise FlowDataValidationError(msg)
-        state.nodes_by_id[node_id] = node
-        state.base_flow_node_ids.add(node_id)
+        state.nodes_by_id[node["id"]] = node
+        state.base_flow_node_ids.add(node["id"])
 
     for edge in state.edges:
-        edge_id, source, target = require_edge_endpoints(
-            edge,
-            context="flow.data.edges",
-            error_cls=FlowDataValidationError,
-        )
-        if edge_id in state.edges_by_id:
-            msg = f"flow.data.edges: duplicate edge id: {edge_id!r}"
-            raise FlowDataValidationError(msg)
-        if source not in state.nodes_by_id or target not in state.nodes_by_id:
-            msg = f"flow.data.edges: edge {edge_id!r} must name existing source and target nodes"
-            raise FlowDataValidationError(msg)
+        edge_id = edge["id"]
         state.edges_by_id[edge_id] = edge
         state.edge_ids_by_node_id[edge["source"]].add(edge_id)
         state.edge_ids_by_node_id[edge["target"]].add(edge_id)
@@ -227,29 +212,18 @@ def require_node_id(node: Any, *, context: str) -> str:
     return node_id
 
 
-def require_node_objects(
-    node: dict[str, Any],
-    *,
-    context: str,
-    error_cls: type[FlowOperationError] = FlowOperationValidationError,
-) -> None:
-    """Require the objects that a field operation can write into."""
+def require_node_objects(node: dict[str, Any], *, context: str) -> None:
+    """Check that a node carries ``data``, ``data.node`` and ``data.node.template`` as objects."""
     value: Any = node
-    labels = []
-    for key in ("data", "node", "template"):
-        labels.append(key)
-        value = value.get(key)
+    for object_path in NODE_OBJECT_PATHS:
+        value = value.get(object_path[-1]) if isinstance(value, dict) else None
         if not isinstance(value, dict):
-            msg = f"{context}: node {'.'.join(labels)} must be an object"
-            raise error_cls(msg)
+            label = ".".join(str(part) for part in object_path)
+            msg = f"{context}: node {label} must be an object"
+            raise FlowOperationValidationError(msg)
 
 
-def require_edge_endpoints(
-    edge: Any,
-    *,
-    context: str,
-    error_cls: type[FlowOperationError] = FlowOperationValidationError,
-) -> tuple[str, str, str]:
+def require_edge_endpoints(edge: Any, *, context: str) -> tuple[str, str, str]:
     if not isinstance(edge, dict):
         msg = f"{context}: edge must be a dict"
         raise FlowOperationValidationError(msg)

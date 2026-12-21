@@ -123,6 +123,7 @@ def find_graph_violations(
     if base is not None and isinstance(nodes, list):
         structural = not violations
         violations.extend(find_table_violations(base, flow_data))
+        violations.extend(find_list_position_violations(base, flow_data))
         if structural:
             violations.extend(find_edge_violations(base, flow_data))
     violations.extend(value_violations)
@@ -408,6 +409,45 @@ def changed_tables(base: Any, target: dict[str, Any]) -> list[ChangedTable]:
                 )
             )
     return tables
+
+
+def _at_keys(value: Any, path: tuple[str, ...]) -> Any:
+    for key in path:
+        if not isinstance(value, dict):
+            return None
+        value = value.get(key)
+    return value
+
+
+def changed_keyed_lists(base: Any, target: Any) -> list[tuple[GraphPath, list[Any]]]:
+    """Return changed output and tool action lists with their graph paths."""
+    stored = {
+        node["id"]: node for node in _list(base, "nodes") if isinstance(node, dict) and isinstance(node.get("id"), str)
+    }
+    changed: list[tuple[GraphPath, list[Any]]] = []
+    for index, node in enumerate(_list(target, "nodes")):
+        node_id = node.get("id") if isinstance(node, dict) else None
+        previous = stored.get(node_id) if isinstance(node_id, str) else None
+        for path, _ in load_node_schema().natural_lists:
+            items = _at_keys(node, path)
+            if isinstance(items, list) and not values_equal(_at_keys(previous, path), items):
+                changed.append((("nodes", index, *path), items))
+    return changed
+
+
+def find_list_position_violations(base: Any, target: Any) -> list[GraphViolation]:
+    """Report missing or invalid positions in changed output and tool action lists."""
+    position_key = load_node_schema().table.position
+    return [
+        GraphViolation(
+            GraphViolationCode.LIST_ITEM_MISSING_POS,
+            (*path, index, position_key),
+            f"list item must have a finite numeric {position_key}",
+        )
+        for path, items in changed_keyed_lists(base, target)
+        for index, item in enumerate(items)
+        if not isinstance(item, dict) or not is_row_position(item.get(position_key))
+    ]
 
 
 def find_table_violations(base: Any, target: Any) -> list[GraphViolation]:
