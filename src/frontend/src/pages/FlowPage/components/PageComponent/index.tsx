@@ -83,6 +83,7 @@ import ConnectionLineComponent from "../ConnectionLineComponent";
 import FlowBuildingComponent from "../flowBuildingComponent";
 import SelectionMenu from "../SelectionMenuComponent";
 import UpdateAllComponents from "../UpdateAllComponents";
+import { AgentWorkingPill } from "./components/AgentWorkingPill";
 import HelperLines from "./components/helper-lines";
 import VersionPreviewOverlay from "./components/VersionPreviewOverlay";
 import {
@@ -1109,6 +1110,9 @@ export default function Page({
             <div className="sr-only" role="status">
               {agentStatus}
             </div>
+            {isAgentWorking && (
+              <AgentWorkingPill summary={lastAgentEvent?.summary} />
+            )}
             {isPreviewActive && <VersionPreviewOverlay />}
             {/* Welcome overlay surfaces on freshly-created empty flows —
                 its visibility is driven entirely by the

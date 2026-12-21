@@ -3,6 +3,7 @@
   "agentActivity.finished": "El agente terminó su trabajo",
   "agentActivity.finishedOn": "El agente terminó su trabajo en \"{{name}}\"",
   "agentActivity.openedPage": "El agente abrió esta página",
+  "agentActivity.working": "El agente está editando este flujo",
   "connections.add.tokenGenericHelp": "Pega un token de acceso para este proveedor. Langflow verifica el token antes de guardarlo.",
   "storageUpgrade.unavailable": "Almacenamiento no disponible",
   "storageUpgrade.title": "Actualizando tus datos",

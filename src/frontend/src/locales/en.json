@@ -3,6 +3,7 @@
   "agentActivity.finished": "The agent finished its work",
   "agentActivity.finishedOn": "The agent finished its work on \"{{name}}\"",
   "agentActivity.openedPage": "The agent opened this page",
+  "agentActivity.working": "The agent is editing this flow",
   "connections.add.tokenGenericHelp": "Paste an access token for this provider. Langflow checks the token before saving it.",
   "storageUpgrade.unavailable": "Storage unavailable",
   "storageUpgrade.title": "Upgrading your data",

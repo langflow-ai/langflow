@@ -1,6 +1,6 @@
 # Live canvas updates and finish notices for outside agents
 
-When an outside agent, such as a coding agent that uses `lfx-mcp`, edits a flow that is open in the Langflow UI, the canvas now shows each edit while the agent works, and marks the component it changed for three seconds: a ring in the Assistant's purple-to-pink gradient and an "Agent" tab on its top edge. Before, the canvas showed an "Agent: …" text banner during the work and painted the edits only once, after the work settled. The banner is gone; its text is now read by screen readers only.
+When an outside agent, such as a coding agent that uses `lfx-mcp`, edits a flow that is open in the Langflow UI, the canvas now shows each edit while the agent works, and marks the component it changed for three seconds: a ring in the Assistant's purple-to-pink gradient and an "Agent" tab on its top edge. Before, the canvas showed an "Agent: …" text banner during the work and painted the edits only once, after the work settled. The banner is gone. While the agent works, and until its work settles, a pill below the flow toolbar says "The agent is editing this flow" with the latest change, so a person who tries to drag a component knows why the canvas does not respond.
 
 ## Behavior
 
@@ -12,6 +12,7 @@ When an outside agent, such as a coding agent that uses `lfx-mcp`, edits a flow 
 - The mark uses the Assistant tokens `--accent-assistant-purple` and `--accent-assistant-brand`. Two CSS classes on the node (`.generic-node-div.agent-touched-node`) outrank its own shadow and border utilities; the node's transition fades the glow in and out. CSS has no gradient border, so a masked `::before` draws the ring over the node's own border. The node also carries `data-agent-touched`.
 - The "Agent" tab (`agent-touched-badge`, translated as `agentActivity.badge`) has the same gradient. Its text is black on the light theme and white on the dark theme, where the gradient is mixed to 75% so white text keeps a 4.5:1 ratio (about 4.9:1 on purple, 5.7:1 on pink; black on the light gradient is about 7.1:1 and 6.1:1). axe skips contrast over a gradient, so the Playwright spec works out the ratio for each gradient stop in both themes.
 - A `role="status"` region, visually hidden, holds the latest event summary ("Agent: Added TextInput") while the agent works.
+- `AgentWorkingPill` shows the same summary to sighted users, with a lock icon and "The agent is editing this flow" (`agentActivity.working`). It uses the Agent tab's gradient and text colors (4.5:1 in both themes), sits below the flow toolbar at most 36rem wide with the summary truncated, ignores the pointer, and is `aria-hidden` so screen readers hear the status region only once.
 
 Measured with `lfx-mcp` against a local server: the first edit appears up to 5 seconds after the agent saves it. The edits that follow appear about one second after they are saved.
 

@@ -3,6 +3,7 @@
   "agentActivity.finished": "L'agent a terminé son travail",
   "agentActivity.finishedOn": "L'agent a terminé son travail sur « {{name}} »",
   "agentActivity.openedPage": "L'agent a ouvert cette page",
+  "agentActivity.working": "L'agent modifie ce flux",
   "connections.add.tokenGenericHelp": "Collez un jeton d'accès pour ce fournisseur. Langflow vérifie le jeton avant de l'enregistrer.",
   "storageUpgrade.unavailable": "Stockage indisponible",
   "storageUpgrade.title": "Mise à niveau de vos données",

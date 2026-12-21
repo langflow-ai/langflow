@@ -103,8 +103,11 @@ async function addFarComponentAsAgent(page: Page): Promise<string> {
 
 // axe skips contrast over a gradient, so read the badge's text color and each
 // gradient stop and work out the WCAG ratio here.
-async function lowestTextContrast(page: Page): Promise<number> {
-  return page.getByTestId("agent-touched-badge").evaluate((el) => {
+async function lowestTextContrast(
+  page: Page,
+  testId = "agent-touched-badge",
+): Promise<number> {
+  return page.getByTestId(testId).evaluate((el) => {
     const style = getComputedStyle(el);
     const channels = (color: string): number[] => {
       const srgb = color.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/);
@@ -251,6 +254,61 @@ test.describe("Flow Agent Events", () => {
       );
       expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
       await page.runA11yScan("flow-agent-live-edit");
+    },
+  );
+
+  test(
+    "should say why the canvas is locked until the agent finishes",
+    { tag: ["@release", "@api"] },
+    async ({ page }) => {
+      const flowId = await openBlankFlow(page);
+      await saveComponentAsAgent(page, flowId, "ChatOutput");
+
+      const pill = page.getByTestId("agent-working-pill");
+      await expect(pill).toContainText("The agent is editing this flow", {
+        timeout: 8000,
+      });
+      await expect(pill).toContainText("Added ChatOutput");
+      expect(
+        await lowestTextContrast(page, "agent-working-pill"),
+      ).toBeGreaterThanOrEqual(4.5);
+
+      // A long change summary is truncated, and the pill stays clear of the flow toolbar.
+      const posted = await page.evaluate(async (fid) => {
+        const response = await fetch(`/api/v1/flows/${fid}/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            type: "connection_added",
+            summary: `Connected ext:google:GmailSendComponent@official-${"x".repeat(80)} to Agent`,
+          }),
+        });
+        return response.status;
+      }, flowId);
+      expect(posted).toBe(201);
+      await expect(pill).toContainText("Connected ext:google", {
+        timeout: 8000,
+      });
+      const pillBox = await pill.boundingBox();
+      const toolbarBox = await page
+        .getByRole("button", { name: "Playground", exact: true })
+        .boundingBox();
+      expect(pillBox && toolbarBox).toBeTruthy();
+      expect(pillBox!.width).toBeLessThanOrEqual(36 * 16);
+      expect(pillBox!.y).toBeGreaterThanOrEqual(
+        toolbarBox!.y + toolbarBox!.height,
+      );
+
+      const settled = await page.evaluate(async (fid) => {
+        const response = await fetch(`/api/v1/flows/${fid}/events`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ type: "flow_settled", summary: "Done" }),
+        });
+        return response.status;
+      }, flowId);
+      expect(settled).toBe(201);
+      await expect(pill).toBeHidden({ timeout: 8000 });
     },
   );
 
@@ -466,6 +524,9 @@ test.describe("Flow Agent Events", () => {
           { timeout: 8000 },
         );
         expect(await lowestTextContrast(page)).toBeGreaterThanOrEqual(4.5);
+        expect(
+          await lowestTextContrast(page, "agent-working-pill"),
+        ).toBeGreaterThanOrEqual(4.5);
         await page.runA11yScan("flow-agent-live-edit-dark");
       },
     );

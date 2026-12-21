@@ -538,13 +538,15 @@ input[type="search"]::-webkit-search-cancel-button {
   pointer-events: none;
 }
 
-.agent-touched-badge {
+.agent-touched-badge,
+.agent-working-pill {
   background: var(--agent-touch-gradient);
 }
 
 /* White text on the dark theme needs a deeper gradient: three quarters of the
    Assistant colors keeps the hue and passes 4.5:1 for small text. */
-.dark .agent-touched-badge {
+.dark .agent-touched-badge,
+.dark .agent-working-pill {
   background: linear-gradient(
     90deg,
     color-mix(in srgb, hsl(var(--accent-assistant-purple)) 75%, hsl(0 0% 0%)),
