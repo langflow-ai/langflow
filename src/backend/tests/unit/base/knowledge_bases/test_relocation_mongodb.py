@@ -118,6 +118,111 @@ def test_the_command_help_names_mongodb_and_its_variables():
     assert "MONGODB_ATLAS_URI" in out
 
 
+class _SharedTarget:
+    """A MongoDB target two runs share, held in memory, so overlapping runs need no server."""
+
+    backend_type = BackendType.MONGODB
+    store_location = None
+
+    def __init__(self, store: dict, *, after_batch=None, after_count=None):
+        self.store = store  # {"chunks": {...}} once the collection exists
+        self.after_batch = after_batch
+        self.after_count = after_count
+
+    async def ensure_ready(self) -> None: ...
+
+    async def teardown(self) -> None: ...
+
+    async def get_distance_metric(self) -> str:
+        return "l2"
+
+    async def read_only_count(self) -> int | None:
+        return len(self.store["chunks"]) if "chunks" in self.store else None
+
+    async def count(self) -> int:
+        found = len(self.store.get("chunks", {}))
+        if self.after_count:
+            await self.after_count()
+        return found
+
+    async def add_embedded_documents(self, docs) -> None:
+        self.store.setdefault("chunks", {}).update({doc.id: doc for doc in docs})
+        if self.after_batch:
+            await self.after_batch()
+
+    async def delete_collection(self) -> None:
+        self.store.pop("chunks", None)
+
+
+@pytest.mark.usefixtures("kb_root")
+class TestOverlappingRuns:
+    """Two relocate-kb runs of one KB, copying into the same collection."""
+
+    async def _run(self, monkeypatch, record, target):
+        monkeypatch.setattr(relocation, "_build_backend", lambda *_args: target)
+        return await relocation._relocate_one(
+            record,
+            "owner",
+            target_backend_type="mongodb",
+            target_backend_config={},
+            dry_run=False,
+            batch_size=2,
+            allow_metric_change=False,
+            verify_skipped=False,
+        )
+
+    async def test_a_failed_run_keeps_the_store_another_run_repointed_to(self, active_user, monkeypatch):
+        from pymongo.errors import AutoReconnect
+
+        record, _ = await _seed_sqlite_kb(active_user.id, 4)
+        store: dict = {}
+
+        async def other_run_finishes_then_this_one_is_cut():
+            winner = await self._run(monkeypatch, record, _SharedTarget(store))
+            assert winner.status == "relocated", winner.reason
+            msg = "connection reset by peer"
+            raise AutoReconnect(msg)
+
+        loser = _SharedTarget(store, after_batch=other_run_finishes_then_this_one_is_cut)
+        result = await self._run(monkeypatch, record, loser)
+
+        assert (result.status, result.code) == ("failed", "kb_target_unreachable")
+        assert (await knowledge_base_service.get_by_id(record.id)).backend_type == "mongodb"
+        assert len(store["chunks"]) == 4  # the row points here now
+        assert any("left the copied target in place" in warning for warning in result.warnings)
+
+    async def test_a_target_dropped_after_its_count_is_not_repointed_to(self, active_user, monkeypatch):
+        record, _ = await _seed_sqlite_kb(active_user.id, 4)
+        store: dict = {}
+
+        async def other_run_drops_it():
+            store.pop("chunks", None)
+
+        result = await self._run(monkeypatch, record, _SharedTarget(store, after_count=other_run_drops_it))
+
+        assert (result.status, result.code) == ("failed", "kb_changed")
+        assert (await knowledge_base_service.get_by_id(record.id)).backend_type == "sqlite"
+
+    @pytest.mark.parametrize("deleted", [False, True])
+    async def test_a_failed_run_alone_still_drops_what_it_copied(self, active_user, monkeypatch, deleted):
+        from pymongo.errors import AutoReconnect
+
+        record, _ = await _seed_sqlite_kb(active_user.id, 4)
+        store: dict = {}
+
+        async def fail():
+            if deleted:
+                await knowledge_base_service.delete_record(record.id)
+            msg = "connection reset by peer"
+            raise AutoReconnect(msg)
+
+        result = await self._run(monkeypatch, record, _SharedTarget(store, after_batch=fail))
+
+        assert result.status == "failed"
+        assert "chunks" not in store  # else a later KB of the same name would inherit them
+        assert result.warnings == []
+
+
 # ---- live: Atlas Local ----------------------------------------------------------
 
 
