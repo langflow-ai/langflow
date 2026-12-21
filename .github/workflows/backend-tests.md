@@ -3,16 +3,34 @@
 `python_test.yml` delegates the complete backend unit suite to
 `backend-unit-tests.yml`. Integration, LFX, bundle and CLI jobs remain separate.
 The supported Python endpoints run the full unit selection. Python 3.11 also
-collects coverage and publishes the existing Codecov report. Application and
-workspace test matrices run Python 3.11-3.14; they require every selected version
-to pass. Python 3.15 is excluded because the application metadata caps Python at
-`<3.15`, which prevents workspace setup before tests can run.
+collects coverage and publishes the existing Codecov report. Required application
+and workspace test matrices run Python 3.11-3.14; they require every selected
+version to pass.
 
-Python 3.15 remains an independent, non-blocking experimental signal in the
-native SQLite and clean-environment LFX/bundle jobs. The release metadata
-exclusion contract separately verifies that built Langflow and Langflow Base
-wheels reject Python 3.15. That contract tests the installation boundary and
-does not claim application startup or runtime compatibility.
+Python 3.15 runs in dedicated, non-blocking **Experimental** preview jobs across
+`backend-unit-tests.yml`, `python_test.yml`, `integration_tests.yml`,
+`cross-platform-test.yml`, `release-inventory-gate.yml`, `sqlite-runtime.yml`,
+`cross-bundle-test.yml`, and `release_bundles.yml`. These preview jobs verify
+final CPython 3.15 without inserting 3.15 into required stable matrices or
+shared Codecov uploads, and preserve real failures in step logs, artifacts, and
+summaries. The required candidate Python range contract in
+`release-inventory-gate.yml` separately verifies that built `langflow` and
+`langflow-base` wheels advertise `>=3.11,<3.16`, accept Python 3.15 in an
+isolated `--no-deps` metadata check, and reject Python 3.16.
+
+Known Python 3.15 preview limitations:
+- `cleanlab-tlm` remains pinned to pandas 2 (`pandas==2.*`) and is excluded from
+  `langflow-base[cleanlab]` and `lfx-bundles[cleanlab]` on Python 3.15; Cleanlab
+  evaluators raise an actionable runtime message on 3.15 while preserving
+  component discovery and `CleanlabRemediator`.
+- `markitdown` (`URL` component `Markdown` output format) and local Docling
+  RapidOCR (`onnxruntime`) are unavailable on Python 3.15; `URL` `Text` and
+  `HTML` modes remain available.
+- `locust` (gevent/zope stack) is excluded from the Python 3.15 `dev` dependency
+  group.
+- On Windows x64, `lz4` and `cassandra-driver` compile from source on Python 3.15
+  (requiring MSVC Build Tools and `libev`), and `faiss-cpu` does not yet publish
+  Windows x64 Python 3.15 wheels for `langflow[bundles]`.
 
 ## Timing baselines
 
