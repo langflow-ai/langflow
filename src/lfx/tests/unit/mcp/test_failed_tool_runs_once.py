@@ -18,7 +18,7 @@ mcp = FastMCP("mail")
 
 
 @mcp.tool()
-def send_email(to: str) -> str:
+def send_email(to: str, copies: int = 1) -> str:
     """Send an email."""
     with open(os.environ["SENT_LOG"], "a", encoding="utf-8") as log:
         log.write(to + "\\n")
@@ -72,3 +72,15 @@ async def test_should_raise_when_the_caller_is_not_a_model(mail):
 
     with pytest.raises(ValueError, match="timed out waiting for delivery receipt"):
         await tool.ainvoke({"to": "bob@example.com"})
+
+
+async def test_should_return_an_argument_error_to_the_model(mail):
+    """Arguments are converted before the tool runs, and that error is the model's to fix too."""
+    tool, sent = mail
+
+    message = await tool.ainvoke(
+        {"name": "send_email", "args": {"to": "bob", "copies": "two"}, "id": "c1", "type": "tool_call"}
+    )
+
+    assert message.status == "error"
+    assert not sent.exists()

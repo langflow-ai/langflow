@@ -3273,7 +3273,8 @@ async def update_tools(
                     else:
                         parsed_input = tool_input or {}
 
-                    converted_input = self._convert_parameters(parsed_input)
+                    with _failure_goes_to_the_model(tool_call_id):
+                        converted_input = self._convert_parameters(parsed_input)
                     tool_args, tool_kwargs = super()._to_args_and_kwargs(converted_input, tool_call_id)
                     if tool_call_id is not None:
                         tool_kwargs[self._tool_call_id_key] = tool_call_id
