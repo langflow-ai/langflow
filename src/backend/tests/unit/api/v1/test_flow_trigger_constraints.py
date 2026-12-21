@@ -48,6 +48,13 @@ def _schedule_node(node_id: str) -> dict:
     }
 
 
+def _signed_webhook() -> dict:
+    return {
+        "id": "Webhook-1",
+        "data": {"type": "Webhook", "node": {"template": {"signed_requests": {"value": True}}}},
+    }
+
+
 def _graph(*nodes: dict) -> dict:
     return {"nodes": list(nodes), "edges": []}
 
@@ -60,10 +67,11 @@ def _payload(*nodes: dict) -> dict:
     "second_node",
     [
         _schedule_node("schedule-b"),
+        _signed_webhook(),
         {"id": "webhook-b", "data": {"type": "InboundWebhookTrigger"}},
         {"id": "slack-b", "data": {"type": "ext:slack:SlackOnMessageTriggerComponent@official"}},
     ],
-    ids=["same-kind", "different-core-kind", "provider-kind"],
+    ids=["same-kind", "signed-webhook", "different-core-kind", "provider-kind"],
 )
 async def test_create_rejects_multiple_triggers_before_saving(
     client: AsyncClient, logged_in_headers: dict[str, str], second_node: dict
@@ -382,12 +390,13 @@ def _group_node(node_id: str, *inner: dict) -> dict:
     "group",
     [
         _group_node("group-a", _schedule_node("schedule-a"), {"id": "parser-a", "data": {"type": "ParserComponent"}}),
+        _group_node("group-a", _signed_webhook()),
         _group_node(
             "group-outer",
             _group_node("group-inner", {"id": "webhook-a", "data": {"type": "InboundWebhookTrigger"}}),
         ),
     ],
-    ids=["direct", "nested"],
+    ids=["direct", "signed-webhook", "nested"],
 )
 async def test_create_rejects_a_trigger_inside_a_group(
     client: AsyncClient, logged_in_headers: dict[str, str], group: dict

@@ -576,9 +576,11 @@ export default function NodeStatus({
           )}
         </div>
       )}
-      {ENABLE_TRIGGERS && showNode && isTriggerComponent(data.node) && (
-        <TriggerNodeStatus nodeId={nodeId} />
-      )}
+      {ENABLE_TRIGGERS &&
+        showNode &&
+        isTriggerComponent(data.node, data.type) && (
+          <TriggerNodeStatus nodeId={nodeId} />
+        )}
       {awaitingHumanInput ? (
         <HumanInputNodeBadge nodeId={nodeId} />
       ) : (

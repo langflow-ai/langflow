@@ -36,6 +36,11 @@ const isBlocked = (
   reason?: TriggerRead["reason"],
 ): boolean => isSetupBlocked(state, reason) || isUnheard(state, reason);
 
+/**
+ * A trigger on only for a sample is not on for its owner, so it never reads
+ * as Active. It shows as Pending: it goes back to its earlier state when the
+ * window ends, and the node badge says Listening while the window is open.
+ */
 export const badgeStateOf = (
   state: TriggerState,
   reason?: TriggerRead["reason"],
@@ -47,7 +52,15 @@ export const badgeStateOf = (
       ? "blocked"
       : state === "dead"
         ? "error"
-        : state;
+        : reason === "listening_for_sample"
+          ? "pending"
+          : state;
+
+/** Whether the trigger is off for its owner, so listening would keep events as samples instead of running them. */
+export const listensForSample = (
+  trigger: Pick<TriggerRead, "state" | "reason">,
+): boolean =>
+  trigger.state !== "active" || trigger.reason === "listening_for_sample";
 
 interface BadgeStyle {
   icon: string;

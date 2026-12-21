@@ -8,7 +8,12 @@ import type { APIClassType } from "@/types/api";
  */
 export function isTriggerComponent(
   component: APIClassType | undefined,
+  type?: string,
 ): boolean {
+  // Webhook is a regular input until the owner opts into a signed URL.
+  if (type === "Webhook") {
+    return component?.template?.signed_requests?.value === true;
+  }
   // `metadata` is an object, which APIClassType's index signature does not
   // admit, so it is read through this one narrow view rather than widening the
   // palette type for every consumer.

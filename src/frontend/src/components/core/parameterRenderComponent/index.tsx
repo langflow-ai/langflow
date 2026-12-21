@@ -36,6 +36,7 @@ import SortableListComponent from "./components/sortableListComponent";
 import { StrRenderComponent } from "./components/strRenderComponent";
 import ToolsComponent from "./components/ToolsComponent";
 import ToggleShadComponent from "./components/toggleShadComponent";
+import WebhookSigningToggle from "./components/webhookFieldComponent/WebhookSigningToggle";
 import type { InputProps, NodeInfoType } from "./types";
 
 export function ParameterRenderComponent({
@@ -174,6 +175,14 @@ export function ParameterRenderComponent({
           />
         );
       case "bool":
+        if (
+          name === "signed_requests" &&
+          nodeInformationMetadata?.nodeType === "webhook"
+        ) {
+          return (
+            <WebhookSigningToggle {...baseInputProps} id={`toggle_${id}`} />
+          );
+        }
         return (
           <ToggleShadComponent
             size="medium"

@@ -49,6 +49,7 @@ from langflow.services.database.models.trigger.schemas import (
     TriggerBulkRequest,
     TriggerBulkResult,
     TriggerCaptureDetail,
+    TriggerCaptureMode,
     TriggerCaptureRead,
     TriggerCaptureStart,
     TriggerCreate,
@@ -653,14 +654,24 @@ async def start_trigger_capture(
 ) -> TriggerCaptureRead:
     """Listen for one real event on the trigger.
 
-    The first real event the trigger runs after this call becomes its selected
-    sample. Test and replay events never count. Answers 201 with a new capture,
-    or 200 with the one already listening. A trigger that cannot receive events
-    now is 409 with a reason code: one that is not on, that needs a reconnect,
-    or that only a listener process feeds while none is running.
+    The first real event the trigger receives after this call becomes its
+    selected sample. Test and replay events never count. Answers 201 with a new
+    capture, or 200 with the one already listening.
 
-    Needs flow write. Listening changes nothing about delivery: every event
-    still runs the flow as usual, including the one that becomes the sample.
+    On a trigger that is on (``observe`` mode), listening changes nothing about
+    delivery: every event still runs the flow as usual, including the one that
+    becomes the sample. A trigger its owner left ``pending`` or ``paused`` is
+    armed for the window through the same enable path as ``/enable``
+    (``sample_only`` mode): every event in the window is kept as a skipped
+    ledger row and never runs, and the trigger returns to its earlier state when
+    the window ends. Arming is refused as ``/enable`` refuses it: 403 for a
+    policy denial, 409 for any other reason.
+
+    A trigger that cannot receive events now is 409 with a reason code: one an
+    administrator paused, that needs a reconnect, whose node is gone, or that
+    only a listener process feeds while none is running.
+
+    Needs flow write, the same as ``/enable``.
     """
     row = await _authorized_trigger(
         service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.WRITE
@@ -669,25 +680,59 @@ async def start_trigger_capture(
     # A refusal carries the reason the badge shows, which for a trigger waiting
     # on a reconnect depends on its connection's current state.
     recovery_reason = await recovery_reason_for(session, row)
+    actor_id = current_user.id
     try:
         started, created = await capture.start_capture(
-            session, trigger_id=row.id, user_id=current_user.id, timeout_s=timeout_s, recovery_reason=recovery_reason
+            session,
+            trigger_id=row.id,
+            user_id=actor_id,
+            timeout_s=timeout_s,
+            recovery_reason=recovery_reason,
+            arm=lambda arm_session, trigger: service.enable(arm_session, row=trigger),
         )
     except TriggerNotFoundError as exc:
         raise _not_found() from exc
     except capture.CaptureRefusedError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
+    except TriggerPolicyError as exc:
+        # As /enable: release admission's write lock, restore the original
+        # state, and keep the denial queryable.
+        await session.rollback()
+        row = await service.get(session, trigger_id)
+        stage_policy_denial(session, row=row, purpose=TriggerPolicyPurpose.ENABLE, actor_user_id=actor_id)
+        await session.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal_detail(exc)) from exc
+    except IntegrationPolicyBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": exc.code,
+                "message": exc.safe_message,
+                "hint": exc.hint,
+                "provider": exc.provider,
+            },
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
     result = capture.present_capture(started)
     if not created:
         response.status_code = status.HTTP_200_OK
         return result
-    await _commit_trigger_action(
-        session,
-        user_id=current_user.id,
-        row=row,
-        action=AUDIT_LISTEN_START,
-        details={"capture_id": str(started.id), "mode": started.mode, "timeout_s": str(timeout_s)},
-    )
+    details = {"capture_id": str(started.id), "mode": started.mode, "timeout_s": str(timeout_s)}
+    if started.restore_state is not None:
+        details["restore_state"] = started.restore_state
+    await _commit_trigger_action(session, user_id=actor_id, row=row, action=AUDIT_LISTEN_START, details=details)
+    if started.mode == TriggerCaptureMode.SAMPLE_ONLY.value:
+        # A push source is left pending by the enable path and subscribes only
+        # after the commit, as /enable does. If it cannot, the window ends and
+        # the trigger goes back to the state the owner left it in.
+        armed = await service.get(session, row.id)
+        try:
+            await service.activate_push_source(session, row=armed)
+        except ValueError as exc:
+            await capture.abandon_capture(session, capture_id=started.id)
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
     return result
 
 
@@ -729,12 +774,15 @@ async def cancel_trigger_capture(
 ) -> Response:
     """Stop listening. Idempotent: 204 whether or not a capture was listening.
 
-    Needs flow write, the same as starting one.
+    A trigger a sample-only window armed goes back to the state it had before,
+    here rather than at the next maintenance pass, including after a window
+    that already ended. Needs flow write, the same as starting one.
     """
     row = await _authorized_trigger(
         service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.WRITE
     )
     canceled = await capture.cancel_capture(session, trigger_id=row.id)
+    await capture.disarm_trigger(session, trigger_id=row.id)
     if canceled is not None:
         await _commit_trigger_action(
             session,
