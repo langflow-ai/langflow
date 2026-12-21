@@ -70,9 +70,14 @@ async def test_http_clones_use_approved_addresses(component_name, monkeypatch):
     monkeypatch.setattr("lfx.utils.ssrf_protection.resolve_hostname", lambda _: ["8.8.8.8", "2606:4700:4700::1111"])
     with patch.object(git.Repo, "clone_from") as clone:
         if component_name == "GitLoader":
+            import shutil
+
             component = GitLoaderComponent(repo_source="Remote", clone_url=url, branch="main")
             loader = await component.build_gitloader()
-            list(loader.lazy_load())
+            try:
+                list(loader.lazy_load())
+            finally:
+                shutil.rmtree(loader.repo_path, ignore_errors=True)
         else:
             component = GitExtractorComponent(repository_url=url)
             async with component.temp_git_repo():
@@ -221,16 +226,175 @@ class TestGitLoaderComponent:
         assert not filter_func(str(repository / ".." / "loader-outside" / "nested.txt"))
 
     async def test_remote_load_documents_preserves_safe_files(self, gitloader_repo_with_symlinks, monkeypatch):
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        import anyio
         from lfx.components.git.git import GitLoaderComponent
 
         _, repository = gitloader_repo_with_symlinks
         monkeypatch.setattr("lfx.components.git.git.validate_git_repository_url", lambda _: None)
         component = GitLoaderComponent(repo_source="Remote", clone_url=repository.as_uri(), branch="main")
+        clone_dirs: list[Path] = []
+        original_temp_clone_dir = component.temp_clone_dir
+
+        @asynccontextmanager
+        async def tracked_temp_clone_dir():
+            async with original_temp_clone_dir() as temp_dir:
+                clone_dirs.append(Path(temp_dir))
+                yield temp_dir
+
+        monkeypatch.setattr(component, "temp_clone_dir", tracked_temp_clone_dir)
 
         result = await component.load_documents()
 
         assert sorted(item.data["source"] for item in result) == ["README.md", "docs/guide.txt"]
         assert all("OUTSIDE_REPOSITORY_CONTENT" not in item.data["text"] for item in result)
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
+    async def test_temp_clone_dir_removes_empty_directory(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        async with component.temp_clone_dir() as temp_dir:
+            clone_dir = Path(temp_dir)
+            assert clone_dir.exists()
+
+        assert not await anyio.Path(clone_dir).exists()
+
+    async def test_temp_clone_dir_removes_non_empty_git_and_readonly_contents(self):
+        import stat
+        from pathlib import Path
+
+        import anyio
+        from git import Repo
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        readonly_dir: Path | None = None
+        clone_dir: Path | None = None
+        try:
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                Repo.init(clone_dir, initial_branch="main")
+                readonly_dir = clone_dir / "readonly_dir"
+                readonly_dir.mkdir()
+                readonly_file = readonly_dir / "pack.idx"
+                readonly_file.write_text("immutable\n", encoding="utf-8")
+                readonly_file.chmod(stat.S_IRUSR | stat.S_IRGRP | stat.S_IROTH)
+                readonly_dir.chmod(stat.S_IRUSR | stat.S_IXUSR)
+
+            assert clone_dir is not None
+            assert not await anyio.Path(clone_dir).exists()
+        finally:
+            if readonly_dir is not None and readonly_dir.exists():
+                readonly_dir.chmod(stat.S_IRWXU)
+
+    async def test_temp_clone_dir_does_not_mask_body_exception(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        clone_dirs: list[Path] = []
+
+        async def fail_inside():
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                clone_dirs.append(clone_dir)
+                (clone_dir / "cloned.txt").write_text("data\n", encoding="utf-8")
+                msg = "ORIGINAL_LOAD_ERROR"
+                raise RuntimeError(msg)
+
+        with pytest.raises(RuntimeError, match="ORIGINAL_LOAD_ERROR"):
+            await fail_inside()
+
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
+    async def test_temp_clone_dir_does_not_mask_body_exception_when_cleanup_fails(self, monkeypatch):
+        import shutil
+        from pathlib import Path
+
+        import lfx.components.git.git as git_module
+
+        def fail_cleanup(_temp_dir: str) -> None:
+            msg = "CLEANUP_FAILED"
+            raise OSError(msg)
+
+        monkeypatch.setattr(git_module, "_remove_temp_directory", fail_cleanup)
+        component = git_module.GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        clone_dirs: list[Path] = []
+
+        async def fail_inside():
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                clone_dirs.append(clone_dir)
+                (clone_dir / "cloned.txt").write_text("data\n", encoding="utf-8")
+                msg = "ORIGINAL_LOAD_ERROR"
+                raise RuntimeError(msg)
+
+        try:
+            with pytest.raises(RuntimeError, match="ORIGINAL_LOAD_ERROR"):
+                await fail_inside()
+        finally:
+            for d in clone_dirs:
+                shutil.rmtree(d, ignore_errors=True)
+
+    async def test_temp_clone_dir_cleans_up_when_cancelled(self):
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        component = GitLoaderComponent(repo_source="Remote", clone_url="https://example.com/repo.git")
+        clone_dirs: list[Path] = []
+
+        with anyio.CancelScope() as cancel_scope:
+            async with component.temp_clone_dir() as temp_dir:
+                clone_dir = Path(temp_dir)
+                clone_dirs.append(clone_dir)
+                (clone_dir / "cloned.txt").write_text("data\n", encoding="utf-8")
+                cancel_scope.cancel()
+
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
+
+    async def test_remote_load_documents_cleans_up_on_load_failure(self, gitloader_repo_with_symlinks, monkeypatch):
+        from contextlib import asynccontextmanager
+        from pathlib import Path
+
+        import anyio
+        from lfx.components.git.git import GitLoaderComponent
+
+        _, repository = gitloader_repo_with_symlinks
+        monkeypatch.setattr("lfx.components.git.git.validate_git_repository_url", lambda _: None)
+        component = GitLoaderComponent(
+            repo_source="Remote",
+            clone_url=repository.as_uri(),
+            branch="nonexistent-branch",
+        )
+        clone_dirs: list[Path] = []
+        original_temp_clone_dir = component.temp_clone_dir
+
+        @asynccontextmanager
+        async def tracked_temp_clone_dir():
+            async with original_temp_clone_dir() as temp_dir:
+                clone_dirs.append(Path(temp_dir))
+                yield temp_dir
+
+        monkeypatch.setattr(component, "temp_clone_dir", tracked_temp_clone_dir)
+
+        with pytest.raises(Exception):  # noqa: B017, PT011
+            await component.load_documents()
+
+        assert len(clone_dirs) == 1
+        assert not await anyio.Path(clone_dirs[0]).exists()
 
     async def test_load_documents_combines_confinement_and_filters(self, gitloader_repo_with_symlinks):
         from lfx.components.git.git import GitLoaderComponent
