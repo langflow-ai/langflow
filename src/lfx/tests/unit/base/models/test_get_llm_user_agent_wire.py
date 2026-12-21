@@ -55,9 +55,7 @@ def test_lowercase_caller_user_agent_wins_on_the_wire() -> None:
 
 
 def test_both_casings_of_caller_user_agent_leave_one_value() -> None:
-    kwargs: dict = {
-        "default_headers": {"User-Agent": "exact/1.0", "user-agent": "lower/1.0"}
-    }
+    kwargs: dict = {"default_headers": {"User-Agent": "exact/1.0", "user-agent": "lower/1.0"}}
 
     _apply_user_agent(kwargs, model_class_name="ChatOpenAI")
 
