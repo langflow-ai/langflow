@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from lfx.services.flow_operations import FlowOperationError, apply_flow_operations
 from lfx.services.flow_operations.canonical import graph_hash_matches
+from sqlmodel import func, select
 
 from langflow.services.database.models.flow_operation import FlowOperation
 from langflow.services.flow_history.envelope import decode_row
