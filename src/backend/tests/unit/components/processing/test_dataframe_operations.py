@@ -222,6 +222,26 @@ class TestFilterOperations:
         assert len(result) == 2  # John(50k) and Alice(55k)
         assert all(salary < 60000 for salary in result["salary"])
 
+    @pytest.mark.parametrize(
+        ("cells", "value", "greater", "less"),
+        [
+            (["10", "9", "5", "TBD"], "6", ["10", "9"], ["5"]),
+            (["2023-12-31", "2024-05-01", "TBD"], "2024", ["2024-05-01"], ["2023-12-31"]),
+            (["Ann", "Mike", "Zed"], "M", ["Mike", "Zed"], ["Ann"]),
+        ],
+        ids=["text-numbers", "iso-dates-by-year", "text-filter"],
+    )
+    def test_should_order_number_cells_as_numbers_when_the_column_is_not_numeric(
+        self, component, cells, value, greater, less
+    ):
+        component.df = DataFrame({"price": cells})
+        component.operation = [{"name": "Filter", "icon": "filter"}]
+        component.column_name = "price"
+        component.filter_value = value
+        for operator, expected in (("greater than", greater), ("less than", less)):
+            component.filter_operator = operator
+            assert component.perform_operation()["price"].tolist() == expected
+
     def test_filter_equals_numeric_column(self, component, sample_dataframe):
         """Test that a text Filter Value matches a numeric column."""
         component.df = sample_dataframe

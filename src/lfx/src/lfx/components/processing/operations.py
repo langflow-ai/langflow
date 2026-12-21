@@ -15,7 +15,8 @@ import ast
 import contextlib
 import json
 import re
-from typing import TYPE_CHECKING, Any
+from collections.abc import Callable
+from typing import Any
 
 import pandas as pd
 from json_repair import repair_json
@@ -40,9 +41,6 @@ from lfx.schema.dataframe import DataFrame
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.utils.jq_security import validate_jq_program
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
 
 # The "Input Type" selector tabs. Each value maps a Langflow data type to the
 # operations, input, and output that belong to it.
@@ -1189,6 +1187,28 @@ class OperationsComponent(Component):
                 return filter_value
         return filter_value
 
+    @staticmethod
+    def _order_mask(column: pd.Series, filter_value: Any, compare: Callable[[pd.Series, Any], pd.Series]) -> pd.Series:
+        """Compare cells with a greater than or less than filter value.
+
+        When the filter value is a number, cells that hold a number compare as numbers, even in a column that is
+        not numeric, because ``"10" > "6"`` is False as text. Other cells do not match, except ISO dates: they
+        sort as text, so a year filters them.
+        """
+        try:
+            number = pd.to_numeric(filter_value)
+        except (ValueError, TypeError):
+            return compare(column.astype(str), str(filter_value))
+        try:
+            return compare(column, number)
+        except (ValueError, TypeError):
+            text = column.astype(str)
+        is_number = pd.to_numeric(text, errors="coerce").notna().to_numpy()
+        mask = compare(text, str(filter_value)) & text.str.match(r"\d{4}-\d{2}")
+        # Convert only the number cells: one text cell would turn large integers into rounded floats.
+        mask[is_number] = compare(pd.to_numeric(text[is_number]), number).to_numpy()
+        return mask
+
     def filter_rows_by_value(self, df: DataFrame) -> DataFrame:
         column = df[self.column_name]
         filter_value = self.filter_value
@@ -1207,17 +1227,9 @@ class OperationsComponent(Component):
         elif operator == "ends with":
             mask = column.astype(str).str.endswith(str(filter_value), na=False)
         elif operator == "greater than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column > numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) > str(filter_value)
+            mask = self._order_mask(column, filter_value, pd.Series.gt)
         elif operator == "less than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column < numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) < str(filter_value)
+            mask = self._order_mask(column, filter_value, pd.Series.lt)
         else:
             mask = column == self._comparable_filter_value(column, filter_value)
 
