@@ -26,7 +26,7 @@
 - **Observability** with LangSmith, LangFuse and other integrations.
 - **Enterprise-ready** security and scalability.
 
-## 🖥️  Langflow Desktop
+## 🖥️ Langflow Desktop
 
 Langflow Desktop is the easiest way to get started with Langflow. All dependencies are included, so you don't need to manage Python environments or install packages manually.
 Available for Windows and macOS.
@@ -58,7 +58,7 @@ To start Langflow, run:
 uv run langflow run
 ```
 
-Langflow starts at http://127.0.0.1:7860.
+Langflow starts at [http://127.0.0.1:7860](http://127.0.0.1:7860).
 
 That's it! You're ready to build with Langflow! 🎉
 
@@ -78,7 +78,7 @@ read -rsp "Langflow administrator password: " LANGFLOW_SUPERUSER_PASSWORD; echo
 export LANGFLOW_SUPERUSER_PASSWORD
 docker run -p 7860:7860 -e LANGFLOW_SUPERUSER_PASSWORD langflowai/langflow:latest
 ```
-Langflow is available at http://localhost:7860/. Sign in as `langflow` with the password you entered. Official Docker images require authentication by default.
+Langflow is available at http://Langflow is available at http://localhost:7860/. Sign in as `langflow` with the password you entered./. Sign in as `langflow` with the password you entered. Official Docker images require authentication by default.
 If you already have an auto-login installation, follow the [upgrade instructions](https://docs.langflow.org/api-keys-and-authentication#upgrade-from-auto-login) before switching defaults.
 For configuration options, see the [Docker deployment guide](https://docs.langflow.org/deployment-docker).
 
