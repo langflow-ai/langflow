@@ -170,6 +170,15 @@ def apply_elevenlabs_config(config: "VoiceConfig | TTSConfig", message: dict[str
         config.elevenlabs_voice = voice_id.strip()
 
 
+def elevenlabs_audio_active(config: "VoiceConfig | TTSConfig") -> bool:
+    """Whether ElevenLabs should actually produce audio for this config.
+
+    Enabled-but-no-voice must not silence the session: until a voice is
+    selected, OpenAI audio stays in charge.
+    """
+    return bool(config.use_elevenlabs and config.elevenlabs_voice)
+
+
 class VoiceConfig:
     def __init__(self, session_id: str):
         self.session_id = session_id
@@ -432,7 +441,7 @@ def get_create_response(send_handler: SendQueues, session_id, user_id=None):
             msg = original
         msg["type"] = "response.create"
         voice_config = get_voice_config(session_id, user_id)
-        if voice_config.use_elevenlabs:
+        if elevenlabs_audio_active(voice_config):
             response = msg.setdefault("response", {})
             response["modalities"] = ["text"]
         send_handler.openai_send(payload=msg, is_blocking=True)
@@ -1066,7 +1075,7 @@ async def flow_as_tool_websocket(
                             apply_elevenlabs_config(voice_config, msg)
 
                             # Update modalities based on TTS choice
-                            modalities = ["text"] if voice_config.use_elevenlabs else ["audio", "text"]
+                            modalities = ["text"] if elevenlabs_audio_active(voice_config) else ["audio", "text"]
                             openai_realtime_session["modalities"] = modalities
                             session_update = {"type": "session.update", "session": openai_realtime_session}
                             msg_handler.openai_send(session_update)
@@ -1095,13 +1104,15 @@ async def flow_as_tool_websocket(
                         response_id = event.get("response_id", None) or event.get("response", {}).get("id", None)
 
                         do_forward = True
-                        do_forward = do_forward and not (event_type == "response.done" and voice_config.use_elevenlabs)
+                        do_forward = do_forward and not (event_type == "response.done" and elevenlabs_audio_active(voice_config))
                         do_forward = do_forward and event_type.find("flow.") != 0
 
                         if do_forward:
                             msg_handler.client_send(event)
                         if event_type == "response.created":
-                            responses[response_id] = Response(response_id, use_elevenlabs=voice_config.use_elevenlabs)
+                            responses[response_id] = Response(
+                                response_id, use_elevenlabs=elevenlabs_audio_active(voice_config)
+                            )
                             if function_call:
                                 if function_call.is_prog_enabled and not function_call.prog_rsp_id:
                                     function_call.prog_rsp_id = response_id
@@ -1109,12 +1120,12 @@ async def flow_as_tool_websocket(
                                     function_call.func_rsp_id = response_id
                         elif event_type == "response.text.delta":
                             rsp = responses[response_id]
-                            if voice_config.use_elevenlabs:
+                            if elevenlabs_audio_active(voice_config):
                                 delta = event.get("delta", "")
                                 await rsp.text_delta_queue.put(delta)
                         elif event_type == "response.text.done":
                             rsp = responses[response_id]
-                            if voice_config.use_elevenlabs:
+                            if elevenlabs_audio_active(voice_config):
                                 await rsp.text_delta_queue.put(None)
                                 if rsp.text_delta_task and not rsp.text_delta_task.done():
                                     await rsp.text_delta_task
