@@ -8,8 +8,8 @@ and workspace test matrices run Python 3.11-3.14; they require every selected
 version to pass.
 
 Python 3.15 runs in dedicated, non-blocking **Experimental** preview jobs across
-`backend-unit-tests.yml`, `python_test.yml`, `integration_tests.yml`,
-`cross-platform-test.yml`, `release-inventory-gate.yml`, `sqlite-runtime.yml`,
+`backend-unit-tests-experimental.yml`, `python_test_experimental.yml`,
+`integration_tests.yml`, `cross-platform-test-experimental.yml`, `release-inventory-gate.yml`, `sqlite-runtime.yml`,
 `cross-bundle-test.yml`, and `release_bundles.yml`. These preview jobs verify
 final CPython 3.15 without inserting 3.15 into required stable matrices or
 shared Codecov uploads, and preserve real failures in step logs, artifacts, and
