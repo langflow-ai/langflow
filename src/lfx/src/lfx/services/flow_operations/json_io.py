@@ -8,10 +8,9 @@ parse. A value that breaks a limit is refused as an invalid graph, with the
 same error as text that does not parse; a key that is not a ``str``, or a
 value of another type, is a ``TypeError``.
 
-Text with a number too large for a double, such as ``1e400``, is refused as
-a ``float`` that is not finite is, for a graph the engine holds or changes
-(``finite=True``) and for operations. Validation and repair read it, to
-report it and to write ``null`` in its place.
+Python integers must fit a signed or unsigned 64-bit value. JSON text can
+also represent larger integers as finite doubles. All readers reject text
+with numbers outside that range.
 
 Reading a value copies it, so the engine never shares a container with its
 caller: a later change to the argument cannot change the engine's graph, and
@@ -28,16 +27,13 @@ from typing import Any, NoReturn
 import orjson
 
 from lfx.services.flow_operations.exceptions import FlowDataValidationError, FlowOperationValidationError
+from lfx.services.flow_operations.limits import MAX_DEPTH
 
-MAX_DEPTH = 127
 _SURROGATE = re.compile("[\ud800-\udfff]")
-# orjson reads an integer outside the 64-bit range as a float, which loses its digits. Such a
-# float is at least this large, so text that gives one is read again by ``json``.
-_U64_LIMIT = 2.0**64
-_I64_LIMIT = -(2.0**63)
-
-
-NOT_FINITE = "NaN and Infinity are not JSON numbers"
+_U64_END = 2**64
+_I64_START = -(2**63)
+_NEGATIVE_ZERO = re.compile(rb"-0(?=\s*[,}\]]|\s*$)")
+_NUMBER = re.compile(r"[-+0-9.eE]+")
 
 
 def _not_json(why: str) -> FlowDataValidationError:
@@ -48,116 +44,57 @@ def _refuse(why: str) -> NoReturn:
     raise _not_json(why)
 
 
-def _reject_constant(token: str) -> NoReturn:
-    msg = f"{token} is not valid JSON"
-    raise ValueError(msg)
-
-
-def _scalar_problem(value: Any, *, finite: bool) -> str | None:
-    """The limit a string or number parsed from text breaks, or None."""
-    cls = value.__class__
-    if cls is str:
-        if not value.isascii() and _SURROGATE.search(value):
-            return "a string holds a lone surrogate"
-    elif finite and cls is float and value - value != 0.0:
-        return NOT_FINITE
-    return None
-
-
-def _check_text_value(value: Any, *, finite: bool) -> str | None:
-    """The limit a value parsed from text breaks, or None. With ``finite``, a number too large for a double
-    (read as a float that is not finite) breaks one.
-    """  # noqa: D205
-    stack: list[tuple[Any, int]] = [(value, 0)]
-    while stack:
-        item, depth = stack.pop()
-        cls = item.__class__
-        if cls is not dict and cls is not list:
-            problem = _scalar_problem(item, finite=finite)
-            if problem is not None:
-                return problem
-            continue
-        if depth >= MAX_DEPTH:
-            return f"nested more than {MAX_DEPTH} levels deep"
-        if cls is dict:
-            for key in item:
-                if not key.isascii() and _SURROGATE.search(key):
-                    return "a string holds a lone surrogate"
-            children = item.values()
-        else:
-            children = item
-        for child in children:
-            child_cls = child.__class__
-            if child_cls is dict or child_cls is list:
-                stack.append((child, depth + 1))
-            else:
-                problem = _scalar_problem(child, finite=finite)
-                if problem is not None:
-                    return problem
-    return None
-
-
-def parse_text(text: bytes, *, finite: bool = False) -> Any:
-    """Parse JSON text strictly: no ``NaN`` or ``Infinity`` token, within the limits. Raises ``ValueError``.
-
-    With ``finite``, a number too large for a double, such as ``1e400``, is refused too.
-    """
-    try:
-        value = orjson.loads(text)
-    except orjson.JSONDecodeError:
-        pass
-    else:
-        # orjson refuses a lone surrogate and NaN; the depth, and a lost integer, are left to check.
-        found = _depth_and_large_floats(value)
-        if found is _TOO_DEEP:
-            msg = f"nested more than {MAX_DEPTH} levels deep"
-            raise ValueError(msg)
-        if found is None:
-            return value
-    # orjson reads a number too large for a double as inf, which goes this way as a large float.
-    value = json.loads(text.decode("utf-8"), parse_constant=_reject_constant)
-    broken = _check_text_value(value, finite=finite)
-    if broken is not None:
-        raise ValueError(broken)
+def checked_integer(value: int) -> int:
+    """Check the integer range of a Python value passed to the Rust binding."""
+    if not _I64_START <= value < _U64_END:
+        _refuse("integer exceeds the 64-bit range. Use a string to keep its exact digits")
     return value
 
 
-_TOO_DEEP = object()
-_LARGE_FLOAT = object()
+def _parse_integer(digits: str) -> int | float:
+    if digits == "-0":
+        return -0.0
+    if len(digits) <= len(str(_U64_END)):
+        value = int(digits)
+        if _I64_START <= value < _U64_END:
+            return value
+    return float(digits)
 
 
-def _depth_and_large_floats(value: Any) -> object | None:
-    """``_TOO_DEEP`` for a value nested more than ``MAX_DEPTH`` levels deep, ``_LARGE_FLOAT`` for one that holds
-    a float outside the 64-bit integer range, which may have been an integer, or None.
-    """  # noqa: D205
-    if value.__class__ is not dict and value.__class__ is not list:
-        return _LARGE_FLOAT if value.__class__ is float and not _I64_LIMIT <= value < _U64_LIMIT else None
-    large = False
+def parse_text(text: bytes) -> Any:
+    """Read JSON text with the numeric and nesting limits of the Rust reader."""
+    try:
+        value = orjson.loads(text)
+    except orjson.JSONDecodeError as error:
+        # serde_json reports the last byte of the number. orjson points to its first character.
+        if "infinity" in error.msg and (number := _NUMBER.match(error.doc, error.pos)):
+            line = error.doc.rfind("\n", 0, error.pos) + 1
+            column = len(error.doc[line : number.end()].encode())
+            msg = f"number out of range at line {error.lineno} column {column}"
+            raise ValueError(msg) from None
+        raise
+    # orjson reads the integer token -0 as 0. Rust preserves its sign as a float.
+    if b"-0" in text and _NEGATIVE_ZERO.search(text):
+        value = json.loads(text, parse_int=_parse_integer)
     stack = [(value, 0)]
-    pop, push = stack.pop, stack.append
     while stack:
-        item, depth = pop()
+        item, depth = stack.pop()
+        if not isinstance(item, (dict, list)):
+            continue
         if depth >= MAX_DEPTH:
-            return _TOO_DEEP
-        for child in item.values() if item.__class__ is dict else item:
-            cls = child.__class__
-            if cls is dict or cls is list:
-                push((child, depth + 1))
-            elif cls is float and not _I64_LIMIT <= child < _U64_LIMIT:
-                large = True
-    return _LARGE_FLOAT if large else None
+            msg = f"nested more than {MAX_DEPTH} levels deep"
+            raise ValueError(msg)
+        children = item.values() if isinstance(item, dict) else item
+        stack.extend((child, depth + 1) for child in children if isinstance(child, (dict, list)))
+    return value
 
 
-def read_data(value: Any, *, finite: bool = False) -> Any:
-    """A graph, or any other value the engine reads as data: an invalid graph error when it is not JSON.
-
-    With ``finite``, for a graph the engine holds or changes, text with a number too large for a double is
-    refused too.
-    """
+def read_data(value: Any) -> Any:
+    """Read a graph or other data, reporting invalid JSON as a graph error."""
     if isinstance(value, (bytes, bytearray, memoryview)):
         try:
-            return parse_text(bytes(value), finite=finite)
-        except (ValueError, RecursionError, UnicodeDecodeError) as error:
+            return parse_text(bytes(value))
+        except (ValueError, RecursionError) as error:
             raise _not_json(str(error)) from None
     return read_value(value)
 
@@ -168,7 +105,7 @@ def read_operations(value: Any) -> Any:
     """  # noqa: D205
     if isinstance(value, (bytes, bytearray, memoryview)):
         try:
-            return parse_text(bytes(value), finite=True)
+            return parse_text(bytes(value))
         except (ValueError, RecursionError, UnicodeDecodeError) as error:
             msg = f"operations are not valid JSON: {error}"
             raise FlowOperationValidationError(msg) from None
@@ -193,7 +130,9 @@ def read_value(value: Any, depth: int = 0) -> Any:
                 if not item.isascii() and _SURROGATE.search(item):
                     _refuse("a string holds a lone surrogate")
                 out[key] = item
-            elif item_cls is int or item_cls is bool or item is None:
+            elif item_cls is int:
+                out[key] = checked_integer(item)
+            elif item_cls is bool or item is None:
                 out[key] = item
             elif item_cls is float:
                 if item - item != 0.0:
@@ -210,7 +149,9 @@ def read_value(value: Any, depth: int = 0) -> Any:
         if not value.isascii() and _SURROGATE.search(value):
             _refuse("a string holds a lone surrogate")
         return value
-    if cls is int or cls is bool or value is None:
+    if cls is int:
+        return checked_integer(value)
+    if cls is bool or value is None:
         return value
     if cls is float:
         if value - value != 0.0:
@@ -240,7 +181,7 @@ def _read_subclass(value: Any, depth: int) -> Any:
     if isinstance(value, bool):
         return bool(value)
     if isinstance(value, int):
-        return int(value)
+        return checked_integer(int(value))
     if isinstance(value, float):
         return read_value(float(value), depth)
     msg = f"{type(value).__name__} is not a JSON value"
@@ -279,8 +220,6 @@ def copy_json(value: Any) -> Any:
 # faster than escaping each string that is not ASCII before orjson writes it, or escaping with a
 # regular expression.
 
-_U64_END = 2**64
-_I64_START = -(2**63)
 _ASCII_BYTES = bytes(range(128))
 # The first bytes of the UTF-8 of a character from U+0080 to U+00FF, and above U+FFFF: no other
 # byte of UTF-8 has these values.
@@ -290,26 +229,9 @@ _OTHER_LEADS = (b"\xc2", b"\xc3", b"\xf0", b"\xf1", b"\xf2", b"\xf3", b"\xf4")
 _REPLACES = 16
 
 
-def _with_big_ints(value: Any) -> Any:
-    """``value`` with each integer of more than 64 bits, which orjson does not write, as a ``Fragment`` of its
-    digits.
-    """  # noqa: D205
-    cls = value.__class__
-    if cls is dict:
-        return {key: _with_big_ints(item) for key, item in value.items()}
-    if cls is list:
-        return [_with_big_ints(item) for item in value]
-    if cls is int and not _I64_START <= value < _U64_END:
-        return orjson.Fragment(str(value).encode("ascii"))
-    return value
-
-
 def _piece(value: Any) -> bytes:
     """One value as ASCII JSON text."""
-    try:
-        data = orjson.dumps(value)
-    except TypeError:
-        data = orjson.dumps(_with_big_ints(value))
+    data = orjson.dumps(value)
     if data.isascii():
         return data
     text = data.decode("utf-8")

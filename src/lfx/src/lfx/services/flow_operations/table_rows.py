@@ -55,29 +55,19 @@ def strip_flow_table_row_keys(flow_data: Any) -> Any:
 def assign_row_ids(rows: list[Any], previous: Any = None) -> list[Any]:
     """Give one table value's rows the ids and positions a write needs, in place, and return them.
 
-    Rows that already have a unique ``__id__`` keep it, and rows with a position
-    keep it. A row without an id that equals a not yet matched row of
-    ``previous`` (the stored value, apart from ids and positions) takes that
-    row's id and position; the others get a new random id. Rows still without
-    a position get one that keeps them where they are stored
-    (``fill_missing_positions``), so a legacy table keeps its order. A table
-    with a row that is not an object is left for validation to report.
+    Keep the first occurrence of each valid id. Preserve all valid positions.
+    Reserve previous ids so that a new row never inherits a removed row's id.
+    Leave non-object rows for validation.
     """
     if not all(isinstance(row, dict) for row in rows):
         return rows
-    match_row_ids(rows, previous)
+    assign_missing_row_ids(rows, previous)
     fill_missing_positions(rows)
     return rows
 
 
-def match_row_ids(rows: list[dict[str, Any]], previous: Any = None) -> None:
-    """Give every row without a unique ``__id__`` one, in place, keeping stored ids.
-
-    A row that equals a not yet matched row of ``previous`` (the stored value,
-    apart from ids and positions) takes that row's id, and its position when it
-    has none; the others get a new random id. So a table rewritten with the rows
-    it already held keeps them, and a new row changes nothing about the others.
-    """
+def assign_missing_row_ids(rows: list[dict[str, Any]], previous: Any = None) -> None:
+    """Give rows with missing or duplicate ids fresh ids, regardless of their contents."""
     used: set[str] = set()
     need_id: list[dict[str, Any]] = []
     for row in rows:
@@ -86,29 +76,14 @@ def match_row_ids(rows: list[dict[str, Any]], previous: Any = None) -> None:
             used.add(row_id)
         else:
             need_id.append(row)
-    candidates = [
-        row
-        for row in (previous if isinstance(previous, list) else [])
-        if isinstance(row, dict) and _is_id(row.get(ROW_ID_KEY))
-    ]
+    if not need_id:
+        return
+    if isinstance(previous, list):
+        used.update(row[ROW_ID_KEY] for row in previous if isinstance(row, dict) and _is_id(row.get(ROW_ID_KEY)))
     for row in need_id:
-        content = _without_row_keys(row)
-        match = next(
-            (
-                candidate
-                for candidate in candidates
-                if candidate[ROW_ID_KEY] not in used and values_equal(_without_row_keys(candidate), content)
-            ),
-            None,
-        )
-        if match is not None:
-            new_id = match[ROW_ID_KEY]
-            if not is_row_position(row.get(ROW_POSITION_KEY)) and is_row_position(match.get(ROW_POSITION_KEY)):
-                row[ROW_POSITION_KEY] = match[ROW_POSITION_KEY]
-        else:
+        new_id = new_table_row_id()
+        while new_id in used:
             new_id = new_table_row_id()
-            while new_id in used:
-                new_id = new_table_row_id()
         used.add(new_id)
         row[ROW_ID_KEY] = new_id
 
@@ -170,7 +145,7 @@ def assign_changed_table_row_ids(base: Any, target: Any) -> Any:
 
     This is what a writer that is not the editor (the assistant) does before
     saving, so its write passes the table rules: tables of new nodes get ids,
-    a changed table keeps the ids of rows it still holds, and a table equal to
+    a changed table keeps explicit ids, and a table equal to
     the stored one is left as it is, ids or not. Returns ``target``.
     """
     stored: dict[str, dict[str, Any]] = {}
@@ -210,10 +185,6 @@ def _table_fields(node: Any) -> list[tuple[tuple[str, ...], dict[str, Any]]]:
 def _nodes(graph: Any) -> list[dict[str, Any]]:
     nodes = graph.get("nodes") if isinstance(graph, dict) else None
     return [node for node in nodes if isinstance(node, dict)] if isinstance(nodes, list) else []
-
-
-def _without_row_keys(row: dict[str, Any]) -> dict[str, Any]:
-    return {key: value for key, value in row.items() if key not in ROW_KEYS}
 
 
 def _is_id(value: Any) -> bool:

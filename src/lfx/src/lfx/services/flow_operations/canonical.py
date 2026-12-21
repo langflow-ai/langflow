@@ -4,10 +4,8 @@ Two graphs are equal when their canonical forms are the same JSON value. The
 form is the graph with its view state removed, and with everything whose order
 is not state keyed by id:
 
-- JSON values compare as RFC 8785 (JSON Canonicalization Scheme) prints them:
-  ``1`` and ``1.0`` are the same value, ``true`` and ``1`` are not, and key
-  order is never a change. JavaScript cannot tell integers from floats, so a
-  ``0.0`` that comes back from the editor as ``0`` must not count as an edit.
+- Numbers keep their representation. Integers differ from floats, and
+  positive and negative floating-point zero differ. Object keys sort by UTF-8.
 - ``nodes`` and ``edges`` are collections keyed by id, and the items of every
   keyed list (outputs, tool actions, table rows) are collections keyed by item
   key. Their array order is not state; a keyed list's order is its items'
@@ -20,31 +18,28 @@ is not state keyed by id:
   keeps their order, so that no stored hash changes.
 
 Equality compares the form structurally and stops at the first difference;
-only ``graph_hash`` serializes it, with collections ordered, as RFC 8785 text.
+only ``graph_hash`` serializes it, with collections ordered, as JSON text.
 The form is defined for any JSON graph, valid or not: enforcing the rules is
-validation's job. It is the form of the Rust engine (``lfx::ops::canonical``),
+validation's job. It is the form of the Rust engine (``lfwriter::compare``),
 and it gives the same hashes.
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import math
 from contextlib import contextmanager
 from contextvars import ContextVar
-from decimal import Decimal
 from functools import lru_cache
 from json.encoder import encode_basestring
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any
 
 import orjson
 
 from lfx.services.flow_operations.exceptions import FlowDataValidationError
-from lfx.services.flow_operations.json_io import copy_json
-from lfx.services.flow_operations.limits import broken_limit, check_graph_limits
+from lfx.services.flow_operations.json_io import checked_integer, copy_json, parse_text
+from lfx.services.flow_operations.limits import check_graph_limits
 from lfx.services.flow_operations.schema import (
-    DOUBLE_OVERFLOW,
     OUTPUTS_PATH,
     KeyedList,
     field_value_path,
@@ -73,7 +68,6 @@ __all__ = [
     "json_type",
     "ordered_rows",
     "parse_handle",
-    "utf16_sort_key",
     "values_equal",
 ]
 
@@ -135,13 +129,6 @@ _FIELD_VIEW_STATE = _SCHEMA.field_view_state
 _OUTPUTS_LIST = _SCHEMA.natural_list_at(OUTPUTS_PATH)
 _HANDLE_QUOTE = "œ"
 
-# Largest integer a JavaScript number holds exactly. Larger integers are
-# printed as the double the editor would round them to.
-_MAX_SAFE_INTEGER = 2**53
-# ECMAScript prints numbers below 1e21 in plain notation.
-_MAX_PLAIN_EXPONENT = 21
-_MIN_PLAIN_EXPONENT = -6
-
 
 def json_type(value: Any) -> str:
     """Return the JSON type of a Python value: object, array, string, number, boolean or null."""
@@ -162,73 +149,33 @@ def json_type(value: Any) -> str:
     raise FlowDataValidationError(msg)
 
 
-def _non_finite_error() -> FlowDataValidationError:
-    return FlowDataValidationError("NaN, Infinity and integers too large for a double are not valid JSON numbers")
-
-
-def _as_double(value: float) -> float:
-    """Return a JSON number as the double JavaScript holds, which is what its canonical form prints."""
-    if value.__class__ is float:
-        if value - value != 0.0:
-            raise _non_finite_error()
-        return value
-    if isinstance(value, float):
-        return _as_double(float(value))
-    if not -DOUBLE_OVERFLOW < value < DOUBLE_OVERFLOW:
-        raise _non_finite_error()
+def _number(value: float) -> int | float:
+    if isinstance(value, int):
+        return checked_integer(int(value))
+    if not math.isfinite(value):
+        msg = "NaN and Infinity are not valid JSON numbers"
+        raise FlowDataValidationError(msg)
     return float(value)
 
 
-def _format_number(value: float) -> str:
-    if isinstance(value, int) and -_MAX_SAFE_INTEGER <= value <= _MAX_SAFE_INTEGER:
-        # An integer prints exactly while JavaScript holds it exactly.
-        return str(int(value))
-    value = _as_double(value)
-    if value == 0:
-        return "0"
-    # repr() gives the shortest digits that round-trip, which is also what
-    # ECMAScript's Number::toString chooses; only the layout differs.
-    text = repr(abs(value))
-    sign = "-" if value < 0 else ""
-    if text.endswith(".0") and "e" not in text:
-        # A plain integral double below 1e16: its integer digits are its form.
-        return sign + text[:-2]
-    _, digit_tuple, exponent = Decimal(text).as_tuple()
-    digits = "".join(str(digit) for digit in digit_tuple).rstrip("0")
-    exponent += len(digit_tuple) - len(digits)
-    digits = digits.lstrip("0")
-    k = len(digits)
-    n = k + exponent  # value == 0.<digits> * 10**n
-    if k <= n <= _MAX_PLAIN_EXPONENT:
-        return sign + digits + "0" * (n - k)
-    if 0 < n <= _MAX_PLAIN_EXPONENT:
-        return sign + digits[:n] + "." + digits[n:]
-    if _MIN_PLAIN_EXPONENT < n <= 0:
-        return sign + "0." + "0" * (-n) + digits
-    e = n - 1
-    mantissa = digits if k == 1 else digits[0] + "." + digits[1:]
-    return f"{sign}{mantissa}e{'+' if e >= 0 else '-'}{abs(e)}"
-
-
-def utf16_sort_key(value: str) -> bytes:
-    """Order strings by UTF-16 code units, the order JavaScript's default sort uses."""
-    return value.encode("utf-16-be", "surrogatepass")
+def _numbers_equal(left: float, right: float) -> bool:
+    left, right = _number(left), _number(right)
+    if isinstance(left, int):
+        return isinstance(right, int) and left == right
+    return (
+        isinstance(right, float)
+        and left == right
+        and (left != 0.0 or math.copysign(1.0, left) == math.copysign(1.0, right))
+    )
 
 
 def _sorted_keys(mapping: dict[str, Any]) -> list[str]:
-    keys = list(mapping)
-    ascii_only = True
-    for key in keys:
-        if key.__class__ is not str and not isinstance(key, str):
+    for key in mapping:
+        if not isinstance(key, str):
             msg = f"object key {key!r} is not a string"
             raise FlowDataValidationError(msg)
-        if ascii_only and not key.isascii():
-            ascii_only = False
-    if ascii_only:
-        keys.sort()
-    else:
-        keys.sort(key=utf16_sort_key)
-    return keys
+    # Unicode scalar order is also UTF-8 byte order.
+    return sorted(mapping)
 
 
 def _write_canonical(value: Any, parts: list[str]) -> None:
@@ -272,11 +219,11 @@ def _write_canonical(value: Any, parts: list[str]) -> None:
     elif value is False:
         append("false")
     elif cls is int or cls is float:
-        append(_format_number(value))
+        append(orjson.dumps(_number(value)).decode("ascii"))
     else:
         kind = json_type(value)  # raises for anything that is not JSON
         if kind == "number":
-            append(_format_number(value))
+            append(orjson.dumps(_number(value)).decode("ascii"))
         elif kind == "string":
             append(encode_basestring(str(value)))
         elif kind == "array":
@@ -286,11 +233,7 @@ def _write_canonical(value: Any, parts: list[str]) -> None:
 
 
 def canonical_json(value: Any) -> str:
-    """Serialize a JSON value in RFC 8785 canonical form.
-
-    The value must meet the JSON limits (``limits.py``): RFC 8785 text cannot
-    hold a lone surrogate.
-    """
+    """Serialize a JSON value in the Rust engine's canonical form."""
     check_graph_limits(value)
     return canonical_text(value)
 
@@ -309,9 +252,8 @@ def item_order(keyed: KeyedList, items: list[Any]) -> list[int]:
     """The array indexes of a keyed list's items in its order.
 
     By ``(__pos__, key)``, or as stored when an item has no numeric position or
-    no string key. Positions compare as the doubles JavaScript holds (``-0``
-    before ``0``, as Rust's total order puts them), and keys by UTF-16 code
-    units.
+    no string key. Positions compare as doubles with negative zero
+    first. Keys sort by UTF-8.
     """
     position_key = keyed.position
     key_of = keyed.key_of
@@ -326,7 +268,7 @@ def item_order(keyed: KeyedList, items: list[Any]) -> list[int]:
         if key is None:
             return list(range(len(items)))
         double = float(position)
-        keys.append((double, math.copysign(1.0, double), utf16_sort_key(key)))
+        keys.append((double, math.copysign(1.0, double), key))
     return sorted(range(len(items)), key=keys.__getitem__)
 
 
@@ -334,18 +276,12 @@ def ordered_rows(rows: list[Any]) -> list[Any]:
     """Return a table's rows in order: by ``(__pos__, __id__)``, or as stored for a legacy table without them.
 
     A table's order is its rows' positions, not their places in the array.
-    Positions compare as the doubles JavaScript holds and ids by UTF-16 code
-    units, as the editor sorts them.
+    Ties between positions use the UTF-8 order of the row ids.
     """
     return [rows[slot] for slot in item_order(_SCHEMA.table, rows)]
 
 
 # --- Handles ------------------------------------------------------------------------------------
-
-
-def _reject_constant(token: str) -> NoReturn:
-    msg = f"{token} is not valid JSON"
-    raise ValueError(msg)
 
 
 def parse_handle(handle: Any) -> dict[str, Any] | None:
@@ -362,10 +298,10 @@ def parse_handle(handle: Any) -> dict[str, Any] | None:
 @lru_cache(maxsize=65536)
 def _parsed_handle(handle: str) -> dict[str, Any] | None:
     try:
-        parsed = json.loads(handle.replace(_HANDLE_QUOTE, '"'), parse_constant=_reject_constant)
+        parsed = parse_text(handle.replace(_HANDLE_QUOTE, '"').encode())
     except (ValueError, RecursionError):
         return None
-    return parsed if isinstance(parsed, dict) and broken_limit(parsed) is None else None
+    return parsed if isinstance(parsed, dict) else None
 
 
 def read_handle(handle: Any) -> dict[str, Any] | None:
@@ -535,10 +471,10 @@ def _by_id(entries: list[Any], id_key: str) -> dict[str, Any] | None:
     return by_id
 
 
-def _id_sort_key(entry: Any) -> tuple[int, bytes]:
+def _id_sort_key(entry: Any) -> tuple[int, str]:
     entry_id = _entry_id(entry, "id")
     # Entries without a string id sort first; a graph that has them fails validation anyway.
-    return (0, b"") if entry_id is None else (1, utf16_sort_key(entry_id))
+    return (0, "") if entry_id is None else (1, entry_id)
 
 
 def canonical_graph(flow_data: Any, *, keyed: bool = True) -> Any:
@@ -587,7 +523,7 @@ def _comparison_graph(flow_data: Any) -> Any:
 
 
 def canonical_graph_json(flow_data: Any) -> str:
-    """Serialize flow data in canonical graph form, as RFC 8785 text.
+    """Serialize flow data in canonical graph form, as JSON text.
 
     ``flow_data`` must meet the JSON limits (``limits.py``) as it is given: its
     canonical form drops view state and reads handle strings, so the limits
@@ -619,7 +555,7 @@ def values_equal(left: Any, right: Any) -> bool:
     """Return whether two JSON values have the same canonical form, stopping at the first difference.
 
     The comparison never serializes: objects compare key by key in any order,
-    arrays item by item, and numbers as the doubles JavaScript would hold. A
+    arrays item by item, and numbers by value and representation. A
     number that is not finite raises when the comparison reaches it.
     """
     left_cls = left.__class__
@@ -647,7 +583,7 @@ def values_equal(left: Any, right: Any) -> bool:
             return False
         return all(values_equal(a, b) for a, b in zip(left, right, strict=True))
     if (left_cls is int or left_cls is float) and (right_cls is int or right_cls is float):
-        return _as_double(left) == _as_double(right)
+        return _numbers_equal(left, right)
     if left is None or left_cls is bool:
         return left is right
     return _values_equal_slow(left, right)
@@ -658,7 +594,7 @@ def _values_equal_slow(left: Any, right: Any) -> bool:
     if left_type != json_type(right):
         return False
     if left_type == "number":
-        return _as_double(left) == _as_double(right)
+        return _numbers_equal(left, right)
     if left_type == "array":
         return len(left) == len(right) and all(values_equal(a, b) for a, b in zip(left, right, strict=True))
     if left_type == "object":
@@ -721,7 +657,7 @@ def _check_finite_value(value: Any) -> None:
             except FlowDataValidationError:
                 stack.append(canonical_node(item.node))
         elif isinstance(item, (int, float)) and not isinstance(item, bool):
-            _as_double(item)
+            _number(item)
 
 
 def graphs_equal(left: Any, right: Any) -> bool:

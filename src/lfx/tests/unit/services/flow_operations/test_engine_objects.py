@@ -221,18 +221,19 @@ NOT_FINITE_FLOW = b'{"nodes": [], "edges": [], "zoom": 1e400}'
 @pytest.mark.parametrize(
     "load",
     [
+        pytest.param(lambda engine: engine.validate(NOT_FINITE_FLOW), id="validate"),
+        pytest.param(lambda engine: engine.repair(NOT_FINITE_FLOW), id="repair"),
         pytest.param(lambda engine: engine.GraphState(NOT_FINITE_FLOW), id="GraphState"),
         pytest.param(lambda engine: engine.GraphPlain(NOT_FINITE_FLOW), id="GraphPlain"),
         pytest.param(lambda engine: engine.apply(NOT_FINITE_FLOW, []), id="apply"),
         pytest.param(lambda engine: engine.replay(NOT_FINITE_FLOW, []), id="replay"),
     ],
 )
-def test_a_held_graph_refuses_text_with_a_number_too_large_for_a_double(engine, load):
-    """As a ``float`` that is not finite is refused: the engine never holds a number it cannot write."""
+def test_graph_readers_refuse_text_with_a_number_too_large_for_a_double(engine, load):
     with pytest.raises(FlowDataValidationError) as refused:
         load(engine)
     assert refused.value.code == "FLOW_GRAPH_INVALID"
-    assert str(refused.value) == "flow data is not valid JSON: NaN and Infinity are not JSON numbers"
+    assert str(refused.value) == "flow data is not valid JSON: number out of range at line 1 column 40"
 
 
 def test_operations_refuse_text_with_a_number_too_large_for_a_double(engine):
@@ -240,17 +241,37 @@ def test_operations_refuse_text_with_a_number_too_large_for_a_double(engine):
     state = engine.GraphState(FLOW)
     with pytest.raises(FlowOperationValidationError) as refused:
         state.apply(operations)
-    assert str(refused.value) == "operations are not valid JSON: NaN and Infinity are not JSON numbers"
+    column = operations.index(b"-1e400") + len(b"-1e400")
+    assert str(refused.value) == f"operations are not valid JSON: number out of range at line 1 column {column}"
     assert value_of(state.to_dict()) == "x"
 
 
-def test_validation_and_repair_read_a_number_too_large_for_a_double(engine):
-    assert [violation["code"] for violation in engine.validate(NOT_FINITE_FLOW)] == ["NON_FINITE_NUMBER"]
-    assert engine.repair(NOT_FINITE_FLOW)["flow_data"]["zoom"] is None
-    # An integer too large for a double keeps its digits, as a Python int does.
-    digits = "1" + "0" * 309
-    state = engine.GraphState(b'{"nodes": [], "edges": [], "zoom": ' + digits.encode() + b"}")
-    assert state.to_dict()["zoom"] == int(digits)
+@pytest.mark.parametrize("number", [2**64, -(2**63) - 1, 10**400])
+def test_python_integers_outside_the_rust_range_are_rejected(engine, number):
+    with pytest.raises(FlowDataValidationError, match="integer exceeds the 64-bit range"):
+        engine.GraphPlain({**FLOW, "zoom": number})
+    state = engine.GraphState(FLOW)
+    with pytest.raises(FlowDataValidationError, match="integer exceeds the 64-bit range"):
+        state.apply(set_value(number))
+    assert state.to_dict() == FLOW
+
+
+def test_json_preserves_negative_zero_and_keeps_integer_digits(engine):
+    text = b'[-0,0,0.0,"-0",18446744073709551615,18446744073709551616]'
+    assert engine.canonical_json(text) == '[-0.0,0,0.0,"-0",18446744073709551615,1.8446744073709552e+19]'
+
+
+def test_overflow_location_counts_utf8_bytes_on_the_current_line(engine):
+    with pytest.raises(FlowDataValidationError, match="number out of range at line 2 column 12"):
+        engine.canonical_json('{"x":1,\n"ué":-1e400}'.encode())
+
+
+def test_json_integers_outside_the_rust_range_must_fit_a_double(engine):
+    state = engine.GraphState(b'{"nodes":[],"edges":[],"zoom":18446744073709551616}')
+    assert isinstance(state.to_dict()["zoom"], float)
+    assert state.to_dict()["zoom"] == float(2**64)
+    with pytest.raises(FlowDataValidationError, match="number out of range"):
+        engine.GraphState(b'{"nodes":[],"edges":[],"zoom":1' + b"0" * 309 + b"}")
 
 
 @pytest.mark.skipif(not _has_rust(), reason="lfx_native is not built")
@@ -261,7 +282,7 @@ def test_both_engines_write_the_same_json_text():
         {"id": f"n{index}", "data": {"node": {"template": template}}, "position": {"x": 1e-7, "y": -0.0}}
         for index in range(4)
     ]
-    flow = {"nodes": nodes, "edges": [], "big": 2**70, "zoom": 1.5e300, "ключ": "значение"}
+    flow = {"nodes": nodes, "edges": [], "big": 2**64 - 1, "zoom": 1.5e300, "ключ": "значение"}
     texts = set()
     for engine in (PythonEngine, RustEngine):
         state = engine.GraphState(flow)
@@ -277,15 +298,13 @@ def test_both_engines_write_the_same_json_text():
 def test_a_plain_graph_repairs_the_same_after_a_validate(engine, validate_first):
     """Repair reuses the violations of a validate against the same base, and gives what it gives without them."""
     flow = copy.deepcopy(FLOW)
-    flow["zoom"] = 10**400
     flow["nodes"].append({"id": "a", "data": {"node": {"template": {}}}})
     plain, base = engine.GraphPlain(flow), engine.GraphPlain(FLOW)
     if validate_first:
         codes = [violation["code"] for violation in plain.validate(base)]
-        assert codes == ["NODE_ID_DUPLICATE", "NON_FINITE_NUMBER"]
+        assert codes == ["NODE_ID_DUPLICATE"]
     repaired, fixes = plain.repair(base)
-    assert [fix["code"] for fix in fixes] == ["NON_FINITE_NUMBER", "NODE_ID_DUPLICATE"]
-    assert repaired.to_dict()["zoom"] is None
+    assert [fix["code"] for fix in fixes] == ["NODE_ID_DUPLICATE"]
     assert repaired.validate(base) == []
 
 

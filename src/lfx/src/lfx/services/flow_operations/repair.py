@@ -36,7 +36,7 @@ from lfx.services.flow_operations.ids import new_edge_id
 from lfx.services.flow_operations.json_io import copy_json
 from lfx.services.flow_operations.limits import check_graph_limits
 from lfx.services.flow_operations.schema import NODE_OBJECT_PATHS, load_node_schema
-from lfx.services.flow_operations.table_rows import fill_missing_positions, match_row_ids
+from lfx.services.flow_operations.table_rows import assign_missing_row_ids, fill_missing_positions
 from lfx.services.flow_operations.validation import (
     GraphPath,
     GraphViolation,
@@ -104,9 +104,8 @@ def repair_flow_data(flow_data: Any, *, base: Any = None) -> RepairResult:
     Generated node IDs are derived from the node's content and position, so
     repairing the same graph twice gives the same nodes. Generated edge IDs are
     opaque and random, like the editor's. With ``base``, the table rows the
-    write adds or changes are repaired too: a row without an ID takes the ID of
-    an identical stored row, so a table written back without IDs keeps the
-    rows it already held, and only new rows get new random IDs.
+    write adds or changes are repaired too. Missing or duplicate row IDs
+    receive fresh IDs that do not occur in the stored table.
     """
     check_graph_limits(flow_data)
     return repair_checked(flow_data, base=base)
@@ -291,10 +290,7 @@ def _repair_table(rows: list[Any], path: GraphPath, fix, previous: Any = None) -
             continue
         code = GraphViolationCode.TABLE_ROW_ID_DUPLICATE if _is_id(row_id) else GraphViolationCode.TABLE_ROW_ID_MISSING
         fix(code, (*path, index, id_key))
-        # A duplicate gives up its id; match_row_ids gives every row without one
-        # the id (and position) of an identical stored row, or a new random id.
-        row.pop(id_key, None)
-    match_row_ids(rows, previous)
+    assign_missing_row_ids(rows, previous)
 
     for index in missing:
         fix(GraphViolationCode.TABLE_ROW_POS_INVALID, (*path, index, position_key))
