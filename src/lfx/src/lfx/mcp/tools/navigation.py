@@ -6,9 +6,17 @@ import asyncio
 import time
 from typing import Any, Literal
 
+from lfx.mcp.client import LangflowAPIError
 from lfx.mcp.server import _get_client, _tracked, mcp
 from lfx.mcp.tool_meta import tool_kwargs
-from lfx.mcp.tools._common import ToolInputError, call_api, require_uuid
+from lfx.mcp.tools._common import (
+    FLOW_HINTS,
+    ToolCallError,
+    ToolInputError,
+    call_api,
+    describe_api_error,
+    require_uuid,
+)
 
 OPENABLE_PAGES = Literal[
     "flows",
@@ -36,6 +44,7 @@ _NAVIGATION = "/flows/events/navigation"
 _HINTS = {
     404: "This Langflow version cannot open pages in the browser. Tell the person which page to open",
 }
+_FLOW_NOT_FOUND = "Flow not found"
 _POLL_SECONDS = 0.5
 # Langflow drops a request that no tab takes within 10 seconds, so this wait always sees how it ended.
 _WAIT_SECONDS = 12.0
@@ -73,7 +82,12 @@ async def open_page(destination: OPENABLE_PAGES, flow_id: str = "") -> dict[str,
         raise ToolInputError(msg)
 
     client = _get_client()
-    request = await call_api(client.post(_NAVIGATION, body), _HINTS)
+    try:
+        request = await client.post(_NAVIGATION, body)
+    except LangflowAPIError as exc:
+        # An older Langflow has no such route and also answers 404; only the detail tells them apart.
+        hints = FLOW_HINTS if exc.detail == _FLOW_NOT_FOUND else _HINTS
+        raise ToolCallError(describe_api_error(exc, hints)) from exc
     deadline = time.monotonic() + _WAIT_SECONDS
     while request.get("status") == "pending" and time.monotonic() < deadline:
         await asyncio.sleep(_POLL_SECONDS)

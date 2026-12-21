@@ -5,7 +5,7 @@ from lfx.mcp.server import client_scope
 from lfx.mcp.tools import navigation
 from lfx.mcp.tools._common import ToolCallError, ToolInputError
 
-from tests.unit.mcp.fake_langflow import FakeLangflow
+from tests.unit.mcp.fake_langflow import FakeLangflow, api_error
 
 NAVIGATION = "/flows/events/navigation"
 REQUEST_ID = "6f1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
@@ -86,6 +86,15 @@ async def test_open_page_explains_a_langflow_that_cannot_open_pages(fake: FakeLa
     async with client_scope(fake):
         with pytest.raises(ToolCallError, match="cannot open pages in the browser"):
             await navigation.open_page("settings")
+
+
+async def test_open_page_says_when_the_flow_does_not_exist(fake: FakeLangflow) -> None:
+    fake.on("POST", NAVIGATION, api_error(404, "Flow not found"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="Flow not found, or not visible") as error:
+            await navigation.open_page("flow", flow_id=FLOW_ID)
+
+    assert "cannot open pages" not in str(error.value)
 
 
 def test_open_page_changes_the_ui_only_and_loads_by_default() -> None:
