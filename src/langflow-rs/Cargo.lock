@@ -290,7 +290,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "lfx-ops"
+name = "lfwriter"
+version = "0.1.0"
+dependencies = [
+ "compact_str",
+ "getrandom",
+ "lfwriter",
+ "lfwriter-types",
+ "libtest-mimic",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
+
+[[package]]
+name = "lfwriter-py"
+version = "0.1.0"
+dependencies = [
+ "lfwriter",
+ "pyo3",
+]
+
+[[package]]
+name = "lfwriter-types"
 version = "0.1.0"
 dependencies = [
  "ahash",
@@ -298,30 +321,18 @@ dependencies = [
  "getrandom",
  "hashbrown",
  "indexmap",
- "lfx-ops",
- "libtest-mimic",
- "serde",
  "serde_json",
- "sha2",
  "thiserror",
  "triomphe",
 ]
 
 [[package]]
-name = "lfx-python"
-version = "0.1.0"
-dependencies = [
- "lfx-ops",
- "pyo3",
-]
-
-[[package]]
-name = "lfx-wasm"
+name = "lfwriter-wasm"
 version = "0.1.0"
 dependencies = [
  "getrandom",
  "js-sys",
- "lfx-ops",
+ "lfwriter",
  "wasm-bindgen",
 ]
 

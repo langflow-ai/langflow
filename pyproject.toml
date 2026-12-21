@@ -519,7 +519,7 @@ external = ["RUF027"]
 
 [tool.ruff.lint.per-file-ignores]
 "scripts/*" = ["D1", "INP", "T201"]
-"src/langflow-rs/crates/lfx-python/tests/*" = [
+"src/langflow-rs/crates/lfwriter-py/tests/*" = [
     "D1",   # Missing docstrings
     "S101", # Use of assert (required for pytest)
 ]

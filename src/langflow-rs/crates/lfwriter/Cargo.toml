@@ -1,0 +1,36 @@
+[package]
+name = "lfwriter"
+description = "Langflow's native core: the flow operation engine."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+lfwriter-types = { path = "../lfwriter-types" }
+serde = "1"
+# Preserve double precision when reading the engine's JSON output.
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+compact_str = "0.9"
+getrandom = "0.3"
+thiserror = "2"
+
+[features]
+# The functions the Python and browser bindings call, and the JSON they return.
+bindings = []
+
+[dev-dependencies]
+libtest-mimic = "0.8"
+# The tests call the bindings module too.
+lfwriter = { path = ".", features = ["bindings"] }
+
+[[test]]
+name = "fixtures"
+path = "tests/fixtures/main.rs"
+harness = false
+
+[lints]
+workspace = true
