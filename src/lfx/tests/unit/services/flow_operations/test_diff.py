@@ -101,11 +101,15 @@ def test_view_state_changes_produce_no_operations():
     assert diff_flow_data(_graph(), target) == []
 
 
-def test_integer_and_float_forms_of_a_number_produce_no_operations():
+def test_changing_a_float_to_an_integer_produces_a_field_edit():
     base = _graph()
     base["nodes"][0]["position"]["x"] = 0.0
 
-    assert diff_flow_data(base, _graph()) == []
+    [operation] = _replays(base, _graph())
+    [update] = operation.updates
+    assert update.path == ("position", "x")
+    assert isinstance(update.value, int)
+    assert update.value == 0
 
 
 def test_a_field_edit_is_one_set_field():

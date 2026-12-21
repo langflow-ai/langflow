@@ -1,4 +1,4 @@
-"""Canonical form: RFC 8785 serialization, value equality and graph equality."""
+"""Canonical form: Rust serialization, value equality and graph equality."""
 
 from __future__ import annotations
 
@@ -22,34 +22,34 @@ from lfx.services.flow_operations import (
     ("value", "expected"),
     [
         (0, "0"),
-        (-0.0, "0"),
-        (1.0, "1"),
+        (-0.0, "-0.0"),
+        (1.0, "1.0"),
         (-1.5, "-1.5"),
         (0.1, "0.1"),
         (123.456, "123.456"),
-        (1e20, "100000000000000000000"),
+        (1e20, "1e+20"),
         (1e21, "1e+21"),
         (1.5e21, "1.5e+21"),
-        (0.000001, "0.000001"),
+        (0.000001, "1e-6"),
         (1e-7, "1e-7"),
         (1.25e-7, "1.25e-7"),
         (5e-324, "5e-324"),
         (1.7976931348623157e308, "1.7976931348623157e+308"),
         (333333333.3333333, "333333333.3333333"),
         (2**53, "9007199254740992"),
-        # Beyond 2**53 an integer is printed as the double JavaScript rounds it to.
-        (2**53 + 1, "9007199254740992"),
+        (2**53 + 1, "9007199254740993"),
+        (-(2**63), "-9223372036854775808"),
+        (2**64 - 1, "18446744073709551615"),
     ],
 )
-def test_numbers_print_as_javascript_does(value, expected):
+def test_numbers_print_as_rust_does(value, expected):
     assert canonical_json(value) == expected
 
 
-def test_object_keys_sort_by_utf16_code_units():
-    # The RFC 8785 sorting example: code-point order would put the emoji last.
+def test_object_keys_sort_by_utf8_bytes():
     value = {"\u20ac": 1, "\r": 2, "\ufb33": 3, "1": 4, "\U0001f600": 5, "\u0080": 6, "\u00f6": 7}
 
-    assert canonical_json(value) == '{"\\r":2,"1":4,"\u0080":6,"\u00f6":7,"\u20ac":1,"\U0001f600":5,"\ufb33":3}'
+    assert canonical_json(value) == '{"\\r":2,"1":4,"\u0080":6,"\u00f6":7,"\u20ac":1,"\ufb33":3,"\U0001f600":5}'
 
 
 def test_strings_escape_only_what_json_requires():
@@ -66,20 +66,11 @@ def test_non_finite_numbers_are_rejected(value):
         canonical_json({"x": value})
 
 
-# The smallest integer that rounds past the largest double: JavaScript reads it as Infinity.
-DOUBLE_OVERFLOW = 2**1024 - 2**970
-
-
-def test_an_integer_below_the_double_overflow_prints_as_the_largest_double():
-    assert canonical_json(DOUBLE_OVERFLOW - 1) == "1.7976931348623157e+308"
-
-
-# The editor's canonical tests parse the same digits, which JSON.parse reads as Infinity.
-@pytest.mark.parametrize("value", [DOUBLE_OVERFLOW, -DOUBLE_OVERFLOW, 10**309])
-def test_an_integer_too_large_for_a_double_is_not_finite(value):
-    with pytest.raises(FlowDataValidationError, match="not valid JSON numbers"):
+@pytest.mark.parametrize("value", [-(2**63) - 1, 2**64, 10**309])
+def test_integer_objects_must_fit_the_rust_integer_range(value):
+    with pytest.raises(FlowDataValidationError, match="integer exceeds the 64-bit range"):
         canonical_json({"x": value})
-    with pytest.raises(FlowDataValidationError, match="not valid JSON numbers"):
+    with pytest.raises(FlowDataValidationError, match="integer exceeds the 64-bit range"):
         values_equal(value, 1)
 
 
@@ -136,11 +127,12 @@ def test_view_state_is_not_state():
     assert graph_hash(_graph()) == graph_hash(viewed)
 
 
-def test_integer_and_float_forms_of_a_number_are_equal():
+def test_integer_and_float_forms_of_a_number_are_distinct():
     as_int = _graph()
     as_int["nodes"][0]["position"]["x"] = 1
 
-    assert graphs_equal(_graph(), as_int)
+    assert not graphs_equal(_graph(), as_int)
+    assert graph_hash(_graph()) != graph_hash(as_int)
 
 
 def test_boolean_and_number_are_different():
@@ -204,10 +196,11 @@ def test_equality_matches_the_canonical_form(left, right):
     assert values_equal(left, right) == (canonical_json(left) == canonical_json(right))
 
 
-def test_numbers_compare_as_the_doubles_javascript_holds():
-    assert values_equal(1, 1.0)
-    assert values_equal(0, -0.0)
-    assert values_equal(2**53 + 1, 2**53)
+def test_equality_preserves_number_types_signs_and_integer_precision():
+    assert not values_equal(1, 1.0)
+    assert not values_equal(0, -0.0)
+    assert not values_equal(0.0, -0.0)
+    assert not values_equal(2**53 + 1, 2**53)
     assert not values_equal(left=True, right=1)
 
 

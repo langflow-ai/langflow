@@ -256,11 +256,15 @@ def test_repair_regenerates_duplicate_ids_and_leaves_the_stored_order():
     ]
 
 
-def test_repair_keeps_the_ids_of_rows_a_table_already_held():
+def test_repair_assigns_fresh_ids_even_when_row_contents_match():
     # A writer that strips ids (an exported file) sends the stored rows back.
     result = repair_flow_data(_graph(LEGACY), base=_graph(KEYED))
 
-    assert result.flow_data == _graph(KEYED)
+    rows = _rows(result.flow_data)
+    ids = {row["__id__"] for row in rows}
+    assert len(ids) == len(LEGACY)
+    assert ids.isdisjoint({"r1", "r2"})
+    assert strip_row_keys(rows) == LEGACY
     assert [fix.code for fix in result.fixes] == [
         GraphViolationCode.TABLE_ROW_ID_MISSING,
         GraphViolationCode.TABLE_ROW_ID_MISSING,
@@ -269,8 +273,8 @@ def test_repair_keeps_the_ids_of_rows_a_table_already_held():
     ]
 
 
-def test_repair_gives_only_a_new_row_a_new_id():
-    rows = [{"key": "Trace", "value": "on"}, *LEGACY]
+def test_repair_preserves_explicit_ids_when_inserting_a_row():
+    rows = [{"key": "Trace", "value": "on"}, *KEYED]
 
     repaired = repair_flow_data(_graph(rows), base=_graph(KEYED)).flow_data
     repaired_rows = repaired["nodes"][0]["data"]["node"]["template"]["headers"]["value"]
@@ -348,14 +352,26 @@ def test_stripping_a_flow_removes_row_keys_from_every_table():
     assert graph["nodes"][0]["data"]["node"]["template"]["url"]["value"] == "http://x"
 
 
-def test_assigning_changed_tables_keeps_the_ids_of_rows_the_table_still_holds():
+def test_generated_ids_skip_stored_ids_and_ids_elsewhere_in_the_write(monkeypatch):
+    candidates = iter(["r1", "kept", "first", "first", "r2", "second"])
+    monkeypatch.setattr("lfx.services.flow_operations.table_rows.new_table_row_id", lambda: next(candidates))
+    target = _graph([{"key": "one"}, {"__id__": "kept", "key": "two"}, {"key": "three"}])
+
+    assign_changed_table_row_ids(_graph(KEYED), target)
+
+    assert [row["__id__"] for row in _rows(target)] == ["first", "kept", "second"]
+
+
+def test_assigning_changed_tables_reserves_previous_ids():
     stored = _graph(copy.deepcopy(KEYED))
     target = _graph([*copy.deepcopy(LEGACY), {"key": "New", "value": "x"}])
 
     assign_changed_table_row_ids(stored, target)
 
     rows = _rows(target)
-    assert [row["__id__"] for row in rows[:2]] == ["r1", "r2"]
+    ids = {row["__id__"] for row in rows}
+    assert len(ids) == len(rows)
+    assert ids.isdisjoint({"r1", "r2"})
     assert [row["__pos__"] for row in rows[:2]] == [1, 2]
     assert rows[2]["key"] == "New"
     assert rows[2]["__pos__"] > 2

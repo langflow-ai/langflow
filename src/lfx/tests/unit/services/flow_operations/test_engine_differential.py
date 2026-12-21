@@ -23,7 +23,7 @@ that batch. ``replay`` replays a new batch, with no rule, on a separate pair of
 states. A second pair of states replays the log of forward and backward
 operations, and must reach the same graph. Every few batches, both engines'
 plain graphs validate, repair, compare and diff the graph against the last
-one, as it is and with defects added that repair fixes.
+one, as it is and with defects that the engines must reject or repair.
 """
 
 from __future__ import annotations
@@ -415,7 +415,7 @@ class Writer:
         return json.dumps([{"type": "update_nodes", "updates": [update]}]).replace('"x": 0', '"x": -1e400').encode()
 
     def defects(self, graph: dict[str, Any]) -> dict[str, Any]:
-        """A copy of ``graph`` with defects that repair fixes the same way every time."""
+        """A copy of ``graph`` with defects for the graph reader and repair."""
         broken = copy.deepcopy(graph)
         nodes, edges = broken["nodes"], broken["edges"]
         for _ in range(self.rng.randint(1, 3)):
@@ -467,10 +467,7 @@ def _compare_graphs(python: Any, rust: Any, context: str) -> tuple[dict[str, Any
     assert text == rust.to_json(), f"{context}: the engines' JSON text differs"
     assert text.isascii(), context
     data = text.encode()
-    # A graph that holds an integer too large for a double has no hash: both engines refuse it alike.
-    python_hash = _outcome(lambda: PythonEngine.graph_hash(data))
-    rust_hash = _outcome(lambda: RustEngine.graph_hash(data))
-    assert python_hash == rust_hash, f"{context}\n python: {python_hash}\n rust:   {rust_hash}"
+    assert PythonEngine.graph_hash(data) == RustEngine.graph_hash(data), f"{context}: graph hashes differ"
     return python.to_dict(), text
 
 
@@ -499,7 +496,11 @@ def _compare_plain_graphs(writer: Writer, base: dict[str, Any], graph: dict[str,
         found = []
         plain_base = engine.GraphPlain(base)
         for target in targets:
-            plain = engine.GraphPlain(target)
+            loaded = _outcome(lambda target=target, engine=engine: engine.GraphPlain(target))
+            if loaded[0] != "ok":
+                found.append(loaded)
+                continue
+            plain = loaded[1]
             found.append(_outcome(lambda plain=plain: plain.validate(None, check_values=False)))
             found.append(_outcome(lambda plain=plain, base=plain_base: plain.validate(base)))
             repaired = _outcome(lambda plain=plain, base=plain_base: plain.repair(base))
@@ -582,9 +583,7 @@ def drive(flow: dict[str, Any], batches: int, seed: int, *, plain_every: int = 5
             last_backward = []
             graph, text_now = _compare_graphs(python, rust, context)
             if python_result[0] == "ok" and batch:
-                # Equal, or both hold an integer too large for a double, which no comparison reads.
-                restored = _outcome(lambda graph=graph, base=before_last: PythonEngine.graphs_equal(graph, base))
-                assert restored[0] == "error" or restored[1], f"{context}: undo did not give back the graph"
+                assert PythonEngine.graphs_equal(graph, before_last), f"{context}: undo did not give back the graph"
         elif mode == "replay":
             batch = batch_of(writer, replay_graph)
             text = json.dumps(batch)
