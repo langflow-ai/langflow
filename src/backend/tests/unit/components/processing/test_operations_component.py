@@ -621,6 +621,82 @@ class TestTextOperations:
         assert result.empty
         assert list(result.columns) == ["name", "age"]
 
+    @pytest.mark.parametrize(
+        ("text", "separator", "expected_columns", "expected_rows"),
+        [
+            pytest.param(
+                "| Plan | Label |\n| --- | --- |\n| Plus | One \\| Two |",
+                "|",
+                ["Plan", "Label"],
+                [["Plus", "One | Two"]],
+                id="escaped_pipe_mid_cell",
+            ),
+            pytest.param(
+                "| Plan | Label |\n| --- | --- |\n| Pro | Three \\| |",
+                "|",
+                ["Plan", "Label"],
+                [["Pro", "Three |"]],
+                id="escaped_pipe_at_cell_end",
+            ),
+            pytest.param(
+                "| Plan | Label |\n| --- | --- |\n| Pro | Three \\|",
+                "|",
+                ["Plan", "Label"],
+                [["Pro", "Three |"]],
+                id="escaped_pipe_without_closing_pipe",
+            ),
+            pytest.param(
+                "| Plan | Label |\n| Pro | Three \\||",
+                "|",
+                ["Plan", "Label"],
+                [["Pro", "Three |"]],
+                id="escaped_pipe_touching_closing_pipe",
+            ),
+            pytest.param("City,Note\nParis,big\\, old", ",", ["City", "Note"], [["Paris", "big, old"]], id="comma"),
+            pytest.param(
+                ":Plan::Label:\n:Plus::One\\::Two:", "::", ["Plan", "Label"], [["Plus", "One::Two"]], id="multi_char"
+            ),
+            pytest.param(
+                "| Path | Note |\n| C:\\temp | ok |",
+                "|",
+                ["Path", "Note"],
+                [["C:\\temp", "ok"]],
+                id="backslash_not_before_separator_stays",
+            ),
+            # Decided edge: "\\|" is read as an escaped pipe, not as a literal backslash before a real separator.
+            pytest.param(
+                "| Label |\n| a \\\\| b |", "|", ["Label"], [["a \\| b"]], id="double_backslash_reads_as_escape"
+            ),
+        ],
+    )
+    def test_text_to_dataframe_reads_escaped_separator_as_cell_text(
+        self, text, separator, expected_columns, expected_rows
+    ):
+        component = OperationsComponent(
+            text_input=text,
+            operation=[{"name": "Text to DataFrame"}],
+            table_separator=separator,
+            has_header=True,
+        )
+
+        result = component.as_dataframe()
+
+        assert list(result.columns) == expected_columns
+        assert result.to_numpy().tolist() == expected_rows
+
+    def test_text_to_dataframe_escaped_separator_does_not_hide_real_mismatch(self):
+        component = OperationsComponent(
+            text_input="| Plan | Label |\n| Plus | One \\| Two | Extra |",
+            operation=[{"name": "Text to DataFrame"}],
+            table_separator="|",
+            has_header=True,
+        )
+
+        with pytest.raises(
+            ValueError, match=r"Header mismatch: 2 column\(s\) in header vs 3 column\(s\) in data row 1"
+        ):
+            component.as_dataframe()
+
     def test_text_clean(self):
         component = OperationsComponent(
             text_input="hello    world",

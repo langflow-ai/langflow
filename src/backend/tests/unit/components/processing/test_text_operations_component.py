@@ -531,6 +531,56 @@ class TestTextOperationsToDataFrame:
         assert result.empty
         assert list(result.columns) == ["Name", "Age"]
 
+    @pytest.mark.parametrize(
+        ("text", "separator", "expected_rows"),
+        [
+            pytest.param(
+                "| Plan | Label |\n| --- | --- |\n| Plus | One \\| Two |", "|", [["Plus", "One | Two"]], id="mid_cell"
+            ),
+            pytest.param(
+                "| Plan | Label |\n| --- | --- |\n| Pro | Three \\| |", "|", [["Pro", "Three |"]], id="cell_end"
+            ),
+            pytest.param("| Plan | Label |\n| Pro | Three \\|", "|", [["Pro", "Three |"]], id="no_closing_pipe"),
+            pytest.param("City,Note\nParis,big\\, old", ",", [["Paris", "big, old"]], id="comma"),
+            pytest.param(":Plan::Label:\n:Plus::One\\::Two:", "::", [["Plus", "One::Two"]], id="multi_char"),
+            pytest.param("| Path | Note |\n| C:\\temp | ok |", "|", [["C:\\temp", "ok"]], id="plain_backslash"),
+            # Decided edge: "\\|" is read as an escaped pipe, not as a literal backslash before a real separator.
+            pytest.param("| Label |\n| a \\\\| b |", "|", [["a \\| b"]], id="double_backslash"),
+        ],
+    )
+    def test_dataframe_reads_escaped_separator_as_cell_text(self, text, separator, expected_rows):
+        component = TextOperations(table_separator=separator, has_header=True)
+        component.log = lambda _: None
+
+        result = component._text_to_dataframe(text)
+
+        assert len(result.columns) == len(expected_rows[0])
+        assert result.to_numpy().tolist() == expected_rows
+
+    def test_dataframe_escaped_separator_does_not_hide_real_mismatch(self):
+        component = TextOperations(table_separator="|", has_header=True)
+        component.log = lambda _: None
+
+        with pytest.raises(
+            ValueError, match=r"Header mismatch: 2 column\(s\) in header vs 3 column\(s\) in data row 1"
+        ):
+            component._text_to_dataframe("| Plan | Label |\n| Plus | One \\| Two | Extra |")
+
+    def test_dataframe_without_escapes_keeps_empty_boundary_cells(self):
+        component = TextOperations(table_separator="|", has_header=False)
+        component.log = lambda _: None
+
+        result = component._text_to_dataframe("|  | b |\n| a |  |")
+
+        assert result.to_numpy().tolist() == [["", "b"], ["a", ""]]
+
+    def test_dataframe_rejects_empty_separator_as_before(self):
+        component = TextOperations(table_separator="", has_header=False)
+        component.log = lambda _: None
+
+        with pytest.raises(ValueError, match="empty separator"):
+            component._text_to_dataframe("a|b")
+
 
 class TestTextOperationsUpdateBuildConfig:
     def test_update_build_config_word_count(self):
