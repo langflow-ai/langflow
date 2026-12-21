@@ -1,0 +1,44 @@
+---
+title: The Grid AI
+slug: /bundles-thegridai
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **The Grid AI** bundle.
+
+To configure The Grid AI once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://api.thegrid.ai/v1`.
+
+For more information about The Grid AI features and functionality used by The Grid AI components, see the [The Grid AI documentation](https://thegrid.ai/docs).
+
+## The Grid AI text generation
+
+This component generates text using The Grid AI's OpenAI-compatible API.
+
+The Grid AI model IDs are market instruments, not fixed models.
+Tier instruments, such as `text-prime`, `code-max`, or `agent-standard`, set a quality, latency, and throughput level, and lab-pinned instruments, such as `claude-opus-latest` or `kimi-latest`, follow the latest model from one lab.
+The model that serves a request can differ between calls.
+For the current instruments, see [The Grid AI instrument specifications](https://thegrid.ai/docs/instrument-specifications/current-instruments).
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use The Grid AI as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+
+For more information, see [Language model components](/components-models).
+
+### The Grid AI text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your API key for The Grid AI. Defaults to the `THEGRID_API_KEY` global variable. |
+| model_name | Dropdown | Input parameter. The instrument to use for chat completion. Options are fetched live from the public The Grid AI model list. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: [0.0, 2.0]. Default: 0.7. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |
