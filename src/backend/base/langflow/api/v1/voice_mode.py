@@ -1104,7 +1104,9 @@ async def flow_as_tool_websocket(
                         response_id = event.get("response_id", None) or event.get("response", {}).get("id", None)
 
                         do_forward = True
-                        do_forward = do_forward and not (event_type == "response.done" and elevenlabs_audio_active(voice_config))
+                        do_forward = do_forward and not (
+                            event_type == "response.done" and elevenlabs_audio_active(voice_config)
+                        )
                         do_forward = do_forward and event_type.find("flow.") != 0
 
                         if do_forward:
