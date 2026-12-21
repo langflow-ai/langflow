@@ -1,13 +1,13 @@
 # lfx-rs
 
-The native core of lfx, written in Rust. It is one crate, `lfx-ops`, the flow operation engine. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
+The native core of lfx, written in Rust. The `lfwriter` engine uses shared values and containers from `lfwriter-types`. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
 
 The server and the editor use the same engine, through two thin bindings:
 
-- `lfx-python`: the Python package `lfx-native` (`import lfx_native`).
-- `lfx-wasm`: the npm package `lfx-native`, a WebAssembly build for the editor and for Node.
+- `lfwriter-py`: the Python package `lfx-native` (`import lfx_native`).
+- `lfwriter-wasm`: the npm package `lfx-native`, a WebAssembly build for the editor and for Node.
 
-The bindings hold no rules. Each binding function calls one function of `lfx_ops::bindings`, which takes JSON text or an already read value and returns a value. The browser binding takes and returns JSON text. The Python binding takes Python values, with `bytes` as JSON text, and returns Python values.
+The bindings hold no rules. Each binding function calls one function of `lfwriter::bindings`, which takes JSON text or an already read value and returns a value. The browser binding takes and returns JSON text. The Python binding takes Python values, with `bytes` as JSON text, and returns Python values.
 
 The engine preserves integers from −2⁶³ through 2⁶⁴−1 exactly. On JSON input, integers outside that range round to doubles, a bare `-0` reads as `-0.0`, and numbers that overflow a double are rejected. The Python binding rejects `int` values outside the exact range. Quote oversized integers as strings to preserve their exact digits.
 
@@ -18,14 +18,14 @@ src/lfx-rs/
   Cargo.toml             the Cargo workspace (not a uv workspace member)
   rust-toolchain.toml    the pinned Rust toolchain, with the wasm32 target
   crates/
-    lfx-ops/             the `lfx-ops` crate, the flow operation engine
+    lfwriter-types/      shared flow values and data structures
+    lfwriter/            the flow operation engine
       src/               see "The crate" below
       tests/fixtures/    runs every shared fixture file, one test per case
-      tests/layers.rs    checks that imports follow the crate's layer order
-    lfx-python/          the Python binding (PyO3, maturin)
+    lfwriter-py/         the Python binding (PyO3, maturin)
       python/lfx_native/ the Python package around the native module
       tests/             runs every shared fixture file through Python
-    lfx-wasm/            the browser binding (wasm-bindgen)
+    lfwriter-wasm/       the browser binding (wasm-bindgen)
       tests/             runs every shared fixture file through Node
   fixtures/              the shared golden fixtures: the engine's specification
     tools/               the scripts that check an engine against them
@@ -33,13 +33,13 @@ src/lfx-rs/
 
 ## The crate
 
-The dependency order starts with `types` and `json::serialize` in the same layer, followed by `map`, the rest of `json`, `flow`, `compare`, `node_input`, `violation`, `invariant`, `rule`, `validate.rs`, `snapshot`, `state`, `op`, and `bindings.rs`. Each layer can import from its own layer and earlier layers. `tests/layers.rs` checks the order. `lib.rs` re-exports the public API, such as `lfx_ops::GraphState` and `lfx_ops::apply_flow_operations`.
+The `lfwriter-types` crate defines flow values in `types` and containers in `data_structures`. The `lfwriter` engine re-exports `types` and defines the `flow_value!` macro. Use `lfwriter::json::from_str` and `lfwriter::json::to_string` to read and write flow values.
+
+The remaining modules belong to `lfwriter`. `lib.rs` re-exports the public API, such as `lfwriter::GraphState` and `lfwriter::apply_flow_operations`.
 
 | Folder | What it holds |
 | --- | --- |
-| `types/` | the engine's value types, including `FlowValue`, `FlowObject`, `FlowString`, and `Number` |
-| `map/` | ordered maps, pending batch writes and path trees |
-| `json/` | JSON parsing, serialization and pointers into values |
+| `json/` | JSON pointers, error quoting and access to the shared codecs |
 | `flow/` | what a flow looks like: `model` (`model.json`: view state and keyed lists), `node`, `edge`, `path`, `deserialize`, `list` (every keyed list: lookup by key and `__pos__` order), `edge_handle`, `id` |
 | `compare/` | when two flows are equal: `canonical_form`, `graph_hash` |
 | `node_input/` | what only some node inputs do: `table_input` (row ids, table input fields, stripping row keys for export) |
@@ -128,21 +128,21 @@ cargo fmt --check
 Build the Python binding into a virtual environment, and run its fixture runner. `VIRTUAL_ENV` names the environment to install into:
 
 ```bash
-maturin develop --release --uv --manifest-path crates/lfx-python/Cargo.toml
+maturin develop --release --uv --manifest-path crates/lfwriter-py/Cargo.toml
 ```
 
 ```bash
-python -m pytest crates/lfx-python
+python -m pytest crates/lfwriter-py
 ```
 
 Build the browser binding and run its fixture runner. This needs `wasm-bindgen-cli` at the version of the `wasm-bindgen` crate:
 
 ```bash
-npm --prefix crates/lfx-wasm run build
+npm --prefix crates/lfwriter-wasm run build
 ```
 
 ```bash
-npm --prefix crates/lfx-wasm test
+npm --prefix crates/lfwriter-wasm test
 ```
 
 ## Fixtures

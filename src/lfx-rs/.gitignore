@@ -13,5 +13,5 @@ rustc-ice-*.txt
 *.pyd
 
 # The browser binding's wasm-bindgen output and npm installs.
-/crates/lfx-wasm/pkg/
-/crates/lfx-wasm/node_modules/
+/crates/lfwriter-wasm/pkg/
+/crates/lfwriter-wasm/node_modules/

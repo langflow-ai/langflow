@@ -1747,7 +1747,7 @@
       "code": "FLOW_OPERATION_INVALID"
     },
     {
-      "name": "set_field under a value that is not an object fails",
+      "name": "set_field converts its immediate scalar parent to an object",
       "rule": "operation-paths",
       "base": {
         "nodes": [
@@ -1763,8 +1763,17 @@
       "operations": [
         {"type": "update_nodes", "updates": [{"id": "t", "op": "set_field", "path": ["data", "node", "template", "rows", "type", "x"], "value": 1}]}
       ],
-      "error": "FlowOperationValidationError",
-      "code": "FLOW_OPERATION_INVALID"
+      "expected": {
+        "nodes": [
+          {
+            "id": "t",
+            "data": {
+              "node": {"template": {"rows": {"type": {"x": 1}, "value": [{"__id__": "r1", "__pos__": 1, "v": "x"}, {"__id__": "r2", "__pos__": 2, "v": "y"}]}}}
+            }
+          }
+        ],
+        "edges": []
+      }
     },
     {
       "name": "edge change: an edge's handles change by deleting and adding it, both forms together",

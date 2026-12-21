@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/lfx-ops", "crates/lfx-python", "crates/lfx-wasm"]
+members = ["crates/lfwriter-types", "crates/lfwriter", "crates/lfwriter-py", "crates/lfwriter-wasm"]
 
 [workspace.package]
 version = "0.1.0"
