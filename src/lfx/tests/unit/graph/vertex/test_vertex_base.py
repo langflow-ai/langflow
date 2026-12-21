@@ -1318,6 +1318,33 @@ def test_interface_vertex_builds_artifacts_from_ai_message(content, expected):
     assert vertex.artifacts["message"] == expected
     assert vertex.artifacts["type"] == "message"
     assert vertex.artifacts["sender"] == "Machine"
+    assert vertex.artifacts["files"] == []
+
+
+def _chat_output_artifact_files(text_output, files):
+    chat_input = ChatInput(_id="chat_input")
+    chat_output = ChatOutput(_id="chat_output")
+    chat_output.set(input_value=chat_input.message_response)
+    vertex = Graph(chat_input, chat_output, flow_id="test_flow").get_vertex("chat_output")
+    vertex.params["files"] = copy.deepcopy(files)
+    vertex.results = {"text": text_output}
+    vertex._process_chat_component()
+    return vertex.artifacts["files"]
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        (["dir/a.png"], [{"path": "dir/a.png", "name": "a.png", "type": "png"}]),
+        ([{"path": "b.txt", "name": "notes"}], [{"path": "b.txt", "name": "notes", "type": "txt"}]),
+    ],
+)
+def test_interface_vertex_ai_message_keeps_files_like_sibling_branch(files, expected):
+    """The AIMessage branch must carry the same normalised files as the plain-text branch."""
+    ai_message_files = _chat_output_artifact_files(AIMessage(content="hi"), files)
+
+    assert ai_message_files == expected
+    assert ai_message_files == _chat_output_artifact_files("hi", files)
 
 
 def test_component_vertex_extract_messages_coerces_uuid_session_id():

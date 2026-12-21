@@ -106,10 +106,11 @@ class ChatOutputResponse(BaseModel):
         sender: str | None = MESSAGE_SENDER_AI,
         sender_name: str | None = MESSAGE_SENDER_NAME_AI,
         artifact_type: str = ArtifactType.MESSAGE,
+        files: list | None = None,
     ):
         """Build chat output response from message."""
         content = message.content
-        return cls(message=content, sender=sender, sender_name=sender_name, type=artifact_type)
+        return cls(message=content, sender=sender, sender_name=sender_name, type=artifact_type, files=files or [])
 
     @model_validator(mode="after")
     def validate_message(self):

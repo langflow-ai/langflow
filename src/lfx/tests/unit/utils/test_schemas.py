@@ -82,3 +82,13 @@ def test_from_message_defaults_to_message_artifact_type(content):
 def test_from_message_honours_explicit_artifact_type():
     response = ChatOutputResponse.from_message(AIMessage(content="Hello"), artifact_type=ArtifactType.OBJECT)
     assert response.type == ArtifactType.OBJECT
+
+
+def test_from_message_normalises_files():
+    response = ChatOutputResponse.from_message(AIMessage(content="Hi"), files=[{"path": "dir/a.png"}])
+    assert response.files == [{"path": "dir/a.png", "name": "a.png", "type": "png"}]
+
+
+def test_from_message_rejects_invalid_files():
+    with pytest.raises(ValidationError, match="Files must be a list of dictionaries"):
+        ChatOutputResponse.from_message(AIMessage(content="Hi"), files=["a.png"])

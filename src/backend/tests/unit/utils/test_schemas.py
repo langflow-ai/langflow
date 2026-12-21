@@ -201,7 +201,7 @@ class TestChatOutputResponse:
 
         # Verify __init__ was called with correct parameters
         mock_init.assert_called_once_with(
-            message="Hello from message", sender="Machine", sender_name="AI", type=ArtifactType.MESSAGE
+            message="Hello from message", sender="Machine", sender_name="AI", type=ArtifactType.MESSAGE, files=[]
         )
 
     @patch.object(ChatOutputResponse, "__init__")
@@ -215,7 +215,7 @@ class TestChatOutputResponse:
 
         # Verify __init__ was called with correct parameters
         mock_init.assert_called_once_with(
-            message="Custom message", sender="Human", sender_name="User", type=ArtifactType.MESSAGE
+            message="Custom message", sender="Human", sender_name="User", type=ArtifactType.MESSAGE, files=[]
         )
 
     def test_validate_message_ai_sender_newline_formatting(self):
@@ -281,6 +281,16 @@ class TestChatOutputResponse:
 
         assert response.type == ArtifactType.MESSAGE
         assert response.message == ("Hello\n\nthere" if isinstance(content, str) else content)
+
+    def test_from_message_normalises_files(self):
+        """Files go through validate_files, the same as the direct constructor."""
+        response = ChatOutputResponse.from_message(AIMessage(content="Hi"), files=[{"path": "dir/a.png"}])
+
+        assert response.files == [{"path": "dir/a.png", "name": "a.png", "type": "png"}]
+
+    def test_from_message_rejects_invalid_files(self):
+        with pytest.raises(ValidationError, match="Files must be a list of dictionaries"):
+            ChatOutputResponse.from_message(AIMessage(content="Hi"), files=["a.png"])
 
     def test_from_message_honours_explicit_artifact_type(self):
         response = ChatOutputResponse.from_message(
