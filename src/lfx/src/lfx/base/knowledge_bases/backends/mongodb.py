@@ -1089,15 +1089,16 @@ class MongoAtlasErrors:
             from pymongo.errors import BulkWriteError, ConfigurationError, ConnectionFailure, OperationFailure
         except ImportError:
             return exc
-        # Langflow's own sentences all start with this. The writer already cleans a bulk write error.
-        if str(exc).startswith("MongoDB Atlas") or isinstance(exc, BulkWriteError):
+        # Langflow's own sentences start with one of these. The writer already cleans a bulk write error.
+        ours = ("MongoDB Atlas", "Could not reach the MongoDB Atlas")
+        if str(exc).startswith(ours) or isinstance(exc, BulkWriteError):
             return exc
         if not isinstance(exc, ConfigurationError | ConnectionFailure | OperationFailure):
             return exc
         logger.error("MongoDB Atlas error: %s: %s", type(exc).__name__, exc)
         if isinstance(exc, OperationFailure):
             return type(exc)(cls.explain(exc), exc.code)
-        return type(exc)(f"MongoDB Atlas is unreachable. {cls.explain(exc)}")
+        return type(exc)(cls.explain(exc))
 
     @classmethod
     def lacks_role(cls, exc: Exception) -> bool:
