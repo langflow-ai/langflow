@@ -1,5 +1,6 @@
 """Watsonx keeps its canonical regions and protects custom credential destinations."""
 
+import sys
 from unittest.mock import patch
 
 import pytest
@@ -8,6 +9,11 @@ from lfx_ibm.components.ibm.watsonx_embeddings import WatsonxEmbeddingsComponent
 
 SERVER_KEY = "server-watsonx-test-key"
 CUSTOM_URL = "https://watsonx-proxy.example"
+
+pytestmark = pytest.mark.skipif(
+    sys.version_info >= (3, 15),
+    reason="langchain-ibm and ibm-watsonx-ai do not support Python 3.15, so lfx-ibm omits them there.",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -24,7 +30,7 @@ def watsonx(request):
     instance = cls(**{endpoint_field: CUSTOM_URL}, api_key=SERVER_KEY, project_id="project", space_id="")
     build = instance.build_model if cls is WatsonxAIComponent else instance.build_embeddings
     sdk_name = "ChatWatsonx" if cls is WatsonxAIComponent else "WatsonxEmbeddings"
-    return instance, build, endpoint_field, f"{cls.__module__}.{sdk_name}"
+    return instance, build, endpoint_field, f"langchain_ibm.{sdk_name}"
 
 
 def test_rejects_operator_key_before_sdk(watsonx):
