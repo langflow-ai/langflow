@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 
@@ -89,6 +90,26 @@ def test_langflow_base_default_is_service_complete_without_extensions_or_torch()
             or any(Marker(marker).evaluate(env) for marker in pkg["resolution-markers"])
         ]
         assert resolved == [expected_version]
+
+
+@pytest.mark.parametrize(
+    "dependency",
+    ["dynaconf", "ibm-watsonx-ai", "langchain-ibm", "openinference-instrumentation-langchain"],
+)
+def test_langflow_base_omits_dependencies_that_reject_python_315(dependency):
+    """The current releases declare Requires-Python <3.15, so ``uv pip check`` rejects them on 3.15."""
+    project = _load_pyproject(BASE_ROOT / "pyproject.toml")["project"]
+    requirements = [
+        requirement for value in project["dependencies"] if (requirement := Requirement(value)).name == dependency
+    ]
+
+    def active(python_version: str) -> list[Requirement]:
+        env = {"python_version": python_version, "python_full_version": f"{python_version}.0", "sys_platform": "linux"}
+        return [req for req in requirements if req.marker is None or req.marker.evaluate(env)]
+
+    assert len(active("3.11")) == 1
+    assert len(active("3.14")) == 1
+    assert active("3.15") == []
 
 
 def test_full_langflow_consumes_base_workspace_distribution():
