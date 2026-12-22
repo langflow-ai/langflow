@@ -20,7 +20,8 @@ async def get_open_flows() -> dict[str, Any]:
 
     Call it when the person says "this flow", "the flow I have open", or "the flow on my
     screen". Each flow has its id, name, on_screen (the tab is in view), and how many
-    seconds ago the tab last checked in.
+    seconds ago the tab last checked in. The name is null for a flow this user does not
+    own: refer to that flow by its id.
     """
     data = await call_api(_get_client().get("/flows/events/open"), _OPEN_FLOWS_HINTS)
     flows = list((data or {}).get("flows") or [])

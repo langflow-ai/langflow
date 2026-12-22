@@ -45,6 +45,16 @@ async def test_get_open_flows_explains_a_langflow_that_cannot_tell(fake: FakeLan
             await get_open_flows()
 
 
+async def test_get_open_flows_tells_the_agent_a_flow_may_have_no_name() -> None:
+    from lfx.mcp.server import mcp
+
+    tool = next(t for t in await mcp.list_tools() if t.name == "get_open_flows")
+
+    description = tool.description or ""
+    assert "name is null" in description
+    assert "by its id" in description
+
+
 def test_get_open_flows_is_read_only_and_loads_by_default() -> None:
     from lfx.mcp.tool_meta import TOOL_META
 
