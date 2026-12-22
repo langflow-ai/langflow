@@ -590,13 +590,17 @@ class TestConcurrentFirstUpload:
         with pytest.raises(BackendConfigurationError, match="refused"):
             await self._race(monkeypatch, winner=None)
 
-    async def test_leftover_index_that_stays_fails_for_a_retry(self, monkeypatch: pytest.MonkeyPatch):
+    @pytest.mark.parametrize("chunk", [None, {"_id": "c0"}])
+    async def test_leftover_index_that_stays_fails_for_a_retry(self, monkeypatch: pytest.MonkeyPatch, chunk):
         monkeypatch.setattr(mongodb, "LEFTOVER_INDEX_TIMEOUT_S", 0)
         calls: list[str] = []
 
         class Coll:
             async def drop_search_index(self, _name):
                 calls.append("drop index")
+
+            async def find_one(self, *_args):
+                return chunk
 
             async def drop(self):
                 calls.append("drop collection")
@@ -608,7 +612,8 @@ class TestConcurrentFirstUpload:
         manager = mongodb.MongoAtlasIndexManager(None, Coll(), "lf_x", "kb")
         with pytest.raises(RuntimeError, match="still removing the old index"):
             await manager._clear_leftover_index()
-        assert calls == ["drop index", "drop collection"]  # a retry starts from a clean slate
+        # A retry starts from a clean slate, but chunks that another upload has written are never dropped.
+        assert calls == (["drop index"] if chunk else ["drop index", "drop collection"])
 
     async def test_retry_after_a_lost_connection_does_not_trust_the_leftover(self, monkeypatch: pytest.MonkeyPatch):
         """The first upload loses its connection while it removes a deleted KB's index."""
