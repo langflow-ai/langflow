@@ -131,7 +131,7 @@ dependencies = [
     'elevenlabs>=1.52.0,<2.0.0; python_version != "3.12"',
     "scipy>=1.15.2,<2.0.0",
     # ibm-watsonx-ai and langchain-ibm cap requires-python <3.15, which makes the base wheel
-    # uninstallable with pip on 3.15; drop the gates once they support it. lfx-ibm still declares both.
+    # uninstallable with pip on 3.15; drop the gates once they support it.
     "ibm-watsonx-ai>=1.3.1,<2.0.0; python_version < '3.15'",
     "langchain-ibm~=1.1.0; python_version < '3.15'",
     "trustcall>=0.0.38,<1.0.0",
@@ -487,8 +487,8 @@ gassist = ["gassist>=0.0.1; sys_platform == 'win32'"]
 # SDKs for IBM watsonx Orchestrate deployment adapter.
 ibm-watsonx-clients = [
     "ibm-cloud-sdk-core~=3.24.4",
-    "ibm-watsonx-orchestrate-core~=2.12.0; python_version >= '3.11'",
-    "ibm-watsonx-orchestrate-clients~=2.12.0; python_version >= '3.11'",
+    "ibm-watsonx-orchestrate-core~=2.12.0; python_version >= '3.11' and python_version < '3.15'",
+    "ibm-watsonx-orchestrate-clients~=2.12.0; python_version >= '3.11' and python_version < '3.15'",
 ]
 
 # Deprecated compatibility spellings for the 1.12 line. The base distribution
