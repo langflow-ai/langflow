@@ -718,9 +718,9 @@ def format_missing_module_error(module_name: str) -> str:
     top_level = module_name.split(".", 1)[0]
     if top_level == "MySQLdb":
         return (
-            f"No module named '{module_name}'. SQLAlchemy's default `mysql://` driver "
-            "(`mysqlclient`) requires system MySQL build libraries that are not installed "
-            "in this environment.\n\n"
+            f"No module named '{module_name}'. This flow needs a MySQL database driver "
+            "that is not installed in this environment. Installing SQLAlchemy's default "
+            "`mysql://` driver (`mysqlclient`) can require system MySQL build libraries.\n\n"
             "Install the pure-Python `pymysql` driver and update your Database URL to use "
             "`mysql+pymysql://`:\n"
             "  pip install pymysql\n\n"
