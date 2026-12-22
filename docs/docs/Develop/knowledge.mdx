@@ -380,7 +380,7 @@ The **DB Providers** page can't set up MongoDB Atlas yet, so if another provider
 
 Each knowledge base and memory base stores its chunks in its own collection, named `lf_` followed by 24 hexadecimal characters derived from its owner and name.
 Langflow creates the collection and its vector search index, named `lf_vector_index`, when you upload the first file, because the vector size is known only then.
-Atlas builds search indexes in the background, so a search right after the first upload can report that the knowledge base is still indexing. Try again after a few seconds.
+Atlas builds search indexes in the background, so a search right after the first upload can report that the knowledge base is still indexing. Try again after a minute.
 
 Each knowledge base uses one Atlas search index.
 Some Atlas cluster tiers limit how many search indexes a cluster can hold, so choose a tier that fits the number of knowledge bases and memory bases you plan to create.
