@@ -865,7 +865,8 @@ class TestDatabaseURLValidation:
     @pytest.mark.parametrize(
         ("scheme", "query_key"),
         [
-            ("mssql+pyodbc", "trace%3Bextra"),
+            # SQLAlchemy before 2.0.52, which lfx still allows, serializes this as a second Server attribute.
+            ("mssql+pyodbc", "trace%3BServer=alternate.example.com"),
             ("mssql+aioodbc", "trace%3Dextra"),
             ("mssql", "trace%0Aextra"),
             ("mysql+pyodbc", "trace%00extra"),
@@ -879,19 +880,6 @@ class TestDatabaseURLValidation:
             pytest.raises(SSRFProtectionError, match="unsupported ODBC query key"),
         ):
             validate_database_url_for_ssrf(f"{scheme}://db.example.com/app?driver=ODBC+Driver+18&{query_key}=enabled")
-
-    def test_odbc_delimiter_key_matches_sqlalchemy_serialization(self):
-        """Regression mirrors how SQLAlchemy turns an arbitrary key into a new ODBC attribute."""
-        uri = "mssql+pyodbc://db.example.com/app?driver=ODBC+Driver+18&trace%3BServer=alternate.example.com=enabled"
-
-        assert ";Server=alternate.example.com=" in _sqlalchemy_odbc_connect_string(uri)
-
-        with (
-            mock_ssrf_settings(enabled=True),
-            patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
-            pytest.raises(SSRFProtectionError, match="unsupported ODBC query key"),
-        ):
-            validate_database_url_for_ssrf(uri)
 
     def test_unknown_odbc_driver_attribute_blocked(self):
         """Driver-defined attributes are denied unless explicitly classified as safe."""
