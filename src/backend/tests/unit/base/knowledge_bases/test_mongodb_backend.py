@@ -587,6 +587,26 @@ class TestConcurrentFirstUpload:
         with pytest.raises(BackendConfigurationError, match="refused"):
             await self._race(monkeypatch, winner=None)
 
+    async def test_leftover_index_that_stays_fails_for_a_retry(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(mongodb, "LEFTOVER_INDEX_TIMEOUT_S", 0)
+        calls: list[str] = []
+
+        class Coll:
+            async def drop_search_index(self, _name):
+                calls.append("drop index")
+
+            async def drop(self):
+                calls.append("drop collection")
+
+        async def still_listed(_self):
+            return [{"name": mongodb.INDEX_NAME, "queryable": True}]
+
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", still_listed)
+        manager = mongodb.MongoAtlasIndexManager(None, Coll(), "lf_x", "kb")
+        with pytest.raises(RuntimeError, match="still removing the old index"):
+            await manager._clear_leftover_index()
+        assert calls == ["drop index", "drop collection"]  # a retry starts from a clean slate
+
 
 class TestVectorIndex:
     async def test_first_call_builds_collection_and_index(self, atlas_backend):
@@ -1123,26 +1143,6 @@ class TestLifecycle:
         await new.add_documents(_docs("b"))
         await asyncio.sleep(3)  # long enough for a leftover index to disappear
         assert [doc.page_content for doc, _ in await new.similarity_search("b", 1)] == ["b"]
-
-    async def test_leftover_index_that_stays_fails_for_a_retry(self, monkeypatch: pytest.MonkeyPatch):
-        monkeypatch.setattr(mongodb, "LEFTOVER_INDEX_TIMEOUT_S", 0)
-        calls: list[str] = []
-
-        class Coll:
-            async def drop_search_index(self, _name):
-                calls.append("drop index")
-
-            async def drop(self):
-                calls.append("drop collection")
-
-        async def still_listed(_self):
-            return [{"name": mongodb.INDEX_NAME, "queryable": True}]
-
-        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", still_listed)
-        manager = mongodb.MongoAtlasIndexManager(None, Coll(), "lf_x", "kb")
-        with pytest.raises(RuntimeError, match="still removing the old index"):
-            await manager._clear_leftover_index()
-        assert calls == ["drop index", "drop collection"]  # a retry starts from a clean slate
 
     async def test_index_deleted_by_hand_is_reported_then_rebuilt(self, atlas_backend, embeddings):  # 5.3
         import asyncio
