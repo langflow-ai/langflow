@@ -40,6 +40,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
@@ -79,6 +80,9 @@ FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 INDEX_READY_TIMEOUT_S = 60
 # How long to wait for Atlas to forget the index of a deleted KB that had the same name.
 LEFTOVER_INDEX_TIMEOUT_S = 60
+# A host as a user may write it. Anything else, such as "#", can mean one host to the allow list and
+# another to pymongo.
+PLAIN_HOST = re.compile(r"[a-z0-9._:\[\]-]+")
 # The server's code for "collection already exists", when two creates race past pymongo's own check.
 NAMESPACE_EXISTS_CODE = 48
 
@@ -198,8 +202,18 @@ class MongoAtlasUriPolicy:
         """
         self._check_scheme(uri)
         self._check_server_only_options(uri)
-        self._check_allow_list(uri)
-        self._check_resolved_hosts(uri)
+        try:
+            self._check_allow_list(uri)
+            self._check_resolved_hosts(uri)
+        except SSRFProtectionError as exc:
+            # Both name the host or its address. A user may use a variable without being able to read it.
+            logger.warning("MongoDB connection string from variable %s refused: %s", self.uri_variable, exc)
+            msg = (
+                f"The MongoDB connection string from variable {self.uri_variable!r} points to a host that Langflow "
+                "can't resolve or isn't allowed to reach. Ask your administrator to check the server log, "
+                "LANGFLOW_KB_ALLOWED_HOSTS and LANGFLOW_SSRF_ALLOWED_HOSTS."
+            )
+            raise SSRFProtectionError(msg) from None
 
     def _check_scheme(self, uri: str) -> None:
         """Require ``mongodb://`` or ``mongodb+srv://``.
@@ -231,9 +245,13 @@ class MongoAtlasUriPolicy:
         ``evil.test`` through. See ``destination_policy`` for the rules.
 
         Raises:
+            ValueError: A user's URI names no host, or one that isn't written plainly.
             SSRFProtectionError: A host is not allowed.
         """
-        for host in mongodb_hosts(uri):
+        hosts = mongodb_hosts(uri)
+        if self.source != "environment" and not (hosts and all(map(PLAIN_HOST.fullmatch, hosts))):
+            raise ValueError(self.invalid)
+        for host in hosts:
             where = f"Langflow variable {self.uri_variable!r}"
             enforce_kb_destination(f"mongodb://{host}", source=self.source, description=where)
 
@@ -561,6 +579,8 @@ class MongoAtlasErrors:
 
     AUTH_FAILED_CODES = frozenset({18, 8000})  # Atlas's codes for a wrong user or password
     UNAUTHORIZED_CODE = 13  # the user lacks a role the command needs
+    # Atlas also reports a missing role with its generic 8000, so there only the text tells.
+    NOT_ALLOWED_TEXT = "not allowed to do action"
 
     @classmethod
     def explain(cls, exc: Exception) -> str:
@@ -579,6 +599,11 @@ class MongoAtlasErrors:
             return "MongoDB Atlas needs the pymongo package. Install Langflow's 'mongodb' extra."
         from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
+        if isinstance(exc, OperationFailure) and cls.lacks_role(exc):
+            return (
+                "MongoDB Atlas accepted the login, but this database user isn't allowed to do that. Give it the "
+                "readWrite role in Atlas, under Database Access."
+            )
         if isinstance(exc, OperationFailure) and exc.code in cls.AUTH_FAILED_CODES:
             return "MongoDB Atlas authentication failed. Check the user name and password in the connection string."
         if isinstance(exc, ServerSelectionTimeoutError):
@@ -587,6 +612,18 @@ class MongoAtlasErrors:
                 "server's IP address is on the Atlas Network Access list."
             )
         return "MongoDB Atlas connection failed. See the server log for details."
+
+    @classmethod
+    def lacks_role(cls, exc: Exception) -> bool:
+        """Say whether the server refused a command because the user lacks a role for it.
+
+        Args:
+            exc: The ``OperationFailure`` the command raised.
+
+        Returns:
+            True for a missing role, False for a wrong password or anything else.
+        """
+        return getattr(exc, "code", None) == cls.UNAUTHORIZED_CODE or cls.NOT_ALLOWED_TEXT in str(exc).lower()
 
     @classmethod
     def index_refused(cls, exc: Exception) -> BackendConfigurationError:
@@ -598,7 +635,7 @@ class MongoAtlasErrors:
         Returns:
             The error to raise. Atlas's own reason goes to the log, not into the message.
         """
-        if getattr(exc, "code", None) == cls.UNAUTHORIZED_CODE:
+        if cls.lacks_role(exc):
             return BackendConfigurationError(
                 "The MongoDB Atlas user can't create collections or search indexes. It needs readWrite."
             )

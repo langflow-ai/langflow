@@ -271,6 +271,60 @@ class TestDestinationPolicy:
             mongodb.validate_mongodb_uri("mongodb://db.example.com/?tlsCAFile=/etc/passwd", "V", "variable")
 
 
+class TestHumanReview:
+    """Points from the first human review. None of these needs a server."""
+
+    @pytest.mark.parametrize("allowed", ["", "allowed.example.com"])
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "mongodb+srv://#.evil.test/",
+            "mongodb+srv://allowed.example.com#.evil.test/",
+            "mongodb+srv://allowed.example.com\\.evil.test/",
+            "mongodb://allowed.example.com%2eevil.test/",
+            "mongodb:///",
+        ],
+    )
+    def test_a_host_the_allow_list_could_misread_is_refused(self, monkeypatch: pytest.MonkeyPatch, uri, allowed):
+        import pymongo.uri_parser
+
+        monkeypatch.setenv("LANGFLOW_KB_ALLOWED_HOSTS", allowed)
+        looked_up: list[str] = []
+        monkeypatch.setattr(pymongo.uri_parser, "parse_uri", lambda u, **_: looked_up.append(u) or {"nodelist": []})
+        with pytest.raises(ValueError, match="MY_ATLAS"):
+            mongodb.validate_mongodb_uri(uri, "MY_ATLAS", "variable")
+        assert looked_up == []  # refused before any DNS lookup
+
+    @pytest.mark.parametrize("source", ["environment", "variable"])
+    async def test_a_refused_host_is_only_named_in_the_server_log(self, monkeypatch: pytest.MonkeyPatch, source):
+        from lfx.utils.ssrf_protection import SSRFProtectionError
+
+        def blocked(host):
+            msg = f"Hostname {host} resolves to blocked IP address(es): 10.0.0.9"
+            raise SSRFProtectionError(msg)
+
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb, "validate_connector_hostname_for_ssrf", blocked)
+        monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
+        monkeypatch.setenv("LANGFLOW_KB_ALLOWED_HOSTS", "")
+        with pytest.raises(SSRFProtectionError, match="'MY_ATLAS'") as info:
+            mongodb.validate_mongodb_uri("mongodb://secret-cluster.corp.example/", "MY_ATLAS", source)
+        shown = mongodb.MongoAtlasErrors.explain(info.value)
+        assert "secret-cluster" not in shown
+        assert "10.0.0.9" not in shown
+        assert "OpenSearch" not in shown
+        assert "secret-cluster" in logged[0]
+
+    def test_a_missing_role_is_not_a_wrong_password(self):
+        from pymongo.errors import OperationFailure
+
+        denied = OperationFailure("user is not allowed to do action [createIndex] on [lf.kb]", code=8000)
+        wrong = OperationFailure("bad auth : authentication failed", code=8000)
+        assert "readWrite" in mongodb.MongoAtlasErrors.explain(denied)
+        assert "readWrite" in str(mongodb.MongoAtlasErrors.index_refused(denied))
+        assert "authentication failed" in mongodb.MongoAtlasErrors.explain(wrong)
+
+
 @needs_atlas
 class TestAtlasLocalConnection:
     async def test_connection_succeeds(self):
