@@ -837,6 +837,14 @@ class TestWriteErrors:
         assert expected in str(mapped)
         assert errmsg not in str(mapped)
 
+    def test_a_chunk_about_space_quotas_is_not_a_full_cluster(self):
+        from pymongo.errors import BulkWriteError
+
+        op = {"u": {"text": "How to raise your space quota"}}
+        busy = BulkWriteError({"writeErrors": [{"index": 0, "code": 8000, "errmsg": "rate limited", "op": op}]})
+        assert "space quota" in str(busy)
+        assert mongodb.MongoAtlasErrors.write_error(busy, {8000}) is None
+
     def test_throttling_is_left_for_the_retry_loop(self):  # 3.4
         from pymongo.errors import OperationFailure
 

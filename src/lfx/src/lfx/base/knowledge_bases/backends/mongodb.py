@@ -954,6 +954,24 @@ class MongoAtlasErrors:
         details = exc.details.get("writeErrors", []) if isinstance(exc, BulkWriteError) else []
         return {code for code in (getattr(exc, "code", None), *(e.get("code") for e in details)) if code is not None}
 
+    @staticmethod
+    def server_text(exc: Exception) -> str:
+        """Return only what the server said, never the chunks that a bulk write error quotes.
+
+        Args:
+            exc: The exception a write raised.
+
+        Returns:
+            The server's messages. A document that mentions a "space quota" must not read as one.
+        """
+        from pymongo.errors import BulkWriteError
+
+        if not isinstance(exc, BulkWriteError):
+            return str(exc)
+        details = exc.details or {}
+        errors = [*details.get("writeErrors", []), *details.get("writeConcernErrors", [])]
+        return " ".join(str(error.get("errmsg", "")) for error in errors)
+
     @classmethod
     def write_error(cls, exc: Exception, codes: set[int]) -> BackendConfigurationError | None:
         """Decide whether a failed write is permanent, and word it if so.
@@ -971,7 +989,7 @@ class MongoAtlasErrors:
 
         if isinstance(exc, DocumentTooLarge) or cls.TOO_LARGE_CODE in codes:
             msg = "A chunk is larger than MongoDB's 16 MB document limit. Use a smaller chunk size."
-        elif cls.OUT_OF_DISK_CODE in codes or "space quota" in str(exc).lower():
+        elif cls.OUT_OF_DISK_CODE in codes or "space quota" in cls.server_text(exc).lower():
             msg = "MongoDB Atlas refused the write: the cluster's storage is full."
         elif cls.UNAUTHORIZED_CODE in codes:
             msg = "The MongoDB Atlas user can't write to this database. It needs readWrite."
