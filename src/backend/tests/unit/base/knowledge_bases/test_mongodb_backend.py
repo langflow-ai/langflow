@@ -1816,6 +1816,77 @@ class TestDataOnAnotherCluster:
             pass
 
 
+class _FakeDatabase:
+    """One collection that exists or doesn't, and counts the deletes it gets."""
+
+    def __init__(self, *, exists: bool):
+        self.exists = exists
+        self.deletes: list[dict] = []
+
+    async def list_collection_names(self, **_options):
+        return ["kb"] if self.exists else []
+
+    async def delete_many(self, query):
+        self.deletes.append(query)
+
+
+def _with_fake_database(monkeypatch: pytest.MonkeyPatch, *, exists: bool, recorded: int, staging: str | None = None):
+    backend = make_backend("mongodb://localhost")
+    backend.recorded_chunks = recorded
+    backend.staging_token = staging
+    database = _FakeDatabase(exists=exists)
+
+    async def ready():
+        return None
+
+    monkeypatch.setattr(backend, "ensure_ready", ready)
+    monkeypatch.setattr(backend, "_database", lambda: database)
+    monkeypatch.setattr(backend, "_collection", lambda: database)
+    return backend, database
+
+
+class TestEraseOnAnotherCluster:
+    """An erase that finds no collection must not look finished: the chunks are still on the old cluster."""
+
+    @pytest.mark.parametrize("where", [{"end_user_id": "u1"}, {"session_id": "s1"}, {"job_id": "j1"}])
+    async def test_a_delete_says_the_data_is_elsewhere(self, monkeypatch: pytest.MonkeyPatch, where):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend, database = _with_fake_database(monkeypatch, exists=False, recorded=12)
+        with pytest.raises(BackendConfigurationError, match="MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME"):
+            await backend.delete_by(where)
+        assert database.deletes == []
+
+    @pytest.mark.parametrize(
+        ("exists", "recorded", "staging"),
+        [
+            (True, 12, None),  # the usual case
+            (False, 0, None),  # nothing was ever uploaded, so there is nothing to miss
+            (False, 12, "op-1"),  # the record's count is the live copy's, not the staged one's
+        ],
+    )
+    async def test_other_deletes_go_through(self, monkeypatch: pytest.MonkeyPatch, exists, recorded, staging):
+        backend, database = _with_fake_database(monkeypatch, exists=exists, recorded=recorded, staging=staging)
+        await backend.delete_by({"end_user_id": "u1"})
+        assert len(database.deletes) == 1
+
+    async def test_the_erase_request_fails_instead_of_finishing(self, monkeypatch: pytest.MonkeyPatch):
+        from types import SimpleNamespace
+
+        from langflow.services.data_subjects import end_user_memory
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend, _database = _with_fake_database(monkeypatch, exists=False, recorded=12)
+
+        async def backend_for_record(_record):
+            return backend
+
+        monkeypatch.setattr(end_user_memory, "backend_for_record", backend_for_record)
+        record = SimpleNamespace(storage_state="ready", user_id=uuid4(), name="kb")
+        with pytest.raises(BackendConfigurationError, match="none of them"):
+            await end_user_memory._erase_from_store(record, "u1")
+
+
 def test_the_runtime_passes_the_recorded_count():
     """backend_for_record builds every backend through _raw_backend, which copies the row's count."""
     from types import SimpleNamespace

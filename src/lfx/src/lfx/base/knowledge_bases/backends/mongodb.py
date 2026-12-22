@@ -1435,6 +1435,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
 
         Raises:
             ValueError: The filter is invalid, or a value is None.
+            BackendConfigurationError: Langflow has chunks on record, but they aren't on the
+                connected database. Deleting nothing there would look like a finished erase.
         """
         if not where:
             return
@@ -1446,6 +1448,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             raise ValueError(msg)
         await self.ensure_ready()
         indexed, other = MongoAtlasFilter.split(where)
+        await self._ensure_data_is_here()
         await self._collection().delete_many({**indexed, **other})
 
     async def count(self) -> int:
@@ -1560,8 +1563,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             Lists of chunks, in ``_id`` order.
         """
         await self.ensure_ready()
-        if not self.staging_token:  # a staging collection has no chunks on record
-            await self._ensure_data_is_here()
+        await self._ensure_data_is_here()
         reader = MongoAtlasChunkReader(self._collection())
         async with contextlib.aclosing(
             reader.stream(query, batch_size=batch_size, include_embeddings=include_embeddings)
@@ -1656,7 +1658,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         Raises:
             BackendConfigurationError: Langflow recorded chunks, but the collection doesn't exist.
         """
-        if not self.recorded_chunks:
+        # The record counts the live chunks, so a deploy's staging copy isn't checked.
+        if self.staging_token or not self.recorded_chunks:
             return
         if not await self._database().list_collection_names(filter={"name": self.collection_name}):
             logger.error(

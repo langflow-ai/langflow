@@ -168,7 +168,7 @@ sequenceDiagram
   the index-limit message.
 * **Connection moved.** Langflow's record keeps each KB's chunk count. If the
   record has chunks but the connected database has no collection for the KB,
-  search, chunk listing and uploads fail with a message to check
+  search, chunk listing, uploads and deletes by session, job or end user fail with a message to check
   `MONGODB_ATLAS_URI` and `MONGODB_ATLAS_DB_NAME`. The check looks for the
   collection, not for chunks in it, so a KB whose last chunks were deleted
   (an end user's erase) keeps working until the record's count catches up. Without the check, changing either variable after
