@@ -1078,6 +1078,25 @@ class TestLifecycle:
         fields = (await _search_indexes(backend))[0]["latestDefinition"]["fields"]
         assert next(f for f in fields if f["type"] == "vector")["numDimensions"] == 16
 
+    @pytest.mark.parametrize("size", [8, 16])
+    async def test_recreating_a_deleted_kb_at_once_is_searchable(self, atlas_backend, size: int):
+        # Atlas lists the deleted KB's index on the new collection for about a second. Trusting it
+        # left the new chunks without an index (same size) or refused the upload (another size).
+        import asyncio
+
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+
+        owner = uuid4()
+        old = atlas_backend(user_id=owner)
+        old.embedding_function = DeterministicFakeEmbedding(size=8)
+        await old.add_documents(_docs("a"))
+        await old.delete_collection()
+        new = atlas_backend(user_id=owner)
+        new.embedding_function = DeterministicFakeEmbedding(size=size)
+        await new.add_documents(_docs("b"))
+        await asyncio.sleep(3)  # long enough for a leftover index to disappear
+        assert [doc.page_content for doc, _ in await new.similarity_search("b", 1)] == ["b"]
+
     async def test_index_deleted_by_hand_is_reported_then_rebuilt(self, atlas_backend, embeddings):  # 5.3
         import asyncio
 
