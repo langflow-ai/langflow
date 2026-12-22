@@ -1,4 +1,4 @@
-<!-- markdownlint-disable MD030 -->
+[![contextlint](https://img.shields.io/badge/agent%20instructions-contextlint-blue)](https://github.com/rzj5/contextlint) <!-- markdownlint-disable MD030 -->
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/static/img/langflow-logo-color-blue-bg.svg">
@@ -107,3 +107,13 @@ We welcome contributions from developers of all levels. If you'd like to contrib
 ## ❤️ Contributors
 
 [![langflow contributors](https://contrib.rocks/image?repo=langflow-ai/langflow)](https://github.com/langflow-ai/langflow/graphs/contributors)
+
+## Agent instruction lint
+
+This repo's `AGENTS.md` / `CLAUDE.md` can be checked locally with zero dependencies:
+
+```sh
+npx -y @rzj5/contextlint@latest . --json
+```
+
+See [contextlint](https://github.com/rzj5/contextlint) for the rule set and GitHub Action wiring.
