@@ -8,6 +8,7 @@ import MessageMetadata from "@/components/common/messageMetadataComponent";
 import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
 import HumanInputCard from "@/components/core/chatComponents/HumanInputCard";
 import { findHumanInputContent } from "@/controllers/API/agui/human-input-card";
+import { useJsonPreviews } from "@/controllers/API/agui/json-previews";
 import { useUpdateMessage } from "@/controllers/API/queries/messages";
 import { CustomMarkdownField } from "@/customization/components/custom-markdown-field";
 import useAlertStore from "@/stores/alertStore";
@@ -76,6 +77,12 @@ export const BotMessage = memo(
       (chatMessage === "" || (isEmpty && !isStreaming)) &&
       isBuilding &&
       lastMessage;
+    const isStreamingPartial = Boolean(
+      isBuilding && lastMessage && chat.properties?.state === "partial",
+    );
+    const jsonPreview = useJsonPreviews((previews) =>
+      isStreamingPartial ? previews.get(chat.id)?.text : undefined,
+    );
     const { mutate: updateMessageMutation } = useUpdateMessage();
 
     const handleEditMessage = (message: string) => {
@@ -180,14 +187,7 @@ export const BotMessage = memo(
     if (isBlankPlaceholder) return null;
 
     return (
-      <ChatStreamingContext.Provider
-        value={
-          isStreaming ||
-          Boolean(
-            isBuilding && lastMessage && chat.properties?.state === "partial",
-          )
-        }
-      >
+      <ChatStreamingContext.Provider value={isStreaming || isStreamingPartial}>
         <div className="w-full word-break-break-word mt-2">
           <div
             className={cn(
@@ -298,6 +298,13 @@ export const BotMessage = memo(
                                     onEdit={handleEditMessage}
                                     onCancel={() => setEditMessage(false)}
                                   />
+                                ) : jsonPreview ? (
+                                  <pre
+                                    data-testid="json-preview"
+                                    className="whitespace-pre-wrap break-words rounded-md bg-muted p-3 font-mono text-xs"
+                                  >
+                                    {jsonPreview}
+                                  </pre>
                                 ) : (
                                   <>
                                     <CustomMarkdownField
