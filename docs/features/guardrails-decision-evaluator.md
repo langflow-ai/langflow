@@ -91,6 +91,14 @@ All additions are new keys. Existing keys keep their meanings.
 - `detail[name].source`: adds `decision` and `heuristic+decision`.
 - `decision_evaluation`: present only when the run used the decision model.
 
+`detail[name].matches` isn't new, but its values have three shapes, set by the kind of rule that matched:
+
+- PII, Tokens/Passwords, and Enterprise Business: a count per kind of value, such as `{"CREDIT_CARD": 1}`. The matched values themselves aren't in `matches`.
+- Every other category with rules: a list per group of rules, such as `{"strong": ["\\bjailbreak\\b"]}`. The items are the patterns that matched, not the user's text, with these exceptions: `disallowed_urls` lists URLs from the text, and `blocklist` and `blocked_topic` list the configured terms.
+- Scope, when the text is on no allowed topic: `{"no_allowed_topic_matched": true}`.
+
+`matches` is `{}` when no rule matched.
+
 ```json
 {
   "model_evaluator": "decision_model",
@@ -184,6 +192,7 @@ AI checks with a language model returns exactly the original payload, with no `m
 
 - `allowed`, `blocked`, `medium_blocked`
 - `sanitize_refused`, `deterministic_block_kept`, `rules_decisive_skipped`
+- `pattern_rules_blocked` and `scope_blocked`, which hold the list and `true` shapes of `matches`
 - `incomplete_fail_closed`, `incomplete_fail_open`
 - `failed_http_error`, `failed_malformed`, `refusal`
 - `configuration_stopped`, which holds the evidence log instead of a result

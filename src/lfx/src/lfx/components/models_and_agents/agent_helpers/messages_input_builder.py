@@ -9,6 +9,8 @@ from collections.abc import Iterable
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
+from lfx.base.agents.utils import history_item_to_lc_message, system_messages_first
+from lfx.base.memory.session_memory import is_notes_text
 from lfx.log.logger import logger
 from lfx.schema.data import Data
 from lfx.schema.message import Message
@@ -22,7 +24,7 @@ def build_initial_messages(
     chat_history: list[Data] | list[Message] | Data | Iterable[Data | Message] | None,
 ) -> list[BaseMessage]:
     """Convert (input_value, chat_history) into the messages list expected by create_agent."""
-    messages: list[BaseMessage] = []
+    history: list[BaseMessage] = []
 
     if chat_history is not None:
         for item in _normalize_history(chat_history):
@@ -31,14 +33,34 @@ def build_initial_messages(
                 continue
             converted = _safe_to_lc_message(item)
             if converted is not None:
-                messages.append(converted)
+                history.append(converted)
 
+    messages = system_messages_first(history)
     if not _append_input(messages, input_value):
         # No fresh user turn: inject a deterministic prompt — blank content or a tail
         # AIMessage makes providers fail or silently re-run earlier tool calls.
         messages.append(HumanMessage(content=CONTINUE_MESSAGE))
 
+    _merge_notes_into_next_user_message(messages)
     return messages
+
+
+def _merge_notes_into_next_user_message(messages: list[BaseMessage]) -> None:
+    """Merge the leading session notes into the user message after it, so two user turns never touch.
+
+    Some providers (Bedrock Converse, older Gemini and Anthropic paths) reject adjacent user turns.
+    The next message is replaced by a copy; the stored message is not changed.
+    """
+    if len(messages) < 2:  # noqa: PLR2004
+        return
+    notes, following = messages[0], messages[1]
+    if not (isinstance(notes, HumanMessage) and isinstance(following, HumanMessage) and is_notes_text(notes.content)):
+        return
+    if isinstance(following.content, str):
+        content: str | list = f"{notes.content}\n\n{following.content}"
+    else:
+        content = [{"type": "text", "text": f"{notes.content}\n\n"}, *following.content]
+    messages[:2] = [following.model_copy(update={"content": content})]
 
 
 def _has_blank_text(item: Data | Message) -> bool:
@@ -95,7 +117,7 @@ def _safe_to_lc_message(item: Data | Message) -> BaseMessage | None:
     `ValueError` so genuine bugs in `to_lc_message` implementations still surface.
     """
     try:
-        return item.to_lc_message()
+        return history_item_to_lc_message(item)
     except ValueError as exc:
         logger.warning(f"Skipping malformed chat_history item ({type(item).__name__})", exc_info=exc)
         return None

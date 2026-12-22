@@ -12,6 +12,8 @@ For `sslrootcert=system`, the source-only context also preserves `SSL_CERT_FILE`
 
 The guard refuses these Python network audit events: `socket.connect`, `socket.getaddrinfo`, `socket.gethostbyname`, `socket.gethostbyaddr`, `socket.getnameinfo`, `socket.sendto`, and `socket.sendmsg`. Some Python networking remains allowed, including `socket.bind`.
 
+One `socket.connect` is allowed: the standard library's `socketpair` fallback connecting to its own listener on a loopback address. Windows has no native `socketpair`, so every asyncio event loop there opens its self-pipe this way. Without this exception, discovery failed on Windows as soon as the component loader started an event loop. The guard matches the fallback's code object and the `socket` module's globals, and requires a loopback IP address. Any other loopback connect is still refused.
+
 The guard permits only two local metadata probes used by installed dependencies: the canonical system Git executable with exactly `version`, and the canonical system `file` executable with exactly `-b` and the current interpreter path. Executable identity, arguments, target, sanitized environment, and system PATH are checked before launch. Alternate executables, arguments, and environments are refused. Refusals remain recorded even if component code catches the exception.
 
 The Python audit guard is not an operating system sandbox. It cannot contain native extension transports or arbitrary native code. Run the check with trusted installed components and custom folders. Source database connections open before component discovery and remain read-only. A discovery worker that exceeds its time limit stays guarded until it ends. Unrelated component import or template errors keep the shared loader's existing skip behavior. This check does not turn those skips into complete discovery evidence.
@@ -59,7 +61,7 @@ The settings page calls this API. An active superuser previews selected stored f
 
 `POST /api/v1/upgrade-repairs/preview` takes `flow_ids` and an optional imported `report_id`. Each request selects between 1 and 100 distinct flow IDs. The response contains the installed Langflow and LFX versions, a target registry fingerprint, and one result for each selected flow. These installed versions describe the code used for repair, independently of an imported report's target metadata. Preview does not change any flow or create a recovery version.
 
-A ready result includes `flow_id`, `version_token`, `data_sha256`, and the number of nodes that can update. Keep the exact values for the apply request. A legacy flow can have an explicit null token. The digest still identifies the stored graph that the administrator reviewed.
+A ready result includes `flow_id`, `version_token`, `data_sha256`, and the number of nodes that can update. Keep the exact values for the apply request. A flow that an older release created during an upgrade can have an explicit null token. The digest still identifies the stored graph that the administrator reviewed.
 
 `POST /api/v1/upgrade-repairs/apply` takes the preview's `target_sha256` and a `flows` array. Each entry contains only `flow_id`, `version_token`, and `data_sha256`. An optional `report_id` links the server's results to imported report history. The server checks the source graph and registry again before applying any update.
 

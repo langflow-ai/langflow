@@ -26,7 +26,7 @@ from langflow.services.variable.service import DatabaseVariableService, Variable
 PREFERRED_PROVIDERS = ["Anthropic", "OpenAI", "Google Generative AI", "Groq"]
 
 ASSISTANT_PREFERRED_MODELS: dict[str, tuple[str, ...]] = {
-    "OpenAI": ("gpt-5.4", "gpt-5.2", "gpt-5.1", "gpt-5", "gpt-4o"),
+    "OpenAI": ("gpt-5.4", "gpt-5.2", "gpt-5.1", "gpt-4o"),
     "Anthropic": ("claude-opus-4-6", "claude-sonnet-4-6", "claude-opus-4-5-20251101"),
     "Google Generative AI": ("gemini-2.5-pro", "gemini-3.1-pro-preview"),
     "Azure AI Foundry": ("gpt-4o",),
