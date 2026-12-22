@@ -20,7 +20,9 @@ from uuid import UUID
 from filelock import FileLock, Timeout
 from lfx.base.knowledge_bases.backends import BackendType, create_backend
 from lfx.base.knowledge_bases.backends.base import BackendConfigurationError, BaseVectorStoreBackend, IngestedDocument
+from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasErrors
 from lfx.base.knowledge_bases.backends.sqlite import SQLiteBackend, SQLiteStorageContext
+from lfx.log.logger import logger
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import select
@@ -28,6 +30,7 @@ from sqlmodel import select
 from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
 from langflow.services.database.models.knowledge_base_storage_migration import KnowledgeBaseStorageMigration
+from langflow.services.deletion_hooks import VIA_ERASE, VIA_REQUEST
 from langflow.services.deps import get_db_service, get_settings_service, session_scope
 
 _held_locks: dict[tuple[int, object, UUID], _OperationLease] = {}
@@ -642,7 +645,33 @@ async def _erase_retired_sqlite_generations(record) -> None:
             await backend.teardown()
 
 
-async def delete_storage_for_record(record) -> None:
+async def _check_store_holds_the_data(record, backend, *, via: str) -> None:
+    """Notice a delete that would find nothing because MongoDB Atlas now points to another cluster.
+
+    An erase must not finish while the chunks are still on the old cluster, so it raises and is
+    retried. Any other delete goes on, or a KB whose old cluster is gone could never be removed.
+    """
+    if record.backend_type != BackendType.MONGODB.value or not await backend.recorded_data_missing():
+        return
+    if via == VIA_ERASE:
+        await logger.aerror(
+            "Erase stopped: knowledge base %s (%s) records %s chunks but its MongoDB collection doesn't exist",
+            record.name,
+            record.id,
+            record.chunks,
+        )
+        raise MongoAtlasErrors.data_missing()
+    await logger.awarning(
+        "Deleting knowledge base %s (%s), but the connected MongoDB Atlas database doesn't have its %s recorded "
+        "chunks. If they are on another cluster or database, delete the collection %s there.",
+        record.name,
+        record.id,
+        record.chunks,
+        backend.collection_name,
+    )
+
+
+async def delete_storage_for_record(record, *, via: str = VIA_REQUEST) -> None:
     """Drain old operations, persist the deletion fence, then tombstone the store.
 
     The caller may remove the metadata row afterwards. Failures remain deleting
@@ -670,6 +699,7 @@ async def delete_storage_for_record(record) -> None:
         try:
             if current.backend_type != "sqlite":
                 await backend.ensure_ready()
+            await _check_store_holds_the_data(current, backend, via=via)
         except BaseException:
             await backend.teardown()
             raise

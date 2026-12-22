@@ -1645,6 +1645,18 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 copied += len(batch)
         return copied
 
+    async def recorded_data_missing(self) -> bool:
+        """Say whether Langflow has chunks on record for this KB but its collection doesn't exist.
+
+        Returns:
+            True when the chunks are most likely on another cluster or database. False for a
+            deploy's staging copy, because the record counts the live chunks.
+        """
+        if self.staging_token or not self.recorded_chunks:
+            return False
+        await self.ensure_ready()
+        return not await self._database().list_collection_names(filter={"name": self.collection_name})
+
     async def _ensure_data_is_here(self) -> None:
         """Check that the connected database has the collection of a KB Langflow has chunks on record for.
 
@@ -1658,10 +1670,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         Raises:
             BackendConfigurationError: Langflow recorded chunks, but the collection doesn't exist.
         """
-        # The record counts the live chunks, so a deploy's staging copy isn't checked.
-        if self.staging_token or not self.recorded_chunks:
-            return
-        if not await self._database().list_collection_names(filter={"name": self.collection_name}):
+        if await self.recorded_data_missing():
             logger.error(
                 "KB %s records %s chunks but its MongoDB collection doesn't exist", self.kb_name, self.recorded_chunks
             )

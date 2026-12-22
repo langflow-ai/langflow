@@ -622,7 +622,7 @@ async def delete_prepared_record(
     record_id = record.id
     if job_service is not None:
         await _cancel_inflight_ingestion_for_kb(kb_name=record.name, asset_id=record_id, job_service=job_service)
-    await delete_storage_for_record(record)
+    await delete_storage_for_record(record, via=context.via)
     removed = False
     async with operation(record_id, allowed_states=("deleted",)), session_scope() as session:
         row = await session.get(KnowledgeBaseRecord, record_id)

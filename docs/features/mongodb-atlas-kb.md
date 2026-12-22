@@ -178,7 +178,10 @@ sequenceDiagram
   second copy on the new cluster. A cluster that was moved with its data still
   works, because the chunks are there. The storage runtime sets the count on
   every backend it builds (`recorded_chunks`); a deploy's staging copy is not
-  checked, since it starts empty.
+  checked, since it starts empty. An account erase also fails and stays open
+  until the KB's collection is reachable again. Any other delete of the whole KB,
+  its memory base, flow or project goes through, so a KB whose old cluster is
+  gone can be removed, and the server log names the collection left behind.
 * **Embedding model.** Each KB stores its embedding model on its record, and
   upload and search always use that model, so the app can't mix two models in
   one KB. A provider that changes the model behind the same name, such as a new
