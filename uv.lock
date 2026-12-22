@@ -9015,6 +9015,7 @@ dependencies = [
     { name = "urllib3" },
     { name = "uvicorn" },
     { name = "validators" },
+    { name = "weaviate-client" },
     { name = "websockets" },
     { name = "wheel" },
 ]
@@ -9636,6 +9637,7 @@ requires-dist = [
     { name = "uvicorn", specifier = ">=0.45.0,<1.0.0" },
     { name = "validators", specifier = ">=0.34.0,<1.0.0" },
     { name = "vlmrun", extras = ["all"], marker = "extra == 'vlmrun'", specifier = ">=0.2.0" },
+    { name = "weaviate-client", specifier = ">=4.10.2,<5.0.0" },
     { name = "weaviate-client", marker = "extra == 'weaviate'", specifier = ">=4.10.2,<5.0.0" },
     { name = "webrtcvad", marker = "extra == 'audio'", specifier = ">=2.0.10" },
     { name = "websockets", specifier = ">=13.0,<16.0" },
