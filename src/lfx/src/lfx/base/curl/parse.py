@@ -34,6 +34,7 @@ class ParsedArgs(NamedTuple):
     proxy: str | None
     proxy_user: str | None
     cookies: dict[str, str]
+    data_in_query: bool
 
 
 class ParsedContext(NamedTuple):
@@ -72,6 +73,7 @@ def parse_curl_command(curl_command):
         "proxy": None,
         "proxy_user": None,
         "cookies": {},
+        "data_in_query": False,
     }
     args = args_template.copy()
     i = 0
@@ -83,8 +85,7 @@ def parse_curl_command(curl_command):
         elif token.startswith("-X"):
             args["method"] = token.removeprefix("-X").lower()
         elif token in {"-G", "--get"}:
-            # An explicit -X/--request wins over -G, wherever it appears.
-            args["method"] = args["method"] or "get"
+            args["data_in_query"] = True
         elif token in {"-d", "--data"}:
             i += 1
             args["data"] = tokens[i]
@@ -142,7 +143,13 @@ def parse_context(curl_command):
 
     # Safeguard against missing parsed_args attributes
     post_data = getattr(parsed_args, "data", None) or getattr(parsed_args, "data_binary", None)
-    if post_data:
+    url = getattr(parsed_args, "url", "")  # Default to empty string if URL is missing
+    if post_data and url and parsed_args.data_in_query:
+        # -G sends the data as the query string instead of the body
+        url, hash_mark, fragment = url.partition("#")
+        url += ("&" if "?" in url else "?") + post_data + hash_mark + fragment
+        post_data = None
+    elif post_data:
         method = "post"
 
     # An explicit method wins over the POST that a body implies
@@ -187,7 +194,7 @@ def parse_context(curl_command):
 
     return ParsedContext(
         method=method,
-        url=getattr(parsed_args, "url", ""),  # Default to empty string if URL is missing
+        url=url,
         data=post_data,
         headers=quoted_headers,
         cookies=cookie_dict,

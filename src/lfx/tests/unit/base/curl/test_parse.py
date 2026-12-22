@@ -18,8 +18,6 @@ URL = "https://example.com/items"
         (f"curl --location '{URL}' --data '{{}}'", "post"),
         (f"curl '{URL}' --data-raw '{{}}'", "post"),
         (f"curl -X GET {URL} -d '{{}}'", "get"),
-        (f"curl -G {URL} -d 'q=1'", "get"),
-        (f"curl {URL} --get -d 'q=1'", "get"),
         # A cookie is not a body.
         (f"curl '{URL}' -b 'session=1'", "get"),
     ],
@@ -29,6 +27,25 @@ def test_parse_context_uses_the_method_curl_would_send(command, method):
 
     assert parsed.method == method
     assert parsed.url == URL
+
+
+@pytest.mark.parametrize(
+    ("command", "method", "url"),
+    [
+        (f"curl -G {URL} -d 'q=1'", "get", f"{URL}?q=1"),
+        (f"curl {URL} --get -d 'q=1'", "get", f"{URL}?q=1"),
+        (f"curl -G '{URL}?page=2#top' --data-raw 'q=1'", "get", f"{URL}?page=2&q=1#top"),
+        (f"curl -G {URL}", "get", URL),
+        # An explicit method is kept, but the data still goes in the query string.
+        (f"curl -X DELETE -G {URL} -d 'q=1'", "delete", f"{URL}?q=1"),
+    ],
+)
+def test_parse_context_sends_data_as_the_query_with_get_option(command, method, url):
+    parsed = parse_context(command)
+
+    assert parsed.method == method
+    assert parsed.url == url
+    assert parsed.data is None
 
 
 def test_parse_context_does_not_use_cookies_as_the_body():
