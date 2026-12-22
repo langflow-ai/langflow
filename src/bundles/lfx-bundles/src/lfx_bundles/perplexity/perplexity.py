@@ -31,6 +31,13 @@ RETIRED_PERPLEXITY_MODELS = frozenset(
 )
 
 
+def _unset_if_blank(value: float | str | None) -> float | str | None:
+    # set() keeps a raw blank string, so treat it as not set and let the model use its default.
+    if isinstance(value, str) and not value.strip():
+        return None
+    return value
+
+
 class PerplexityComponent(LCModelComponent):
     display_name = "Perplexity"
     description = "Generate text using Perplexity LLMs."
@@ -91,8 +98,8 @@ class PerplexityComponent(LCModelComponent):
             model=model,
             base_url=PERPLEXITY_ORCHESTRATOR_BASE_URL,
             api_key=api_key,
-            temperature=self.temperature,
-            top_p=self.top_p,
+            temperature=_unset_if_blank(self.temperature),
+            top_p=_unset_if_blank(self.top_p),
             n=self.n or None,
             max_tokens=self.max_tokens or None,
         )

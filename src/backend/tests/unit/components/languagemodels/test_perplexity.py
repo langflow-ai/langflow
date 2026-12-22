@@ -128,6 +128,34 @@ class TestPerplexityComponent(ComponentTestBaseWithoutClient):
         _, kwargs = mock_chat.call_args
         assert kwargs["temperature"] == 0
 
+    @pytest.mark.parametrize("field", ["temperature", "top_p"])
+    @pytest.mark.parametrize("blank", ["", "   "])
+    def test_build_model_treats_blank_sampling_value_as_unset(self, component_class, mocker, field, blank):
+        # set() stores a blank string as is, and a blank value must not be sent.
+        mock_chat = mocker.patch.object(_PERPLEXITY_MODULE, "ChatOpenAI", return_value=MagicMock())
+        component = component_class(api_key="dummy-key", model_name="perplexity/glm-5.3")
+        component.set(**{field: blank})
+
+        component.build_model()
+
+        _, kwargs = mock_chat.call_args
+        assert kwargs["temperature"] is None
+        assert kwargs["top_p"] is None
+
+    @pytest.mark.parametrize("field", ["temperature", "top_p"])
+    @pytest.mark.parametrize("value", [0, 0.0, 0.7])
+    def test_build_model_keeps_numeric_sampling_value(self, component_class, mocker, field, value):
+        # Numbers, including 0, are values and pass through unchanged.
+        mock_chat = mocker.patch.object(_PERPLEXITY_MODULE, "ChatOpenAI", return_value=MagicMock())
+        component = component_class(api_key="dummy-key", model_name="perplexity/glm-5.3")
+        component.set(**{field: value})
+
+        component.build_model()
+
+        _, kwargs = mock_chat.call_args
+        assert kwargs[field] == value
+        assert type(kwargs[field]) is type(value)
+
     def test_build_model_replaces_retired_model(self, component_class, mocker):
         # A flow saved with a retired model ID runs on the default model and logs the swap.
         mock_chat = mocker.patch.object(_PERPLEXITY_MODULE, "ChatOpenAI", return_value=MagicMock())
