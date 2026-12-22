@@ -77,10 +77,13 @@ Known Python 3.15 preview limitations:
   3.11-3.14; `CleanlabRemediator` and component discovery continue to work).
 - `markitdown` (`URL` component `Markdown` format) and local Docling RapidOCR
   (`onnxruntime`) are unavailable on Python 3.15 (`URL` `Text` and `HTML` formats work).
-- `langflow-base` omits `ibm-watsonx-ai`, `langchain-ibm`,
-  `openinference-instrumentation-langchain`, and `dynaconf`, whose current releases
-  require Python below 3.15. A base-only install has no watsonx.ai provider, and
-  Arize/Phoenix tracing is unavailable.
+- `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
+  `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
+  `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf`, whose current
+  releases require Python below 3.15. The watsonx.ai models, watsonx Orchestrate
+  deployments, the Policies component, and Arize/Phoenix tracing are unavailable; the
+  components still load and raise a clear message when they run. To use Phoenix tracing
+  there, install `langflow-base[openinference]` with uv, which ignores the upper bound.
 - Windows x64 Python 3.15 installs compile `lz4` and `cassandra-driver` from source
   (requiring MSVC C++ Build Tools and `libev`); `faiss-cpu` does not yet publish
   Windows x64 Python 3.15 wheels for the opt-in `langflow[bundles]` profile.

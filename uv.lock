@@ -6783,8 +6783,7 @@ dependencies = [
     { name = "ibm-cos-sdk" },
     { name = "lomond" },
     { name = "packaging" },
-    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "pandas", version = "3.1.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "pandas", version = "2.3.3", source = { registry = "https://pypi.org/simple" } },
     { name = "requests" },
     { name = "tabulate" },
     { name = "urllib3" },
@@ -6814,8 +6813,7 @@ version = "2.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "pydantic" },
-    { name = "pyyaml", version = "6.0.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "pyyaml", version = "6.0.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
+    { name = "pyyaml", version = "6.0.3", source = { registry = "https://pypi.org/simple" } },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/05/ed/6f0d7222d14aa9edae04c7148a2640dc2bb1792cf3e03ec7c86956376cbb/ibm_watsonx_orchestrate_core-2.12.0.tar.gz", hash = "sha256:3cd07e9a51bfb55fe672fb3baab4cd7d94c04aa3ce0bc024c5921811788b2bbb", size = 1227, upload-time = "2026-06-26T23:50:06.601Z" }
 wheels = [
@@ -8365,7 +8363,7 @@ name = "langchain-ibm"
 version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ibm-watsonx-ai", marker = "python_full_version < '3.15'" },
+    { name = "ibm-watsonx-ai" },
     { name = "json-repair" },
     { name = "langchain-core" },
 ]
@@ -9155,8 +9153,8 @@ huggingface = [
 ]
 ibm-watsonx-clients = [
     { name = "ibm-cloud-sdk-core" },
-    { name = "ibm-watsonx-orchestrate-clients" },
-    { name = "ibm-watsonx-orchestrate-core" },
+    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version < '3.15'" },
+    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version < '3.15'" },
 ]
 jigsawstack = [
     { name = "jigsawstack" },
@@ -9472,8 +9470,8 @@ requires-dist = [
     { name = "huggingface-hub", marker = "extra == 'huggingface'", specifier = ">=1.0.0,<2.0.0" },
     { name = "ibm-cloud-sdk-core", marker = "extra == 'ibm-watsonx-clients'", specifier = "~=3.24.4" },
     { name = "ibm-watsonx-ai", marker = "python_full_version < '3.15'", specifier = ">=1.3.1,<2.0.0" },
-    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version >= '3.11' and extra == 'ibm-watsonx-clients'", specifier = "~=2.12.0" },
-    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version >= '3.11' and extra == 'ibm-watsonx-clients'", specifier = "~=2.12.0" },
+    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version >= '3.11' and python_full_version < '3.15' and extra == 'ibm-watsonx-clients'", specifier = "~=2.12.0" },
+    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version >= '3.11' and python_full_version < '3.15' and extra == 'ibm-watsonx-clients'", specifier = "~=2.12.0" },
     { name = "jaraco-context", specifier = ">=6.1.0" },
     { name = "jigsawstack", marker = "extra == 'jigsawstack'", specifier = "==0.2.7" },
     { name = "joserfc", specifier = ">=1.7.6,<2.0.0" },
@@ -11207,17 +11205,17 @@ requires-dist = [
 
 [[package]]
 name = "lfx-ibm"
-version = "0.4.1"
+version = "0.5.0"
 source = { editable = "src/bundles/ibm" }
 dependencies = [
     { name = "ibm-cloud-sdk-core" },
     { name = "ibm-db", version = "3.3.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15' and (platform_machine != 'aarch64' or sys_platform != 'linux')" },
     { name = "ibm-db", version = "3.4.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15' and (platform_machine != 'aarch64' or sys_platform != 'linux')" },
-    { name = "ibm-watsonx-ai" },
-    { name = "ibm-watsonx-orchestrate-clients" },
-    { name = "ibm-watsonx-orchestrate-core" },
+    { name = "ibm-watsonx-ai", marker = "python_full_version < '3.15'" },
+    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version < '3.15'" },
+    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version < '3.15'" },
     { name = "langchain-core" },
-    { name = "langchain-ibm" },
+    { name = "langchain-ibm", marker = "python_full_version < '3.15'" },
     { name = "lfx" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
     { name = "numpy", version = "2.5.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.14.*'" },
@@ -11230,11 +11228,11 @@ requires-dist = [
     { name = "ibm-cloud-sdk-core", specifier = "~=3.24.4" },
     { name = "ibm-db", marker = "platform_machine != 'aarch64' or sys_platform != 'linux'", specifier = ">=3.2.9,<4.0.0" },
     { name = "ibm-db", marker = "python_full_version == '3.10.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=3.3.0,<3.4.0" },
-    { name = "ibm-watsonx-ai", specifier = ">=1.3.1,<2.0.0" },
-    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version >= '3.11'", specifier = "~=2.12.0" },
-    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version >= '3.11'", specifier = "~=2.12.0" },
+    { name = "ibm-watsonx-ai", marker = "python_full_version < '3.15'", specifier = ">=1.3.1,<2.0.0" },
+    { name = "ibm-watsonx-orchestrate-clients", marker = "python_full_version >= '3.11' and python_full_version < '3.15'", specifier = "~=2.12.0" },
+    { name = "ibm-watsonx-orchestrate-core", marker = "python_full_version >= '3.11' and python_full_version < '3.15'", specifier = "~=2.12.0" },
     { name = "langchain-core", specifier = ">=1.2.28,<2.0.0" },
-    { name = "langchain-ibm", specifier = "~=1.1.0" },
+    { name = "langchain-ibm", marker = "python_full_version < '3.15'", specifier = "~=1.1.0" },
     { name = "lfx", editable = "src/lfx" },
     { name = "numpy", specifier = ">=1.26.4,<3.0.0" },
     { name = "presto-python-client", specifier = ">=0.8,<1" },
@@ -11457,14 +11455,14 @@ requires-dist = [
 
 [[package]]
 name = "lfx-toolguard"
-version = "0.4.0"
+version = "0.4.1"
 source = { editable = "src/bundles/toolguard" }
 dependencies = [
     { name = "fastmcp" },
     { name = "lfx" },
     { name = "litellm", version = "1.109.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
     { name = "litellm", version = "1.110.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
-    { name = "toolguard" },
+    { name = "toolguard", marker = "python_full_version < '3.15'" },
 ]
 
 [package.metadata]
@@ -11473,7 +11471,7 @@ requires-dist = [
     { name = "lfx", editable = "src/lfx" },
     { name = "litellm", marker = "python_full_version < '3.15'", specifier = "!=1.104.0rc1,!=1.107.0,>=1.109.1,<1.110.0" },
     { name = "litellm", marker = "python_full_version >= '3.15'", specifier = "==1.110.4" },
-    { name = "toolguard", specifier = ">=0.2.20,<1.0.0" },
+    { name = "toolguard", marker = "python_full_version < '3.15'", specifier = ">=0.2.20,<1.0.0" },
 ]
 
 [[package]]
@@ -21660,10 +21658,9 @@ dependencies = [
     { name = "datamodel-code-generator" },
     { name = "fastmcp" },
     { name = "langchain-core" },
-    { name = "litellm", version = "1.109.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.15'" },
-    { name = "litellm", version = "1.110.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.15'" },
-    { name = "loguru", version = "0.7.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.14'" },
-    { name = "loguru", version = "0.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.14'" },
+    { name = "litellm", version = "1.109.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "loguru", version = "0.7.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version != '3.14.*'" },
+    { name = "loguru", version = "0.8.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version == '3.14.*'" },
     { name = "markdown" },
     { name = "pydantic" },
     { name = "pyright" },

@@ -1,28 +1,18 @@
 """Unit tests for IBM watsonx.ai embeddings component."""
 
+import sys
 from unittest.mock import Mock, patch
 
-# ibm-watsonx-ai and langchain-ibm are real runtime deps of the lfx-ibm bundle,
-# importable on every supported Python version including 3.14 (ibm-watsonx-ai
-# 1.5.13 / langchain-ibm 1.1.0 lifted the upstream <3.14 cap). Import directly so
-# a real import regression surfaces instead of silently skipping the suite.
-import ibm_watsonx_ai  # noqa: F401
-import langchain_ibm  # noqa: F401
 import pytest
 from lfx.schema.dotdict import dotdict
 
-# NOTE: prior in-tree versions of these tests pre-populated
-# ``sys.modules`` with MagicMocks for ``langchain_ibm`` /
-# ``ibm_watsonx_ai`` so the lfx workspace venv (which did not pull either
-# package in) could still import the component module.  The bundle
-# declares both libraries as real runtime deps, so the mock is no longer
-# needed -- and actively breaks tests that round-trip enum values like
-# ``EmbedTextParamsMetaNames.RETURN_OPTIONS`` through a dict key, because
-# the component imports the real symbol at module-load time while the
-# in-test re-import would resolve to a stale MagicMock attribute.
-# Tests that need to fake out specific call sites use ``@patch`` at the
-# import path inside the bundle, e.g.
-# ``@patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")``.
+# The component imports ``langchain_ibm`` and ``ibm_watsonx_ai`` when it builds the embeddings, so
+# tests fake the client with ``@patch("langchain_ibm.WatsonxEmbeddings")``. The patch imports the real
+# package, so an import regression fails the test instead of skipping it.
+requires_watsonx_sdk = pytest.mark.skipif(
+    sys.version_info >= (3, 15),
+    reason="langchain-ibm and ibm-watsonx-ai do not support Python 3.15, so lfx-ibm omits them there.",
+)
 
 
 # Create a mock SecretStr class
@@ -262,7 +252,8 @@ class TestWatsonxEmbeddingsComponent:
         assert result["model_name"]["options"] == ["model1"]
         assert result["model_name"]["value"] == "model1"
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_project_id(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with ProjectID container scope."""
         wx_embeddings_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -284,7 +275,8 @@ class TestWatsonxEmbeddingsComponent:
         assert call_kwargs["space_id"] is None
         assert call_kwargs["model_id"] == "ibm/slate-125m-english-rtrvr-v2"
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_space_id(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with SpaceID container scope."""
         wx_embeddings_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -306,7 +298,8 @@ class TestWatsonxEmbeddingsComponent:
         assert call_kwargs["space_id"] == "test-space-id"
         assert call_kwargs["model_id"] == "sentence-transformers/all-minilm-l12-v2"
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_secret_str_api_key(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test that SecretStr API key is properly converted to string.
 
@@ -329,7 +322,8 @@ class TestWatsonxEmbeddingsComponent:
         assert call_kwargs["apikey"] == "secret-api-key"  # pragma: allowlist secret
         assert isinstance(call_kwargs["apikey"], str)
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_params_structure(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test that embeddings params are structured correctly."""
         from ibm_watsonx_ai.metanames import EmbedTextParamsMetaNames
@@ -353,7 +347,8 @@ class TestWatsonxEmbeddingsComponent:
         assert EmbedTextParamsMetaNames.RETURN_OPTIONS in params
         assert params[EmbedTextParamsMetaNames.RETURN_OPTIONS] == {"input_text": False}
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_both_project_and_space_id_raises_error(
         self, mock_watsonx_embeddings, wx_embeddings_component
     ):
@@ -372,7 +367,8 @@ class TestWatsonxEmbeddingsComponent:
         # Ensure WatsonxEmbeddings was not called
         mock_watsonx_embeddings.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_neither_project_nor_space_id_raises_error(
         self, mock_watsonx_embeddings, wx_embeddings_component
     ):
@@ -391,7 +387,8 @@ class TestWatsonxEmbeddingsComponent:
         # Ensure WatsonxEmbeddings was not called
         mock_watsonx_embeddings.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_empty_string_project_and_space_id_raises_error(
         self, mock_watsonx_embeddings, wx_embeddings_component
     ):
@@ -410,7 +407,8 @@ class TestWatsonxEmbeddingsComponent:
         # Ensure WatsonxEmbeddings was not called
         mock_watsonx_embeddings.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_default_truncate_input_tokens(
         self, mock_watsonx_embeddings, wx_embeddings_component
     ):
@@ -432,7 +430,8 @@ class TestWatsonxEmbeddingsComponent:
 
         assert params[EmbedTextParamsMetaNames.TRUNCATE_INPUT_TOKENS] == 200
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_custom_truncate_input_tokens(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with custom truncate_input_tokens value."""
         wx_embeddings_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -452,7 +451,8 @@ class TestWatsonxEmbeddingsComponent:
 
         assert params[EmbedTextParamsMetaNames.TRUNCATE_INPUT_TOKENS] == 500
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_input_text_true(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with input_text set to True."""
         wx_embeddings_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -472,7 +472,8 @@ class TestWatsonxEmbeddingsComponent:
 
         assert params[EmbedTextParamsMetaNames.RETURN_OPTIONS]["input_text"] is True
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_input_text_false(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with input_text set to False."""
         wx_embeddings_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -492,7 +493,8 @@ class TestWatsonxEmbeddingsComponent:
 
         assert params[EmbedTextParamsMetaNames.RETURN_OPTIONS]["input_text"] is False
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_with_different_urls(self, mock_watsonx_embeddings, wx_embeddings_component):
         """Test building embeddings with different API endpoint URLs."""
         urls = [
@@ -521,7 +523,8 @@ class TestWatsonxEmbeddingsComponent:
             call_kwargs = mock_watsonx_embeddings.call_args[1]
             assert call_kwargs["url"] == url
 
-    @patch("lfx_ibm.components.ibm.watsonx_embeddings.WatsonxEmbeddings")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.WatsonxEmbeddings")
     def test_build_embeddings_blocks_metadata_url(self, mock_watsonx_embeddings, wx_embeddings_component, monkeypatch):
         """The endpoint URL is tenant-editable; SSRF policy must block internal/cloud-metadata hosts."""
         monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
