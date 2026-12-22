@@ -36,7 +36,7 @@ SecretSource = Literal["variable", "environment", "missing"]
 
 if TYPE_CHECKING:
     import queue as sync_queue
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
     from langchain_core.documents import Document
@@ -156,6 +156,10 @@ class BaseVectorStoreBackend(ABC):
     #: A remote backend can compare it with what the store actually has: chunks on record but
     #: none in the store usually means the connection now points at another cluster or database.
     recorded_chunks: int | None = None
+    #: Says on Langflow's record that this KB has chunks (True) or not (False), and returns whether
+    #: that changed it. Set by the storage runtime for a backend that relies on ``recorded_chunks``,
+    #: because the real count is saved only when an upload ends.
+    mark_has_chunks: Callable[[bool], Awaitable[bool]] | None = None
 
     @property
     def distance_metric(self) -> str | None:
@@ -451,6 +455,14 @@ class BaseVectorStoreBackend(ABC):
     def normalize_score(self, score: float) -> float:
         """Convert this backend's distance score to the public higher-is-better contract."""
         return -float(score)
+
+    async def missing_data_error(self) -> BackendConfigurationError | None:
+        """Say whether the chunks Langflow has on record are not in the store it is connected to.
+
+        The storage runtime asks before every delete, because deleting nothing looks finished.
+        Only a store that can tell answers; the default means "not known to be missing".
+        """
+        return None
 
     async def delete_by(self, where: dict[str, Any]) -> None:
         """Delete matching documents through the initialized vector store."""

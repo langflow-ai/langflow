@@ -177,11 +177,16 @@ sequenceDiagram
   creating KBs would make them look empty, and the next upload would start a
   second copy on the new cluster. A cluster that was moved with its data still
   works, because the chunks are there. The storage runtime sets the count on
-  every backend it builds (`recorded_chunks`); a deploy's staging copy is not
-  checked, since it starts empty. An account erase also fails and stays open
-  until the KB's collection is reachable again. Any other delete of the whole KB,
-  its memory base, flow or project goes through, so a KB whose old cluster is
-  gone can be removed, and the server log names the collection left behind.
+  every backend it builds (`recorded_chunks`), and the first upload saves a count
+  before it writes any chunk, so one that is cut off still counts. A deploy's staging copy is not
+  checked, since it starts empty. Every delete asks the same
+  question first, in `check_data_is_here` (`knowledge_base_storage/runtime.py`).
+  An account erase fails and stays open until the collection is reachable
+  again, and an admin's cleanup retry is refused unless it sets `data_is_gone`.
+  A delete interrupted after it dropped the collection looks the same, so finish
+  that one with the retry and `data_is_gone` too.
+  Deleting a whole KB, its memory base, flow or project goes through, so a KB whose
+  old cluster is gone can be removed, and the server log names the collection left behind.
 * **Embedding model.** Each KB stores its embedding model on its record, and
   upload and search always use that model, so the app can't mix two models in
   one KB. A provider that changes the model behind the same name, such as a new

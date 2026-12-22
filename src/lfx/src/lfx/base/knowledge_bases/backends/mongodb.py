@@ -879,7 +879,7 @@ class MongoAtlasMerger:
     in a hidden collection first and then move them live.
     """
 
-    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[None]]) -> None:
+    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[Any]]) -> None:
         """Create a merger into one live collection.
 
         Args:
@@ -1365,8 +1365,40 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 write failed for good.
         """
         MongoAtlasChunkWriter.check_vectors(docs)
-        await self.ensure_index(len(docs[0].embedding or ()))
-        self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        from pymongo.errors import OperationFailure
+
+        first = await self._prepare_to_write(len(docs[0].embedding or ()))
+        try:
+            self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        except (OperationFailure, BackendConfigurationError):
+            # Atlas refused it, so don't claim chunks: on another cluster this KB would look like a moved
+            # one. After a lost connection the write may still land, so the record keeps saying it has some.
+            if first and self.mark_has_chunks:
+                with contextlib.suppress(Exception):  # the refusal is the error to report
+                    if await self._collection().find_one({}, {"_id": 1}) is None:
+                        await self.mark_has_chunks(False)  # noqa: FBT003 - the callback takes only this
+                        self.recorded_chunks = 0
+            raise
+
+    async def _prepare_to_write(self, dimension: int) -> bool:
+        """Create the collection and index, then say on Langflow's record that the KB has chunks.
+
+        In that order and before any chunk is written: an upload cut off later has its chunks on
+        record, so an erase can't miss them, and one cut off earlier has left nothing to erase.
+        Asked on every write, because another upload's rollback may have cleared the record.
+
+        Args:
+            dimension: Length of the vectors about to be written.
+
+        Returns:
+            True when the record said until now that the KB has no chunks.
+        """
+        await self.ensure_index(dimension)
+        if self.staging_token or not self.mark_has_chunks:
+            return False
+        first = await self.mark_has_chunks(True)  # noqa: FBT003 - the callback takes only this
+        self.recorded_chunks = self.recorded_chunks or 1
+        return first
 
     def normalize_score(self, score: float) -> float:
         """Return Atlas's score unchanged: ``vectorSearchScore`` is already higher-is-better.
@@ -1435,8 +1467,6 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
 
         Raises:
             ValueError: The filter is invalid, or a value is None.
-            BackendConfigurationError: Langflow has chunks on record, but they aren't on the
-                connected database. Deleting nothing there would look like a finished erase.
         """
         if not where:
             return
@@ -1448,7 +1478,6 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             raise ValueError(msg)
         await self.ensure_ready()
         indexed, other = MongoAtlasFilter.split(where)
-        await self._ensure_data_is_here()
         await self._collection().delete_many({**indexed, **other})
 
     async def count(self) -> int:
@@ -1645,40 +1674,43 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 copied += len(batch)
         return copied
 
-    async def recorded_data_missing(self) -> bool:
+    async def missing_data_error(self) -> BackendConfigurationError | None:
         """Say whether Langflow has chunks on record for this KB but its collection doesn't exist.
 
+        That is what changing ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` after the KB was
+        created looks like. A cluster that was moved with its data still passes, because the
+        collection is there. The check is for the collection, not for chunks in it: deleting a
+        KB's last chunks leaves the collection, and the record's count catches up later.
+
         Returns:
-            True when the chunks are most likely on another cluster or database. False for a
-            deploy's staging copy, because the record counts the live chunks.
+            The error to raise, or None. None for a deploy's staging copy too, because the record
+            counts the live chunks.
         """
         if self.staging_token or not self.recorded_chunks:
-            return False
+            return None
         await self.ensure_ready()
-        return not await self._database().list_collection_names(filter={"name": self.collection_name})
+        if await self._database().list_collection_names(filter={"name": self.collection_name}):
+            return None
+        logger.error(
+            "KB %s records %s chunks but its MongoDB collection %s doesn't exist",
+            self.kb_name,
+            self.recorded_chunks,
+            self.collection_name,
+        )
+        return MongoAtlasErrors.data_missing()
 
     async def _ensure_data_is_here(self) -> None:
-        """Check that the connected database has the collection of a KB Langflow has chunks on record for.
-
-        When ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` changed after the KB was created,
-        the KB would otherwise just look empty. A cluster that was moved with its data still
-        passes, because the collection is there.
-
-        The check is for the collection, not for chunks in it: deleting a KB's last chunks (an
-        end user's erase, say) leaves the collection, and the record's count catches up later.
+        """Refuse a search, read or upload that would treat a KB on another cluster as an empty one.
 
         Raises:
-            BackendConfigurationError: Langflow recorded chunks, but the collection doesn't exist.
+            BackendConfigurationError: See ``missing_data_error``.
         """
-        if await self.recorded_data_missing():
-            logger.error(
-                "KB %s records %s chunks but its MongoDB collection doesn't exist", self.kb_name, self.recorded_chunks
-            )
-            raise MongoAtlasErrors.data_missing()
+        if error := await self.missing_data_error():
+            raise error
 
     def _merger(self) -> MongoAtlasMerger:
         """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
-        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self.ensure_index)
+        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self._prepare_to_write)
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.
