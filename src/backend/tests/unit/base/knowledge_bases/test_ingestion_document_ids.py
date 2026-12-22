@@ -316,11 +316,15 @@ async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active
     async def already_stored(_self, ids):
         return [Document(id=i, page_content="x", metadata={"job_id": str(uuid4())}) for i in ids]
 
+    async def nothing_missing(_self):
+        return None
+
     monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
     monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
     monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", indexes)
     monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "create", create)
     monkeypatch.setattr(mongodb.MongoAtlasBackend, "get_documents_by_ids", already_stored)
+    monkeypatch.setattr(mongodb.MongoAtlasBackend, "_ensure_data_is_here", nothing_missing)
     record = await knowledge_base_service.create_record(
         user_id=active_user.id, name="repeat", model_selection={}, backend_type="mongodb", chunks=1
     )

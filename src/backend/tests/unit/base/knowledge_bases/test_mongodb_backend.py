@@ -2085,7 +2085,7 @@ def test_the_runtime_passes_the_recorded_count():
     from langflow.services.knowledge_base_storage import runtime
 
     record = SimpleNamespace(
-        backend_type="mongodb", name="kb", backend_config={}, user_id=uuid4(), chunks=7, id=uuid4()
+        backend_type="mongodb", name="kb", backend_config={}, user_id=uuid4(), chunks=7, id=uuid4(), status="ready"
     )
     assert runtime._raw_backend(record).recorded_chunks == 7
 
