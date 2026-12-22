@@ -650,9 +650,46 @@ class TestNestedRunConfigIsolation:
         sentinel = {"configurable": {"thread_id": "caller-hitl-thread"}}
         token = var_child_runnable_config.set(sentinel)
         try:
-            await component._run_target_isolated(graph=object(), flow_id="target-flow")
+            await component._run_target_isolated(graph=SimpleNamespace(), flow_id="target-flow")
             assert seen["config_during_run"] is None  # caller's HITL thread never leaks in
             assert seen["session_id"] == "caller-1:a2a:target-flow"
             assert var_child_runnable_config.get() == sentinel  # restored for the caller loop
         finally:
             var_child_runnable_config.reset(token)
+
+    async def test_internal_run_forwards_request_settings_through_run_flow(self, monkeypatch):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from lfx import helpers
+
+        run = AsyncMock(return_value=[])
+        monkeypatch.setattr(helpers, "run_flow", run)
+        component = A2AAgentComponent(mode="Internal", input_value="hi")
+        parent = SimpleNamespace(
+            session_id="caller",
+            context={"request_variables": {"region": "west"}, "private": "caller-only"},
+            end_user_id="user-123",
+            persist_messages=False,
+        )
+        component._vertex = SimpleNamespace(graph=parent)
+        component._user_id = "owner"
+        child = SimpleNamespace(context={}, end_user_id=None, persist_messages=True)
+
+        await component._run_target_isolated(graph=child, flow_id="target")
+
+        assert child.end_user_id == "user-123"
+        assert child.persist_messages is False
+        assert run.await_args.kwargs["request_variables"] == {"region": "west"}
+        assert run.await_args.kwargs["session_id"] == "caller:a2a:target"
+        # Only run_flow can authorize forwarding to the owner of the target.
+        assert child.context == {}
+
+        parent.context = {}
+        parent.end_user_id = None
+        parent.persist_messages = True
+        await component._run_target_isolated(graph=child, flow_id="target")
+
+        assert child.end_user_id is None
+        assert child.persist_messages is True
+        assert run.await_args.kwargs["request_variables"] is None

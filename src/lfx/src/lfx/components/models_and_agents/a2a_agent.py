@@ -578,6 +578,11 @@ class A2AAgentComponent(Component):
             var_child_runnable_config = None
 
         async def _do_run():
+            parent = self.graph
+            graph.end_user_id = getattr(parent, "end_user_id", None)
+            graph.persist_messages = getattr(parent, "persist_messages", True)
+            # Let run_flow check target ownership and filter request variables.
+            context = getattr(parent, "context", None) or {}
             return await run_flow(
                 inputs={"input_value": self.input_value, "type": "chat"},
                 graph=graph,
@@ -587,7 +592,8 @@ class A2AAgentComponent(Component):
                 # A nested agent run stays inside this execution: it inherits the
                 # caller graph's principal instead of the fail-closed ``unknown()``
                 # a freshly loaded target graph carries.
-                execution_principal=getattr(self.graph, "execution_principal", None),
+                execution_principal=getattr(parent, "execution_principal", None),
+                request_variables=context.get("request_variables"),
             )
 
         if var_child_runnable_config is None:
