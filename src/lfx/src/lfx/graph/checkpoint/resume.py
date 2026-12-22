@@ -166,9 +166,25 @@ def resume_graph_with_decision(
         **(getattr(graph, "human_input_decisions", {}) or {}),
         request_id: decision,
     }
+    inactivated = graph.inactivated_vertices | graph.conditionally_excluded_vertices
+    successor_map = getattr(graph, "successor_map", {}) or {}
     for vertex in graph.vertices:
         vertex_request_id = f"{vertex.id}:{graph.run_id}"
         if request_id == vertex_request_id or request_id.startswith(vertex_request_id + ":"):
+            vertex.built = False
+        elif (
+            getattr(vertex, "vertex_type", None) == "HumanInput"
+            and vertex.built
+            and vertex.id not in inactivated
+            and bool(successor_map.get(vertex.id))
+            and vertex_request_id not in graph.human_input_decisions
+            and not any(k.startswith(vertex_request_id + ":") for k in graph.human_input_decisions)
+        ):
+            # When multiple HumanInput vertices pause in the same parallel layer,
+            # Graph.request_pause keeps only the last pause_info while every paused
+            # HumanInput finishes marked built=True with empty output. Reset any
+            # other undecided HumanInput vertex that has downstream consumers so
+            # the next process() re-pauses on it with its own request_id.
             vertex.built = False
     # Re-run the fixpoint after un-building the paused vertex so any opaque-dropped
     # producer it consumes is rebuilt instead of restoring a None value.
