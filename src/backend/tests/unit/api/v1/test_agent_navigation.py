@@ -142,6 +142,8 @@ async def test_the_flow_page_refuses_a_flow_the_user_does_not_own(client: AsyncC
 
     assert theirs.status_code == status.HTTP_404_NOT_FOUND
     assert missing.status_code == status.HTTP_404_NOT_FOUND
+    # lfx open_page tells a missing flow from an older Langflow by this exact detail.
+    assert theirs.json()["detail"] == missing.json()["detail"] == "Flow not found"
 
 
 @pytest.mark.parametrize(
