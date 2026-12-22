@@ -462,14 +462,28 @@ class MongoAtlasIndexManager:
             msg = "This MongoDB server doesn't support Atlas Vector Search. Use Atlas, or Atlas Local for development."
             raise BackendConfigurationError(msg) from exc
 
-    async def vector_field(self) -> dict[str, Any] | None:
+    async def vector_field(self, *, for_upload: bool = False) -> dict[str, Any] | None:
         """Read the vector field of the index.
+
+        Args:
+            for_upload: Refuse an index that Atlas failed to build. It never becomes searchable,
+                so the KB would keep taking files that no search finds.
 
         Returns:
             The field's definition, such as ``{"type": "vector", "numDimensions": 384,
             "similarity": "cosine", ...}``, or None when the index doesn't exist yet.
+
+        Raises:
+            BackendConfigurationError: ``for_upload`` is set and the index failed to build.
         """
         for index in await self.search_indexes():
+            if for_upload and index.get("status") == "FAILED":
+                logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
+                msg = (
+                    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
+                    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
+                )
+                raise BackendConfigurationError(msg)
             definition = index.get("latestDefinition") or {}
             return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
         return None
@@ -1013,7 +1027,7 @@ class MongoAtlasErrors:
             msg = "A chunk is larger than MongoDB's 16 MB document limit. Use a smaller chunk size."
         elif cls.OUT_OF_DISK_CODE in codes or "space quota" in cls.server_text(exc).lower():
             msg = "MongoDB Atlas refused the write: the cluster's storage is full."
-        elif cls.UNAUTHORIZED_CODE in codes:
+        elif cls.UNAUTHORIZED_CODE in codes or cls.NOT_ALLOWED_TEXT in cls.server_text(exc).lower():
             msg = "The MongoDB Atlas user can't write to this database. It needs readWrite."
         else:
             return None
@@ -1176,7 +1190,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             return
         await self.ensure_ready()
         indexes = self._indexes()
-        vector = await indexes.vector_field()
+        vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
             # Atlas builds the index in the background. Writes work meanwhile, and a search says so.
             vector = await indexes.create(dimension, self.similarity)

@@ -315,6 +315,21 @@ class TestHumanReview:
         assert "OpenSearch" not in shown
         assert "secret-cluster" in logged[0]
 
+    async def test_an_upload_refuses_an_index_that_failed_to_build(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        async def failed(_self):
+            fields = [{"type": "vector", "numDimensions": 8, "similarity": "cosine"}]
+            return [{"name": mongodb.INDEX_NAME, "status": "FAILED", "latestDefinition": {"fields": fields}}]
+
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", failed)
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(BackendConfigurationError, match="could not build"):
+            await backend.ensure_index(8)
+        assert backend._index_dimension is None  # the next upload checks again
+        await backend.teardown()
+
     def test_a_missing_role_is_not_a_wrong_password(self):
         from pymongo.errors import OperationFailure
 
@@ -560,7 +575,7 @@ class TestConcurrentFirstUpload:
         await backend.ensure_ready()
         seen = iter([None, winner])  # no index at first; then whatever the other upload left
 
-        async def index_field(*_):
+        async def index_field(*_, **__):
             return next(seen)
 
         class Coll:
@@ -899,6 +914,7 @@ class TestWriteErrors:
             (8000, "you are over your space quota, using 513 MB of 512 MB", "storage is full"),  # 3.5 on M0
             (14031, "Out of disk space", "storage is full"),  # 3.5 on a dedicated tier
             (13, "not authorized on lf to execute command { update: ... }", "needs readWrite"),  # 2.1
+            (8000, "user is not allowed to do action [insert] on [lf.kb]", "needs readWrite"),
         ],
     )
     def test_permanent_errors_become_configuration_errors(self, code, errmsg, expected):
