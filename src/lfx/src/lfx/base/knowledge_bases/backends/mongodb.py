@@ -51,7 +51,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -476,6 +476,8 @@ class MongoAtlasIndexManager:
         try:
             return await (await self._collection.list_search_indexes(INDEX_NAME)).to_list()
         except OperationFailure as exc:
+            if MongoAtlasErrors.lacks_role(exc):  # an upload's first command, so a missing role shows here
+                raise MongoAtlasErrors.index_refused(exc) from exc
             if exc.code != MongoAtlasErrors.SEARCH_NOT_ENABLED_CODE:
                 raise
             msg = "This MongoDB server doesn't support Atlas Vector Search. Use Atlas, or Atlas Local for development."
@@ -1072,7 +1074,7 @@ class MongoAtlasErrors:
 
     @classmethod
     def without_address(cls, exc: Exception) -> Exception:
-        """Replace a connection error's text, which lists the cluster's hosts and addresses.
+        """Replace a driver or server error's text, which can list the cluster's hosts and addresses.
 
         The type stays the same, because callers retry or classify by it.
 
@@ -1081,16 +1083,21 @@ class MongoAtlasErrors:
 
         Returns:
             A new error of the same type with a safe message, or ``exc`` itself when it isn't a
-            connection error or is already safe. The original goes to the server log.
+            MongoDB error or is already safe. The original goes to the server log.
         """
         try:
-            from pymongo.errors import ConfigurationError, ConnectionFailure
+            from pymongo.errors import BulkWriteError, ConfigurationError, ConnectionFailure, OperationFailure
         except ImportError:
             return exc
-        if not isinstance(exc, ConfigurationError | ConnectionFailure) or str(exc) == (safe := cls.explain(exc)):
+        # Langflow's own sentences all start with this. The writer already cleans a bulk write error.
+        if str(exc).startswith("MongoDB Atlas") or isinstance(exc, BulkWriteError):
             return exc
-        logger.warning("MongoDB Atlas connection error: %s: %s", type(exc).__name__, exc)
-        return type(exc)(safe)
+        if not isinstance(exc, ConfigurationError | ConnectionFailure | OperationFailure):
+            return exc
+        logger.error("MongoDB Atlas error: %s: %s", type(exc).__name__, exc)
+        if isinstance(exc, OperationFailure):
+            return type(exc)(cls.explain(exc), exc.code)
+        return type(exc)(f"MongoDB Atlas is unreachable. {cls.explain(exc)}")
 
     @classmethod
     def lacks_role(cls, exc: Exception) -> bool:
@@ -1253,11 +1260,15 @@ class MongoAtlasErrors:
 # --------------------------------------------------------------------------------------------
 
 
-def _without_addresses(cls: type) -> type:
+_Class = TypeVar("_Class", bound=type)
+
+
+def _without_addresses(cls: _Class) -> _Class:
     """Class decorator: no public async method lets the cluster's address out in an error.
 
     Uploads save the error on the knowledge base and flows show it, so every user would see it.
-    Wrapping the class covers methods added later too.
+    Wrapping the class covers methods added later too, and those it inherits, such as the
+    ``add_embedded_documents`` that uploads go through.
     """
 
     def wrap(method: Any) -> Any:
@@ -1287,7 +1298,7 @@ def _without_addresses(cls: type) -> type:
 
         return call
 
-    for name, method in list(vars(cls).items()):
+    for name, method in inspect.getmembers(cls, inspect.isfunction):
         if not name.startswith("_") and (inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method)):
             setattr(cls, name, wrap(method))
     return cls

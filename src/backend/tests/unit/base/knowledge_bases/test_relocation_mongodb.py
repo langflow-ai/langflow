@@ -222,7 +222,10 @@ class TestOverlappingRuns:
         assert "chunks" not in store  # else a later KB of the same name would inherit them
         assert result.warnings == []
 
-    async def test_a_failed_run_keeps_the_store_of_a_new_kb_with_the_same_name(self, active_user, monkeypatch):
+    @pytest.mark.parametrize("new_backend", ["mongodb", "sqlite"])
+    async def test_a_failed_run_keeps_the_store_of_a_new_kb_with_the_same_name(
+        self, active_user, monkeypatch, new_backend
+    ):
         from pymongo.errors import AutoReconnect
 
         record, _ = await _seed_sqlite_kb(active_user.id, 4)
@@ -231,9 +234,10 @@ class TestOverlappingRuns:
         async def someone_deletes_it_and_reuses_the_name():
             await knowledge_base_service.delete_record(record.id)
             await knowledge_base_service.create_record(
-                user_id=active_user.id, name=record.name, model_selection=MODEL, backend_type="mongodb"
+                user_id=active_user.id, name=record.name, model_selection=MODEL, backend_type=new_backend
             )
-            store["chunks"]["new"] = "the new KB's chunk"
+            if new_backend == "mongodb":
+                store["chunks"]["new"] = "the new KB's chunk"
             msg = "connection reset by peer"
             raise AutoReconnect(msg)
 
@@ -241,6 +245,10 @@ class TestOverlappingRuns:
         result = await self._run(monkeypatch, record, target)
 
         assert result.status == "failed"
+        if new_backend == "sqlite":  # it keeps its chunks elsewhere, so this store belongs to nobody
+            assert "chunks" not in store
+            assert result.warnings == []
+            return
         assert store["chunks"]["new"] == "the new KB's chunk"
         assert any("a new knowledge base named" in warning for warning in result.warnings)
 

@@ -653,7 +653,11 @@ class _GuardedMethods:
                     async with operation(self._record):
                         if self._before_write is not None:
                             await self._before_write()
+                        width = len(embedded[0].embedding or ())
                         embedded = await self._new_documents(embedded)
+                        if not embedded and self._record.backend_type == BackendType.MONGODB.value:
+                            # Nothing new to write, but the index may still need its repair, or be broken.
+                            await self._target.ensure_index(width)
                         await self._target.add_embedded_documents(embedded)
                         if self._preserve_existing_documents:
                             return self._record_written_documents(embedded)
