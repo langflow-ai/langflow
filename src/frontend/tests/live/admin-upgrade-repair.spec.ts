@@ -73,7 +73,12 @@ test(
     await awaitBootstrapTest(page, { skipModal: true, seedFlowIfEmpty: false });
     await page.goto(routePath);
     const history = page.getByLabel("Choose a report");
-    await expect(history.locator("option:not([disabled])")).toHaveCount(2);
+    // This is the suite's first test, so it pays for the cold dev server. The
+    // full reload re-runs auto-login before the history request goes out,
+    // which can outlast the 5s default on a slow runner.
+    await expect(history.locator("option:not([disabled])")).toHaveCount(2, {
+      timeout: TIMEOUTS.standard,
+    });
     const imports = await history
       .locator("option:not([disabled])")
       .allTextContents();

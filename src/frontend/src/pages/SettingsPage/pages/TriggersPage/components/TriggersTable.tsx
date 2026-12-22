@@ -62,12 +62,7 @@ export function TriggersTable({
             )}
             <TableHead scope="col">{t("triggers.columns.state")}</TableHead>
             <TableHead scope="col">{t("triggers.columns.lastEvent")}</TableHead>
-            {renderTest && (
-              <TableHead scope="col" className="w-10">
-                <span className="sr-only">{t("triggers.columns.test")}</span>
-              </TableHead>
-            )}
-            <TableHead scope="col" className="w-10">
+            <TableHead scope="col" className="w-px">
               <span className="sr-only">{t("triggers.columns.actions")}</span>
             </TableHead>
           </TableRow>
@@ -129,8 +124,12 @@ export function TriggersTable({
               <TableCell>
                 <TriggerLastEventCell trigger={trigger} />
               </TableCell>
-              {renderTest && <TableCell>{renderTest(trigger)}</TableCell>}
-              <TableCell>{renderActions(trigger)}</TableCell>
+              <TableCell>
+                <div className="flex items-center justify-end gap-1">
+                  {renderTest?.(trigger)}
+                  {renderActions(trigger)}
+                </div>
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>
