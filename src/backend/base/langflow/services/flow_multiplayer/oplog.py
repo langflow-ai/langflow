@@ -379,19 +379,38 @@ def revisions_of(rows: list[LogRow], after: int, through: int | None = None) -> 
 
     Raises ``LogGapError`` when the rows skip a revision.
     """
-    out: list[tuple[int, Any]] = []
+    batches = batches_of(rows, after, through)
+    return list(enumerate((op for _, operations in batches for op in operations), start=after + 1))
+
+
+def batches_of(rows: list[LogRow], after: int, through: int | None = None) -> list[tuple[int, list[Any]]]:
+    """Validate the full revision range and return each request's end revision and operations.
+
+    A request can span several rows, and a row can hold several requests.
+    """
+    out: list[tuple[int, list[Any]]] = []
+    previous_id = None
     expected = after + 1
     for row in rows:
         envelope = orjson.loads(row.ops)
         revision = row.start
         for batch in envelope["batches"]:
+            request_id = batch.get("request_id")
+            operations = []
             for element in batch["operations"]:
                 if revision > after and (through is None or revision <= through):
                     if revision != expected or element.get("revision") != revision:
                         raise LogGapError(expected)
-                    out.append((revision, _engine_operation(element["operation"])))
+                    operations.append(_engine_operation(element["operation"]))
                     expected += 1
                 revision += 1
+            if operations:
+                if request_id is not None and request_id == previous_id:
+                    _, previous = out.pop()
+                    previous.extend(operations)
+                    operations = previous
+                out.append((expected - 1, operations))
+                previous_id = request_id
         if revision != row.end + 1:
             raise LogGapError(row.start)
     if through is not None and expected != through + 1:

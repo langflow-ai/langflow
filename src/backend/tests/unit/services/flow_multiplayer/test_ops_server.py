@@ -123,9 +123,8 @@ def replay(engine_name: str, graph: dict | str, revisions: list[dict]) -> dict:
     engine = engine_for(engine_name)
     text = graph if isinstance(graph, str) else orjson.dumps(graph).decode()
     state = engine.GraphState(text.encode())
-    operations = [op for rev in revisions for op in rev["operations"]]
-    if operations:
-        state.replay(orjson.dumps(operations))
+    for revision in revisions:
+        state.replay(orjson.dumps(revision["operations"]))
     return orjson.loads(state.to_json())
 
 

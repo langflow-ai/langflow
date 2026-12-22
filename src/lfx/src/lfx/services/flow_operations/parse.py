@@ -316,6 +316,16 @@ def _segment(value: Any) -> Segment:
     _fail(_INVALID_SEGMENT)
 
 
+def set_on_scalar(update: FieldUpdate, context: str) -> FieldUpdate:
+    """Replace the scalar parent and validate the path that undo will restore."""
+    parent = FieldUpdate(update.id, checked_node_path(update.path[:-1]), {update.path[-1]: update.value})
+    try:
+        _check_keys_kept(parent)
+    except _ParseError as error:
+        raise error.error(context) from None
+    return parent
+
+
 def _check_keys_kept(update: FieldUpdate) -> None:
     """Refuse an update that changes the key of a list item on its path: an item's key is its id."""
     path = update.path

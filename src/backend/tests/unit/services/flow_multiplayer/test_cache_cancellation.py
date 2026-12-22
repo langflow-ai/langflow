@@ -74,6 +74,41 @@ async def _cancel_after(coro: Any, delay: float) -> None:
         await task
 
 
+@pytest.mark.parametrize(("same_request", "same_row"), [(False, False), (True, False), (False, True)])
+async def test_catch_up_respects_request_boundaries(engine, monkeypatch, same_request, same_row):
+    node = orjson.loads(_graph())["nodes"][0]
+    add = {"type": "add_nodes", "nodes": [node]}
+    request_id = str(uuid.uuid4())
+    actor = uuid.uuid4()
+    rows = []
+    for revision, operation in enumerate([add, _set("v1")], start=1):
+        envelope = oplog.envelope_text(
+            [orjson.dumps(operation)], start=revision, request_id=request_id, actor_id=actor, operations_sha256="x"
+        )
+        rows.append(oplog.LogRow(revision, revision, envelope))
+        if not same_request:
+            request_id = str(uuid.uuid4())
+    if same_row:
+        combined = orjson.loads(rows[0].ops)
+        combined["batches"].extend(orjson.loads(rows[1].ops)["batches"])
+        rows = [oplog.LogRow(1, 2, orjson.dumps(combined).decode())]
+
+    async def rows_after(*_args: Any, **_kwargs: Any) -> list[oplog.LogRow]:
+        return rows
+
+    monkeypatch.setattr(oplog, "rows_after", rows_after)
+    entry = FlowEntry(uuid.uuid4(), engine.GraphState(b'{"nodes":[],"edges":[]}'), 0)
+    if same_request:
+        with pytest.raises(engine.EngineError):
+            await cache.catch_up(None, entry, 2)
+        assert entry.revision == 0
+        assert orjson.loads(entry.state.to_json())["nodes"] == []
+    else:
+        await cache.catch_up(None, entry, 2)
+        assert entry.revision == 2
+        assert _value(entry.state) == "v1"
+
+
 async def test_cancelled_catch_up_keeps_graph_and_revision_together(engine, monkeypatch):
     count = 70  # at least LARGE_OPS_COUNT: the replay runs in a worker thread
     encoded = [orjson.dumps(_set(f"v{i}")) for i in range(1, count + 1)]

@@ -49,13 +49,11 @@ GONE = object()
 class _Batch:
     """What one batch changed: the layer over the stored graph."""
 
-    __slots__ = ("edges", "edges_at", "layers", "lists", "nodes", "owned", "replaced", "set_paths")
+    __slots__ = ("edges", "edges_at", "layers", "lists", "nodes", "owned", "set_paths")
 
     def __init__(self) -> None:
         # The node as the batch sees it, by id, or GONE: added, removed, or a copy the batch writes.
         self.nodes: dict[str, Any] = {}
-        # The ids of nodes the batch added or removed, rather than wrote.
-        self.replaced: set[str] = set()
         self.edges: dict[str, Any] = {}
         self.edges_at: dict[str, Any] = {}
         # The containers this batch made, by identity, so it may change them.
@@ -308,11 +306,6 @@ class GraphState:
         """Whether the node existed when the batch started."""
         return node_id in self.nodes
 
-    def is_stored_node(self, node_id: str) -> bool:
-        """Whether node ``node_id`` is a stored node, not one the batch added in its place."""
-        batch = self.batch
-        return node_id in self.nodes and (batch is None or node_id not in batch.replaced)
-
     # --- Keyed list indexes ------------------------------------------------------------------
 
     def list_index(self, node_id: str, list_path: tuple[str, ...], keyed: KeyedList, items: list[Any]) -> ListIndex:
@@ -329,7 +322,7 @@ class GraphState:
             if index is not None and index.items is items and index.keyed is keyed:
                 return index
         index = ListIndex(keyed, items)
-        if self.is_stored_node(node_id) and _at_keys(self.nodes[node_id], list_path) is items:
+        if self.is_base_node(node_id) and _at_keys(self.nodes[node_id], list_path) is items:
             # The stored node's own list: the index stays good until a batch replaces the list.
             self.lists.setdefault(node_id, {})[list_path] = index
         elif batch is not None:
@@ -384,11 +377,9 @@ class GraphState:
         batch = self.batch
         node_id = node["id"]
         batch.nodes[node_id] = node
-        batch.replaced.add(node_id)
-        self._forget_writes(node_id)
 
     def _forget_writes(self, node_id: str) -> None:
-        """Drop the batch's record of writes to a node it adds or removes."""
+        """Drop the batch's record of writes to a node it removes."""
         batch = self.batch
         batch.set_paths.pop(node_id, None)
         for key in [key for key in batch.layers if key[0] == node_id]:
@@ -423,11 +414,7 @@ class GraphState:
     def remove_node(self, node_id: str) -> None:
         """Remove the node, if it exists. Its edges stay; the caller removes them."""
         batch = self.batch
-        if node_id in self.nodes:
-            batch.nodes[node_id] = GONE
-        else:
-            batch.nodes.pop(node_id, None)
-        batch.replaced.add(node_id)
+        batch.nodes[node_id] = GONE
         self._forget_writes(node_id)
         self.edge_index.forget_node(node_id)
         # The list indexes are a cache: a failed batch rebuilds what it needs.
