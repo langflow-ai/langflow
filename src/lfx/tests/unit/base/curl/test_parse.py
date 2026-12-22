@@ -35,6 +35,7 @@ def test_parse_context_uses_the_method_curl_would_send(command, method):
         (f"curl -G {URL} -d 'q=1'", "get", f"{URL}?q=1"),
         (f"curl {URL} --get -d 'q=1'", "get", f"{URL}?q=1"),
         (f"curl -G '{URL}?page=2#top' --data-raw 'q=1'", "get", f"{URL}?page=2&q=1#top"),
+        (f"curl -G '{URL}?page=2' -d 'tag=fern' -d 'zone=west'", "get", f"{URL}?page=2&tag=fern&zone=west"),
         (f"curl -G {URL}", "get", URL),
         # An explicit method is kept, but the data still goes in the query string.
         (f"curl -X DELETE -G {URL} -d 'q=1'", "delete", f"{URL}?q=1"),
@@ -46,6 +47,21 @@ def test_parse_context_sends_data_as_the_query_with_get_option(command, method, 
     assert parsed.method == method
     assert parsed.url == url
     assert parsed.data is None
+
+
+@pytest.mark.parametrize(
+    ("options", "data"),
+    [
+        ("-d 'a=1' -d 'b=2'", "a=1&b=2"),
+        ("--data-raw 'b=2' -d 'a=1'", "b=2&a=1"),
+        ("-d 'a=1' --data-raw 'b=2' --data-binary 'c=3' --data 'd=4'", "a=1&b=2&c=3&d=4"),
+    ],
+)
+def test_parse_context_joins_repeated_data_options(options, data):
+    parsed = parse_context(f"curl {URL} {options}")
+
+    assert parsed.method == "post"
+    assert parsed.data == data
 
 
 def test_parse_context_does_not_use_cookies_as_the_body():

@@ -23,7 +23,6 @@ class ParsedArgs(NamedTuple):
     command: str | None
     url: str | None
     data: str | None
-    data_binary: str | None
     method: str | None
     headers: list[str]
     compressed: bool
@@ -62,7 +61,6 @@ def parse_curl_command(curl_command):
         "command": None,
         "url": None,
         "data": None,
-        "data_binary": None,
         "method": None,
         "headers": [],
         "compressed": False,
@@ -86,9 +84,10 @@ def parse_curl_command(curl_command):
             args["method"] = token.removeprefix("-X").lower()
         elif token in {"-G", "--get"}:
             args["data_in_query"] = True
-        elif token in {"-d", "--data"}:
+        elif token in {"-d", "--data", "--data-binary", "--data-raw"}:
             i += 1
-            args["data"] = tokens[i]
+            # curl joins repeated data options with "&", in the order they are given
+            args["data"] = f"{args['data']}&{tokens[i]}" if args["data"] else tokens[i]
         elif token in {"-b", "--cookie"}:
             i += 1
             # SimpleCookie rejects names that browsers accept, such as "AMCVS_1@AdobeOrg".
@@ -97,9 +96,6 @@ def parse_curl_command(curl_command):
                 name, separator, value = pair.strip().partition("=")
                 if separator:
                     args["cookies"][name] = value
-        elif token in {"--data-binary", "--data-raw"}:
-            i += 1
-            args["data_binary"] = tokens[i]
         elif token in {"-H", "--header"}:
             i += 1
             args["headers"].append(tokens[i])
@@ -142,7 +138,7 @@ def parse_context(curl_command):
     parsed_args: ParsedArgs = parse_curl_command(curl_command)
 
     # Safeguard against missing parsed_args attributes
-    post_data = getattr(parsed_args, "data", None) or getattr(parsed_args, "data_binary", None)
+    post_data = getattr(parsed_args, "data", None)
     url = getattr(parsed_args, "url", "")  # Default to empty string if URL is missing
     if post_data and url and parsed_args.data_in_query:
         # -G sends the data as the query string instead of the body
