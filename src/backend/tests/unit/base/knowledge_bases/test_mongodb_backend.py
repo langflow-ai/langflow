@@ -386,16 +386,62 @@ class TestPreflightProbe:
         assert "ServerSelectionTimeoutError" in logged[0]
         assert "pw-sentinel-99" not in logged[0]
 
-    async def test_mongodb_alone_does_not_satisfy_the_gate(self, monkeypatch: pytest.MonkeyPatch):
-        # MongoDB is never the default for new KBs, so a prod boot still needs pgVector or OpenSearch.
+    @pytest.mark.parametrize("status", ["ok", "fail"])
+    async def test_mongodb_alone_decides_the_gate(self, monkeypatch: pytest.MonkeyPatch, status: str):
+        # Atlas is then the default for new KBs, so a prod boot needs it reachable and nothing else.
         from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
 
         monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
         monkeypatch.delenv("OPENSEARCH_URL", raising=False)
         monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        async def probe():
+            return CheckResult(status, "MongoDB Atlas probe", "Check Network Access.")
+
+        monkeypatch.setattr(preflight, "probe_mongodb", probe)
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == status
+
+    async def test_broken_default_beside_healthy_mongodb_fails(self, monkeypatch: pytest.MonkeyPatch):
+        # OpenSearch stays the default, so a healthy Atlas can't hide that new KBs would fail.
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        async def healthy():
+            return CheckResult("ok", "MongoDB Atlas reachable")
+
+        async def broken():
+            return CheckResult("fail", "could not reach OpenSearch", "Verify OPENSEARCH_URL.")
+
+        monkeypatch.setattr(preflight, "probe_opensearch", broken)
+        monkeypatch.setattr(preflight, "probe_mongodb", healthy)
         result = await preflight.probe_vector_backend(None)
         assert result.status == "fail"
-        assert "no vector backend configured" in result.detail
+        assert "default vector backend OpenSearch is unreachable" in result.detail
+        assert "unset OPENSEARCH_URL so MongoDB Atlas becomes the default" in result.remediation
+
+    @pytest.mark.parametrize(
+        ("others", "expected"),
+        [
+            ({}, "mongodb"),
+            ({"OPENSEARCH_URL": "https://os.example.com"}, "opensearch"),
+            ({"PGVECTOR_CONNECTION_STRING": "postgresql://db.example.com/v"}, "postgres"),
+        ],
+    )
+    def test_default_only_when_no_other_shared_store(self, monkeypatch: pytest.MonkeyPatch, others, expected):
+        from lfx.base.knowledge_bases.backends.postgres import resolve_default_kb_backend
+
+        for name in ("OPENSEARCH_URL", "PGVECTOR_CONNECTION_STRING"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in others.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        assert resolve_default_kb_backend() == expected
 
     async def test_broken_mongodb_beside_healthy_default_warns(self, monkeypatch: pytest.MonkeyPatch):
         from langflow.cli import preflight
@@ -540,6 +586,26 @@ class TestConcurrentFirstUpload:
 
         with pytest.raises(BackendConfigurationError, match="refused"):
             await self._race(monkeypatch, winner=None)
+
+    async def test_leftover_index_that_stays_fails_for_a_retry(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(mongodb, "LEFTOVER_INDEX_TIMEOUT_S", 0)
+        calls: list[str] = []
+
+        class Coll:
+            async def drop_search_index(self, _name):
+                calls.append("drop index")
+
+            async def drop(self):
+                calls.append("drop collection")
+
+        async def still_listed(_self):
+            return [{"name": mongodb.INDEX_NAME, "queryable": True}]
+
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", still_listed)
+        manager = mongodb.MongoAtlasIndexManager(None, Coll(), "lf_x", "kb")
+        with pytest.raises(RuntimeError, match="still removing the old index"):
+            await manager._clear_leftover_index()
+        assert calls == ["drop index", "drop collection"]  # a retry starts from a clean slate
 
 
 class TestVectorIndex:
@@ -1058,6 +1124,25 @@ class TestLifecycle:
         await backend.add_documents(_docs("a"))
         fields = (await _search_indexes(backend))[0]["latestDefinition"]["fields"]
         assert next(f for f in fields if f["type"] == "vector")["numDimensions"] == 16
+
+    @pytest.mark.parametrize("size", [8, 16])
+    async def test_recreating_a_deleted_kb_at_once_is_searchable(self, atlas_backend, size: int):
+        # Atlas lists the deleted KB's index on the new collection for about a second. Trusting it
+        # left the new chunks without an index (same size) or refused the upload (another size).
+        import asyncio
+
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+
+        owner = uuid4()
+        old = atlas_backend(user_id=owner)
+        old.embedding_function = DeterministicFakeEmbedding(size=8)
+        await old.add_documents(_docs("a"))
+        await old.delete_collection()
+        new = atlas_backend(user_id=owner)
+        new.embedding_function = DeterministicFakeEmbedding(size=size)
+        await new.add_documents(_docs("b"))
+        await asyncio.sleep(3)  # long enough for a leftover index to disappear
+        assert [doc.page_content for doc, _ in await new.similarity_search("b", 1)] == ["b"]
 
     async def test_index_deleted_by_hand_is_reported_then_rebuilt(self, atlas_backend, embeddings):  # 5.3
         import asyncio
