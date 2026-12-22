@@ -57,7 +57,7 @@ To avoid the impact of potential breaking changes and test new versions, the Lan
 
 - Flows can no longer read `MONGODB_ATLAS_URI` from the server's environment
 
-    This name is now reserved for MongoDB Atlas knowledge bases, so a flow field that gets its value from that environment variable, such as **MongoDB Atlas Cluster URI** in the **MongoDB Atlas** component, is now empty. Store the connection string in a global variable or environment variable with another name, and then select or enter that name in the field.
+    This name is now reserved for MongoDB Atlas knowledge bases, so a flow field that gets its value from that environment variable, such as **MongoDB Atlas Cluster URI** in the **MongoDB Atlas** component, is now empty. Create a [global variable](/configuration-global-variables) with another name, such as `MY_ATLAS_URI`, and then select it in the field.
 
 ## 1.14.x
 
