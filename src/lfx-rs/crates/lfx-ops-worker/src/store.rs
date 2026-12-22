@@ -972,23 +972,27 @@ async fn load_at_head(
             cached.last_checkpoint_at = None;
             replay = replay_between(tx, flow_id, revision, head).await?;
         }
-        let payload = replay.ok_or("operation log has a gap")?;
-        bindings::replay_to(
-            &mut cached.graph,
-            Input::Text(&payload),
-            ReplayOptions::default(),
-        )?;
-        cached.revision = head;
+        for (revision, payload) in replay.ok_or("operation log has a gap")? {
+            bindings::replay_to(
+                &mut cached.graph,
+                Input::Text(&payload),
+                ReplayOptions::default(),
+            )?;
+            cached.revision = revision;
+        }
     }
     Ok(())
 }
+
+/// Each request ends at its own revision and replays as one JSON array.
+type ReplayBatches = Vec<(i64, String)>;
 
 async fn replay_between(
     tx: &Client,
     flow_id: Uuid,
     after: i64,
     head: i64,
-) -> Result<Option<String>> {
+) -> Result<Option<ReplayBatches>> {
     let rows = tx
         .query_typed(
             ROWS_BETWEEN,
@@ -999,30 +1003,38 @@ async fn replay_between(
             ],
         )
         .await?;
+    let rows = rows
+        .iter()
+        .map(|row| Ok((row.try_get(0)?, row.try_get(1)?, row.try_get(2)?)));
+    replay_batches(rows, after, head)
+}
+
+fn replay_batches<'a>(
+    rows: impl IntoIterator<Item = Result<(i64, i64, &'a str)>>,
+    after: i64,
+    head: i64,
+) -> Result<Option<ReplayBatches>> {
     let mut expected = after + 1;
-    // The engine reads a JSON array of operations. Each stored operation is copied as it is;
-    // only one that mentions secrets is parsed, so they can be removed before replay.
-    let mut replay = String::with_capacity(
-        rows.iter()
-            .map(|row| row.try_get::<_, &str>(2).map_or(0, str::len))
-            .sum::<usize>()
-            + 2,
-    );
-    replay.push('[');
+    let mut batches = Vec::new();
+    let mut replay = String::new();
+    let mut previous_id = None;
     for row in rows {
-        let mut revision: i64 = row.try_get(0)?;
-        let end: i64 = row.try_get(1)?;
-        let payload: &str = row.try_get(2)?;
+        let (mut revision, end, payload) = row?;
         let envelope: ReadEnvelope = serde_json::from_str(payload)?;
         for batch in envelope.batches {
+            // Requests may span rows. Without a request id each batch stands alone.
+            if !replay.is_empty() && (batch.request_id.is_none() || batch.request_id != previous_id)
+            {
+                replay.push(']');
+                batches.push((expected - 1, std::mem::take(&mut replay)));
+            }
+            previous_id = batch.request_id;
             for element in batch.operations {
                 if revision > after && revision <= head {
                     if element.revision != revision || revision != expected {
                         return Ok(None);
                     }
-                    if expected > after + 1 {
-                        replay.push(',');
-                    }
+                    replay.push(if replay.is_empty() { '[' } else { ',' });
                     let raw = element.operation.get();
                     if raw.contains("\"secrets\"") {
                         replay.push_str(&serde_json::to_string(&without_secrets(raw)?)?);
@@ -1038,8 +1050,11 @@ async fn replay_between(
             return Ok(None);
         }
     }
-    replay.push(']');
-    Ok((expected == head + 1).then_some(replay))
+    if !replay.is_empty() {
+        replay.push(']');
+        batches.push((expected - 1, replay));
+    }
+    Ok((expected == head + 1).then_some(batches))
 }
 
 /// A stored operation as the engine reads it: each node update without its `secrets` part.
@@ -1172,8 +1187,28 @@ mod checkpoint_policy_tests {
 
 #[cfg(test)]
 mod replay_tests {
-    use super::without_secrets;
+    use super::{replay_batches, without_secrets};
     use serde_json::json;
+
+    #[test]
+    fn replay_groups_requests_across_and_within_rows() {
+        let first =
+            r#"{"batches":[{"request_id":"a","operations":[{"revision":1,"operation":1}]}]}"#;
+        let second = r#"{"batches":[
+            {"request_id":"a","operations":[{"revision":2,"operation":2}]},
+            {"request_id":"b","operations":[{"revision":3,"operation":3}]}
+        ]}"#;
+        let rows = [Ok((1, 1, first)), Ok((2, 3, second))];
+        assert_eq!(
+            replay_batches(rows, 0, 3).unwrap().unwrap(),
+            [(2, "[1,2]".to_owned()), (3, "[3]".to_owned())]
+        );
+        assert!(
+            replay_batches([Ok((2, 3, second))], 0, 3)
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn secrets_are_removed_only_from_node_updates() {

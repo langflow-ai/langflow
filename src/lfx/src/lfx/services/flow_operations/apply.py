@@ -43,6 +43,7 @@ from lfx.services.flow_operations.parse import (
     Operation,
     operation_json,
     parse_operations,
+    set_on_scalar,
 )
 from lfx.services.flow_operations.schema import MISSING as FIELD_MISSING
 from lfx.services.flow_operations.schema import KeyedList, load_node_schema
@@ -147,14 +148,11 @@ def add_nodes(state: GraphState, nodes: list[dict[str, Any]], report: Report) ->
     added = []
     for node in nodes:
         node_id = node["id"]
-        if state.has_node(node_id):
+        if state.is_base_node(node_id) or state.has_node(node_id):
             msg = f"add_nodes: node id already exists: {node_id!r}"
             raise invalid(msg)
         added.append(node_id)
         state.insert_node(node)
-    # A node is never changed in place once it is in the graph: a later write
-    # in the batch copies what it writes, so the forward operation keeps the
-    # node as it was added.
     report.record((ADD_NODES, list(nodes)))
     report.record_backward((DELETE_NODES, added))
 
@@ -167,12 +165,9 @@ def _update_nodes(state: GraphState, updates: list[FieldUpdate], report: Report)
     cascaded: dict[str, None] = {}
     for place, update in enumerate(updates):
         require_node(state, update.id)
-        if not state.is_base_node(update.id):
-            msg = f"update_nodes: cannot update node that does not exist in the original flow: {update.id!r}"
-            raise invalid(msg)
-        found, before = _apply_field_update(state, update, place, backward)
+        effective, found, before = _apply_field_update(state, update, place, backward)
         if found:
-            for edge_id in _edges_at_removed(state, update, before):
+            for edge_id in _edges_at_removed(state, effective, before):
                 cascaded[edge_id] = None
         # A delete that found nothing is not recorded.
         if report.keep_forward and (found or not update.delete):
@@ -185,9 +180,12 @@ def _update_nodes(state: GraphState, updates: list[FieldUpdate], report: Report)
 
 
 def require_node(state: GraphState, node_id: str) -> None:
-    """Check that the node an update writes exists."""
+    """Only a node present at the start of the batch can receive field writes."""
     if not state.has_node(node_id):
         msg = f"update_nodes: node does not exist: {node_id!r}"
+        raise invalid(msg)
+    if not state.is_base_node(node_id):
+        msg = f"update_nodes: cannot update node that does not exist in the original flow: {node_id!r}"
         raise invalid(msg)
 
 
@@ -338,7 +336,7 @@ def _place(place: int, segment: int | None = None) -> str:
     return f"update_nodes[{place}]" if segment is None else f"update_nodes[{place}].path[{segment}]"
 
 
-def walk(state: GraphState, update: FieldUpdate, place: int) -> Walk:
+def walk(state: GraphState, update: FieldUpdate, place: int) -> tuple[FieldUpdate, Walk]:
     """Follow the update's path in the batch's view of its node, and read what it holds, before anything is written.
 
     A segment that does not fit the value it reads, such as a key of a list,
@@ -350,6 +348,10 @@ def walk(state: GraphState, update: FieldUpdate, place: int) -> Walk:
     value: Any = state.node(node_id)
     for index, segment in enumerate(path):
         if segment.__class__ is str:
+            if index == last and not update.delete and not isinstance(value, (dict, list)):
+                result.current = value
+                result.found = True
+                return set_on_scalar(update, _place(place)), result
             if not isinstance(value, dict):
                 msg = f"{_place(place, index)}: {segment!r} reads a key of a value that is not an object"
                 raise invalid(msg)
@@ -370,12 +372,12 @@ def walk(state: GraphState, update: FieldUpdate, place: int) -> Walk:
         if index == last:
             result.found = child is not MISSING
             result.current = child
-            return result
+            return update, result
         if child is MISSING:
             result.missing_at = index
-            return result
+            return update, result
         value = child
-    return result
+    return update, result
 
 
 def _keyed_list(
@@ -418,13 +420,13 @@ def require_path(update: FieldUpdate, walked: Walk, place: int) -> None:
 
 def _apply_field_update(
     state: GraphState, update: FieldUpdate, place: int, backward: FieldBackward | None
-) -> tuple[bool, Any]:
+) -> tuple[FieldUpdate, bool, Any]:
     """Apply one ``set_field`` or ``delete_field``, with the rules for list items.
 
-    Returns whether the path held a value, and what it held when the cascade
+    Returns the effective write, whether the path held a value, and what it held when the cascade
     delete reads it (``reads_before``).
     """
-    walked = walk(state, update, place)
+    update, walked = walk(state, update, place)
     if walked.list_problem is not None:
         segment, problem = walked.list_problem
         msg = f"{_place(place, segment)}: {problem}"
@@ -442,7 +444,7 @@ def _apply_field_update(
         if not keyed.has_position(item):
             msg = f"{_place(place)}: a list item's {keyed.position} must be a finite number"
             raise invalid(msg)
-    return walked.found, before
+    return update, walked.found, before
 
 
 def write_update(state: GraphState, update: FieldUpdate, walked: Walk) -> list[tuple[KeyedList, Any]]:

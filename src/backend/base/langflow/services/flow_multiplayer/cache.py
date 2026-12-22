@@ -363,10 +363,11 @@ async def catch_up(session: AsyncSession, entry: FlowEntry, head: int) -> None:
     t0 = time.perf_counter()
     with bench.timed("catchup_db"):
         rows = await oplog.rows_after(session, entry.flow_id, entry.revision, through=head)
-    revisions = oplog.revisions_of(rows, entry.revision, through=head)
-    await entry.replay([operation for _, operation in revisions], head)
+    start = entry.revision
+    for revision, operations in oplog.batches_of(rows, start, through=head):
+        await entry.replay(operations, revision)
     bench.add("catchup", (time.perf_counter() - t0) * 1000)
-    bench.add("catchup_n", len(revisions))
+    bench.add("catchup_n", head - start)
 
 
 async def entry_at_head(session: AsyncSession, flow_id: UUID, head: int) -> FlowEntry | None:

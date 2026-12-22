@@ -341,11 +341,10 @@ async def _write_nocache(
         t0 = time.perf_counter()
         with bench.timed("catchup_db"):
             rows = await oplog.rows_after(session, flow_id, data.current_revision, through=head)
-        revisions = oplog.revisions_of(rows, data.current_revision, through=head)
-        payload = orjson.dumps([operation for _, operation in revisions])
-        await call(state.replay, payload, large=True, name="replay")
+        for _, operations in oplog.batches_of(rows, data.current_revision, through=head):
+            await call(state.replay, orjson.dumps(operations), large=True, name="replay")
         bench.add("catchup", (time.perf_counter() - t0) * 1000)
-        bench.add("catchup_n", len(revisions))
+        bench.add("catchup_n", head - data.current_revision)
     try:
         with bench.timed("stage"):
             # A new graph: the first batch checks the whole graph, so it is a large call.
