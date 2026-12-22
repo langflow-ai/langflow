@@ -8,7 +8,6 @@ import { SanitizedMarkdown } from "../index";
 // These plugins are unrelated to link rendering and keep the integration
 // focused on the Markdown/raw HTML/sanitizer path.
 jest.mock("@/components/core/codeTabsComponent", () => () => null);
-jest.mock("rehype-mathjax/browser", () => () => {});
 jest.mock("remark-gfm", () => () => {});
 
 describe("SanitizedMarkdown", () => {

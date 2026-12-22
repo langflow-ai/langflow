@@ -8,6 +8,7 @@ Authentication integration is covered by test_flows and the RBAC route tests.
 from __future__ import annotations
 
 import os
+import re
 from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -32,6 +33,8 @@ from lfx.services.schema import ServiceType
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+
+_LISTING_TABLES = re.compile(r"\bFROM\s+(?:flow|folder)\b", re.IGNORECASE)
 
 
 class HeaderAuthorization(AuthorizationService):
@@ -204,6 +207,21 @@ def capture_loads(engine):
         sa.event.remove(Flow, "load", load)
 
 
+def listing_selects(statements):
+    """Return the SELECTs the flow listing issued itself.
+
+    The fixture routes every session_scope call to this engine. The running app's
+    background loops (maintenance flag, trigger lease, data subject requests) open
+    sessions too, so one that ticks inside the capture adds statements the listing
+    never ran.
+    """
+    return [
+        statement
+        for statement in statements
+        if statement.lstrip().upper().startswith("SELECT") and _LISTING_TABLES.search(statement)
+    ]
+
+
 def headers_by_name(response):
     assert response.status_code == 200, response.text
     return {item["name"]: item for item in response.json()}
@@ -226,7 +244,7 @@ async def test_get_all_headers_do_not_hydrate_ordinary_data(header_store):
         assert result[name]["data"] is None
     assert "foreign_component" not in result
     assert "null_owner" not in result
-    selects = [statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]
+    selects = listing_selects(sql)
     assert len(selects) == 3, sql
     assert "CASE WHEN" in selects[-1]
     assert "ELSE flow.data END" in selects[-1]
@@ -259,7 +277,7 @@ async def test_header_projection_preserves_authorization_and_secrets(header_stor
     else:
         assert "foreign_component" not in result
     assert result["component"]["data"]["nodes"][0]["data"]["node"]["template"]["api_key"]["value"] == "fixture-only"
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    assert len(listing_selects(sql)) == 3
     # The prefilter is authoritative, and owned fallback rows bypass enforce.
     assert not store.authz.requests
     async with AsyncSession(store.engine) as session:
@@ -343,7 +361,7 @@ async def test_header_payload_matches_unprojected_same_engine_baseline(header_st
     assert candidate == baseline
     assert candidate["ordinary"]["updated_at"] == "2026-01-01T00:00:00+00:00"
     assert loaded["ordinary"][1] is None
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    assert len(listing_selects(sql)) == 3
 
 
 async def test_projected_request_does_not_change_data_on_later_metadata_write(header_store):
@@ -434,7 +452,7 @@ async def test_header_sql_count_does_not_grow_with_ordinary_rows(header_store):
         result = headers_by_name(await store.http.get("/api/v1/flows/", params={"header_flows": True}))
     assert len(result) == 60
     assert all(loaded[f"bulk-{index}"] == (False, None) for index in range(50))
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    assert len(listing_selects(sql)) == 3
 
 
 async def test_header_projection_is_session_local_and_does_not_dirty_data(header_store):
