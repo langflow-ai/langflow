@@ -142,3 +142,17 @@ class TestFormatExceptionMessage:
     def test_unrelated_error_is_unchanged(self):
         msg = format_exception_message(ValueError("something else"))
         assert msg == "something else"
+
+    def test_wrapped_mysqldb_module_not_found_suggests_pymysql(self):
+        cause = ModuleNotFoundError("No module named 'MySQLdb'", name="MySQLdb")
+        msg = format_exception_message(_wrap_like_create_class(cause))
+        assert "pip install pymysql" in msg
+        assert "mysql+pymysql://" in msg
+        assert "pip install MySQLdb" not in msg
+
+    def test_wrapped_psycopg2_module_not_found_suggests_binary(self):
+        cause = ModuleNotFoundError("No module named 'psycopg2'", name="psycopg2")
+        msg = format_exception_message(_wrap_like_create_class(cause))
+        assert "pip install psycopg2-binary" in msg
+        assert "pip install psycopg2\n" not in msg
+        assert not msg.endswith("pip install psycopg2")

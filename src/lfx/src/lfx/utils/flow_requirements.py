@@ -63,6 +63,8 @@ IMPORT_NAME_OVERRIDES: dict[str, str] = {
     "cv2": "opencv-python",
     "googleapiclient": "google-api-python-client",
     "mem0": "mem0ai",
+    "MySQLdb": "mysqlclient",
+    "psycopg2": "psycopg2-binary",
     "sklearn": "scikit-learn",
     "attr": "attrs",
     "gi": "PyGObject",
@@ -714,6 +716,23 @@ def format_missing_module_error(module_name: str) -> str:
     # top-level package, so resolve on the first segment while still showing
     # the user the full module name they hit.
     top_level = module_name.split(".", 1)[0]
+    if top_level == "MySQLdb":
+        return (
+            f"No module named '{module_name}'. SQLAlchemy's default `mysql://` driver "
+            "(`mysqlclient`) requires system MySQL build libraries that are not installed "
+            "in this environment.\n\n"
+            "Install the pure-Python `pymysql` driver and update your Database URL to use "
+            "`mysql+pymysql://`:\n"
+            "  pip install pymysql\n\n"
+            "Example URL: mysql+pymysql://user:pass@host:3306/db"  # pragma: allowlist secret
+        )
+    if top_level == "psycopg2":
+        return (
+            f"No module named '{module_name}'. This flow needs a PostgreSQL database driver "
+            "that is not installed in this environment.\n\n"
+            "Install it and re-run:\n"
+            "  pip install psycopg2-binary"
+        )
     package = _import_to_package(top_level)
     return (
         f"No module named '{module_name}'. This flow needs a Python package that is "
