@@ -204,6 +204,15 @@ def validate_positive_seconds(name: str, value: Any, *, maximum: float | None = 
     return seconds
 
 
+def _validate_poll_options(
+    poll_interval_seconds: float,
+    timeout_seconds: float,
+) -> tuple[float, float]:
+    interval = validate_positive_seconds("poll_interval_seconds", poll_interval_seconds)
+    timeout = validate_positive_seconds("timeout_seconds", timeout_seconds, maximum=MAX_TIMEOUT_SECONDS)
+    return interval, timeout
+
+
 def redact_secret(text: str, secret: str) -> str:
     """Redact the API key and credential headers from error text."""
     output = text
@@ -405,13 +414,20 @@ class LusorRestClient:
         *,
         body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
+        timeout: float | None = None,
     ) -> dict[str, Any]:
         if not path.startswith("/v1/"):
             msg = "API path must start with /v1/."
             raise ValueError(msg)
         filtered_params = {k: v for k, v in params.items() if v is not None and str(v) != ""} if params else None
+        request_kwargs: dict[str, Any] = {"json": body, "params": filtered_params}
+        if timeout is not None:
+            request_kwargs["timeout"] = validate_positive_seconds("timeout", timeout)
         try:
-            response = self._http.request(method, path, json=body, params=filtered_params)
+            response = self._http.request(method, path, **request_kwargs)
+        except httpx.TimeoutException as exc:
+            msg = f"Lusor API request failed: {self._redact(str(exc))}"
+            raise LusorClientError(msg, error_code="request_timeout") from None
         except httpx.HTTPError as exc:
             msg = f"Lusor API request failed: {self._redact(str(exc))}"
             raise LusorClientError(msg) from None
@@ -459,6 +475,14 @@ class LusorRestClient:
             raise LusorClientError(msg, status_code=response.status_code)
         return payload
 
+    @staticmethod
+    def _poll_timeout_error(task_id: str, timeout: float, last_status: str) -> LusorTimeoutError:
+        msg = (
+            f"Lusor task {task_id} did not finish within {timeout:g}s (last status: {last_status}). "
+            "Check status by task_id instead of starting a duplicate."
+        )
+        return LusorTimeoutError(msg, error_code="timeout", task_id=task_id)
+
     def poll_task(
         self,
         status_path: str,
@@ -470,17 +494,31 @@ class LusorRestClient:
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
         safe_id = validate_task_id(task_id)
-        interval = validate_positive_seconds("poll_interval_seconds", poll_interval_seconds)
-        timeout = validate_positive_seconds("timeout_seconds", timeout_seconds, maximum=MAX_TIMEOUT_SECONDS)
+        interval, timeout = _validate_poll_options(poll_interval_seconds, timeout_seconds)
         deadline = self._monotonic() + timeout
         last_status = "processing"
 
         while True:
-            result = self.request_json(
-                "GET",
-                f"{status_path}/{safe_id}",
-                params={"workspaceId": workspace_id},
-            )
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                raise self._poll_timeout_error(safe_id, timeout, last_status)
+            request_timeout = min(self._request_timeout, remaining)
+            clamped = remaining <= self._request_timeout
+            try:
+                result = self.request_json(
+                    "GET",
+                    f"{status_path}/{safe_id}",
+                    params={"workspaceId": workspace_id},
+                    timeout=request_timeout,
+                )
+            except LusorClientError as exc:
+                if (
+                    exc.status_code is None
+                    and exc.error_code == "request_timeout"
+                    and (clamped or deadline - self._monotonic() <= 0)
+                ):
+                    raise self._poll_timeout_error(safe_id, timeout, last_status) from None
+                raise
             status = result.get("status")
             if isinstance(status, str) and status:
                 last_status = status
@@ -489,11 +527,7 @@ class LusorRestClient:
                 return result
             remaining = deadline - self._monotonic()
             if remaining <= 0:
-                msg = (
-                    f"Lusor task {safe_id} did not finish within {timeout:g}s (last status: {last_status}). "
-                    "Check status by task_id instead of starting a duplicate."
-                )
-                raise LusorTimeoutError(msg, error_code="timeout", task_id=safe_id)
+                raise self._poll_timeout_error(safe_id, timeout, last_status)
             self._sleep(min(interval, remaining))
 
     def _start_and_maybe_poll(
@@ -508,6 +542,8 @@ class LusorRestClient:
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
         workspace_id: str | None = None,
     ) -> dict[str, Any]:
+        if wait:
+            poll_interval_seconds, timeout_seconds = _validate_poll_options(poll_interval_seconds, timeout_seconds)
         started = self.request_json("POST", path, body=payload)
         task_id = started.get("id")
         if not isinstance(task_id, str) or not task_id or not wait:
@@ -599,6 +635,8 @@ class LusorRestClient:
         safe_id = validate_task_id(task_id)
         if "direct" in payload:
             payload = {**payload, "direct": validate_direct_actions(payload["direct"])}
+        if wait:
+            poll_interval_seconds, timeout_seconds = _validate_poll_options(poll_interval_seconds, timeout_seconds)
         started = self.request_json("POST", f"/v1/interact/{safe_id}", body=payload)
         if not wait:
             return started

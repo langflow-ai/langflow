@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import pickle
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -366,3 +367,195 @@ def test_missing_api_key_makes_no_request(monkeypatch: pytest.MonkeyPatch) -> No
 
     request.assert_not_called()
     assert "Lusor API key" in result.data["error"]
+
+
+@pytest.mark.unit
+def test_lfx_pyproject_bundles_floor_requires_1_4_7() -> None:
+    lfx_pyproject = Path(__file__).resolve().parents[4] / "lfx" / "pyproject.toml"
+    content = lfx_pyproject.read_text(encoding="utf-8")
+    assert 'bundles = ["lfx-bundles[all]>=1.4.7,<2.0"]' in content
+
+
+@pytest.mark.unit
+def test_client_poll_clamps_get_timeout_and_preserves_non_poll_timeout() -> None:
+    now = [0.0]
+    seen_timeouts: list[tuple[str, str, float]] = []
+    poll_calls = 0
+
+    def monotonic() -> float:
+        return now[0]
+
+    def sleep(dt: float) -> None:
+        now[0] += dt
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal poll_calls
+        timeout_ext = request.extensions["timeout"]
+        seen_timeouts.append((request.method, request.url.path, float(timeout_ext["read"])))
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            return httpx.Response(202, json={"id": "scr_1"})
+        if request.method == "GET" and request.url.path == "/v1/scrape/scr_1":
+            poll_calls += 1
+            status = "completed" if poll_calls == 3 else "processing"
+            return httpx.Response(200, json={"id": "scr_1", "status": status})
+        if request.method == "GET" and request.url.path == "/v1/interact/int_1":
+            return httpx.Response(200, json={"id": "int_1", "status": "completed"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    transport, _ = _make_transport(handler)
+    with LusorRestClient(
+        api_key=API_KEY,
+        request_timeout=30.0,
+        transport=transport,
+        sleep_fn=sleep,
+        monotonic_fn=monotonic,
+    ) as client:
+        result = client.scrape({"url": "app://settings"}, poll_interval_seconds=2.0, timeout_seconds=5.0)
+        assert result["status"] == "completed"
+        status = client.interact_status("int_1")
+        assert status["id"] == "int_1"
+
+    assert seen_timeouts == [
+        ("POST", "/v1/scrape", 30.0),
+        ("GET", "/v1/scrape/scr_1", 5.0),
+        ("GET", "/v1/scrape/scr_1", 3.0),
+        ("GET", "/v1/scrape/scr_1", 1.0),
+        ("GET", "/v1/interact/int_1", 30.0),
+    ]
+
+
+@pytest.mark.unit
+def test_client_poll_handles_clamped_timeout_exception_and_budget_exhaustion() -> None:
+    now = [0.0]
+
+    def monotonic() -> float:
+        return now[0]
+
+    def sleep(dt: float) -> None:
+        now[0] += dt
+
+    def clamped_timeout_handler(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"]["read"] == 5.0
+        now[0] += 5.0
+        msg = "timed out waiting for status"
+        raise httpx.ReadTimeout(msg, request=request)
+
+    clamped_transport, clamped_requests = _make_transport(clamped_timeout_handler)
+    with (
+        LusorRestClient(
+            api_key=API_KEY,
+            request_timeout=30.0,
+            transport=clamped_transport,
+            sleep_fn=sleep,
+            monotonic_fn=monotonic,
+        ) as client,
+        pytest.raises(LusorTimeoutError) as exc_info,
+    ):
+        client.poll_task("/v1/agent", "agt_1", frozenset({"completed"}), poll_interval_seconds=2.0, timeout_seconds=5.0)
+    assert exc_info.value.error_code == "timeout"
+    assert exc_info.value.task_id == "agt_1"
+    assert len(clamped_requests) == 1
+
+    now[0] = 0.0
+
+    def slow_non_terminal_handler(_request: httpx.Request) -> httpx.Response:
+        now[0] += 2.0
+        return httpx.Response(200, json={"id": "agt_2", "status": "processing"})
+
+    exhausted_transport, exhausted_requests = _make_transport(slow_non_terminal_handler)
+    with (
+        LusorRestClient(
+            api_key=API_KEY,
+            request_timeout=30.0,
+            transport=exhausted_transport,
+            sleep_fn=sleep,
+            monotonic_fn=monotonic,
+        ) as client,
+        pytest.raises(LusorTimeoutError) as exhausted_exc,
+    ):
+        client.poll_task("/v1/agent", "agt_2", frozenset({"completed"}), poll_interval_seconds=2.0, timeout_seconds=5.0)
+    assert exhausted_exc.value.error_code == "timeout"
+    assert exhausted_exc.value.task_id == "agt_2"
+    assert len(exhausted_requests) == 2
+
+    now[0] = 0.0
+
+    def unclamped_timeout_handler(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"]["read"] == 30.0
+        now[0] += 30.0
+        msg = "single request timed out"
+        raise httpx.ReadTimeout(msg, request=request)
+
+    unclamped_transport, _ = _make_transport(unclamped_timeout_handler)
+    with (
+        LusorRestClient(
+            api_key=API_KEY,
+            request_timeout=30.0,
+            transport=unclamped_transport,
+            sleep_fn=sleep,
+            monotonic_fn=monotonic,
+        ) as client,
+        pytest.raises(LusorClientError) as client_exc,
+    ):
+        client.poll_task(
+            "/v1/agent",
+            "agt_3",
+            frozenset({"completed"}),
+            poll_interval_seconds=2.0,
+            timeout_seconds=180.0,
+        )
+    assert not isinstance(client_exc.value, LusorTimeoutError)
+
+
+@pytest.mark.unit
+def test_client_validates_wait_params_before_post_and_preserves_no_wait() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            return httpx.Response(202, json={"id": "scr_1"})
+        if request.method == "POST" and request.url.path == "/v1/interact/int_1":
+            return httpx.Response(202, json={"id": "int_1"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    transport, requests = _make_transport(handler)
+    with LusorRestClient(api_key=API_KEY, transport=transport, sleep_fn=lambda _: None) as client:
+        for bad_kwargs in (
+            {"timeout_seconds": -1},
+            {"timeout_seconds": 0},
+            {"timeout_seconds": float("nan")},
+            {"poll_interval_seconds": -1},
+            {"poll_interval_seconds": 0},
+            {"poll_interval_seconds": float("inf")},
+        ):
+            with pytest.raises(ValueError, match="positive number of seconds"):
+                client.scrape({"url": "app://settings"}, wait=True, **bad_kwargs)
+            with pytest.raises(ValueError, match="positive number of seconds"):
+                client.interact_continue("int_1", {"prompt": "tap ok"}, wait=True, **bad_kwargs)
+
+        with pytest.raises(TypeError, match="positive number of seconds"):
+            client.scrape({"url": "app://settings"}, wait=True, timeout_seconds=True)
+        with pytest.raises(TypeError, match="positive number of seconds"):
+            client.interact_continue("int_1", {"prompt": "tap ok"}, wait=True, poll_interval_seconds=False)
+
+        assert requests == []
+
+        started_scrape = client.scrape(
+            {"url": "app://settings"},
+            wait=False,
+            timeout_seconds=-1,
+            poll_interval_seconds=-1,
+        )
+        assert started_scrape == {"id": "scr_1"}
+
+        started_continue = client.interact_continue(
+            "int_1",
+            {"prompt": "tap ok"},
+            wait=False,
+            timeout_seconds=-1,
+            poll_interval_seconds=-1,
+        )
+        assert started_continue == {"id": "int_1"}
+
+    assert [(req.method, req.url.path) for req in requests] == [
+        ("POST", "/v1/scrape"),
+        ("POST", "/v1/interact/int_1"),
+    ]
