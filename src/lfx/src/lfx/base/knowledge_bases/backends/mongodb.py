@@ -455,7 +455,7 @@ class MongoAtlasIndexManager:
         ]
         model = SearchIndexModel(definition={"fields": fields}, name=INDEX_NAME, type="vectorSearch")
         try:
-            if await self._create_collection():
+            if await self._create_collection() or await self.is_unfinished():
                 await self._clear_leftover_index()
             # Regular indexes on the filter keys too: the search index can't serve a count or a
             # delete by job or session, which would otherwise scan the whole collection.
@@ -492,14 +492,24 @@ class MongoAtlasIndexManager:
             return False
         return True
 
+    async def is_unfinished(self) -> bool:
+        """Say whether an earlier ``create`` stopped before it had cleared a deleted KB's index.
+
+        ``create`` makes the regular indexes right after that, so an empty collection without them
+        was cut off earlier, and a vector index listed on it is not to be trusted.
+        """
+        if set(await self._collection.index_information()) - {"_id_"}:
+            return False
+        return await self._collection.find_one({}, {"_id": 1}) is None
+
     async def _clear_leftover_index(self) -> None:
         """Remove the index of a deleted KB from the collection this call just created.
 
         Atlas forgets a dropped collection's search index in the background. Recreate the
         collection under the same name before that, and the old index shows up on it, still
         "ready". Creating the new index then does nothing, the old one disappears, and the
-        chunks can't be searched. A collection created a moment ago has no index of its own,
-        so whatever is listed is a leftover.
+        chunks can't be searched. A collection that ``create`` hasn't finished has no index of its
+        own, so whatever is listed is a leftover.
 
         Raises:
             RuntimeError: Atlas still lists the old index after ``LEFTOVER_INDEX_TIMEOUT_S``.
@@ -736,7 +746,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         await self.ensure_ready()
         indexes = self._indexes()
         vector = await indexes.vector_field()
-        if vector is None:
+        if vector is None or await indexes.is_unfinished():
             vector = await indexes.create(dimension, self.similarity)
             await indexes.wait_until_queryable()
         if vector is not None and vector["numDimensions"] != dimension:
