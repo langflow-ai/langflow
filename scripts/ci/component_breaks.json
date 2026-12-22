@@ -130,12 +130,12 @@
       "target_version": "1.15.0"
     },
     {
-      "id": "2a785d9fad30ede300f7d090df898cf76f78b98b3b711b95edf01c6730746530",
+      "id": "5756327b2835d4ea1d33fa61d4b42105529db7757f7179161ec8d8fd87ec3ff6",
       "reason": "Accept the documented Perplexity Temperature input change from a slider to an optional number field.",
-      "release_note": "docs/release_notes/compatibility/lfx-bundles-2a785d9fad30.md",
+      "release_note": "docs/release_notes/compatibility/lfx-bundles-5756327b2835.md",
       "distribution": "lfx-bundles",
       "source_version": "1.4.6",
-      "target_version": "1.4.7"
+      "target_version": "1.4.8"
     }
   ]
 }
