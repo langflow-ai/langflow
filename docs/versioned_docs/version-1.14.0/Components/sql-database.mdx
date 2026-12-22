@@ -19,6 +19,34 @@ If a network database requires a local TLS certificate or key file, an administr
 
 For CQL queries, see the [**DataStax** bundle](/bundles-datastax).
 
+## Install a database driver
+
+The **SQL Database** component uses SQLAlchemy, which requires a Python driver for your database.
+If the driver isn't installed, the component fails with a `No module named` error.
+
+* **PostgreSQL**: The driver is included in the Langflow Docker image.
+For Python package installations, run `uv pip install "langflow[postgresql]"`.
+Use the URL format `postgresql://USER:PASSWORD@HOST:5432/DATABASE`.
+
+* **MySQL**: The driver isn't included.
+Run `uv pip install pymysql`, and then use the URL format `mysql+pymysql://USER:PASSWORD@HOST:3306/DATABASE`.
+
+Install the driver in the same Python environment as Langflow.
+For Langflow Desktop and other installation methods, see [Install custom dependencies](/install-custom-dependencies).
+
+For Docker deployments, add the driver to a custom image, because packages installed in a running container are lost when the container is recreated.
+For example:
+
+```dockerfile
+FROM langflowai/langflow:latest
+RUN uv pip install pymysql
+```
+
+For more information, see [Add custom code or dependencies](/deployment-docker#customize-the-langflow-docker-image).
+
+Langflow blocks connections to `localhost` and private network addresses by default.
+If your database is on one of these hosts, add the host to [`LANGFLOW_SSRF_ALLOWED_HOSTS`](/api-keys-and-authentication#ssrf-protection), such as `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost`.
+
 ## Query an SQL database with natural language prompts
 
 The following example demonstrates how to use the **SQL Database** component in a flow, and then modify the component to support natural language queries through an **Agent** component.
@@ -78,6 +106,10 @@ Instead, you only need to provide enough context for the agent to understand tha
 2. Add an **SQL Database** component to your flow.
 
 3. In the **Database URL** field, add the connection string for your database, such as `sqlite:///test.db`.
+
+    SQLite is blocked by default.
+    To use the SQLite database in this example, start Langflow with `LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS=false`.
+    This setting also lets anyone who can build flows read files on the server, so use it only in trusted single-tenant deployments.
 
     At this point, you can enter an SQL query in the **SQL Query** field or use the [port](/concepts-components#component-ports) to pass a query from another component, such as a **Chat Input** component.
     If you need more space, click <Icon name="Expand" aria-hidden="true"/> **Expand** to open a full-screen text field.

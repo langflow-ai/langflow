@@ -32,7 +32,7 @@ Use the URL format `postgresql://USER:PASSWORD@HOST:5432/DATABASE`.
 Run `uv pip install pymysql`, and then use the URL format `mysql+pymysql://USER:PASSWORD@HOST:3306/DATABASE`.
 
 Install the driver in the same Python environment as Langflow.
-For Langflow Desktop and other installation methods, see [Install custom dependencies](../Develop/install-custom-dependencies.mdx).
+For Langflow Desktop and other installation methods, see [Install custom dependencies](/install-custom-dependencies).
 
 For Docker deployments, add the driver to a custom image, because packages installed in a running container are lost when the container is recreated.
 For example:
@@ -42,10 +42,10 @@ FROM langflowai/langflow:latest
 RUN uv pip install pymysql
 ```
 
-For more information, see [Add custom code or dependencies](../Deployment/deployment-docker.mdx#customize-the-langflow-docker-image).
+For more information, see [Add custom code or dependencies](/deployment-docker#customize-the-langflow-docker-image).
 
 Langflow blocks connections to `localhost` and private network addresses by default.
-If your database is on one of these hosts, add the host to [`LANGFLOW_SSRF_ALLOWED_HOSTS`](../Develop/api-keys-and-authentication.mdx#ssrf-protection), such as `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost`.
+If your database is on one of these hosts, add the host to [`LANGFLOW_SSRF_ALLOWED_HOSTS`](/api-keys-and-authentication#ssrf-protection), such as `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost`.
 
 ## Query an SQL database with natural language prompts
 
