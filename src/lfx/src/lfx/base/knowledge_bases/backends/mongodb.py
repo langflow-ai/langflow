@@ -561,7 +561,8 @@ class MongoAtlasIndexManager:
         while await self.search_indexes():
             if time.monotonic() >= deadline:
                 # Without the collection, the retry starts here again instead of trusting the old index.
-                await self._collection.drop()
+                if await self._collection.find_one({}, {"_id": 1}) is None:  # never one with data
+                    await self._collection.drop()
                 msg = (
                     "MongoDB Atlas is still removing the old index of a deleted knowledge base. Try again in a minute."
                 )
