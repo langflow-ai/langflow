@@ -88,9 +88,9 @@
       "providers": [
         "lfx-docling"
       ],
-      "requested": ">=0.3.0,<1.0.0",
-      "requirement": "lfx-docling==0.3.0",
-      "resolved_version": "0.3.0"
+      "requested": ">=0.4.1,<1.0.0",
+      "requirement": "lfx-docling==0.4.1",
+      "resolved_version": "0.4.1"
     },
     {
       "distribution": "lfx-github",
@@ -128,9 +128,9 @@
       "providers": [
         "lfx-ibm"
       ],
-      "requested": ">=0.4.1,<1.0.0",
-      "requirement": "lfx-ibm==0.4.1",
-      "resolved_version": "0.4.1"
+      "requested": ">=0.5.0,<1.0.0",
+      "requirement": "lfx-ibm==0.5.0",
+      "resolved_version": "0.5.0"
     },
     {
       "distribution": "lfx-jira",
@@ -168,9 +168,9 @@
       "providers": [
         "lfx-openai"
       ],
-      "requested": ">=0.2.1,<1.0.0",
-      "requirement": "lfx-openai==0.2.1",
-      "resolved_version": "0.2.1"
+      "requested": ">=0.3.0,<1.0.0",
+      "requirement": "lfx-openai==0.3.0",
+      "resolved_version": "0.3.0"
     },
     {
       "distribution": "lfx-openai-compatible",
@@ -238,9 +238,9 @@
       "providers": [
         "lfx-toolguard"
       ],
-      "requested": ">=0.3.5,<1.0.0",
-      "requirement": "lfx-toolguard==0.3.5",
-      "resolved_version": "0.3.5"
+      "requested": ">=0.4.1,<1.0.0",
+      "requirement": "lfx-toolguard==0.4.1",
+      "resolved_version": "0.4.1"
     },
     {
       "distribution": "lfx-vllm",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:d1efa66e6cc54ea0",
+  "profile_digest": "sha256:c04d32203633feef",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -298,6 +298,6 @@
     "lfx-vllm",
     "lfx-whatsapp"
   ],
-  "python": ">=3.11,<3.15",
+  "python": ">=3.11,<3.16",
   "schema_version": 1
 }

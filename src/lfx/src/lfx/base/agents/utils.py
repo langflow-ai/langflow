@@ -1,3 +1,4 @@
+import contextlib
 import os
 import re
 from collections.abc import Callable, Sequence
@@ -11,7 +12,7 @@ from langchain_classic.agents import (
 )
 from langchain_classic.agents.xml.base import render_text_description
 from langchain_core.language_models import BaseLanguageModel
-from langchain_core.messages import BaseMessage
+from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.prompts import BasePromptTemplate, ChatPromptTemplate
 from langchain_core.tools import BaseTool
 from pydantic import BaseModel
@@ -39,6 +40,55 @@ class AgentSpec(BaseModel):
     prompt: Any | None = None
     fields: list[str]
     hub_repo: str | None = None
+
+
+# Message.from_lc_message stores a LangChain SystemMessage with this sender.
+SYSTEM_SENDER = "System"
+
+
+def history_item_to_lc_message(item: Data | Message) -> BaseMessage:
+    """Convert one chat-history item for an agent, keeping a LangChain system rule a system message.
+
+    ``to_lc_message`` sends every sender but User as an assistant turn. It also converts component
+    inputs and LangChain memories, where a system message could leave a request with no user turn,
+    so only an agent's history restores the role, and only for a message built in memory, such as
+    ``Message.from_lc_message`` on a LangChain memory's SystemMessage. A stored row's sender can be
+    edited by a shared-playground visitor, so stored rows (they carry an id) and plain Data keep the
+    assistant mapping rather than gain system authority.
+    """
+    if isinstance(item, Message) and item.sender == SYSTEM_SENDER and getattr(item, "id", None) is None:
+        return SystemMessage(content=item.text if isinstance(item.text, str) else "")
+    return item.to_lc_message()
+
+
+def _install_anthropic_empty_system_fix() -> None:
+    """Install the Anthropic request fix for an agent prompt left blank.
+
+    A blank agent prompt is still sent as an empty system message, and merged with a system rule it
+    becomes an empty text block that Anthropic refuses. The fix patches ChatAnthropic itself, which
+    the anthropic bundle's model also is, but only once its module is imported.
+    """
+    with contextlib.suppress(ImportError):
+        import lfx.base.models.anthropic_chat_model  # noqa: F401
+
+
+def system_messages_first(messages: list[BaseMessage]) -> list[BaseMessage]:
+    """Merge an agent history's system rules into one system message ahead of the other turns.
+
+    Anthropic refuses a system message that follows another turn, and some chat templates allow
+    only one more after the agent's own prompt. Each rule text is kept once, in stored order.
+    """
+    rules: list[str] = []
+    turns: list[BaseMessage] = []
+    for message in messages:
+        if not isinstance(message, SystemMessage):
+            turns.append(message)
+        elif message.text.strip() and message.text not in rules:
+            rules.append(message.text)
+    if not rules:
+        return turns
+    _install_anthropic_empty_system_fix()
+    return [SystemMessage(content="\n\n".join(rules)), *turns]
 
 
 def data_to_messages(data: list[Data | Message]) -> list[BaseMessage]:

@@ -16,7 +16,7 @@ from lfx.utils.util_strings import escape_like_pattern
 from sqlalchemy import literal, null, or_, text, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import selectinload
-from sqlmodel import select
+from sqlmodel import col, select
 
 from langflow.api.utils import (
     CurrentActiveUser,
@@ -2222,9 +2222,9 @@ async def update_project(
         existing_project = await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=project_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=current_user.id,
         )
     except Exception as e:
@@ -2418,9 +2418,9 @@ async def delete_project(
         return await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=project_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=current_user.id,
         )
 
@@ -2608,9 +2608,9 @@ async def download_file(
     project = await authorized_or_owner_scoped(
         session,
         Folder,
-        id_column=Folder.id,
+        id_column=col(Folder.id),
         resource_id=project_id,
-        owner_column=Folder.user_id,
+        owner_column=col(Folder.user_id),
         owner_id=current_user.id,
     )
     if not project:
