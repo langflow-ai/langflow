@@ -91,3 +91,18 @@ class TestDataFrameSchema:
         assert list(ordered.columns) == ["TEXT", metadata_column, "category", "session_id", "_trace"]
         assert ordered.iloc[0].tolist() == ["hello", "value", "news", "s1", "t1"]
         assert list(data_frame.columns) == original_columns
+
+    def test_to_message_preserves_leading_zeros_and_blank_missing_cells(self):
+        """Keep text columns exact when rendered to markdown via Table.to_message."""
+        empty_table = DataFrame({"id": ["00123", float("nan"), "007"], "qty": [2, 1, 3]})
+        empty_markdown = empty_table.to_message().text
+        empty_rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in empty_markdown.splitlines()[2:]]
+        assert empty_rows == [["00123", "2"], ["", "1"], ["007", "3"]]
+        assert "nan" not in empty_markdown.lower()
+
+        decimal_table = DataFrame({"id": ["a", "b"], "qty": ["2", "00.1"]})
+        decimal_markdown = decimal_table.to_message().text
+        decimal_rows = [
+            [cell.strip() for cell in line.strip("|").split("|")] for line in decimal_markdown.splitlines()[2:]
+        ]
+        assert decimal_rows == [["a", "2"], ["b", "00.1"]]

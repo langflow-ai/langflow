@@ -5,7 +5,9 @@ to the full table width, so a multiline cell used to inflate a 242 KB row into 1
 markdown (Loop.done -> Chat Output took workers down with OOMKilled).
 """
 
+import pandas as pd
 import pytest
+from langflow.helpers.data import safe_convert as legacy_safe_convert
 from lfx.helpers.data import safe_convert
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
@@ -77,3 +79,66 @@ def test_should_preserve_integer_ids_when_a_table_has_decimal_columns(first_id, 
 
     rows = [[cell.strip() for cell in line.strip("|").split("|")] for line in markdown.splitlines()[2:]]
     assert rows == [[str(first_id), "0.5"], [str(first_id + 1), "0.25"]]
+
+
+def _markdown_rows(markdown: str) -> list[list[str]]:
+    return [[cell.strip() for cell in line.strip("|").split("|")] for line in markdown.splitlines()[2:]]
+
+
+@pytest.mark.parametrize("missing", [float("nan"), None, pd.NA], ids=["nan", "none", "pd_na"])
+@pytest.mark.parametrize("clean_data", [False, True])
+def test_should_preserve_leading_zeros_and_blank_missing_cells_in_text_columns(missing, clean_data):
+    table = DataFrame({"id": ["00123", missing, "007"], "qty": [2, 1, 3]})
+
+    markdown = safe_convert(table, clean_data=clean_data)
+
+    assert _markdown_rows(markdown) == [["00123", "2"], ["", "1"], ["007", "3"]]
+    assert "nan" not in markdown.lower()
+
+
+@pytest.mark.parametrize("clean_data", [False, True])
+def test_should_preserve_zero_padded_decimals_in_text_columns(clean_data):
+    decimal_table = DataFrame({"id": ["a", "b"], "qty": ["2", "00.1"]})
+    mixed_table = DataFrame({"id": ["00123", "1.5"], "qty": [2, 1]})
+
+    assert _markdown_rows(safe_convert(decimal_table, clean_data=clean_data)) == [["a", "2"], ["b", "00.1"]]
+    assert _markdown_rows(safe_convert(mixed_table, clean_data=clean_data)) == [["00123", "2"], ["1.5", "1"]]
+
+
+@pytest.mark.parametrize("clean_data", [False, True])
+def test_should_preserve_text_literals_alongside_missing_cells(clean_data):
+    table = DataFrame({"code": ["00123", "nan", float("nan"), "-007", "+008", "1e5"]})
+
+    markdown = safe_convert(table, clean_data=clean_data)
+
+    assert _markdown_rows(markdown) == [["00123"], ["nan"], [""], ["-007"], ["+008"], ["1e5"]]
+
+
+def test_should_handle_duplicate_headers_with_zero_padded_text_and_missing_cell():
+    table = DataFrame(pd.DataFrame([["00123", 2], [float("nan"), 1]], columns=["id", "id"]))
+
+    markdown = safe_convert(table)
+
+    assert _markdown_rows(markdown) == [["00123", "2"], ["", "1"]]
+    assert "nan" not in markdown.lower()
+
+
+def test_should_preserve_nullable_integers_and_blank_missing_cells():
+    table = DataFrame({"id": pd.Series([1_234_567, pd.NA, 1_234_568], dtype="Int64")})
+
+    markdown = safe_convert(table)
+
+    assert _markdown_rows(markdown) == [["1234567"], [""], ["1234568"]]
+    assert "nan" not in markdown.lower()
+
+
+def test_should_preserve_leading_zeros_and_blank_missing_cells_in_legacy_safe_convert():
+    empty_table = DataFrame({"id": ["00123", float("nan"), "007"], "qty": [2, 1, 3]})
+    decimal_table = DataFrame({"id": ["a", "b"], "qty": ["2", "00.1"]})
+
+    empty_markdown = legacy_safe_convert(empty_table)
+    decimal_markdown = legacy_safe_convert(decimal_table)
+
+    assert _markdown_rows(empty_markdown) == [["00123", "2"], ["", "1"], ["007", "3"]]
+    assert "nan" not in empty_markdown.lower()
+    assert _markdown_rows(decimal_markdown) == [["a", "2"], ["b", "00.1"]]
