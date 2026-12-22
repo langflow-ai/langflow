@@ -1235,8 +1235,8 @@ class GuardrailsV2Component(GuardrailsComponent):
             name="checking_method",
             display_name="Checking Method",
             info=(
-                "AI checks preserves the original Guardrails behavior. Rules + AI combines known patterns "
-                "with AI checks. Rules only checks known patterns and has limited coverage."
+                "AI checks preserves the original Guardrails behavior. Rules + AI checks known patterns first, "
+                "then evaluates content using AI as needed. Rules only checks known patterns and has limited coverage."
             ),
             options=["AI checks", "Rules + AI", "Rules only"],
             value="AI checks",

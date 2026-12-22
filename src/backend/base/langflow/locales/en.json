@@ -1992,7 +1992,7 @@
   "components.guardrailvalidatorv2.inputs.blocked_topics.display_name.e4e7ae0d": "Blocked Topics",
   "components.guardrailvalidatorv2.inputs.blocked_topics.info.2cf412cb": "One word or phrase per line. Matching messages are blocked.",
   "components.guardrailvalidatorv2.inputs.checking_method.display_name.eab9117a": "Checking Method",
-  "components.guardrailvalidatorv2.inputs.checking_method.info.293c811d": "AI checks preserves the original Guardrails behavior. Rules + AI combines known patterns with AI checks. Rules only checks known patterns and has limited coverage.",
+  "components.guardrailvalidatorv2.inputs.checking_method.info.9e248697": "AI checks preserves the original Guardrails behavior. Rules + AI checks known patterns first, then evaluates content using AI as needed. Rules only checks known patterns and has limited coverage.",
   "components.guardrailvalidatorv2.inputs.classification_markers.display_name.b978e7f4": "Sensitive Document Labels",
   "components.guardrailvalidatorv2.inputs.classification_markers.info.2f68e31e": "Labels such as 'Confidential', one per line. Organization names, when configured, must precede them.",
   "components.guardrailvalidatorv2.inputs.custom_blocklist.display_name.0290c296": "Blocked Words and Phrases",
