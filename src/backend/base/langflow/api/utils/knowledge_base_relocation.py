@@ -369,6 +369,13 @@ async def _drop_partial_target(
     """
     try:
         if await _row_since_read(record) == "deleted":
+            # A store is named after its owner and KB, so a KB created meanwhile under the same name uses this one.
+            if await _name_was_reused(record):
+                result.warnings.append(
+                    f"left the copied target in place: a new knowledge base named {record.name!r} uses it now, "
+                    "and it may hold some of the deleted one's chunks"
+                )
+                return
             # No row is left to point at the store, and a later KB of the same name would inherit it.
             await target.delete_collection()
             return
@@ -594,6 +601,17 @@ async def _row_since_read(record: KnowledgeBaseRecord) -> Literal["deleted", "ch
     # The columns the repoint needs unchanged.
     routing = ("user_id", "name", "backend_type", "backend_config", "storage_generation", "storage_state")
     return "changed" if any(getattr(row, column) != getattr(record, column) for column in routing) else None
+
+
+async def _name_was_reused(record: KnowledgeBaseRecord) -> bool:
+    """Whether another knowledge base now has the owner and name that ``record`` had."""
+    async with session_scope() as session:
+        query = select(KnowledgeBaseRecord.id).where(
+            KnowledgeBaseRecord.user_id == record.user_id,
+            KnowledgeBaseRecord.name == record.name,
+            KnowledgeBaseRecord.id != record.id,
+        )
+        return (await session.exec(query)).first() is not None
 
 
 async def _repoint(
