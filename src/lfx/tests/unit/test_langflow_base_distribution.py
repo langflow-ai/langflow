@@ -93,12 +93,22 @@ def test_langflow_base_default_is_service_complete_without_extensions_or_torch()
 
 
 @pytest.mark.parametrize(
-    "dependency",
-    ["dynaconf", "ibm-watsonx-ai", "langchain-ibm", "openinference-instrumentation-langchain"],
+    ("distribution", "dependency"),
+    [
+        ("src/backend/base", "dynaconf"),
+        ("src/backend/base", "ibm-watsonx-ai"),
+        ("src/backend/base", "langchain-ibm"),
+        ("src/backend/base", "openinference-instrumentation-langchain"),
+        ("src/bundles/ibm", "ibm-watsonx-ai"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-clients"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-core"),
+        ("src/bundles/ibm", "langchain-ibm"),
+        ("src/bundles/toolguard", "toolguard"),
+    ],
 )
-def test_langflow_base_omits_dependencies_that_reject_python_315(dependency):
-    """The current releases declare Requires-Python <3.15, so ``uv pip check`` rejects them on 3.15."""
-    project = _load_pyproject(BASE_ROOT / "pyproject.toml")["project"]
+def test_default_install_omits_dependencies_that_reject_python_315(distribution, dependency):
+    """These releases declare Requires-Python <3.15, so pip cannot install Langflow on 3.15 while it needs them."""
+    project = _load_pyproject(REPO_ROOT / distribution / "pyproject.toml")["project"]
     requirements = [
         requirement for value in project["dependencies"] if (requirement := Requirement(value)).name == dependency
     ]
