@@ -1005,6 +1005,33 @@ async def _search_indexes(backend: MongoAtlasBackend) -> list[dict]:
     return [i async for i in await backend._collection().list_search_indexes()]
 
 
+@pytest.mark.parametrize("has_index", [True, False])
+async def test_deleting_a_kb_drops_its_index_before_the_collection(monkeypatch: pytest.MonkeyPatch, *, has_index: bool):
+    # An index dropped together with its collection counts towards the cluster's index limit for
+    # about 20 more seconds. A KB that never had an upload has no index to drop.
+    from pymongo.errors import OperationFailure
+
+    dropped = []
+
+    class _Collection:
+        async def drop_search_index(self, name: str) -> None:
+            dropped.append(name)
+            if not has_index:
+                msg = "index not found"
+                raise OperationFailure(msg)
+
+        async def drop(self) -> None:
+            dropped.append("collection")
+
+    async def ready() -> None: ...
+
+    backend = make_backend("mongodb://db.example.com")
+    monkeypatch.setattr(backend, "ensure_ready", ready)
+    monkeypatch.setattr(backend, "_collection", _Collection)
+    await backend.delete_collection()
+    assert dropped == [mongodb.INDEX_NAME, "collection"]
+
+
 class TestLifecycle:
     async def test_count_and_read_only_count(self, atlas_backend, embeddings):
         backend = atlas_backend()
