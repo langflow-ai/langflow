@@ -697,8 +697,11 @@ def _convert_mcp_result(result: Any) -> Any:
             # Unsupported block type (resource, resource_link, audio, …):
             # serialise to JSON text so no content is lost on the agent path.
             try:
-                raw_text = json.dumps(block.model_dump(), ensure_ascii=False)
-            except AttributeError:
+                # mode="json" so SDK fields like ResourceLink.uri (AnyUrl)
+                # serialise to strings instead of raising TypeError here,
+                # after the tool call has already taken effect.
+                raw_text = json.dumps(block.model_dump(mode="json"), ensure_ascii=False)
+            except (AttributeError, TypeError, ValueError):
                 raw_text = json.dumps({"type": block_type, "raw": str(block)}, ensure_ascii=False)
             blocks.append({"type": "text", "text": raw_text})
     return blocks
