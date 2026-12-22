@@ -46,6 +46,7 @@ import asyncio
 import contextlib
 import math
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -88,10 +89,12 @@ EMBEDDING_FIELD = "embedding"
 # Metadata keys a search or delete can filter on. Atlas only filters on fields the
 # index declares, so the memory base keys must be here from the start.
 FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
-# Atlas builds an index in the background. Wait this long on the first upload before writing anyway.
-INDEX_READY_TIMEOUT_S = 60
-# How long to wait for Atlas to forget the index of a deleted KB that had the same name.
-LEFTOVER_INDEX_TIMEOUT_S = 60
+# How long to wait for Atlas to forget the index of a deleted KB that had the same name. The upload
+# holds the KB's storage lock meanwhile, and other calls give up on that after 30 seconds.
+LEFTOVER_INDEX_TIMEOUT_S = 20
+# A host as a user may write it. Anything else, such as "#", can mean one host to the allow list and
+# another to pymongo.
+PLAIN_HOST = re.compile(r"[a-z0-9._:\[\]-]+")
 # The server's code for "collection already exists", when two creates race past pymongo's own check.
 NAMESPACE_EXISTS_CODE = 48
 # Chunks per bulk write. Small enough that a retry after a dropped connection is cheap.
@@ -222,8 +225,18 @@ class MongoAtlasUriPolicy:
         """
         self._check_scheme(uri)
         self._check_server_only_options(uri)
-        self._check_allow_list(uri)
-        self._check_resolved_hosts(uri)
+        try:
+            self._check_allow_list(uri)
+            self._check_resolved_hosts(uri)
+        except SSRFProtectionError as exc:
+            # Both name the host or its address. A user may use a variable without being able to read it.
+            logger.warning("MongoDB connection string from variable %s refused: %s", self.uri_variable, exc)
+            msg = (
+                f"The MongoDB connection string from variable {self.uri_variable!r} points to a host that Langflow "
+                "can't resolve or isn't allowed to reach. Ask your administrator to check the server log, "
+                "LANGFLOW_KB_ALLOWED_HOSTS and LANGFLOW_SSRF_ALLOWED_HOSTS."
+            )
+            raise SSRFProtectionError(msg) from None
 
     def _check_scheme(self, uri: str) -> None:
         """Require ``mongodb://`` or ``mongodb+srv://``.
@@ -255,9 +268,13 @@ class MongoAtlasUriPolicy:
         ``evil.test`` through. See ``destination_policy`` for the rules.
 
         Raises:
+            ValueError: A user's URI names no host, or one that isn't written plainly.
             SSRFProtectionError: A host is not allowed.
         """
-        for host in mongodb_hosts(uri):
+        hosts = mongodb_hosts(uri)
+        if self.source != "environment" and not (hosts and all(map(PLAIN_HOST.fullmatch, hosts))):
+            raise ValueError(self.invalid)
+        for host in hosts:
             where = f"Langflow variable {self.uri_variable!r}"
             enforce_kb_destination(f"mongodb://{host}", source=self.source, description=where)
 
@@ -454,14 +471,28 @@ class MongoAtlasIndexManager:
             msg = "This MongoDB server doesn't support Atlas Vector Search. Use Atlas, or Atlas Local for development."
             raise BackendConfigurationError(msg) from exc
 
-    async def vector_field(self) -> dict[str, Any] | None:
+    async def vector_field(self, *, for_upload: bool = False) -> dict[str, Any] | None:
         """Read the vector field of the index.
+
+        Args:
+            for_upload: Refuse an index that Atlas failed to build. It never becomes searchable,
+                so the KB would keep taking files that no search finds.
 
         Returns:
             The field's definition, such as ``{"type": "vector", "numDimensions": 384,
             "similarity": "cosine", ...}``, or None when the index doesn't exist yet.
+
+        Raises:
+            BackendConfigurationError: ``for_upload`` is set and the index failed to build.
         """
         for index in await self.search_indexes():
+            if for_upload and index.get("status") == "FAILED":
+                logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
+                msg = (
+                    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
+                    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
+                )
+                raise BackendConfigurationError(msg)
             definition = index.get("latestDefinition") or {}
             return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
         return None
@@ -600,21 +631,6 @@ class MongoAtlasIndexManager:
             msg = "This knowledge base's vector index is missing in MongoDB Atlas. Upload a file to rebuild it."
             raise BackendConfigurationError(msg)
         return None
-
-    async def wait_until_queryable(self) -> None:
-        """Wait until Atlas can search the new index, for at most ``INDEX_READY_TIMEOUT_S``.
-
-        Not waiting long enough is not an error: writes work while the index builds, and a
-        search in the meantime says "still indexing".
-        """
-        deadline = time.monotonic() + INDEX_READY_TIMEOUT_S
-        while time.monotonic() < deadline:
-            if any(index.get("queryable") for index in await self.search_indexes()):
-                return
-            await asyncio.sleep(1)
-        logger.warning(
-            "MongoDB Atlas index for KB %s is still building after %ss", self._kb_name, INDEX_READY_TIMEOUT_S
-        )
 
 
 class MongoAtlasChunkWriter:
@@ -1015,6 +1031,8 @@ class MongoAtlasErrors:
     # Out of disk on a dedicated cluster. A shared tier says "over your space quota" with
     # Atlas's generic 8000 instead, which it also uses for throttling, so the text decides.
     OUT_OF_DISK_CODE = 14031
+    # Atlas also reports a missing role with its generic 8000, so there only the text tells.
+    NOT_ALLOWED_TEXT = "not allowed to do action"
 
     @classmethod
     def explain(cls, exc: Exception) -> str:
@@ -1033,6 +1051,8 @@ class MongoAtlasErrors:
             return "MongoDB Atlas needs the pymongo package. Install Langflow's 'mongodb' extra."
         from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
+        if isinstance(exc, OperationFailure) and cls.lacks_role(exc):
+            return "The MongoDB Atlas user isn't allowed to do this. It needs the readWrite role on the database."
         if isinstance(exc, OperationFailure) and exc.code in cls.AUTH_FAILED_CODES:
             return "MongoDB Atlas authentication failed. Check the user name and password in the connection string."
         if isinstance(exc, ServerSelectionTimeoutError):
@@ -1041,6 +1061,18 @@ class MongoAtlasErrors:
                 "server's IP address is on the Atlas Network Access list."
             )
         return "MongoDB Atlas connection failed. See the server log for details."
+
+    @classmethod
+    def lacks_role(cls, exc: Exception) -> bool:
+        """Say whether the server refused a command because the user lacks a role for it.
+
+        Args:
+            exc: The ``OperationFailure`` the command raised.
+
+        Returns:
+            True for a missing role, False for a wrong password or anything else.
+        """
+        return getattr(exc, "code", None) == cls.UNAUTHORIZED_CODE or cls.NOT_ALLOWED_TEXT in str(exc).lower()
 
     @classmethod
     def index_refused(cls, exc: Exception) -> BackendConfigurationError:
@@ -1052,7 +1084,7 @@ class MongoAtlasErrors:
         Returns:
             The error to raise. Atlas's own reason goes to the log, not into the message.
         """
-        if getattr(exc, "code", None) == cls.UNAUTHORIZED_CODE:
+        if cls.lacks_role(exc):
             return BackendConfigurationError(
                 "The MongoDB Atlas user can't create collections or search indexes. It needs readWrite."
             )
@@ -1117,7 +1149,7 @@ class MongoAtlasErrors:
             msg = "A chunk is larger than MongoDB's 16 MB document limit. Use a smaller chunk size."
         elif cls.OUT_OF_DISK_CODE in codes or "space quota" in cls.server_text(exc).lower():
             msg = "MongoDB Atlas refused the write: the cluster's storage is full."
-        elif cls.UNAUTHORIZED_CODE in codes:
+        elif cls.UNAUTHORIZED_CODE in codes or cls.NOT_ALLOWED_TEXT in cls.server_text(exc).lower():
             msg = "The MongoDB Atlas user can't write to this database. It needs readWrite."
         else:
             return None
@@ -1320,11 +1352,11 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             return
         await self.ensure_ready()
         indexes = self._indexes()
-        vector = await indexes.vector_field()
+        vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
             await self._ensure_data_is_here()  # else this upload would start a second copy elsewhere
+            # Atlas builds the index in the background. Writes work meanwhile, and a search says so.
             vector = await indexes.create(dimension, self.similarity)
-            await indexes.wait_until_queryable()
         if vector is not None and vector["numDimensions"] != dimension:
             raise MongoAtlasErrors.dimension_mismatch(self.kb_name, vector["numDimensions"], dimension)
         self._index_dimension = dimension
