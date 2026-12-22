@@ -1,0 +1,368 @@
+"""Unit tests for the Lusor bundle client and components with mocked HTTP calls."""
+
+from __future__ import annotations
+
+import json
+import pickle
+from typing import Any
+from unittest.mock import patch
+
+import httpx
+import pytest
+from lfx.custom.custom_component.component import Component
+from lfx_bundles.lusor import (
+    LusorAgentComponent,
+    LusorInteractComponent,
+    LusorScrapeComponent,
+    LusorSearchComponent,
+)
+from lfx_bundles.lusor.lusor_common import (
+    DEFAULT_BASE_URL,
+    LusorClientError,
+    LusorRestClient,
+    LusorTimeoutError,
+    validate_base_url,
+    validate_direct_actions,
+    validate_task_id,
+)
+
+# Placeholder credential for mocked API tests (not a real key).
+API_KEY = "test-lusor-api-key-placeholder"  # pragma: allowlist secret
+
+ALL_COMPONENTS = [
+    LusorScrapeComponent,
+    LusorSearchComponent,
+    LusorInteractComponent,
+    LusorAgentComponent,
+]
+
+
+def _make(component_class: type[Component], **values: Any) -> Any:
+    component = component_class()
+    component.set(**{"api_key": API_KEY, **values})
+    return component
+
+
+def _make_transport(handler: Any) -> tuple[httpx.MockTransport, list[httpx.Request]]:
+    requests: list[httpx.Request] = []
+
+    def _wrapped(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return handler(request)
+
+    return httpx.MockTransport(_wrapped), requests
+
+
+def _mock_client_factory(handler: Any) -> tuple[Any, list[httpx.Request]]:
+    transport, requests = _make_transport(handler)
+    real_cls = LusorRestClient
+
+    def _factory(*args: Any, **kwargs: Any) -> LusorRestClient:
+        kwargs["transport"] = transport
+        kwargs["sleep_fn"] = lambda _: None
+        return real_cls(*args, **kwargs)
+
+    return _factory, requests
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("component_class", ALL_COMPONENTS)
+def test_input_names_do_not_shadow_component_attributes(component_class: type[Component]) -> None:
+    shadowed = [inp.name for inp in component_class.inputs if hasattr(Component, inp.name)]
+    assert not shadowed, f"{component_class.__name__} inputs shadow Component attributes: {shadowed}"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("component_class", ALL_COMPONENTS)
+def test_component_metadata(component_class: type[Component]) -> None:
+    component = component_class()
+    assert component.icon == "Lusor"
+    assert component.documentation.startswith("https://docs.lusor.ai")
+    api_inputs = [inp for inp in component_class.inputs if inp.name == "api_key"]
+    assert len(api_inputs) == 1
+    assert api_inputs[0].required is True
+    assert api_inputs[0].__class__.__name__ == "SecretStrInput"
+    assert any(getattr(inp, "tool_mode", False) for inp in component_class.inputs)
+
+
+@pytest.mark.unit
+def test_validate_base_url_enforces_https_and_strict_loopback() -> None:
+    assert validate_base_url(None) == DEFAULT_BASE_URL
+    assert validate_base_url("") == DEFAULT_BASE_URL
+    assert validate_base_url("https://api.lusor.ai/") == DEFAULT_BASE_URL
+    assert validate_base_url("http://localhost:8787/") == "http://localhost:8787"
+    assert validate_base_url("http://127.0.0.1:8787") == "http://127.0.0.1:8787"
+    assert validate_base_url("http://[::1]:8787") == "http://[::1]:8787"
+
+    invalid_urls = [
+        "http://api.lusor.ai",
+        "http://127.0.0.2:8787",
+        "ftp://api.lusor.ai",
+        "https://user:pass@api.lusor.ai",
+        "https://@api.lusor.ai",
+        "https://api.lusor.ai/@v1",
+        "https://api.lusor.ai/user@host",
+        "http://localhost:8787/@test",
+        "https://api.lusor.ai?foo=bar",
+        "https://api.lusor.ai#frag",
+        "https://api.lusor.ai?",
+        "https://api.lusor.ai#",
+        "https://api.lusor.ai/?",
+        "https://api.lusor.ai/#",
+        "https://api.lusor.ai/a\nb",
+        "https://api.lusor.ai/a b",
+    ]
+    for bad in invalid_urls:
+        with pytest.raises(ValueError, match=r"Lusor API base URL|Plain HTTP"):
+            validate_base_url(bad)
+
+
+@pytest.mark.unit
+def test_validate_task_id_rejects_traversal_and_unsafe_chars() -> None:
+    assert validate_task_id("int_123-abc.1:2") == "int_123-abc.1:2"
+    for bad in ("", " ", ".", "..", "../evil", "id/path", "id?x=1", "id with space"):
+        with pytest.raises(ValueError, match="task_id"):
+            validate_task_id(bad)
+
+
+@pytest.mark.unit
+def test_client_blocks_redirects_and_redacts_secrets() -> None:
+    test_key = "test-lusor-redaction-placeholder"  # pragma: allowlist secret
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/v1/scrape":
+            return httpx.Response(302, headers={"Location": "https://evil.example/leak"})
+        padding = "x" * 290
+        return httpx.Response(
+            401,
+            json={"error": f"unauthorized:{test_key}", "message": f"{padding}{test_key}"},
+        )
+
+    transport, requests = _make_transport(handler)
+    with LusorRestClient(api_key=test_key, transport=transport) as client:
+        assert test_key not in repr(client)
+        assert test_key not in str(client)
+        with pytest.raises(TypeError, match="cannot be pickled"):
+            pickle.dumps(client)
+
+        with pytest.raises(LusorClientError) as redirect_exc:
+            client.scrape({"url": "app://settings"}, wait=False)
+        assert redirect_exc.value.error_code == "redirect_blocked"
+        assert redirect_exc.value.status_code == 302
+        assert test_key not in str(redirect_exc.value)
+
+        with pytest.raises(LusorClientError) as auth_exc:
+            client.interact_status("int_1")
+        assert test_key not in str(auth_exc.value)
+        assert test_key[:10] not in str(auth_exc.value)
+        assert "[REDACTED]" in str(auth_exc.value)
+        assert auth_exc.value.error_code == "unauthorized:[REDACTED]"
+
+    assert len(requests) == 2
+    assert requests[0].headers["X-Api-Key"] == test_key
+
+
+@pytest.mark.unit
+def test_client_poll_timeout_raises_timeout_error() -> None:
+    now = [0.0]
+
+    def monotonic() -> float:
+        return now[0]
+
+    def sleep(dt: float) -> None:
+        now[0] += dt
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"id": "agt_1", "status": "processing"})
+
+    transport, _ = _make_transport(handler)
+    with (
+        LusorRestClient(api_key=API_KEY, transport=transport, sleep_fn=sleep, monotonic_fn=monotonic) as client,
+        pytest.raises(LusorTimeoutError) as exc_info,
+    ):
+        client.poll_task("/v1/agent", "agt_1", frozenset({"completed"}), poll_interval_seconds=2.0, timeout_seconds=5.0)
+    assert exc_info.value.error_code == "timeout"
+    assert exc_info.value.task_id == "agt_1"
+
+
+@pytest.mark.unit
+def test_validate_direct_actions_enforces_zero_based_targeting() -> None:
+    assert validate_direct_actions({"type": "tap", "ref": "e0", "seq": 1}) == {
+        "type": "tap",
+        "ref": "e0",
+        "seq": 1,
+    }
+    assert validate_direct_actions({"type": "tap", "text": "Wi-Fi", "index": 0}) == {
+        "type": "tap",
+        "text": "Wi-Fi",
+        "index": 0,
+    }
+    assert validate_direct_actions({"type": "tap", "x": 120, "y": 240}) == {
+        "type": "tap",
+        "x": 120,
+        "y": 240,
+    }
+    assert validate_direct_actions({"type": "fill", "selector": {"text": "Search", "index": 0}, "text": "hello"}) == {
+        "type": "fill",
+        "selector": {"text": "Search", "index": 0},
+        "text": "hello",
+    }
+
+    with pytest.raises(ValueError, match="bare index"):
+        validate_direct_actions({"type": "tap", "index": 1})
+    with pytest.raises(ValueError, match="bare index"):
+        validate_direct_actions({"type": "fill", "index": 1, "text": "hello"})
+    with pytest.raises(ValueError, match=r"Top-level fill\.index"):
+        validate_direct_actions({"type": "fill", "index": 0, "selector": {"text": "Search"}, "text": "hello"})
+    with pytest.raises(ValueError, match="0-based"):
+        validate_direct_actions({"type": "tap", "text": "OK", "index": -1})
+
+
+@pytest.mark.unit
+def test_scrape_component_executes_and_extracts_markdown() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            body = json.loads(request.content)
+            assert body["url"] == "app://settings/about"
+            assert body["formats"] == ["markdown"]
+            return httpx.Response(202, json={"id": "scr_1", "liveViewUrl": "https://live.lusor.ai/scr_1"})
+        if request.method == "GET" and request.url.path == "/v1/scrape/scr_1":
+            return httpx.Response(200, json={"id": "scr_1", "status": "completed", "data": {"markdown": "# About"}})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    factory, requests = _mock_client_factory(handler)
+    with patch("lfx_bundles.lusor.lusor_scrape.LusorRestClient", side_effect=factory):
+        result = _make(
+            LusorScrapeComponent,
+            url="app://settings/about",
+            formats_json='["markdown"]',
+        ).run_scrape()
+
+    assert result.data["status"] == "completed"
+    assert result.data["liveViewUrl"] == "https://live.lusor.ai/scr_1"
+    assert result.text == "# About"
+    assert len(requests) == 2
+    assert requests[0].headers["X-Api-Key"] == API_KEY
+
+
+@pytest.mark.unit
+def test_search_component_executes_and_validates_inputs() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/search":
+            body = json.loads(request.content)
+            assert body == {"query": "espresso", "app": "tiktok", "limit": 2, "read": "hybrid"}
+            return httpx.Response(202, json={"id": "sea_1"})
+        if request.method == "GET" and request.url.path == "/v1/search/sea_1":
+            return httpx.Response(200, json={"id": "sea_1", "status": "completed", "data": [{"caption": "latte"}]})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    factory, requests = _mock_client_factory(handler)
+    with patch("lfx_bundles.lusor.lusor_search.LusorRestClient", side_effect=factory):
+        result = _make(LusorSearchComponent, query="espresso", app="tiktok", limit=2).run_search()
+        bad = _make(LusorSearchComponent, query="  ", app="tiktok").run_search()
+
+    assert result.data["status"] == "completed"
+    assert len(requests) == 2
+    assert "Enter a search query" in bad.data["error"]
+
+
+@pytest.mark.unit
+def test_interact_component_start_continue_status_stop_and_targeting_validation() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        if method == "POST" and path == "/v1/interact":
+            return httpx.Response(202, json={"id": "int_1"})
+        if method == "POST" and path == "/v1/interact/int_1":
+            body = json.loads(request.content)
+            assert body["code"] == "await page.tap('e0')"
+            return httpx.Response(202, json={"id": "int_1"})
+        if method == "GET" and path == "/v1/interact/int_1":
+            return httpx.Response(
+                200,
+                json={"id": "int_1", "status": "completed", "screen": {"seq": 1, "elements": []}},
+            )
+        if method == "POST" and path == "/v1/interact/int_1/stop":
+            return httpx.Response(200, json={"status": "stopped"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    factory, requests = _mock_client_factory(handler)
+    with patch("lfx_bundles.lusor.lusor_interact.LusorRestClient", side_effect=factory):
+        started = _make(
+            LusorInteractComponent,
+            operation="start",
+            url="app://settings",
+            direct_json=json.dumps({"type": "tap", "ref": "e0", "seq": 1}),
+        ).run_interact()
+        assert started.data["status"] == "completed"
+
+        continued = _make(
+            LusorInteractComponent,
+            operation="continue",
+            task_id="int_1",
+            script_code="await page.tap('e0')",
+        ).run_interact()
+        assert continued.data["status"] == "completed"
+
+        status = _make(LusorInteractComponent, operation="status", task_id="int_1").run_interact()
+        assert status.data["id"] == "int_1"
+
+        stopped = _make(LusorInteractComponent, operation="stop", task_id="int_1").run_interact()
+        assert stopped.data["status"] == "stopped"
+
+        before_bad = len(requests)
+        bad = _make(
+            LusorInteractComponent,
+            operation="start",
+            direct_json=json.dumps({"type": "tap", "index": 1}),
+        ).run_interact()
+        assert "bare index" in bad.data["error"]
+        assert len(requests) == before_bad
+
+    assert any(req.method == "POST" and req.url.path == "/v1/interact/int_1/stop" for req in requests)
+
+
+@pytest.mark.unit
+def test_agent_component_run_status_and_stop() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        method = request.method
+        if method == "POST" and path == "/v1/agent":
+            body = json.loads(request.content)
+            assert body["prompt"] == "Read phone battery level"
+            assert body["maxCredits"] == 25
+            return httpx.Response(202, json={"id": "agt_1"})
+        if method == "GET" and path == "/v1/agent/agt_1":
+            return httpx.Response(200, json={"id": "agt_1", "status": "completed", "data": "Battery is 85%"})
+        if method == "POST" and path == "/v1/sessions/agt_1/stop":
+            return httpx.Response(200, json={"status": "stopped"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    factory, requests = _mock_client_factory(handler)
+    with patch("lfx_bundles.lusor.lusor_agent.LusorRestClient", side_effect=factory):
+        ran = _make(
+            LusorAgentComponent,
+            operation="run",
+            prompt="Read phone battery level",
+            max_credits=25,
+        ).run_agent()
+        assert ran.data["data"] == "Battery is 85%"
+        assert ran.text == "Battery is 85%"
+
+        status = _make(LusorAgentComponent, operation="status", task_id="agt_1").run_agent()
+        assert status.data["id"] == "agt_1"
+
+        stopped = _make(LusorAgentComponent, operation="stop", task_id="agt_1").run_agent()
+        assert stopped.data["status"] == "stopped"
+
+    assert any(req.method == "POST" and req.url.path == "/v1/sessions/agt_1/stop" for req in requests)
+
+
+@pytest.mark.unit
+def test_missing_api_key_makes_no_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LUSOR_API_KEY", raising=False)
+    with patch("httpx.Client.request") as request:
+        result = _make(LusorScrapeComponent, api_key="  ", url="app://settings").run_scrape()
+
+    request.assert_not_called()
+    assert "Lusor API key" in result.data["error"]

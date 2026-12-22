@@ -603,6 +603,7 @@ module.exports = {
             "Components/bundles-langchain",
             "Components/bundles-lite-llm",
             "Components/bundles-lmstudio",
+            "Components/bundles-lusor",
             "Components/bundles-maritalk",
             "Components/bundles-mem0",
             "Components/bundles-microsoft",

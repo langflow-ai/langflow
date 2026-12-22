@@ -5325,6 +5325,26 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "LusorAgentComponent",
+      "target": "ext:lusor:LusorAgentComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "LusorInteractComponent",
+      "target": "ext:lusor:LusorInteractComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "LusorScrapeComponent",
+      "target": "ext:lusor:LusorScrapeComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "LusorSearchComponent",
+      "target": "ext:lusor:LusorSearchComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [

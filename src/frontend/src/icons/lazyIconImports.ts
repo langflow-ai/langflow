@@ -358,6 +358,8 @@ export const lazyIconsMapping = {
     import("@/icons/Listennotes").then((mod) => ({
       default: mod.ListennotesIcon,
     })),
+  Lusor: () =>
+    import("@/icons/Lusor").then((mod) => ({ default: mod.LusorIcon })),
   Maritalk: () =>
     import("@/icons/Maritalk").then((mod) => ({ default: mod.MaritalkIcon })),
   Mcp: () => import("@/icons/MCP").then((mod) => ({ default: mod.McpIcon })),

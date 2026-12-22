@@ -1,0 +1,133 @@
+---
+title: Lusor
+slug: /bundles-lusor
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Lusor** bundle.
+
+[Lusor](https://lusor.ai) provides mobile app control and data extraction on real iPhone and Android devices.
+Its API lets agents open `app://` screens or HTTPS URLs, search inside mobile video apps, run multi-turn UI interactions, and delegate autonomous tasks on real phones.
+
+All components require a Lusor API key sent in the `X-Api-Key` header.
+Enter your key in the **Lusor API Key** field, or store it in a [global variable](/configuration-global-variables) named `LUSOR_API_KEY`.
+
+By default, requests go to `https://api.lusor.ai`.
+Custom base URLs must use `https://`, or `http://` strictly on loopback hosts (`localhost`, `127.0.0.1`, `::1`).
+Embedded credentials, query strings, fragments, and HTTP redirects are rejected to protect API keys.
+
+For more information, see the [Lusor documentation](https://docs.lusor.ai/api-reference/introduction) and the [Lusor Langflow integration guide](https://github.com/lusor-ai/lusor/tree/main/integrations/langflow).
+
+## Lusor Scrape
+
+This component opens an `app://` screen or HTTPS URL on a real phone and extracts structured data.
+
+It outputs a [`Data`](/data-types#json) object containing the Lusor task response.
+When the response includes Markdown content in `data.markdown`, the component sets `text` to that Markdown.
+
+### Lusor Scrape parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| URL or App Address (`url`) | String | Input parameter. Target `app://` screen address (for example `app://settings/general/about`) or HTTPS URL. |
+| App (`app`) | String | Input parameter. Optional app name, package ID, or bundle ID. |
+| Formats (JSON) (`formats_json`) | String | Input parameter. Optional JSON array of formats such as `["markdown"]` or `[{"type":"json","schema":{}}]`. |
+| Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid` or `screen`). Default: `hybrid`. |
+| Device ID (`device`) | String | Input parameter. Target phone ID. Optional when the workspace has one phone. |
+| Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task reaches a terminal status. Default: `true`. |
+| Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
+| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
+
+## Lusor Search
+
+This component searches TikTok, Instagram, or YouTube inside the real mobile app and extracts video captions, transcripts, and metadata.
+
+It outputs a [`Data`](/data-types#json) object containing the search task response.
+
+### Lusor Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Search Query (`query`) | String | Input parameter. Query to search inside the mobile video app. |
+| App (`app`) | String | Input parameter. Target mobile app (`tiktok`, `instagram`, or `youtube`). Default: `tiktok`. |
+| Video Limit (`limit`) | Integer | Input parameter. Maximum number of videos to return. Default: `3`. |
+| Format (`format_json`) | String | Input parameter. Optional format string or JSON object. |
+| Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid` or `screen`). Default: `hybrid`. |
+| Device ID (`device`) | String | Input parameter. Target phone ID. |
+| Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task finishes. Default: `true`. |
+| Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
+| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
+
+## Lusor Interact
+
+This component runs multi-turn interactions on a real phone using natural-language prompts, JavaScript `page.*` scripts, or 0-based direct UI actions.
+
+Direct actions enforce 0-based InteractEngine targeting:
+
+* Generational snapshot refs from `state`, such as `{"type": "tap", "ref": "e0", "seq": 1}`
+* 0-based declarative selectors, such as `{"type": "tap", "text": "Search", "index": 0}` or `{"type": "fill", "selector": {"desc": "Search", "index": 0}, "text": "Wi-Fi"}`
+* Raw screen coordinates, such as `{"type": "tap", "x": 200, "y": 400}`
+
+Legacy 1-based bare `index` targeting is rejected locally before any network request is sent.
+Stopping an active interaction sends `POST /v1/interact/{id}/stop`.
+
+### Lusor Interact parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Operation (`operation`) | String | Input parameter. One of `start`, `continue`, `status`, or `stop`. Default: `start`. |
+| Task ID (`task_id`) | String | Input parameter. Required for `continue`, `status`, and `stop` operations. |
+| URL or App Address (`url`) | String | Input parameter. Optional starting `app://` address or URL. |
+| App (`app`) | String | Input parameter. Optional app name, package ID, or bundle ID. |
+| Prompt (`prompt`) | String | Input parameter. Natural-language instruction for this turn. |
+| Script Code (`script_code`) | String | Input parameter. JavaScript `page.*` script for this turn. |
+| Direct Actions (JSON) (`direct_json`) | String | Input parameter. JSON action object or array of 1 to 100 actions using 0-based targeting. |
+| Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid`, `tree`, or `screen`). Default: `hybrid`. |
+| Device ID (`device`) | String | Input parameter. Target phone ID. |
+| Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the turn finishes. Default: `true`. |
+| Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
+| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
+
+## Lusor Agent
+
+This component runs an autonomous mobile agent task on a real iPhone or Android phone, checks task status, or stops an active session.
+
+It outputs a [`Data`](/data-types#json) object containing the agent response.
+When the response returns string output in `data`, the component sets `text` to that string.
+
+### Lusor Agent parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Operation (`operation`) | String | Input parameter. One of `run`, `status`, or `stop`. Default: `run`. |
+| Task ID (`task_id`) | String | Input parameter. Required for `status` and `stop` operations. |
+| Task Prompt (`prompt`) | String | Input parameter. Natural-language task instructions for the mobile agent. |
+| Output Schema (JSON) (`schema_json`) | String | Input parameter. Optional JSON Schema object describing the structured output. |
+| Max Credits (`max_credits`) | Integer | Input parameter. Optional credit cap for this agent run. |
+| Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid`, `tree`, or `screen`). Default: `hybrid`. |
+| Device ID (`device`) | String | Input parameter. Target phone ID. |
+| Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the agent reaches a terminal status. Default: `true`. |
+| Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
+| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
+
+## See also
+
+* [**Bundle list**](/extensions-bundle-list)
+* [**Olostep** bundle](./bundles-olostep)
