@@ -1405,6 +1405,7 @@
   "mcp.editAuth": "Editar autorización",
   "mcp.editTools": "Herramientas de edición",
   "mcp.failedToInstall": "No se ha podido instalar MCP Server en {{client}}",
+  "mcp.failedToUpdateAuth": "No se ha podido actualizar la autenticación del servidor MCP",
   "mcp.failedToUpdateTools": "No se han podido actualizar las herramientas del servidor MCP",
   "mcp.flowsTools": "Flujos/Herramientas",
   "mcp.flowsTooltip": "Los flujos de este proyecto pueden exponerse como herramientas MCP ejecutables.",

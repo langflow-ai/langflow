@@ -740,7 +740,6 @@ async def update_project_mcp_settings(
 
             # Store original auth settings in case we need to rollback
             original_auth_settings = project.auth_settings
-            previous_auth_type = (original_auth_settings or {}).get("auth_type") or "none"
 
             # Update project-level auth settings with encryption
             if "auth_settings" in request.model_fields_set and request.auth_settings is not None:
@@ -880,10 +879,7 @@ async def update_project_mcp_settings(
                     }
 
             # Sync MCP server config for apikey/none auth; OAuth is handled by MCP Composer above.
-            # Skip it when the auth type did not change: the UI resends the current auth settings with
-            # every tool edit, and re-registering the (stdio) server there fails with a 403 for
-            # non-admin users even though nothing about the server changed.
-            if auth_settings_updated and new_auth_type in {"apikey", "none"} and new_auth_type != previous_auth_type:
+            if auth_settings_updated and new_auth_type in {"apikey", "none"}:
                 from langflow.api.v1.projects_mcp_helpers import reconcile_mcp_server_for_auth_update
 
                 try:

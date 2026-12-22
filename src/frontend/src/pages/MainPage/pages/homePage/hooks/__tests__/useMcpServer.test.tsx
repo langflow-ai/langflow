@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { ReactNode } from "react";
 import { useMcpServer } from "../useMcpServer";
 
@@ -304,5 +304,42 @@ describe("useMcpServer hook", () => {
       expect(mockPatchFlowsMCP).toHaveBeenCalledTimes(1);
       expect(mockSetErrorData).not.toHaveBeenCalled();
     });
+
+    it("does not send auth settings with a tool edit", () => {
+      mockPatchFlowsMCP.mockImplementation(() => {});
+
+      renderAndSave();
+
+      expect(mockPatchFlowsMCP.mock.calls[0][0]).not.toHaveProperty(
+        "auth_settings",
+      );
+    });
+  });
+
+  it("shows an error and stops waiting when saving auth fails", () => {
+    mockPatchFlowsMCP.mockImplementation((_body, options) => {
+      options?.onError?.({
+        response: { data: { detail: "Auth update refused" } },
+      });
+    });
+    const { result } = renderHook(
+      () =>
+        useMcpServer({
+          projectId: "test-project",
+          folderName: "test-folder",
+          selectedPlatform: "macoslinux",
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.handleAuthSave({ auth_type: "oauth" });
+    });
+
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: expect.any(String),
+      list: ["Auth update refused"],
+    });
+    expect(result.current.isWaitingForComposer).toBe(false);
   });
 });

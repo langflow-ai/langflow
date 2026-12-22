@@ -189,6 +189,23 @@ export const useMcpServer = ({
     [patchInstallMCP, setSuccessData, setErrorData],
   );
 
+  const showSaveError = useCallback(
+    (title: string, e: unknown) => {
+      const err = e as {
+        response?: { data?: { detail?: unknown } };
+        message?: string;
+      };
+      const detail = err?.response?.data?.detail;
+      setErrorData({
+        title,
+        list: [
+          typeof detail === "string" ? detail : (err?.message ?? String(e)),
+        ],
+      });
+    },
+    [setErrorData],
+  );
+
   const handleOnNewValue = useCallback(
     (changes: Partial<InputFieldType>) => {
       if (!changes.value || !Array.isArray(changes.value)) return;
@@ -201,33 +218,15 @@ export const useMcpServer = ({
           mcp_enabled: !!flow.status,
         }),
       );
+      // Leave auth_settings out: the backend then keeps the project's stored auth.
       patchFlowsMCP(
+        { settings },
         {
-          settings,
-          auth_settings: ENABLE_MCP_COMPOSER
-            ? currentAuthSettings
-            : { auth_type: "none" },
-        },
-        {
-          onError: (e) => {
-            const err = e as {
-              response?: { data?: { detail?: unknown } };
-              message?: string;
-            };
-            const detail = err?.response?.data?.detail;
-            setErrorData({
-              title: i18n.t("mcp.failedToUpdateTools"),
-              list: [
-                typeof detail === "string"
-                  ? detail
-                  : (err?.message ?? String(e)),
-              ],
-            });
-          },
+          onError: (e) => showSaveError(i18n.t("mcp.failedToUpdateTools"), e),
         },
       );
     },
-    [patchFlowsMCP, currentAuthSettings, setErrorData],
+    [patchFlowsMCP, showSaveError],
   );
 
   const handleAuthSave = useCallback(
@@ -249,9 +248,17 @@ export const useMcpServer = ({
         setS((prev) => ({ ...prev, isWaitingForComposer: true }));
       }
 
-      patchFlowsMCP({ settings, auth_settings: authSettings });
+      patchFlowsMCP(
+        { settings, auth_settings: authSettings },
+        {
+          onError: (e) => {
+            setS((prev) => ({ ...prev, isWaitingForComposer: false }));
+            showSaveError(i18n.t("mcp.failedToUpdateAuth"), e);
+          },
+        },
+      );
     },
-    [patchFlowsMCP, flows, queryClient, projectId],
+    [patchFlowsMCP, flows, queryClient, projectId, showSaveError],
   );
 
   const authHeadersFragment = useMemo(

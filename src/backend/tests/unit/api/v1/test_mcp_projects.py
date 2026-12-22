@@ -20,11 +20,13 @@ from langflow.api.v1.mcp_projects import (
     project_sse_transports,
 )
 from langflow.api.v2.mcp import is_mcp_servers_locked
+from langflow.services.auth.mcp_encryption import decrypt_mcp_config
 from langflow.services.auth.utils import create_user_longterm_token, get_password_hash
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.api_key.policy import ApiKeyIssuanceDeniedError
 from langflow.services.database.models.flow import Flow
 from langflow.services.database.models.folder import Folder
+from langflow.services.database.models.mcp_server.model import MCPServer
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service
 from lfx.base.mcp.constants import MAX_MCP_SERVER_NAME_LENGTH
@@ -769,46 +771,94 @@ async def test_user_can_update_own_flow_mcp_settings(
         assert updated_flow.mcp_enabled is False
 
 
-async def test_update_project_tools_with_unchanged_auth_does_not_reregister_server(
-    client: AsyncClient, user_test_project, test_flow_for_update, logged_in_headers
-):
-    """Editing tools resends the current auth settings and must not re-register the MCP server.
+async def _registered_server_args(user_id) -> list[list[str]]:
+    async with session_scope() as session:
+        rows = (await session.exec(select(MCPServer).where(MCPServer.user_id == user_id))).all()
+        return [decrypt_mcp_config(row.config)["args"] for row in rows]
 
-    The re-registration launches a stdio server, which returns 403 for non-admin users when
-    code execution is restricted, so a tool edit failed even though auth did not change.
-    """
+
+async def test_restricted_user_can_update_project_tools_and_auth(
+    client: AsyncClient, user_test_project, test_flow_for_update, active_user, logged_in_headers, monkeypatch
+):
+    """A user who may not register stdio servers can still save tools and auth, without a server."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
     async with session_scope() as session:
         project = await session.get(Folder, user_test_project.id)
         assert project is not None
         project.auth_settings = {"auth_type": "none"}
         session.add(project)
 
-    payload = {
-        "settings": [
-            {
-                "id": str(test_flow_for_update.id),
-                "action_name": "test_action",
-                "action_description": "Test description",
-                "mcp_enabled": True,
-            }
-        ],
-        "auth_settings": {"auth_type": "none"},
-    }
-    with patch(
-        "langflow.api.v1.projects_mcp_helpers.reconcile_mcp_server_for_auth_update", new=AsyncMock()
-    ) as reconcile:
-        response = await client.patch(
-            f"/api/v1/mcp/project/{user_test_project.id}", json=payload, headers=logged_in_headers
-        )
-        assert response.status_code == 200
-        reconcile.assert_not_awaited()
+    async def stored_auth_type() -> str:
+        async with session_scope() as session:
+            project = await session.get(Folder, user_test_project.id)
+            return project.auth_settings["auth_type"]
 
-        payload["auth_settings"] = {"auth_type": "apikey"}
+    tool = {
+        "id": str(test_flow_for_update.id),
+        "action_name": "edited_action",
+        "action_description": "Edited description",
+        "mcp_enabled": True,
+    }
+    mcp_url = f"/api/v1/mcp/project/{user_test_project.id}"
+
+    # Same auth, as an older client resends it with every tool edit.
+    response = await client.patch(
+        mcp_url, json={"settings": [tool], "auth_settings": {"auth_type": "none"}}, headers=logged_in_headers
+    )
+    assert response.status_code == 200, response.text
+    async with session_scope() as session:
+        flow = await session.get(Flow, test_flow_for_update.id)
+        assert flow.action_name == "edited_action"
+
+    response = await client.patch(
+        mcp_url, json={"settings": [], "auth_settings": {"auth_type": "apikey"}}, headers=logged_in_headers
+    )
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "apikey"
+
+    # A tool edit without auth settings keeps the stored auth.
+    response = await client.patch(mcp_url, json={"settings": [tool]}, headers=logged_in_headers)
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "apikey"
+
+    response = await client.patch(
+        f"/api/v1/projects/{user_test_project.id}",
+        json={"auth_settings": {"auth_type": "none"}},
+        headers=logged_in_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "none"
+    assert await _registered_server_args(active_user.id) == []
+
+
+async def test_saving_project_auth_again_repairs_the_registered_server(
+    client: AsyncClient, user_test_project, active_user, logged_in_headers, monkeypatch
+):
+    """A save must register a missing server and repair one whose last registration failed."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", False)
+
+    async def save(auth_type: str) -> list[str]:
         response = await client.patch(
-            f"/api/v1/mcp/project/{user_test_project.id}", json=payload, headers=logged_in_headers
+            f"/api/v1/mcp/project/{user_test_project.id}",
+            json={"settings": [], "auth_settings": {"auth_type": auth_type}},
+            headers=logged_in_headers,
         )
-        assert response.status_code == 200
-        reconcile.assert_awaited_once()
+        assert response.status_code == 200, response.text
+        (args,) = await _registered_server_args(active_user.id)
+        return args
+
+    # The project starts with unset auth and no registered server.
+    assert "x-api-key" not in await save("none")
+
+    with patch.object(projects_mcp_helpers, "update_server", new=AsyncMock(side_effect=RuntimeError("transient"))):
+        assert "x-api-key" not in await save("apikey")
+    assert "x-api-key" in await save("apikey")
 
 
 async def test_update_project_auth_settings_encryption(

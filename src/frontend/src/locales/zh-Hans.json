@@ -1405,6 +1405,7 @@
   "mcp.editAuth": "编辑权限",
   "mcp.editTools": "编辑工具",
   "mcp.failedToInstall": "无法在 {{client}} 上安装MCP服务器",
+  "mcp.failedToUpdateAuth": "无法更新 MCP 服务器身份验证",
   "mcp.failedToUpdateTools": "无法更新 MCP 服务器工具",
   "mcp.flowsTools": "流程/工具",
   "mcp.flowsTooltip": "该项目中的流程可以作为可调用的 MCP 工具对外提供。",
