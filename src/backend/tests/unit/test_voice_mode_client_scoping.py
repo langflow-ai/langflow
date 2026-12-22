@@ -7,11 +7,10 @@ user, not just the client-supplied session_id.
 
 import builtins
 import importlib
-import sys
-import types
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import langflow.api.v1.voice_mode as vm
 import pytest
@@ -136,15 +135,13 @@ def test_get_voice_config_scoped_by_user():
 
 
 def test_get_tts_config_scoped_by_user(monkeypatch):
-    """Same session_id but different users must not share a TTSConfig / OpenAI client."""
-    vm.tts_config_cache.clear()
-    fake_openai = types.ModuleType("openai")
-    fake_openai.OpenAI = lambda *, api_key: {"api_key": api_key}
-    monkeypatch.setitem(sys.modules, "openai", fake_openai)
-
-    a = vm.get_tts_config("shared-session", "openai-key-a", "user-a")
-    b = vm.get_tts_config("shared-session", "openai-key-b", "user-b")
+    """Voice settings stay with the authenticated user even when session names match."""
+    monkeypatch.setattr(vm, "tts_config_cache", {})
+    user_id = uuid4()
+    a = vm.get_tts_config("shared-session", user_id=user_id)
+    a.openai_voice = "sage"
+    b = vm.get_tts_config("shared-session", user_id=uuid4())
 
     assert a is not b
-    # The OpenAI client (built from each user's key) is not shared across users.
-    assert a.get_openai_client() is not b.get_openai_client()
+    assert b.openai_voice == "echo"
+    assert vm.get_tts_config("shared-session", user_id=user_id).openai_voice == "sage"

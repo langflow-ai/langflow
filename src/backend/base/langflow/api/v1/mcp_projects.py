@@ -42,6 +42,7 @@ from langflow.api.utils import (
 )
 from langflow.api.utils.mcp import (
     auto_configure_starter_projects_mcp,
+    communicate_or_kill,
     get_composer_streamable_http_url,
     get_project_local_sse_url,
     get_project_local_streamable_http_url,
@@ -69,6 +70,7 @@ from langflow.api.v1.mcp_utils import (
     handle_read_resource,
     project_flow_owner,
     protect_mcp_operation_handlers,
+    raise_if_mcp_server_disabled,
     raise_if_sse_disabled,
     snapshot_mcp_metadata,
 )
@@ -451,6 +453,11 @@ async def list_project_tools(
     return JSONResponse(content=metadata.model_dump(mode="json"))
 
 
+# The transport routes below list the server flag guard first. Route dependencies run before
+# project lookup and authentication, so with the MCP server off every transport path answers
+# 404 to any caller, whether or not the project exists. The project settings routes in this
+# router are plain REST endpoints for the UI and are not governed by the flag.
+
 ########################################################
 # legacy SSE transport routes
 ########################################################
@@ -459,7 +466,11 @@ async def list_project_tools(
 @router.head(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def im_alive(project_id: str):  # noqa: ARG001
@@ -469,7 +480,11 @@ async def im_alive(project_id: str):  # noqa: ARG001
 @router.get(
     "/{project_id}/sse",
     response_class=HTMLResponse,
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_sse(
@@ -567,12 +582,20 @@ async def _handle_project_sse_messages(
 
 @router.post(
     "/{project_id}",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 @router.post(
     "/{project_id}/",
-    dependencies=[Depends(raise_error_if_astra_cloud_env), Depends(raise_if_sse_disabled)],
+    dependencies=[
+        Depends(raise_if_mcp_server_disabled),
+        Depends(raise_error_if_astra_cloud_env),
+        Depends(raise_if_sse_disabled),
+    ],
     include_in_schema=False,
 )
 async def handle_project_messages(
@@ -589,7 +612,11 @@ async def handle_project_messages(
 ########################################################
 
 
-@router.head("/{project_id}/streamable", include_in_schema=False)
+@router.head(
+    "/{project_id}/streamable",
+    dependencies=[Depends(raise_if_mcp_server_disabled)],
+    include_in_schema=False,
+)
 async def streamable_health(project_id: UUID):  # noqa: ARG001
     return Response()
 
@@ -636,9 +663,10 @@ async def _dispatch_project_streamable_http(
     return ResponseNoOp(status_code=200)
 
 
-streamable_http_route_config = {
+streamable_http_route_config: dict[str, Any] = {
     "methods": ["GET", "POST", "DELETE"],
     "response_class": ResponseNoOp,
+    "dependencies": [Depends(raise_if_mcp_server_disabled)],
     "include_in_schema": False,
 }
 
@@ -1383,7 +1411,7 @@ async def get_config_path(client: str) -> Path:
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,
                     )
-                    stdout, _stderr = await proc.communicate()
+                    stdout, _stderr = await communicate_or_kill(proc)
 
                     if proc.returncode == 0 and stdout.strip():
                         windows_username = stdout.decode().strip()
@@ -1757,6 +1785,9 @@ async def init_mcp_servers():
     """Initialize MCP servers for all projects."""
     try:
         settings_service = get_settings_service()
+        if settings_service is None:
+            msg = "Settings service is not available"
+            raise RuntimeError(msg)
 
         async with session_scope() as session:
             projects = (await session.exec(select(Folder))).all()
@@ -1778,32 +1809,47 @@ async def init_mcp_servers():
                     )
                     reconciled_mcp_server = False
 
-                    async with session.begin_nested():
-                        if persist_reason is not None and target_auth_settings is not None:
-                            project.auth_settings = encrypt_auth_settings(target_auth_settings)
-                            session.add(project)
-                            await session.flush()
+                    try:
+                        async with session.begin_nested():
+                            if persist_reason is not None and target_auth_settings is not None:
+                                project.auth_settings = encrypt_auth_settings(target_auth_settings)
+                                session.add(project)
+                                await session.flush()
 
-                        should_reconcile_project_server = (
-                            target_auth_settings is not None
-                            and target_auth_settings.get("auth_type") in {"apikey", "none"}
-                            and settings_service.settings.add_projects_to_mcp_servers
-                            and project.user_id is not None
+                            should_reconcile_project_server = (
+                                target_auth_settings is not None
+                                and target_auth_settings.get("auth_type") in {"apikey", "none"}
+                                and settings_service.settings.add_projects_to_mcp_servers
+                                and project.user_id is not None
+                            )
+                            if should_reconcile_project_server:
+                                from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
+
+                                if project_user is not None:
+                                    reconciled_mcp_server = await register_mcp_servers_for_project(
+                                        project,
+                                        target_auth_settings,
+                                        project_user,
+                                        session,
+                                        raise_on_error=True,
+                                        # This savepoint owns the transaction; a commit inside
+                                        # would close it and break every later statement.
+                                        owns_transaction=False,
+                                    )
+                    except ApiKeyIssuanceDeniedError as denial:
+                        # A policy refused the owner an API key, as for a deployer account. That
+                        # is a decision, not a failure, and it repeats on every start. The
+                        # savepoint dropped the auth change, so the project keeps its stored auth
+                        # and only the server registration is skipped. Use project_id: the
+                        # rollback expired the project's attributes.
+                        await logger.adebug(
+                            "Skipped MCP server registration for project %s: %s",
+                            project_id,
+                            denial,
                         )
-                        if should_reconcile_project_server:
-                            from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
-
-                            if project_user is not None:
-                                reconciled_mcp_server = await register_mcp_servers_for_project(
-                                    project,
-                                    target_auth_settings,
-                                    project_user,
-                                    session,
-                                    raise_on_error=True,
-                                    # This savepoint owns the transaction; a commit inside
-                                    # would close it and break every later statement.
-                                    owns_transaction=False,
-                                )
+                        get_project_sse(project_id)
+                        get_project_mcp_server(project_id)
+                        continue
 
                     if persist_reason == "auto_enable_apikey":
                         await logger.ainfo(

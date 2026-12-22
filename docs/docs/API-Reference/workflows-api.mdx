@@ -34,7 +34,7 @@ The Workflow API is generally available as of Langflow 1.14. The following contr
 - `stream_protocol` is validated against the registered stream adapters; an unknown value returns `422`.
 - The background job routes are `GET` status, `POST /stop`, and `GET /{job_id}/events`.
 
-Request-level variables are passed in the body `globals` field only. Changes after GA are additive.
+Request-level variables are passed in the body `globals` field only. Any changes after GA are additive.
 :::
 
 The Workflow API provides programmatic access to execute Langflow workflows in `sync`, `stream`, or `background` modes.

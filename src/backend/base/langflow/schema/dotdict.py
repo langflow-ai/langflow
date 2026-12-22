@@ -20,8 +20,14 @@ class dotdict(dict):  # noqa: N801
             The value associated with 'attr' in the dictionary, converted to dotdict if it is a dict.
 
         Raises:
-            AttributeError: If the attribute is not found in the dictionary.
+            AttributeError: If the attribute is not found in the dictionary, or if it is an underscore-prefixed
+                name that is not a key of this dictionary. Underscore-prefixed names are reserved for protocol
+                lookups such as `copy.deepcopy` probing for `__deepcopy__`; `__missing__` would otherwise answer
+                every one of them with an empty dotdict, which makes the probe succeed and then crash on the call.
         """
+        if attr.startswith("_") and attr not in self:
+            msg = f"'dotdict' object has no attribute '{attr}'"
+            raise AttributeError(msg)
         try:
             value = self[attr]
             if isinstance(value, dict) and not isinstance(value, dotdict):

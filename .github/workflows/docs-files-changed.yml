@@ -1,0 +1,33 @@
+# Signals that a pull request changes published docs pages. This workflow does
+# not check out the pull request and has no write token. Notify docs team runs
+# afterward from the default branch. Feature notes under docs/features/ are
+# unpublished and do not start this workflow.
+name: Docs files changed
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - "docs/docs/**"
+
+permissions:
+  contents: read
+
+jobs:
+  changed:
+    name: Docs files changed
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record that docs files changed
+        env:
+          PULL_REQUEST_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          echo "Docs files changed in pull request #${PULL_REQUEST_NUMBER}."
+          printf '%s\n' "$PULL_REQUEST_NUMBER" > "$RUNNER_TEMP/docs-pull-number"
+      - name: Preserve the triggering pull request number
+        uses: actions/upload-artifact@v7
+        with:
+          name: docs-pull-number
+          path: ${{ runner.temp }}/docs-pull-number
+          if-no-files-found: error
+          retention-days: 1

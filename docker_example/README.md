@@ -35,6 +35,8 @@ This guide will help you get Langflow up and running using Docker and Docker Com
 
 4. Run the Docker Compose file:
 
+   **Upgrading an existing deployment?** Before running this command, follow [Move data from a container to a volume](https://docs.langflow.org/deployment-docker#move-data-to-a-volume). Confirm where the old container stores local knowledge bases and memory bases and verify a backup outside that container. Compose can replace the old container, and the new volume path does not move existing data automatically.
+
    ```sh
    docker compose up
    ```
@@ -54,6 +56,7 @@ Environment variables:
 - `POSTGRES_PASSWORD`: The raw PostgreSQL password. This value is required in `.env` and is percent-encoded only when constructing `LANGFLOW_DATABASE_URL`.
 - `LANGFLOW_SUPERUSER_PASSWORD`: The initial admin password. This value is required in `.env`.
 - `LANGFLOW_CONFIG_DIR`: The directory where Langflow stores logs, file storage, monitor data, and secret keys.
+- `LANGFLOW_KNOWLEDGE_BASES_DIR`: The directory where Langflow stores local knowledge bases and memory bases. Set to `/app/langflow/knowledge_bases` so they live on the mounted `langflow-data` volume and survive container recreation.
 
 Volumes:
 

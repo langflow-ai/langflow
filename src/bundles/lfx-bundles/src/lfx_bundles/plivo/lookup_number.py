@@ -1,5 +1,4 @@
 import json
-import os
 
 import httpx
 from lfx.custom.custom_component.component import Component
@@ -20,14 +19,14 @@ class PlivoLookupNumberComponent(Component):
             name="auth_id",
             display_name="Plivo Auth ID",
             info="Your Plivo Auth ID from the console at cx.plivo.com.",
-            value=os.getenv("PLIVO_AUTH_ID", ""),
+            value="",
             required=True,
         ),
         SecretStrInput(
             name="auth_token",
             display_name="Plivo Auth Token",
             info="Your Plivo Auth Token from the console at cx.plivo.com.",
-            value=os.getenv("PLIVO_AUTH_TOKEN", ""),
+            value="",
             required=True,
         ),
         MessageTextInput(

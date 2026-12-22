@@ -147,23 +147,23 @@ async def _verify_job_ownership(job_id: str, current_user: CurrentActiveUser, qu
         raise HTTPException(status_code=404, detail=f"Job not found: {job_id}")
 
 
-async def _register_job_owner_or_cancel(queue_service: JobQueueService, job_id: str, user_id: uuid.UUID) -> None:
-    """Register the build's owner, cancelling the just-started build on backend outage.
+async def _cancel_unclaimed_build(queue_service: JobQueueService, job_id: str) -> None:
+    """Stop a started job if the client never received a handle to it."""
+    try:
+        await queue_service.cancel_job(job_id)
+    except Exception:  # noqa: BLE001
+        await logger.awarning(f"Failed to cancel unclaimed build {job_id}")
 
-    By the time this runs, start_flow_build has already launched the build task.
-    If the Redis-backed queue is unreachable, the client never receives the
-    job_id, so cancel the build (best-effort) instead of leaving an unreachable
-    build running, then surface a clean 503 instead of a raw redis
-    ConnectionError 500.
-    """
+
+async def _register_job_owner_or_cancel(queue_service: JobQueueService, job_id: str, user_id: uuid.UUID) -> None:
+    """Cancel the just-started job if owner registration fails or the caller disconnects."""
     try:
         await queue_service.register_job_owner(job_id, user_id)
-    except JobQueueBackendUnavailableError as exc:
+    except (Exception, asyncio.CancelledError) as exc:
+        await _cancel_unclaimed_build(queue_service, job_id)
+        if not isinstance(exc, JobQueueBackendUnavailableError):
+            raise
         await logger.aexception("Failed to register job owner")
-        try:
-            await queue_service.cancel_job(job_id)
-        except Exception as cancel_exc:  # noqa: BLE001
-            await logger.awarning(f"Failed to cancel job {job_id} after owner registration failed: {cancel_exc!r}")
         raise HTTPException(status_code=503, detail="Job queue is temporarily unavailable.") from exc
 
 
@@ -1114,11 +1114,16 @@ async def build_flow_and_stream(flow_id, inputs, background_tasks, current_user,
         execution_family=execution_family,
     )
     job_id = build_response["job_id"]
-    return await get_flow_events_response(
-        job_id=job_id,
-        queue_service=queue_service,
-        event_delivery=EventDeliveryType.STREAMING,
-    )
+    try:
+        return await get_flow_events_response(
+            job_id=job_id,
+            queue_service=queue_service,
+            event_delivery=EventDeliveryType.STREAMING,
+        )
+    except (Exception, asyncio.CancelledError):
+        # Until the response exists the voice handler cannot invoke its disconnect callback.
+        await _cancel_unclaimed_build(queue_service, job_id)
+        raise
 
 
 # NOTE: ``validate_public_files`` (the canonical helper that mitigates

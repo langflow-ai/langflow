@@ -1,3 +1,7 @@
+import copy
+import pickle
+
+import pytest
 from lfx.schema.dotdict import dotdict
 
 
@@ -63,3 +67,59 @@ def test_dotdict_list_conversion():
     assert dotdict_list[0].name == "item1"
     assert dotdict_list[1].value == 2
     assert dotdict_list[2].name == "item3"
+
+
+def test_dotdict_deepcopy_and_copy_use_dict_protocol():
+    """copy.deepcopy, copy.copy, and pickle must copy the mapping instead of calling the missing-key fallback."""
+    sample = dotdict({"name": "test", "nested": {"key": "value"}})
+
+    assert hasattr(sample, "__deepcopy__") is False
+
+    deep_copied = copy.deepcopy(sample)
+    assert deep_copied == sample
+    assert deep_copied is not sample
+    assert deep_copied["nested"] is not sample["nested"]
+    assert "__deepcopy__" not in sample
+
+    shallow_copied = copy.copy(sample)
+    assert shallow_copied == sample
+    assert shallow_copied is not sample
+
+    round_tripped = pickle.loads(pickle.dumps(sample))  # noqa: S301
+    assert round_tripped == sample
+    assert round_tripped is not sample
+
+
+def test_dotdict_underscore_lookups_do_not_reach_missing_key_fallback():
+    """Underscore-prefixed names are protocol/internal probes and raise AttributeError when absent."""
+    sample = dotdict({"name": "test"})
+
+    with pytest.raises(AttributeError):
+        _ = sample.__deepcopy__
+    with pytest.raises(AttributeError):
+        _ = sample.__copy__
+    with pytest.raises(AttributeError):
+        _ = sample._missing
+
+    assert getattr(sample, "__deepcopy__", None) is None
+    assert "__deepcopy__" not in sample
+    assert "_missing" not in sample
+
+
+def test_dotdict_still_resolves_existing_underscore_keys():
+    """An existing underscore-prefixed key remains accessible via both attribute and item access."""
+    sample = dotdict({"_input_type": "MultilineInput"})
+
+    assert sample._input_type == "MultilineInput"
+    assert sample["_input_type"] == "MultilineInput"
+
+
+def test_dotdict_keeps_missing_key_fallback_for_regular_names():
+    """Chained access on ordinary names continues returning an empty dotdict."""
+    sample = dotdict({"name": "test"})
+
+    assert sample.missing == {}
+    assert sample.missing.deeper == {}
+    assert sample["missing"] == {}
+    assert getattr(sample, "missing", "default") == {}
+    assert "missing" not in sample

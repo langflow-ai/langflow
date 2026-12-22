@@ -1,6 +1,6 @@
 [project]
 name = "langflow-base"
-version = "1.14.0"
+version = "1.14.2"
 description = "A Python package with a built-in web application"
 requires-python = ">=3.11,<3.15"
 license = "MIT"
@@ -17,7 +17,7 @@ maintainers = [
 ]
 
 dependencies = [
-    "lfx[sqlite]==1.14.0",
+    "lfx[sqlite]==1.14.2",
     "fastapi>=0.139.0,<1.0.0",
     "starlette>=1.5.0",
     "slowapi>=0.1.9,<1.0.0",
@@ -35,7 +35,7 @@ dependencies = [
     "langchain-community~=0.4.1",
     "langchain-mongodb>=0.11.0",
     # langchain-mongodb always installs pymongo; publish the patched floor on this unconditional path.
-    "pymongo>=4.20.2,<5.0.0",  # CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
+    "pymongo>=4.20.3,<5.0.0",  # CVE-2026-149921, CVE-2026-129926, CVE-2026-129927, CVE-2026-135898, CVE-2026-135146
     # Publish transitive DNS and JOSE floors for fresh base wheel installs.
     "dnspython>=2.9.2,<3.0.0; python_version >= '3.11'",
     "joserfc>=1.7.6,<2.0.0",
@@ -48,6 +48,7 @@ dependencies = [
     "loguru>=0.8.0,<1.0.0; python_version >= '3.14'",
     "structlog>=25.4.0,<26.0.0",
     "rich>=13.7.0,<14.0.0",
+    "markdown-it-py>=4.0.0,<5.0.0",
     "langchain-experimental~=0.4.1",
     "sqlmodel~=0.0.46",
     # CVE-2026-133276 family is fixed from pydantic 2.14.2 onward.
@@ -110,7 +111,7 @@ dependencies = [
     "spider-client>=0.0.27,<1.0.0",
     "clickhouse-connect==0.7.19",
     "assemblyai>=0.33.0,<1.0.0",
-    "fastapi-pagination>=0.13.1,<1.0.0",
+    "fastapi-pagination>=0.16.4,<1.0.0",
     "defusedxml>=0.7.1,<1.0.0",
     "pypdf>=7.0.0,<8.0.0",
     "validators>=0.34.0,<1.0.0",
@@ -122,7 +123,8 @@ dependencies = [
     "aiosqlite>=0.20.0,<1.0.0",
     "greenlet>=3.1.1,<4.0.0",
     "jsonquerylang>=1.1.1,<2.0.0",
-    "sqlalchemy[aiosqlite]>=2.0.38,<3.0.0",
+    # 2.0.59 fixes aiosqlite keeping the SQLite write lock after a cancelled statement (sqlalchemy#13831).
+    "sqlalchemy[aiosqlite]>=2.0.59,<3.0.0",
     'elevenlabs==1.58.1; python_version == "3.12"',
     'elevenlabs>=1.52.0,<2.0.0; python_version != "3.12"',
     "scipy>=1.15.2,<2.0.0",
@@ -242,15 +244,15 @@ local = [
 ]
 
 # Opt-in microVM sandbox backend for code-execution components (issue #12029).
-sandbox = ["lfx[sandbox]==1.14.0"]
+sandbox = ["lfx[sandbox]==1.14.2"]
 
 # Individual database providers
 couchbase = ["couchbase>=4.2.1"]
-cassandra = ["lfx[cassandra]==1.14.0"]  # Compatibility spelling for the lfx-datastax extension.
+cassandra = ["lfx[cassandra]==1.14.2"]  # Compatibility spelling for the lfx-datastax extension.
 clickhouse = ["clickhouse-connect==0.7.19"]
 
 
-mongodb = ["pymongo>=4.20.2,<5.0.0"]
+mongodb = ["pymongo>=4.20.3,<5.0.0"]
 supabase = ["supabase>=2.6.0,<3.0.0"]
 redis = ["redis>=7.4.0,<8.0.0"]
 elasticsearch = ["elasticsearch~=8.19", "langchain-elasticsearch~=1.0.0"]
@@ -311,7 +313,7 @@ pytube = ["pytube==15.0.0"]
 smolagents = ["smolagents>=1.8.0"]
 
 # Individual tools
-beautifulsoup = ["lfx==1.14.0"]  # beautifulsoup4 is now a hard lfx dependency
+beautifulsoup = ["lfx==1.14.2"]  # beautifulsoup4 is now a hard lfx dependency
 serpapi = ["google-search-results>=2.4.1,<3.0.0"]
 google-api = ["google-api-python-client~=2.161"]
 wikipedia = ["wikipedia==1.4.0"]
@@ -394,7 +396,7 @@ spider = ["spider-client>=0.0.27,<1.0.0"]
 altk = []
 
 # Toolguard Integration
-toolguard = ["lfx[toolguard]==1.14.0"]  # toolguard relocated to lfx
+toolguard = ["lfx[toolguard]==1.14.2"]  # toolguard relocated to lfx
 
 # Additional LangChain integrations
 # Excluded on macOS x86_64: transitive torch dependency (via sentence-transformers) has no Intel Mac wheels

@@ -39,7 +39,7 @@
         {
           "distribution": "lfx-docling",
           "extras": [],
-          "version": ">=0.3.0,<1.0.0",
+          "version": ">=0.3.2,<1.0.0",
           "providers": [
             "lfx-docling"
           ]
@@ -55,7 +55,7 @@
         {
           "distribution": "lfx-toolguard",
           "extras": [],
-          "version": ">=0.3.5,<1.0.0",
+          "version": ">=0.3.6,<1.0.0",
           "providers": [
             "lfx-toolguard"
           ]
@@ -63,7 +63,7 @@
         {
           "distribution": "lfx-openai",
           "extras": [],
-          "version": ">=0.2.1,<1.0.0",
+          "version": ">=0.3.0,<1.0.0",
           "providers": [
             "lfx-openai"
           ]
@@ -127,7 +127,7 @@
         {
           "distribution": "lfx-openai-compatible",
           "extras": [],
-          "version": ">=0.2.1,<1.0.0",
+          "version": ">=0.3.0,<1.0.0",
           "providers": [
             "lfx-openai-compatible"
           ]
@@ -223,7 +223,7 @@
         {
           "distribution": "lfx-whatsapp",
           "extras": [],
-          "version": ">=0.1.1,<1.0.0",
+          "version": ">=0.1.2,<1.0.0",
           "providers": [
             "lfx-whatsapp"
           ]

@@ -11,6 +11,7 @@ from fastapi import BackgroundTasks, HTTPException, Response
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.base import Graph
+from lfx.graph.graph.unbuilt_terminals import never_built_message, never_built_terminal_ids
 from lfx.graph.utils import log_vertex_build
 from lfx.log.logger import logger
 from lfx.processing.process import process_tweaks_on_graph, validate_targeted_inputs
@@ -30,7 +31,7 @@ from langflow.api.utils import (
     get_top_level_vertices,
     parse_exception,
 )
-from langflow.api.utils.execution_errors import error_details_for_client, error_for_client
+from langflow.api.utils.execution_errors import error_details_for_client, error_for_client, error_for_message
 from langflow.api.utils.execution_principal import (
     FAMILY_INTERACTIVE_CHAT,
     execution_principal_for,
@@ -578,6 +579,17 @@ async def create_flow_response(
     )
 
 
+async def _gather_vertex_tasks(tasks: list[asyncio.Task[None]]) -> None:
+    """Propagate a pause only once all branches have stopped using the run slot."""
+    try:
+        await asyncio.gather(*tasks)
+    except GraphPausedException:
+        # gather propagates the first exception while siblings keep running.
+        # Drain them at every fork before the runner can publish SUSPENDED.
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
 async def _generate_flow_events(
     *,
     flow_id: uuid.UUID,
@@ -1080,7 +1092,7 @@ async def _generate_flow_events(
                     )
                 )
                 tasks.append(task)
-            await asyncio.gather(*tasks)
+            await _gather_vertex_tasks(tasks)
 
     try:
         ids, vertices_to_run, graph = await build_graph_and_get_order()
@@ -1152,10 +1164,17 @@ async def _generate_flow_events(
             task = asyncio.create_task(build_vertices(vertex_id, graph, event_manager, vertex_timedeltas))
             tasks.append(task)
         try:
-            await asyncio.gather(*tasks)
+            await _gather_vertex_tasks(tasks)
             if fail_on_component_error and build_error is not None:
                 vertex_id, error = build_error
                 raise error
+            # A failed component already explains the components after it; anything else unbuilt was never reached.
+            if build_error is None and (never_built := never_built_terminal_ids(graph)):
+                vertex_id = never_built[0]
+                never_built_error = ValueError(never_built_message(graph, never_built))
+                # No component failed, so nothing has closed the run's traces yet.
+                background_tasks.add_task(graph.end_all_traces_in_context(error=never_built_error))
+                raise never_built_error
         except asyncio.CancelledError:
             # Callers drain background_tasks on their own schedule, and a
             # cancelled v2 stream relies on a response queue that may never
@@ -1175,7 +1194,7 @@ async def _generate_flow_events(
             client_error = error_for_client(e, expose_details=expose_error_details)
             error_message = ErrorMessage(
                 flow_id=flow_id,
-                exception=client_error,
+                exception=error_for_message(e, expose_details=expose_error_details),
                 session_id=graph.session_id,
                 trace_name=trace_name,
                 include_traceback=expose_error_details,
