@@ -348,7 +348,7 @@ class TestHumanReview:
         from pymongo.errors import ServerSelectionTimeoutError
 
         logged: list[str] = []
-        monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
+        monkeypatch.setattr(mongodb.logger, "error", lambda fmt, *a: logged.append(fmt % a))
         monkeypatch.setattr(mongodb, "SERVER_SELECTION_TIMEOUT_MS", 50)
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
         monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
@@ -358,6 +358,57 @@ class TestHumanReview:
             await call(backend)
         assert "127.0.0.1" not in str(info.value)
         assert any("127.0.0.1" in line for line in logged)
+        await backend.teardown()
+
+    @pytest.mark.parametrize(
+        ("name", "args", "says"),
+        [
+            ("AutoReconnect", (), "unreachable"),
+            ("NetworkTimeout", (), "unreachable"),
+            ("OperationFailure", (6,), "server log"),
+        ],
+    )
+    async def test_an_upload_cut_off_midway_does_not_name_the_server(
+        self, monkeypatch: pytest.MonkeyPatch, name, args, says
+    ):
+        import pymongo.errors
+        from lfx.base.knowledge_bases.backends.base import IngestedDocument
+
+        error = getattr(pymongo.errors, name)
+
+        async def index_is_there(*_):
+            return None
+
+        class _Dropped:
+            async def bulk_write(self, *_, **__):
+                msg = "secret-shard.corp.example:27017: connection closed"
+                raise error(msg, *args)
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "ensure_index", index_is_there)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_collection", lambda _self: _Dropped())
+        backend = make_backend("mongodb://db.example.com")
+        # The storage guard sends every upload through this inherited method.
+        with pytest.raises(error) as info:
+            await backend.add_embedded_documents([IngestedDocument(id="1", content="t", embedding=[1.0] * 8)])
+        assert "secret-shard" not in str(info.value)
+        assert says in str(info.value) or name == "OperationFailure"  # the writer words that one itself
+        await backend.teardown()
+
+    async def test_a_role_missing_on_the_first_command_says_so(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.errors import OperationFailure
+
+        class _Denied:
+            async def list_search_indexes(self, *_):
+                msg = "user is not allowed to do action [listSearchIndexes] on [lf.kb]"
+                raise OperationFailure(msg, 8000)
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_collection", lambda _self: _Denied())
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(BackendConfigurationError, match="readWrite"):  # permanent, so it isn't retried
+            await backend.ensure_index(8)
         await backend.teardown()
 
     def test_a_missing_role_is_not_a_wrong_password(self):
