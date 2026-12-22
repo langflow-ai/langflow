@@ -300,6 +300,18 @@ class TestLocalAsyncChain:
         with pytest.raises(ValueError, match="line 3"):
             await component.aload_files_structured_helper(str(json_file))
 
+    async def test_json_lines_local_error_names_only_the_file(self, tmp_path):
+        server_dir = tmp_path / "user-id"
+        server_dir.mkdir()
+        json_file = server_dir / "bad.jsonl"
+        json_file.write_text("nope\n", encoding="utf-8")
+        component = SyncOnlyFileComponent()
+
+        with pytest.raises(ValueError, match=r"^Could not parse bad\.jsonl as JSON Lines") as exc_info:
+            await component.aload_files_structured_helper(str(json_file))
+
+        assert str(server_dir) not in str(exc_info.value)
+
     async def test_json_lines_s3_error_names_the_file(self):
         component = SyncOnlyFileComponent()
         settings = SimpleNamespace(settings=SimpleNamespace(storage_type="s3"))

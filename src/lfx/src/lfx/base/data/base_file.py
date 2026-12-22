@@ -765,8 +765,10 @@ class BaseFileComponent(Component, ABC):
                 _read_structured_rows, BytesIO(content), ext, encoding=encoding, source_name=Path(file_path).name
             )
 
-        # Local storage - read directly from filesystem
-        return await asyncio.to_thread(_read_structured_rows, file_path, ext, encoding=encoding)
+        # Local storage - read directly from filesystem; errors name the file, not the server path.
+        return await asyncio.to_thread(
+            _read_structured_rows, file_path, ext, encoding=encoding, source_name=Path(file_path).name
+        )
 
     @delegates_to("aload_files_structured")
     def load_files_structured(self) -> DataFrame:
