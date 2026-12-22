@@ -1675,16 +1675,34 @@ async def test_should_omit_checkpointer_when_no_tools_gated() -> None:
 
 
 @pytest.mark.asyncio
-async def test_should_omit_checkpointer_and_hitl_when_allow_interrupts_false() -> None:
-    """The structured-output path disables interrupts: no checkpointer, no HITL middleware."""
-    from langchain.agents.middleware import HumanInTheLoopMiddleware
-
-    captured: dict = {}
+async def test_should_fail_closed_when_allow_interrupts_false_with_gated_tools() -> None:
+    """Structured output must not silently run tools without approval middleware."""
     component = _build_component()
     component._run_id = "job-1"
     component.set_attributes(
         {"tools": [SimpleNamespace(name="transfer", metadata={"approval_actions": ["approve", "reject"]})]}
     )
+    fake_llm = MagicMock(name="fake_llm")
+    with (
+        patch.object(type(component), "_get_llm", return_value=fake_llm) as get_llm,
+        patch("lfx.components.models_and_agents.agent.create_agent") as create_agent,
+        pytest.raises(ValueError, match="Structured Response cannot run tools that require human approval"),
+    ):
+        component.create_agent_runnable(allow_interrupts=False)
+
+    get_llm.assert_not_called()
+    create_agent.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_should_omit_checkpointer_and_hitl_when_allow_interrupts_false_without_gated_tools() -> None:
+    """Structured output can still use the non-interrupt path when no approval is needed."""
+    from langchain.agents.middleware import HumanInTheLoopMiddleware
+
+    captured: dict = {}
+    component = _build_component()
+    component._run_id = "job-1"
+    component.set_attributes({"tools": [SimpleNamespace(name="search", metadata={})]})
     with (
         patch.object(type(component), "_get_llm", return_value=MagicMock(name="fake_llm")),
         patch("lfx.components.models_and_agents.agent.create_agent", side_effect=_capture_kwargs(captured)),
