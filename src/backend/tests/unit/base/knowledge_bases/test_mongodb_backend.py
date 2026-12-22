@@ -17,6 +17,7 @@ Numbers like (1.4) point to the MongoDB Atlas unhappy-path list in the plan.
 from __future__ import annotations
 
 import os
+from urllib.parse import quote_plus
 from uuid import uuid4
 
 import pytest
@@ -81,6 +82,17 @@ def _strict_ssrf(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ---- PR 1: connection and config ------------------------------------------
+
+
+def _with_login(uri: str, login: str) -> str:
+    """Swap the login in a connection string, whatever characters the old password has."""
+    scheme, _, rest = uri.partition("://")
+    return f"{scheme}://{login}@{rest.partition('@')[2]}"  # an "@" in a login is always written as %40
+
+
+def test_the_login_is_swapped_whatever_the_password():
+    uri = "mongodb://lf:p%40ss%2F1@db.example.com:27017/?directConnection=true"
+    assert _with_login(uri, "ro:pw") == "mongodb://ro:pw@db.example.com:27017/?directConnection=true"
 
 
 class TestConfig:
@@ -284,7 +296,7 @@ class TestAtlasLocalConnection:
         parsed = parse_uri(ATLAS_URI)
         if not parsed["username"]:
             pytest.skip("Atlas Local container runs without auth")
-        bad_uri = ATLAS_URI.replace(f":{parsed['password']}@", ":wrong-pass-123@")
+        bad_uri = _with_login(ATLAS_URI, f"{quote_plus(parsed['username'])}:wrong-pass-123")
         logged: list[str] = []
         monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
         backend = make_backend(bad_uri)
@@ -424,6 +436,36 @@ class TestPreflightProbe:
         assert result.status == "fail"
         assert "default vector backend OpenSearch is unreachable" in result.detail
         assert "unset OPENSEARCH_URL so MongoDB Atlas becomes the default" in result.remediation
+
+    @pytest.mark.parametrize(
+        ("opensearch", "advice"),
+        [
+            ("ok", "unset PGVECTOR_CONNECTION_STRING so OpenSearch becomes the default"),
+            ("fail", "unset PGVECTOR_CONNECTION_STRING and OPENSEARCH_URL so MongoDB Atlas becomes the default"),
+        ],
+    )
+    async def test_advice_names_the_store_that_would_really_be_next(
+        self, monkeypatch: pytest.MonkeyPatch, opensearch: str, advice: str
+    ):
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.setenv("PGVECTOR_CONNECTION_STRING", "postgresql://db.example.com/v")
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        def probe(status: str):
+            async def run(*_args):
+                return CheckResult(status, "probe")
+
+            return run
+
+        monkeypatch.setattr(preflight, "probe_pgvector", probe("fail"))
+        monkeypatch.setattr(preflight, "probe_opensearch", probe(opensearch))
+        monkeypatch.setattr(preflight, "probe_mongodb", probe("ok"))
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == "fail"
+        assert advice in result.remediation
 
     @pytest.mark.parametrize(
         ("others", "expected"),
@@ -774,7 +816,7 @@ class TestVectorIndex:
             roles=[{"role": "read", "db": admin._settings.db_name}],
         )
         try:
-            ro_uri = ATLAS_URI.replace(f"{parsed['username']}:{parsed['password']}@", f"{user}:ro-pass-1@")
+            ro_uri = _with_login(ATLAS_URI, f"{user}:ro-pass-1")
             sep = "&" if "?" in ro_uri else "?"
             reader = atlas_backend(f"{ro_uri}{sep}authSource={admin._settings.db_name}")
             with pytest.raises(BackendConfigurationError, match="readWrite"):

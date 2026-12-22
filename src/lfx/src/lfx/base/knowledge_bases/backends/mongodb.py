@@ -548,6 +548,9 @@ class MongoAtlasIndexManager:
         chunks can't be searched. A collection that ``create`` hasn't finished has no index of its
         own, so whatever is listed is a leftover.
 
+        That holds because Langflow's storage lock lets one upload at a time into a KB. Without it,
+        a second upload could have built its index by now, and this would remove it.
+
         Raises:
             RuntimeError: Atlas still lists the old index after ``LEFTOVER_INDEX_TIMEOUT_S``.
                 Nothing was written, so the ingestion helper can retry.
