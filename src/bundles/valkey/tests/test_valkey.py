@@ -1,14 +1,17 @@
 """Unit tests for ValkeyVectorStoreComponent."""
 
 import sys
+from pathlib import Path
 from types import ModuleType
 from unittest.mock import MagicMock, patch
 
 import pytest
+import tomllib
 from lfx.base.vectorstores.model import LCVectorStoreComponent
 from lfx.io import HandleInput, IntInput, SecretStrInput, StrInput
 from lfx.utils.ssrf_protection import SSRFProtectionError
 from lfx_valkey.components.valkey.valkey import ValkeyVectorStoreComponent
+from packaging.requirements import Requirement
 
 # Create a mock for langchain_aws.vectorstores
 _mock_aws_module = ModuleType("langchain_aws")
@@ -28,6 +31,25 @@ def _mock_langchain_aws():
     with patch.dict(sys.modules, modules):
         yield
     _MockValkeyVectorStore.reset_mock()
+
+
+@pytest.mark.parametrize("python_version", ["3.11", "3.14", "3.15"])
+@pytest.mark.parametrize(("platform", "installed"), [("linux", True), ("darwin", True), ("win32", False)])
+def test_glide_driver_is_installed_everywhere_but_windows(python_version, platform, installed):
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
+    environment = {"python_version": python_version, "sys_platform": platform}
+    active = [
+        requirement
+        for value in project["dependencies"]
+        if (requirement := Requirement(value)).marker is None or requirement.marker.evaluate(environment)
+    ]
+
+    [langchain_aws] = [requirement for requirement in active if requirement.name == "langchain-aws"]
+    assert ("valkey" in langchain_aws.extras) is installed
+    # Releases before 2.7.0 have no Python 3.15 wheel, and their source builds are broken there.
+    floors = [requirement for requirement in active if requirement.name == "valkey-glide-sync"]
+    assert len(floors) == (1 if installed and python_version == "3.15" else 0)
+    assert all("2.6.0" not in floor.specifier and "2.7.0" in floor.specifier for floor in floors)
 
 
 class TestValkeyVectorStoreComponentMetadata:
