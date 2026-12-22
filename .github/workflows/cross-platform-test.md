@@ -75,8 +75,10 @@ Known Python 3.15 preview limitations:
 - `cleanlab-tlm` requires pandas 2 and is excluded on Python 3.15 (`CleanlabEvaluator`
   and `CleanlabRAGEvaluator` raise a clear runtime message guiding users to Python
   3.11-3.14; `CleanlabRemediator` and component discovery continue to work).
-- `markitdown` (`URL` component `Markdown` format) and local Docling RapidOCR
-  (`onnxruntime`) are unavailable on Python 3.15 (`URL` `Text` and `HTML` formats work).
+- `markitdown` (`URL` component `Markdown` format) is unavailable on Python 3.15 (`URL`
+  `Text` and `HTML` formats work).
+- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits it
+  and Docling's `rapidocr` OCR engine is unavailable there.
 - `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
   `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
   `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf`, whose current
