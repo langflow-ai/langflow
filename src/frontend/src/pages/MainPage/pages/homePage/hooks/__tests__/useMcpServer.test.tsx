@@ -342,4 +342,36 @@ describe("useMcpServer hook", () => {
     });
     expect(result.current.isWaitingForComposer).toBe(false);
   });
+
+  it("does not show a server error's own text", () => {
+    mockPatchFlowsMCP.mockImplementation((_body, options) => {
+      options?.onError?.({
+        message: "Request failed with status code 500",
+        response: {
+          status: 500,
+          data: {
+            detail: 'connection to server at "10.0.0.9" failed [SQL: …]',
+          },
+        },
+      });
+    });
+    const { result } = renderHook(
+      () =>
+        useMcpServer({
+          projectId: "test-project",
+          folderName: "test-folder",
+          selectedPlatform: "macoslinux",
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.handleAuthSave({ auth_type: "none" });
+    });
+
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: expect.any(String),
+      list: ["Request failed with status code 500"],
+    });
+  });
 });

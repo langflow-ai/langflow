@@ -1703,6 +1703,48 @@ async def test_patch_project_mcp_settings_syncs_server_config_for_apikey(
         await client.delete(f"/api/v2/mcp/servers/{server_name}", headers=api_headers)
 
 
+async def test_init_mcp_servers_restores_apikey_auth_for_a_restricted_owner(user_test_project, monkeypatch):
+    """An owner who may not register stdio servers must not keep an open project after a restart."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
+    # This file mocks the settings that startup reads; the restriction needs the real ones.
+    monkeypatch.setattr("langflow.api.v1.mcp_projects.get_settings_service", get_settings_service)
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        project.auth_settings = {"auth_type": "none"}
+        session.add(project)
+
+    await init_mcp_servers()
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project.auth_settings["auth_type"] == "apikey"
+    assert await _registered_server_args(user_test_project.user_id) == []
+
+
+async def test_init_mcp_servers_keeps_a_restricted_owners_oauth_settings(user_test_project, monkeypatch):
+    """One start with MCP Composer off must not erase them: they can't be restored."""
+    from langflow.services.auth.mcp_encryption import encrypt_auth_settings
+
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=False, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
+    monkeypatch.setattr("langflow.api.v1.mcp_projects.get_settings_service", get_settings_service)
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        project.auth_settings = encrypt_auth_settings({"auth_type": "oauth", "oauth_client_id": "client"})
+        session.add(project)
+
+    await init_mcp_servers()
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert (project.auth_settings["auth_type"], project.auth_settings["oauth_client_id"]) == ("oauth", "client")
+
+
 @pytest.mark.usefixtures("administrator_user")
 async def test_init_mcp_servers_rolls_back_auth_update_when_reconciliation_fails(
     user_test_project,

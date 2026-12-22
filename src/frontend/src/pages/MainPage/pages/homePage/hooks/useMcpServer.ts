@@ -192,10 +192,14 @@ export const useMcpServer = ({
   const showSaveError = useCallback(
     (title: string, e: unknown) => {
       const err = e as {
-        response?: { data?: { detail?: unknown } };
+        response?: { status?: number; data?: { detail?: unknown } };
         message?: string;
       };
-      const detail = err?.response?.data?.detail;
+      // A server error's detail can hold the database's address and SQL.
+      const detail =
+        (err?.response?.status ?? 0) < 500
+          ? err?.response?.data?.detail
+          : undefined;
       setErrorData({
         title,
         list: [
