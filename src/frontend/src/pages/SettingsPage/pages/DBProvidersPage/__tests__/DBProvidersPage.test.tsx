@@ -263,15 +263,15 @@ describe("DBProvidersPage characterization", () => {
       expect(within(openSearchItem).queryByTestId("icon-Check")).toBeNull();
     });
 
-    it("renders supported and future providers in canonical order", () => {
+    it("renders the available providers before the coming-soon ones", () => {
       render(<DBProvidersPage />);
       const items = screen.getAllByTestId(/^db-provider-item-/);
       expect(items.map((item) => item.getAttribute("data-testid"))).toEqual([
         "db-provider-item-sqlite",
         "db-provider-item-opensearch",
+        "db-provider-item-postgres",
         "db-provider-item-astra",
         "db-provider-item-mongodb",
-        "db-provider-item-postgres",
       ]);
     });
 

@@ -1,7 +1,5 @@
 from typing import Any
 
-from ibm_watsonx_ai.metanames import EmbedTextParamsMetaNames
-from langchain_ibm import WatsonxEmbeddings
 from lfx.base.embeddings.model import LCEmbeddingsModel
 from lfx.base.models.model_utils import get_watsonx_embedding_models
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, validate_provider_base_url
@@ -10,6 +8,21 @@ from lfx.io import BoolInput, DropdownInput, IntInput, Output, SecretStrInput, S
 from lfx.log.logger import logger
 from lfx.schema.dotdict import dotdict
 from lfx.utils.secrets import secret_value_to_str
+
+
+def _load_watsonx_embeddings():
+    try:
+        from ibm_watsonx_ai.metanames import EmbedTextParamsMetaNames
+        from langchain_ibm import WatsonxEmbeddings
+    except ModuleNotFoundError as exc:
+        if exc.name in {"ibm_watsonx_ai", "langchain_ibm"}:
+            msg = (
+                "IBM watsonx.ai Embeddings requires 'ibm-watsonx-ai' and 'langchain-ibm', which are not installed. "
+                "They do not support Python 3.15 yet; use Python 3.11-3.14."
+            )
+            raise ModuleNotFoundError(msg, name=exc.name) from exc
+        raise
+    return WatsonxEmbeddings, EmbedTextParamsMetaNames
 
 
 class WatsonxEmbeddingsComponent(LCEmbeddingsModel):
@@ -124,9 +137,10 @@ class WatsonxEmbeddingsComponent(LCEmbeddingsModel):
         return build_config
 
     def build_embeddings(self) -> Embeddings:
+        watsonx_embeddings_cls, param_names = _load_watsonx_embeddings()
         params = {
-            EmbedTextParamsMetaNames.TRUNCATE_INPUT_TOKENS: self.truncate_input_tokens,
-            EmbedTextParamsMetaNames.RETURN_OPTIONS: {"input_text": self.input_text},
+            param_names.TRUNCATE_INPUT_TOKENS: self.truncate_input_tokens,
+            param_names.RETURN_OPTIONS: {"input_text": self.input_text},
         }
 
         api_key_value = secret_value_to_str(self.api_key)
@@ -155,7 +169,7 @@ class WatsonxEmbeddingsComponent(LCEmbeddingsModel):
             )
             validate_provider_base_url(self.url)
 
-        return WatsonxEmbeddings(
+        return watsonx_embeddings_cls(
             apikey=api_key_value,
             url=self.url,
             project_id=self.project_id,

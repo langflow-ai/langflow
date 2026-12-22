@@ -199,3 +199,11 @@ it("classifies Nodecode as a sidebar bundle", () => {
     icon: "Nodecode",
   });
 });
+
+it("classifies Atomic Mail as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Atomic Mail",
+    name: "atomicmail",
+    icon: "Mail",
+  });
+});
