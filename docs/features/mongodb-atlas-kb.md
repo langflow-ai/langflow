@@ -148,8 +148,10 @@ sequenceDiagram
   upload doesn't wait for it, because it holds the knowledge base's storage lock and
   other calls give up on that after 30 seconds. A search that arrives before the index
   is ready gets a "still indexing" error instead of empty results.
-* **Failed index.** Atlas can fail to build an index. Searches and uploads then say
-  so, until someone deletes the index in Atlas and uploads again.
+* **Failed index.** Atlas can fail to build an index after the upload has finished.
+  The next search or upload says so and marks the knowledge base as failed. To repair
+  it, delete the index `lf_vector_index` of its collection in Atlas and upload any file:
+  the new index covers the earlier files too.
 * **Quick recreate.** Atlas forgets a deleted collection's search index in the
   background. When a knowledge base is deleted and recreated under the same name
   within that window, the old index shows up on the new collection. The first

@@ -13,6 +13,7 @@ import inspect
 import os
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -24,11 +25,12 @@ from lfx.base.knowledge_bases.backends.base import BackendConfigurationError, Ba
 from lfx.base.knowledge_bases.backends.sqlite import SQLiteBackend, SQLiteStorageContext
 from lfx.log.logger import logger
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import select
+from sqlmodel import select, update
 
 from langflow.services.database.models.jobs.model import Job, JobStatus
-from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
+from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
 from langflow.services.database.models.knowledge_base_storage_migration import KnowledgeBaseStorageMigration
 from langflow.services.deletion_hooks import VIA_ERASE, VIA_REQUEST
 from langflow.services.deps import get_db_service, get_settings_service, session_scope
@@ -449,6 +451,7 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
     backend.recorded_chunks = record.chunks
     if record.backend_type == BackendType.MONGODB.value:
         backend.mark_has_chunks = partial(_mark_has_chunks, record.id)
+        backend.mark_failed = partial(_mark_failed, record.id)
     return backend
 
 
@@ -464,6 +467,28 @@ async def _mark_has_chunks(kb_id: UUID, has_chunks: bool) -> bool:  # noqa: FBT0
         row.chunks = int(has_chunks)
         await session.commit()
         return True
+
+
+async def _mark_failed(kb_id: UUID, reason: str) -> None:
+    """Show a ready KB as failed. One that is ingesting is left alone, because that run sets its own result.
+
+    A search calls this while it holds the KB's shared lock, so it can't use ``update_status``, which
+    waits for the exclusive one.
+    """
+    try:
+        async with session_scope() as session:
+            await session.exec(
+                update(KnowledgeBaseRecord)
+                .where(KnowledgeBaseRecord.id == kb_id, KnowledgeBaseRecord.status == KnowledgeBaseStatus.READY.value)
+                .values(
+                    status=KnowledgeBaseStatus.FAILED.value,
+                    failure_reason=reason,
+                    updated_at=datetime.now(timezone.utc),
+                )
+            )
+            await session.commit()
+    except SQLAlchemyError as exc:
+        await logger.awarning("Could not mark knowledge base %s as failed: %s", kb_id, exc)
 
 
 async def chunks_to_record(record, chunks: int | None) -> int | None:

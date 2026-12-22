@@ -168,6 +168,10 @@ class BaseVectorStoreBackend(ABC):
     #: because the real count is saved only when an upload ends.
     mark_has_chunks: Callable[[bool], Awaitable[bool]] | None = None
 
+    #: Shows the KB as failed, with this reason, when a read finds that its store is broken. Set by
+    #: the storage runtime, None elsewhere. It never raises: the read has its own error to report.
+    mark_failed: Callable[[str], Awaitable[None]] | None = None
+
     @property
     def distance_metric(self) -> str | None:
         """Return the configured metric (cosine, l2, inner_product), or None if unknown."""

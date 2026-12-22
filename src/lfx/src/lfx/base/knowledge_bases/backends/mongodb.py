@@ -94,6 +94,10 @@ FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 # How long to wait for Atlas to forget the index of a deleted KB that had the same name. The upload
 # holds the KB's storage lock meanwhile, and other calls give up on that after 30 seconds.
 LEFTOVER_INDEX_TIMEOUT_S = 20
+INDEX_FAILED_MESSAGE = (
+    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
+    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
+)
 # A host as a user may write it. Anything else, such as "#", can mean one host to the allow list and
 # another to pymongo.
 PLAIN_HOST = re.compile(r"[a-z0-9._:\[\]-]+")
@@ -424,6 +428,10 @@ class MongoAtlasConnection:
             await client.close()
 
 
+class IndexBuildFailedError(RuntimeError):
+    """Atlas gave up building the index, so the KB can't be searched until someone repairs it."""
+
+
 class MongoAtlasIndexManager:
     """Creates and inspects the one vector search index of a knowledge base's collection.
 
@@ -490,11 +498,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if for_upload and index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = (
-                    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
-                    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
-                )
-                raise BackendConfigurationError(msg)
+                raise BackendConfigurationError(INDEX_FAILED_MESSAGE)
             definition = index.get("latestDefinition") or {}
             return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
         return None
@@ -621,8 +625,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log."
-                raise RuntimeError(msg)
+                raise IndexBuildFailedError(INDEX_FAILED_MESSAGE)
             if not index.get("queryable"):
                 msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
                 raise RuntimeError(msg)
@@ -1573,7 +1576,13 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             msg = "An embedding function is required to search MongoDB Atlas."
             raise ValueError(msg)
         MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
-        vector_field = await self._indexes().queryable_vector_field()
+        try:
+            vector_field = await self._indexes().queryable_vector_field()
+        except IndexBuildFailedError as exc:
+            # The build failed after the upload had said it worked, so this is the first sign of it.
+            if self.mark_failed and not self.staging_token:
+                await self.mark_failed(str(exc))
+            raise
         if vector_field is None:
             await self._ensure_data_is_here()  # an empty KB, or one whose chunks are elsewhere
             return []
