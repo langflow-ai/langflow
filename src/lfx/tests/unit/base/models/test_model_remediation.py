@@ -22,6 +22,13 @@ GPT56_ERROR = (
     "reasoning_effort to 'none'.\", 'type': 'invalid_request_error'}}"
 )
 
+# The wording reported in GH-17247 for newer OpenAI models.
+DEFAULT_REASONING_EFFORT_ERROR = (
+    "Error code: 400 - {'error': {'message': \"On this model, function tools conflict with the default "
+    "'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses "
+    "supports your model and settings.\", 'type': 'invalid_request_error'}}"
+)
+
 
 @pytest.fixture(autouse=True)
 def _clear_cache():
@@ -45,6 +52,14 @@ class TestFindRemediation:
         rem = find_remediation(error, provider="OpenAI", already_applied=set())
         assert rem is not None
         assert rem.overrides == {"use_responses_api": True}
+
+    def test_should_match_the_default_reasoning_effort_wording(self):
+        rem = find_remediation(DEFAULT_REASONING_EFFORT_ERROR, provider="OpenAI", already_applied=set())
+        assert rem is not None
+        assert rem.overrides == {"use_responses_api": True}
+
+    def test_should_not_match_the_default_reasoning_effort_wording_for_a_different_provider(self):
+        assert find_remediation(DEFAULT_REASONING_EFFORT_ERROR, provider="Groq", already_applied=set()) is None
 
     def test_should_not_match_for_a_different_provider(self):
         assert find_remediation(GPT56_ERROR, provider="Anthropic", already_applied=set()) is None
