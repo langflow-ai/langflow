@@ -13,7 +13,6 @@ from lfx.schema.dataframe import DataFrame
 
 from lfx_bundles.tinyfish.tinyfish_common import (
     API_KEY_INFO,
-    DEFAULT_TIMEOUT_SECONDS,
     DOCUMENTATION_URL,
     FETCH_URL,
     TinyFishAPIError,
@@ -22,6 +21,8 @@ from lfx_bundles.tinyfish.tinyfish_common import (
 
 # The Fetch API accepts at most 10 URLs per request.
 MAX_URLS = 10
+# Above the API's 120-second ceiling, so one slow URL does not lose the other pages.
+FETCH_TIMEOUT_SECONDS = 150.0
 FORMATS = ["markdown", "html", "json"]
 _URL_SEPARATOR = re.compile(r"\s*\n\s*|,\s*(?=https?://)", re.IGNORECASE)
 
@@ -37,7 +38,7 @@ def _is_http_url(url: str) -> bool:
 class TinyFishFetchComponent(Component):
     """Fetch up to 10 pages through TinyFish.
 
-    TinyFish renders each page on its own servers, so this component only sends
+    TinyFish reads each page on its own servers, so this component only sends
     the URLs to ``api.fetch.tinyfish.ai`` and never opens a connection to the pages.
     """
 
@@ -73,7 +74,7 @@ class TinyFishFetchComponent(Component):
             name="timeout",
             display_name="Timeout (seconds)",
             info="How long to wait for TinyFish to answer.",
-            value=DEFAULT_TIMEOUT_SECONDS,
+            value=FETCH_TIMEOUT_SECONDS,
             advanced=True,
         ),
     ]
@@ -105,7 +106,7 @@ class TinyFishFetchComponent(Component):
                 "POST",
                 FETCH_URL,
                 api_key=self.api_key,
-                timeout=float(self.timeout or DEFAULT_TIMEOUT_SECONDS),
+                timeout=float(self.timeout or FETCH_TIMEOUT_SECONDS),
                 json={"urls": urls, "format": self.output_format or "markdown"},
             )
             results = body.get("results")

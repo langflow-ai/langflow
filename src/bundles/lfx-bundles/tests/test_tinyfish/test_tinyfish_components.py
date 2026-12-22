@@ -127,6 +127,14 @@ class TestTinyFishSearch:
         request.assert_not_called()
         assert data[0].data["error"].startswith("Enter a TinyFish API key.")
 
+    @pytest.mark.parametrize("key", ["SECRET\nKEY", "SECRET\x7fKEY", "SECRET\u00e9KEY"])
+    def test_malformed_key_is_an_error_without_a_request(self, key: str) -> None:
+        with patch("httpx.Client.request") as request:
+            data = _search(api_key=key).search()
+
+        request.assert_not_called()
+        assert data[0].data["error"] == "The TinyFish API key contains invalid characters. Copy it again."
+
     def test_api_error_message_is_returned(self) -> None:
         body = {"error": {"code": "INVALID_INPUT", "message": "query is required"}, "request_id": "r1"}
         with patch("httpx.Client.request", return_value=_response(400, json_body=body)):
@@ -238,10 +246,16 @@ class TestTinyFishFetch:
         assert data[0].data["error"] == "TinyFish rejected the API key (401): Invalid API key"
 
     def test_unreachable_api_is_an_error(self) -> None:
-        with patch("httpx.Client.request", side_effect=httpx.ConnectError("connection refused")):
+        with patch("httpx.Client.request", side_effect=httpx.ConnectError(f"failed {API_KEY}")):
             data = _fetch().fetch()
 
-        assert data[0].data["error"].startswith("Could not reach the TinyFish API: ConnectError")
+        assert data[0].data["error"] == "Could not reach the TinyFish API: ConnectError"
+
+    def test_default_timeout_outlasts_the_api_ceiling(self) -> None:
+        with patch("httpx.Client.request", side_effect=httpx.ReadTimeout("slow")):
+            data = _fetch().fetch()
+
+        assert data[0].data["error"] == "TinyFish request timed out after 150 seconds."
 
     def test_dataframe_output_has_one_row_per_url(self) -> None:
         with patch("httpx.Client.request", return_value=_response(json_body=FETCH_BODY)):

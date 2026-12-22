@@ -50,7 +50,7 @@ This component fetches up to 10 web pages through TinyFish and returns their mai
 It returns the pages as a [`Table`](/data-types#table), with one row per URL.
 A page that was read has its `url`, `title` and `text`. A URL that TinyFish could not read has its `url` and an `error`, and the other pages are still returned.
 
-TinyFish renders the pages on its own servers, so Langflow only sends the URLs to `api.fetch.tinyfish.ai` and never connects to the pages itself.
+TinyFish reads the pages on its own servers, so Langflow only sends the URLs to `api.fetch.tinyfish.ai` and never connects to the pages itself.
 
 ### TinyFish Fetch parameters
 
@@ -59,7 +59,7 @@ TinyFish renders the pages on its own servers, so Langflow only sends the URLs t
 | TinyFish API Key (`api_key`) | SecretString | Input parameter. Your TinyFish API key. |
 | URLs (`urls`) | String | Input parameter. One to 10 `http://` or `https://` URLs, separated by commas or new lines. |
 | Format (`output_format`) | String | Input parameter. The format of the page content: `markdown`, `html` or `json`. Default: `markdown`. |
-| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for TinyFish to answer. Default: `60`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for TinyFish to answer. Default: `150`. |
 
 ## See also
 

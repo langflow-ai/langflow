@@ -81,6 +81,10 @@ def tinyfish_request(
     if not key:
         msg = "Enter a TinyFish API key. Create one at https://agent.tinyfish.ai/api-keys."
         raise TinyFishAPIError(msg)
+    # httpx quotes a header value it rejects, so a malformed key must not reach it.
+    if not (key.isascii() and key.isprintable()):
+        msg = "The TinyFish API key contains invalid characters. Copy it again."
+        raise TinyFishAPIError(msg)
     headers = {"X-API-Key": key, "X-TF-Client-Name": CLIENT_NAME}
     try:
         with httpx.Client(timeout=timeout) as client:
@@ -89,7 +93,7 @@ def tinyfish_request(
         msg = f"TinyFish request timed out after {timeout:g} seconds."
         raise TinyFishAPIError(msg) from exc
     except httpx.RequestError as exc:
-        msg = f"Could not reach the TinyFish API: {type(exc).__name__}: {_redact(str(exc), key)}"
+        msg = f"Could not reach the TinyFish API: {type(exc).__name__}"
         raise TinyFishAPIError(msg) from exc
     if not response.is_success:
         raise TinyFishAPIError(_error_message(response, key))
