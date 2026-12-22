@@ -361,16 +361,9 @@ class TestHumanReview:
         await backend.teardown()
 
     @pytest.mark.parametrize(
-        ("name", "args", "says"),
-        [
-            ("AutoReconnect", (), "unreachable"),
-            ("NetworkTimeout", (), "unreachable"),
-            ("OperationFailure", (6,), "server log"),
-        ],
+        ("name", "args"), [("AutoReconnect", ()), ("NetworkTimeout", ()), ("OperationFailure", (6,))]
     )
-    async def test_an_upload_cut_off_midway_does_not_name_the_server(
-        self, monkeypatch: pytest.MonkeyPatch, name, args, says
-    ):
+    async def test_an_upload_cut_off_midway_does_not_name_the_server(self, monkeypatch: pytest.MonkeyPatch, name, args):
         import pymongo.errors
         from lfx.base.knowledge_bases.backends.base import IngestedDocument
 
@@ -392,7 +385,7 @@ class TestHumanReview:
         with pytest.raises(error) as info:
             await backend.add_embedded_documents([IngestedDocument(id="1", content="t", embedding=[1.0] * 8)])
         assert "secret-shard" not in str(info.value)
-        assert says in str(info.value) or name == "OperationFailure"  # the writer words that one itself
+        assert str(info.value).startswith("MongoDB Atlas")
         await backend.teardown()
 
     async def test_a_role_missing_on_the_first_command_says_so(self, monkeypatch: pytest.MonkeyPatch):
