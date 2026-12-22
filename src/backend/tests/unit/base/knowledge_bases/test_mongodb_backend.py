@@ -330,6 +330,36 @@ class TestHumanReview:
         assert backend._index_dimension is None  # the next upload checks again
         await backend.teardown()
 
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda b: b.ensure_index(8),
+            lambda b: b.similarity_search("t", 1),
+            lambda b: b.count(),
+            lambda b: b.delete_by({"job_id": "j"}),
+            lambda b: b.delete_collection(),
+            lambda b: anext(b.iter_documents()),
+            lambda b: b.get_documents_by_ids(["1"]),
+        ],
+        ids=["upload", "search", "count", "delete", "drop", "stream", "read"],
+    )
+    async def test_an_unreachable_server_is_only_named_in_the_server_log(self, monkeypatch: pytest.MonkeyPatch, call):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from pymongo.errors import ServerSelectionTimeoutError
+
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
+        monkeypatch.setattr(mongodb, "SERVER_SELECTION_TIMEOUT_MS", 50)
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        backend = make_backend("mongodb://127.0.0.1:1/")
+        backend.embedding_function = DeterministicFakeEmbedding(size=8)
+        with pytest.raises(ServerSelectionTimeoutError, match="Could not reach") as info:  # same type: it is retried
+            await call(backend)
+        assert "127.0.0.1" not in str(info.value)
+        assert any("127.0.0.1" in line for line in logged)
+        await backend.teardown()
+
     def test_a_missing_role_is_not_a_wrong_password(self):
         from pymongo.errors import OperationFailure
 

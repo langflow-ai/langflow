@@ -43,6 +43,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
+import inspect
 import math
 import os
 import re
@@ -944,6 +946,28 @@ class MongoAtlasErrors:
         return "MongoDB Atlas connection failed. See the server log for details."
 
     @classmethod
+    def without_address(cls, exc: Exception) -> Exception:
+        """Replace a connection error's text, which lists the cluster's hosts and addresses.
+
+        The type stays the same, because callers retry or classify by it.
+
+        Args:
+            exc: Any exception a backend method raised.
+
+        Returns:
+            A new error of the same type with a safe message, or ``exc`` itself when it isn't a
+            connection error or is already safe. The original goes to the server log.
+        """
+        try:
+            from pymongo.errors import ConfigurationError, ConnectionFailure
+        except ImportError:
+            return exc
+        if not isinstance(exc, ConfigurationError | ConnectionFailure) or str(exc) == (safe := cls.explain(exc)):
+            return exc
+        logger.warning("MongoDB Atlas connection error: %s: %s", type(exc).__name__, exc)
+        return type(exc)(safe)
+
+    @classmethod
     def lacks_role(cls, exc: Exception) -> bool:
         """Say whether the server refused a command because the user lacks a role for it.
 
@@ -1075,6 +1099,47 @@ class MongoAtlasErrors:
 # --------------------------------------------------------------------------------------------
 
 
+def _without_addresses(cls: type) -> type:
+    """Class decorator: no public async method lets the cluster's address out in an error.
+
+    Uploads save the error on the knowledge base and flows show it, so every user would see it.
+    Wrapping the class covers methods added later too.
+    """
+
+    def wrap(method: Any) -> Any:
+        if inspect.isasyncgenfunction(method):
+
+            @functools.wraps(method)
+            async def stream(*args: Any, **kwargs: Any) -> AsyncIterator[Any]:
+                try:
+                    async with contextlib.aclosing(method(*args, **kwargs)) as items:
+                        async for item in items:
+                            yield item
+                except Exception as exc:
+                    if (safe := MongoAtlasErrors.without_address(exc)) is exc:
+                        raise
+                    raise safe from None
+
+            return stream
+
+        @functools.wraps(method)
+        async def call(*args: Any, **kwargs: Any) -> Any:
+            try:
+                return await method(*args, **kwargs)
+            except Exception as exc:
+                if (safe := MongoAtlasErrors.without_address(exc)) is exc:
+                    raise
+                raise safe from None
+
+        return call
+
+    for name, method in list(vars(cls).items()):
+        if not name.startswith("_") and (inspect.iscoroutinefunction(method) or inspect.isasyncgenfunction(method)):
+            setattr(cls, name, wrap(method))
+    return cls
+
+
+@_without_addresses
 class MongoAtlasBackend(BaseVectorStoreBackend):
     """MongoDB Atlas Vector Search as a Langflow knowledge base backend.
 
