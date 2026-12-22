@@ -17,6 +17,7 @@ Numbers like (1.4) point to the MongoDB Atlas unhappy-path list in the plan.
 from __future__ import annotations
 
 import os
+from urllib.parse import quote_plus
 from uuid import uuid4
 
 import pytest
@@ -72,6 +73,17 @@ def _strict_ssrf(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 # ---- PR 1: connection and config ------------------------------------------
+
+
+def _with_login(uri: str, login: str) -> str:
+    """Swap the login in a connection string, whatever characters the old password has."""
+    scheme, _, rest = uri.partition("://")
+    return f"{scheme}://{login}@{rest.partition('@')[2]}"  # an "@" in a login is always written as %40
+
+
+def test_the_login_is_swapped_whatever_the_password():
+    uri = "mongodb://lf:p%40ss%2F1@db.example.com:27017/?directConnection=true"
+    assert _with_login(uri, "ro:pw") == "mongodb://ro:pw@db.example.com:27017/?directConnection=true"
 
 
 class TestConfig:
@@ -275,7 +287,7 @@ class TestAtlasLocalConnection:
         parsed = parse_uri(ATLAS_URI)
         if not parsed["username"]:
             pytest.skip("Atlas Local container runs without auth")
-        bad_uri = ATLAS_URI.replace(f":{parsed['password']}@", ":wrong-pass-123@")
+        bad_uri = _with_login(ATLAS_URI, f"{quote_plus(parsed['username'])}:wrong-pass-123")
         logged: list[str] = []
         monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
         backend = make_backend(bad_uri)
@@ -727,7 +739,7 @@ class TestVectorIndex:
             roles=[{"role": "read", "db": admin._settings.db_name}],
         )
         try:
-            ro_uri = ATLAS_URI.replace(f"{parsed['username']}:{parsed['password']}@", f"{user}:ro-pass-1@")
+            ro_uri = _with_login(ATLAS_URI, f"{user}:ro-pass-1")
             sep = "&" if "?" in ro_uri else "?"
             reader = atlas_backend(f"{ro_uri}{sep}authSource={admin._settings.db_name}")
             with pytest.raises(BackendConfigurationError, match="readWrite"):
