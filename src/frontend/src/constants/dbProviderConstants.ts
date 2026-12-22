@@ -466,11 +466,13 @@ export function isDBProviderConfigured(
   if (configuredBackends.includes(providerType)) return true;
   if (isEnvProvisionedDefault(providerType, serverDefaultBackend)) return true;
 
-  // Older servers can still enable pgVector through explicit activation.
+  // Older servers, which report no default, can still enable pgVector through
+  // explicit activation. Any other server would refuse it.
   if (providerType === "postgres") {
     return (
+      serverDefaultBackend === undefined &&
       getGlobalVariableValue(variables, ACTIVE_DB_PROVIDER_VARIABLE) ===
-      "postgres"
+        "postgres"
     );
   }
 

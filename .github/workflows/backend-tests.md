@@ -26,6 +26,10 @@ Known Python 3.15 preview limitations:
 - `markitdown` (`URL` component `Markdown` output format) and local Docling
   RapidOCR (`onnxruntime`) are unavailable on Python 3.15; `URL` `Text` and
   `HTML` modes remain available.
+- `langflow-base` omits `ibm-watsonx-ai`, `langchain-ibm`,
+  `openinference-instrumentation-langchain`, and `dynaconf` on Python 3.15, because
+  their current releases require Python below 3.15. A base-only install has no
+  watsonx.ai provider, and Arize/Phoenix tracing is unavailable.
 - `locust` (gevent/zope stack) is excluded from the Python 3.15 `dev` dependency
   group.
 - On Windows x64, `lz4` and `cassandra-driver` compile from source on Python 3.15

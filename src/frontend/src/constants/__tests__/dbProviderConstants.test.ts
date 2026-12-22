@@ -244,6 +244,16 @@ describe("dbProviderConstants", () => {
       },
     );
 
+    it.each([true, false])(
+      "ignores a pgVector choice from before the server moved to Atlas (local storage: %s)",
+      (localAvailable) => {
+        const pinned = [variable(ACTIVE_DB_PROVIDER_VARIABLE, "postgres")];
+        expect(
+          getActiveDBProvider(pinned, localAvailable, "mongodb", ["mongodb"]),
+        ).toBe("mongodb");
+      },
+    );
+
     it("keeps a SQLite pin where local storage is allowed", () => {
       const pinned = [variable(ACTIVE_DB_PROVIDER_VARIABLE, "sqlite")];
       expect(getActiveDBProvider(pinned, true, "mongodb", ["mongodb"])).toBe(

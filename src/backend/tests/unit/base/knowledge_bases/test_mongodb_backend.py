@@ -549,6 +549,9 @@ class TestConcurrentFirstUpload:
             async def create_indexes(self, _models):
                 return []
 
+            async def index_information(self):
+                return {"_id_": {}, "metadata.job_id_1": {}}
+
             async def create_search_index(self, _model):
                 msg = "Index already exists"
                 raise OperationFailure(msg, code=68)
@@ -606,6 +609,66 @@ class TestConcurrentFirstUpload:
         with pytest.raises(RuntimeError, match="still removing the old index"):
             await manager._clear_leftover_index()
         assert calls == ["drop index", "drop collection"]  # a retry starts from a clean slate
+
+    async def test_retry_after_a_lost_connection_does_not_trust_the_leftover(self, monkeypatch: pytest.MonkeyPatch):
+        """The first upload loses its connection while it removes a deleted KB's index."""
+        from pymongo.errors import AutoReconnect, CollectionInvalid
+
+        def index(dimension: int) -> dict:
+            fields = [{"type": "vector", "numDimensions": dimension, "similarity": "cosine"}]
+            return {"name": mongodb.INDEX_NAME, "queryable": True, "latestDefinition": {"fields": fields}}
+
+        class Atlas:
+            """One collection, on which Atlas still lists the 4-wide index of the deleted KB."""
+
+            def __init__(self):
+                self.exists = False
+                self.connected = False
+                self.regular: dict = {"_id_": {}}
+                self.search = [index(4)]
+
+            async def create_collection(self, _name):
+                if self.exists:
+                    msg = "exists"
+                    raise CollectionInvalid(msg)
+                self.exists = True
+
+            async def index_information(self):
+                return self.regular
+
+            async def find_one(self, *_args):
+                return None
+
+            async def drop_search_index(self, _name):
+                if not self.connected:
+                    msg = "connection lost"
+                    raise AutoReconnect(msg)
+                self.search = []
+
+            async def create_indexes(self, _models):
+                self.regular = {"_id_": {}, "metadata.job_id_1": {}}
+
+            async def create_search_index(self, _model):
+                self.search = [index(8)]
+
+        atlas = Atlas()
+
+        async def listed(_self):
+            return atlas.search
+
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", listed)
+        backend = make_backend("mongodb://db.example.com")
+        await backend.ensure_ready()
+        monkeypatch.setattr(backend, "_collection", lambda: atlas)
+        monkeypatch.setattr(backend, "_get_client", lambda: {backend._settings.db_name: atlas})
+        with pytest.raises(AutoReconnect):
+            await backend.ensure_index(8)
+
+        atlas.connected = True
+        await backend.ensure_index(8)
+        assert atlas.search == [index(8)]
+        assert atlas.regular.keys() > {"_id_"}
 
 
 class TestVectorIndex:
@@ -820,6 +883,14 @@ class TestWriteErrors:
         mapped = mongodb.MongoAtlasErrors.write_error(exc, mongodb.MongoAtlasErrors.write_codes(exc))
         assert expected in str(mapped)
         assert errmsg not in str(mapped)
+
+    def test_a_chunk_about_space_quotas_is_not_a_full_cluster(self):
+        from pymongo.errors import BulkWriteError
+
+        op = {"u": {"text": "How to raise your space quota"}}
+        busy = BulkWriteError({"writeErrors": [{"index": 0, "code": 8000, "errmsg": "rate limited", "op": op}]})
+        assert "space quota" in str(busy)
+        assert mongodb.MongoAtlasErrors.write_error(busy, {8000}) is None
 
     def test_throttling_is_left_for_the_retry_loop(self):  # 3.4
         from pymongo.errors import OperationFailure
