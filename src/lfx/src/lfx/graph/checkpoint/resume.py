@@ -176,6 +176,7 @@ def resume_graph_with_decision(
             getattr(vertex, "vertex_type", None) == "HumanInput"
             and vertex.built
             and vertex.id not in inactivated
+            and vertex.is_active()
             and bool(successor_map.get(vertex.id))
             and vertex_request_id not in graph.human_input_decisions
             and not any(k.startswith(vertex_request_id + ":") for k in graph.human_input_decisions)
