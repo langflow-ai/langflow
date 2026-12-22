@@ -17,6 +17,8 @@ import sys
 
 import pytest
 
+_WATSONX_SDKS = ("langchain_ibm", "ibm_watsonx_ai")
+
 
 def _bundle_module_names() -> list[str]:
     return [name for name in sys.modules if name == "lfx_ibm" or name.startswith("lfx_ibm.")]
@@ -79,3 +81,50 @@ def test_db2_vector_store_use_raises_clean_import_error():
 
     with pytest.raises(ImportError, match="ibm_db"):
         DB2VectorStoreComponent().build_vector_store()
+
+
+@pytest.fixture
+def without_watsonx_sdks(monkeypatch):
+    """Make the watsonx.ai SDKs look uninstalled, as on Python 3.15 where the bundle omits them."""
+    saved = {name: sys.modules.pop(name) for name in _bundle_module_names()}
+    for name in [*_WATSONX_SDKS, *(name for name in sys.modules if name.startswith("ibm_watsonx_ai."))]:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+
+    class _BlockSdks:
+        def find_spec(self, fullname, path=None, target=None):  # noqa: ARG002
+            if fullname.split(".")[0] in _WATSONX_SDKS:
+                msg = f"No module named {fullname!r}"
+                raise ModuleNotFoundError(msg, name=fullname.split(".")[0])
+
+    monkeypatch.setattr(sys, "meta_path", [_BlockSdks(), *sys.meta_path])
+    try:
+        yield
+    finally:
+        for name in _bundle_module_names():
+            del sys.modules[name]
+        sys.modules.update(saved)
+
+
+@pytest.mark.usefixtures("without_watsonx_sdks")
+@pytest.mark.parametrize(
+    ("component_name", "endpoint_field", "build_method", "missing"),
+    [
+        ("WatsonxAIComponent", "base_url", "build_model", "langchain-ibm"),
+        ("WatsonxEmbeddingsComponent", "url", "build_embeddings", "ibm-watsonx-ai"),
+    ],
+)
+def test_watsonx_components_explain_missing_sdk(component_name, endpoint_field, build_method, missing):
+    """Without the SDKs, the components import and building them names the package and the supported Pythons."""
+    from lfx_ibm.components.ibm import watsonx, watsonx_embeddings
+
+    module = watsonx if component_name == "WatsonxAIComponent" else watsonx_embeddings
+    component = getattr(module, component_name)(
+        **{endpoint_field: "https://us-south.ml.cloud.ibm.com"},
+        api_key="tenant-key",  # pragma: allowlist secret
+        project_id="project",
+        space_id="",
+        model_name="ibm/granite-3-8b-instruct",
+    )
+
+    with pytest.raises(ModuleNotFoundError, match=rf"{missing}.*use Python 3\.11-3\.14"):
+        getattr(component, build_method)()
