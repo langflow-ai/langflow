@@ -280,6 +280,75 @@ class TestDestinationPolicy:
             mongodb.validate_mongodb_uri("mongodb://db.example.com/?tlsCAFile=/etc/passwd", "V", "variable")
 
 
+class TestHumanReview:
+    """Points from the first human review. None of these needs a server."""
+
+    @pytest.mark.parametrize("allowed", ["", "allowed.example.com"])
+    @pytest.mark.parametrize(
+        "uri",
+        [
+            "mongodb+srv://#.evil.test/",
+            "mongodb+srv://allowed.example.com#.evil.test/",
+            "mongodb+srv://allowed.example.com\\.evil.test/",
+            "mongodb://allowed.example.com%2eevil.test/",
+            "mongodb:///",
+        ],
+    )
+    def test_a_host_the_allow_list_could_misread_is_refused(self, monkeypatch: pytest.MonkeyPatch, uri, allowed):
+        import pymongo.uri_parser
+
+        monkeypatch.setenv("LANGFLOW_KB_ALLOWED_HOSTS", allowed)
+        looked_up: list[str] = []
+        monkeypatch.setattr(pymongo.uri_parser, "parse_uri", lambda u, **_: looked_up.append(u) or {"nodelist": []})
+        with pytest.raises(ValueError, match="MY_ATLAS"):
+            mongodb.validate_mongodb_uri(uri, "MY_ATLAS", "variable")
+        assert looked_up == []  # refused before any DNS lookup
+
+    @pytest.mark.parametrize("source", ["environment", "variable"])
+    async def test_a_refused_host_is_only_named_in_the_server_log(self, monkeypatch: pytest.MonkeyPatch, source):
+        from lfx.utils.ssrf_protection import SSRFProtectionError
+
+        def blocked(host):
+            msg = f"Hostname {host} resolves to blocked IP address(es): 10.0.0.9"
+            raise SSRFProtectionError(msg)
+
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb, "validate_connector_hostname_for_ssrf", blocked)
+        monkeypatch.setattr(mongodb.logger, "warning", lambda fmt, *a: logged.append(fmt % a))
+        monkeypatch.setenv("LANGFLOW_KB_ALLOWED_HOSTS", "")
+        with pytest.raises(SSRFProtectionError, match="'MY_ATLAS'") as info:
+            mongodb.validate_mongodb_uri("mongodb://secret-cluster.corp.example/", "MY_ATLAS", source)
+        shown = mongodb.MongoAtlasErrors.explain(info.value)
+        assert "secret-cluster" not in shown
+        assert "10.0.0.9" not in shown
+        assert "OpenSearch" not in shown
+        assert "secret-cluster" in logged[0]
+
+    async def test_an_upload_refuses_an_index_that_failed_to_build(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        async def failed(_self):
+            fields = [{"type": "vector", "numDimensions": 8, "similarity": "cosine"}]
+            return [{"name": mongodb.INDEX_NAME, "status": "FAILED", "latestDefinition": {"fields": fields}}]
+
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", failed)
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(BackendConfigurationError, match="could not build"):
+            await backend.ensure_index(8)
+        assert backend._index_dimension is None  # the next upload checks again
+        await backend.teardown()
+
+    def test_a_missing_role_is_not_a_wrong_password(self):
+        from pymongo.errors import OperationFailure
+
+        denied = OperationFailure("user is not allowed to do action [createIndex] on [lf.kb]", code=8000)
+        wrong = OperationFailure("bad auth : authentication failed", code=8000)
+        assert "readWrite" in mongodb.MongoAtlasErrors.explain(denied)
+        assert "readWrite" in str(mongodb.MongoAtlasErrors.index_refused(denied))
+        assert "authentication failed" in mongodb.MongoAtlasErrors.explain(wrong)
+
+
 @needs_atlas
 class TestAtlasLocalConnection:
     async def test_connection_succeeds(self):
@@ -579,12 +648,11 @@ class TestConcurrentFirstUpload:
         from pymongo.errors import CollectionInvalid, OperationFailure
 
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
-        monkeypatch.setattr(mongodb, "INDEX_READY_TIMEOUT_S", 0)
         backend = make_backend("mongodb://db.example.com")
         await backend.ensure_ready()
         seen = iter([None, winner])  # no index at first; then whatever the other upload left
 
-        async def index_field(*_):
+        async def index_field(*_, **__):
             return next(seen)
 
         class Coll:
@@ -923,6 +991,7 @@ class TestWriteErrors:
             (8000, "you are over your space quota, using 513 MB of 512 MB", "storage is full"),  # 3.5 on M0
             (14031, "Out of disk space", "storage is full"),  # 3.5 on a dedicated tier
             (13, "not authorized on lf to execute command { update: ... }", "needs readWrite"),  # 2.1
+            (8000, "user is not allowed to do action [insert] on [lf.kb]", "needs readWrite"),
         ],
     )
     def test_permanent_errors_become_configuration_errors(self, code, errmsg, expected):
