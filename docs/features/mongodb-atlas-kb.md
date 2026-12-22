@@ -214,9 +214,10 @@ tier.
 Choosing a tier that fits the number of knowledge bases is up to whoever runs the
 cluster.
 
-Deleting a knowledge base drops its collection and index at once, but Atlas can
-take about a minute to free the index slot. An upload in that window can still be
-refused at the limit; retrying after a minute succeeds. A free cluster can also
+Deleting a knowledge base drops its search index first, then its collection. An index
+that goes with its collection counts towards the limit for about 20 more seconds, and
+an upload in that window is refused at the limit. Dropped first, the index frees its
+slot within the time it takes to recreate the knowledge base. A free cluster can also
 hold search indexes from other databases, such as the vector index that Atlas's
 sample movie data (`sample_mflix`) can add, so the limit can be reached with
 fewer Langflow knowledge bases than the tier allows. Langflow lists only the
