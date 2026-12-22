@@ -69,6 +69,10 @@ Before it connects, the backend checks the connection string:
   `LANGFLOW_KB_ALLOWED_HOSTS` when the string comes from a user's variable.
 * Every host, after SRV resolution, passes the connector SSRF check.
 
+These checks cover the hosts in the connection string only. The MongoDB driver also connects
+to the other replica set members that those hosts name, without a check. So list a host in
+`LANGFLOW_KB_ALLOWED_HOSTS` only if you trust whoever runs it.
+
 The client waits at most 5 seconds to find a server and at most 2 minutes for any
 reply, so a stalled connection can't hang a search or an upload. A `$merge`,
 which answers only when a whole knowledge base has moved, gets 30 minutes.
