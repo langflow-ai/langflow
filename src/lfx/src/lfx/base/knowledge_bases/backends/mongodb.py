@@ -50,7 +50,8 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, TypeVar
+from enum import Enum
+from typing import TYPE_CHECKING, Any, Self, TypeVar
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -415,6 +416,26 @@ class MongoAtlasConnection:
             await client.close()
 
 
+class MongoAtlasSimilarity(str, Enum):
+    """The similarities an Atlas vector index can have. A new one needs only its line here.
+
+    Each line gives Atlas's name, which ``backend_config`` uses, and Langflow's name for the metric.
+    """
+
+    COSINE = "cosine", "cosine"
+    EUCLIDEAN = "euclidean", "l2"
+    DOT_PRODUCT = "dotProduct", "inner_product"
+
+    metric: str
+
+    def __new__(cls, name: str, metric: str) -> Self:
+        """Make a member whose value is Atlas's name, with Langflow's name as ``metric``."""
+        member = str.__new__(cls, name)
+        member._value_ = name
+        member.metric = metric
+        return member
+
+
 class MongoAtlasIndexManager:
     """Creates and inspects the one vector search index of a knowledge base's collection.
 
@@ -425,9 +446,6 @@ class MongoAtlasIndexManager:
     The index has one ``vector`` field (``EMBEDDING_FIELD``) and one ``filter`` field per key
     in ``FILTER_FIELDS``, so searches can filter by job, session, end user or flow.
     """
-
-    # Langflow's metric name for each Atlas similarity.
-    METRICS = {"cosine": "cosine", "euclidean": "l2", "dotProduct": "inner_product"}
 
     def __init__(self, database: Any, collection: Any, collection_name: str, kb_name: str) -> None:
         """Create a manager for one collection.
@@ -1226,21 +1244,19 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         )
 
     @property
-    def similarity(self) -> str:
-        """The similarity a new index gets, from ``backend_config``.
-
-        Returns:
-            ``cosine`` (the default), ``euclidean`` or ``dotProduct``.
+    def similarity(self) -> MongoAtlasSimilarity:
+        """The similarity a new index gets, from ``backend_config``. Cosine unless it says otherwise.
 
         Raises:
             ValueError: ``backend_config`` names any other similarity.
         """
-        similarity = self.backend_config.get("similarity") or "cosine"
-        allowed = MongoAtlasIndexManager.METRICS
-        if similarity not in allowed:
-            msg = f"MongoDB Atlas similarity must be one of {', '.join(allowed)}; got {similarity!r}."
-            raise ValueError(msg)
-        return similarity
+        similarity = self.backend_config.get("similarity") or MongoAtlasSimilarity.COSINE
+        try:
+            return MongoAtlasSimilarity(similarity)
+        except ValueError:
+            allowed = ", ".join(s.value for s in MongoAtlasSimilarity)
+            msg = f"MongoDB Atlas similarity must be one of {allowed}; got {similarity!r}."
+            raise ValueError(msg) from None
 
     @property
     def distance_metric(self) -> str:
@@ -1249,7 +1265,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         Returns:
             ``cosine``, ``l2`` or ``inner_product``.
         """
-        return MongoAtlasIndexManager.METRICS[self.similarity]
+        return self.similarity.metric
 
     async def get_distance_metric(self) -> str:
         """Read the metric of the index Atlas actually holds.
@@ -1262,7 +1278,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         vector = await self._indexes().vector_field()
         if vector is None:
             return self.distance_metric
-        return MongoAtlasIndexManager.METRICS.get(vector["similarity"], vector["similarity"])
+        name = vector["similarity"]
+        return next((s.metric for s in MongoAtlasSimilarity if s.value == name), name)
 
     async def ensure_index(self, dimension: int) -> None:
         """Make sure this KB's collection and vector index exist. Safe to call again.
@@ -1284,7 +1301,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
             # Atlas builds the index in the background. Writes work meanwhile, and a search says so.
-            vector = await indexes.create(dimension, self.similarity)
+            vector = await indexes.create(dimension, self.similarity.value)
         if vector is not None and vector["numDimensions"] != dimension:
             raise MongoAtlasErrors.dimension_mismatch(self.kb_name, vector["numDimensions"], dimension)
         self._index_dimension = dimension
@@ -1572,7 +1589,9 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         return await MongoAtlasChunkReader(self._collection()).by_ids(ids)
 
     async def test_connection(self) -> TestConnectionResult:
-        """Check that Langflow can reach the cluster and read the database.
+        """Check the settings, and that Langflow can reach the cluster and read the database.
+
+        Creating a KB runs this, so a similarity Atlas doesn't have is refused before the first upload.
 
         Never raises: every failure becomes a result with a plain-words message.
 
@@ -1581,6 +1600,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             ``MongoAtlasErrors`` and the exception type in ``details``.
         """
         try:
+            _ = self.similarity  # raises for a name Atlas doesn't have
             await self.ensure_ready()
             await self._database().list_collection_names()
         except Exception as exc:  # noqa: BLE001 — a failed check is a result, never a 500

@@ -404,6 +404,22 @@ class TestHumanReview:
             await backend.ensure_index(8)
         await backend.teardown()
 
+    @pytest.mark.parametrize("saved", [None, "", "cosine", "euclidean", "dotProduct"])
+    def test_a_saved_similarity_still_loads(self, saved):
+        config = {} if saved is None else {"similarity": saved}
+        assert make_backend("mongodb://db.example.com", **config).similarity.value == (saved or "cosine")
+
+    @pytest.mark.parametrize("wrong", ["dot", "Cosine", "dotproduct", 5, ["cosine"]])
+    async def test_the_connection_test_refuses_an_unknown_similarity(self, monkeypatch: pytest.MonkeyPatch, wrong):
+        async def never(_self):
+            pytest.fail("the settings are checked before the server is asked")
+
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "ensure_ready", never)
+        backend = make_backend("mongodb://db.example.com", similarity=wrong)
+        result = await backend.test_connection()
+        assert not result.ok
+        assert "cosine, euclidean, dotProduct" in result.message
+
     def test_a_missing_role_is_not_a_wrong_password(self):
         from pymongo.errors import OperationFailure
 
@@ -816,11 +832,11 @@ class TestVectorIndex:
     async def test_first_call_builds_collection_and_index(self, atlas_backend):
         backend = atlas_backend(similarity="euclidean")
         await backend.ensure_index(8)
+        await _wait_queryable(backend)
         indexes = [i async for i in await backend._collection().list_search_indexes()]
         assert len(indexes) == 1
         index = indexes[0]
         assert index["name"] == mongodb.INDEX_NAME
-        assert index["queryable"]
         fields = index["latestDefinition"]["fields"]
         assert {"type": "vector", "path": "embedding", "numDimensions": 8, "similarity": "euclidean"} in fields
         assert {f["path"] for f in fields if f["type"] == "filter"} == {
@@ -1113,10 +1129,22 @@ class TestWriteErrors:
 # ---- PR 5: search with $vectorSearch ---------------------------------------
 
 
-async def _wait_searchable(backend: MongoAtlasBackend, expected: int) -> None:
-    """Atlas syncs new chunks into the search index about a second after the write."""
+async def _wait_queryable(backend: MongoAtlasBackend) -> None:
+    """An upload doesn't wait for the index, and Atlas refuses a query until it is built."""
     import asyncio
 
+    for _ in range(120):
+        if any(index.get("queryable") for index in await backend._indexes().search_indexes()):
+            return
+        await asyncio.sleep(0.5)
+    pytest.fail("the search index never became queryable")
+
+
+async def _wait_searchable(backend: MongoAtlasBackend, expected: int) -> None:
+    """Wait for the index, and for Atlas to sync new chunks into it about a second after the write."""
+    import asyncio
+
+    await _wait_queryable(backend)
     for _ in range(60):
         rows = await (
             await backend._collection().aggregate(
