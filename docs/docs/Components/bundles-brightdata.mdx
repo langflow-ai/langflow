@@ -1,0 +1,143 @@
+---
+title: Bright Data
+slug: /bundles-brightdata
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Bright Data** bundle.
+
+[Bright Data](https://brightdata.com) provides live web data for AI agents and applications: web search, page reading that gets past bot protection, and ready-made scrapers for 1,200+ sites.
+
+All components need a Bright Data API key.
+Create one in the [Bright Data account settings](https://brightdata.com/cp/setting/users?utm_source=alg&utm_medium=referral&utm_campaign=oss-repos&utm_content=langflow) and enter it in the **Bright Data API Key** field, or store it in a [global variable](/configuration-global-variables) named `BRIGHTDATA_API_KEY`.
+The free tier includes 5,000 credits a month.
+**Bright Data Read Page** uses the Web Unlocker API, which also needs a verified business email and a payment method on your Bright Data account.
+
+Search and page requests go through Bright Data _zones_.
+On first use, the components create the zones they need, `langflow_serp` and `langflow_unlocker`, which requires an API key with admin permissions.
+To use a zone you already have, enter its name in the **Zone** field.
+
+Langflow sends your API key only to `api.brightdata.com`.
+
+For more information, see the [Bright Data documentation](https://docs.brightdata.com).
+
+## Use Bright Data with an agent
+
+To give an agent live web data, enable **Tool Mode** on the components, and then connect them to the **Tools** input of an [**Agent** component](/agents):
+
+* **Bright Data Search** finds pages, and **Bright Data Read Page** reads them.
+* **Bright Data Find Scrapers** gives the agent the scraper ID, method, and input fields that **Bright Data Run Scraper** needs. Connect both, and the agent can choose the right scraper for a request.
+* **Bright Data Scraper Results** reads runs that take longer than **Bright Data Run Scraper** waits.
+
+## Bright Data Search
+
+This component searches Google or Bing and returns the live organic results.
+
+It returns one [`JSON`](/data-types#json) object per result, with the result's `title`, `url`, `description`, `source`, `is_direct_url`, and `engine`.
+Google hides the address of some results behind a redirect link.
+For these, `is_direct_url` is `false`, and **Bright Data Read Page** can't read the `url`.
+
+### Bright Data Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bright Data API Key (`api_key`) | SecretString | Input parameter. Your Bright Data API key. |
+| Search Query (`query`) | String | Input parameter. The query to search for. Operators such as `site:example.com` work. |
+| Search Engine (`engine`) | String | Input parameter. `Automatic`, `Google`, or `Bing`. `Automatic` uses Google, and Bing if Google doesn't answer. Default: `Automatic`. |
+| Max Results (`max_results`) | Integer | Input parameter. The most results to return, from 1 to 10. Default: `10`. |
+| Country (`country`) | String | Input parameter. Optional. The two-letter country to search from, such as `us` or `de`. |
+| Zone (`zone`) | String | Input parameter. Optional. The Bright Data SERP API zone to use. When empty, the component uses `langflow_serp`. |
+
+## Bright Data Read Page
+
+This component reads any public web page, including pages that block bots or need JavaScript.
+
+It outputs a [`JSON`](/data-types#json) object with the page's `url` and `content`.
+
+### Bright Data Read Page parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bright Data API Key (`api_key`) | SecretString | Input parameter. Your Bright Data API key. |
+| URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page to read. |
+| Format (`page_format`) | String | Input parameter. `Markdown` or `HTML`. Default: `Markdown`. |
+| Country (`country`) | String | Input parameter. Optional. The two-letter country to open the page from, such as `us` or `de`. |
+| Zone (`zone`) | String | Input parameter. Optional. The Bright Data Web Unlocker zone to use. When empty, the component uses `langflow_unlocker`. |
+
+## Bright Data Find Scrapers
+
+This component finds ready-made scrapers for a site or data type.
+
+It outputs a [`JSON`](/data-types#json) object with a `count` and a list of `scrapers`.
+Each scraper has its `scraper_id`, `name`, `domain`, and `methods`, with the input fields and a sample input for each method.
+
+### Bright Data Find Scrapers parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bright Data API Key (`api_key`) | SecretString | Input parameter. Your Bright Data API key. |
+| Site or Data Type (`query`) | String | Input parameter. What to look for, such as `amazon reviews`, `linkedin.com jobs`, or a URL from the site. |
+| Max Scrapers (`max_scrapers`) | Integer | Input parameter. The most scrapers to return, from 1 to 10. Default: `5`. |
+
+## Bright Data Run Scraper
+
+This component runs a ready-made scraper and returns structured records, such as products, profiles, posts, or reviews.
+Bright Data bills each record.
+
+To set it up in the visual editor, do the following:
+
+1. In **Find a Scraper**, enter a site or data type, such as `amazon`.
+2. In **Scraper**, select one of the matches.
+3. In **Method**, select how to collect the data.
+    Collect methods read the pages you list, and Discover methods find new records.
+4. In **Inputs**, replace the example with your own.
+    The component fills in an example for the selected method.
+
+It outputs a [`JSON`](/data-types#json) object with the run's `snapshot_id`, `status`, `record_count`, `error_count`, `records`, and `errors`.
+If the run needs longer than **Max Wait**, the `status` is `running`, and you can read the records later with **Bright Data Scraper Results**.
+
+A single record can have around 100 fields.
+To keep the result short, for example for an agent, name the ones you need in **Fields**.
+If a name doesn't exist, the result includes `unknown_fields` and the `available_fields`.
+
+### Bright Data Run Scraper parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bright Data API Key (`api_key`) | SecretString | Input parameter. Your Bright Data API key. |
+| Find a Scraper (`scraper_search`) | String | Input parameter. A site or data type. The matches appear in **Scraper**. |
+| Scraper (`scraper`) | String | Input parameter. The scraper to run, or a scraper ID that starts with `gd_`. |
+| Method (`method`) | String | Input parameter. The collection method. When empty, the component uses the scraper's first method. |
+| Inputs (`scraper_inputs`) | String | Input parameter. A JSON list with one object per item to collect, up to 100, such as `[{"url": "https://www.amazon.com/dp/B0CRMZHDG8"}]`. |
+| Fields (`fields`) | String | Input parameter. Optional. The record fields to return, separated by commas, such as `title, final_price, rating`. When empty, the component returns every field. |
+| Max Records per Input (`limit_per_input`) | Integer | Input parameter. Used by Discover methods only. Default: `10`. |
+| Max Wait (seconds) (`wait_seconds`) | Integer | Input parameter. How long to wait for the records, up to `900`. Default: `180`. |
+
+## Bright Data Scraper Results
+
+This component reads a scraper run that was still collecting when **Bright Data Run Scraper** stopped waiting.
+It doesn't start the run again.
+
+It outputs the same [`JSON`](/data-types#json) object as **Bright Data Run Scraper**.
+
+### Bright Data Scraper Results parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Bright Data API Key (`api_key`) | SecretString | Input parameter. Your Bright Data API key. |
+| Snapshot ID (`snapshot_id`) | String | Input parameter. The `snapshot_id` that **Bright Data Run Scraper** returned. |
+| Fields (`fields`) | String | Input parameter. Optional. The record fields to return, separated by commas, such as `title, final_price, rating`. When empty, the component returns every field. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**Composio** bundle](/bundles-composio)
