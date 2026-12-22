@@ -4118,9 +4118,7 @@ class TestMCPStructuredToolToolCallId:
         mock_client.run_tool = AsyncMock(return_value=raw)
         mock_client._connected = True
 
-        _, tools, _ = await update_tools(
-            "test-server", {"command": "uvx"}, mcp_stdio_client=mock_client
-        )
+        _, tools, _ = await update_tools("test-server", {"command": "uvx"}, mcp_stdio_client=mock_client)
         result = await tools[0].arun({}, tool_call_id="call-link-001")
 
         assert isinstance(result, ToolMessage)
