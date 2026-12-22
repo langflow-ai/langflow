@@ -6,12 +6,9 @@ by Akash Joshi / Anderson Filho: ``get_model_name`` returns ``"Custom"`` for
 is set on a different attribute than the one ``next()`` happens to find first.
 """
 
-# langchain-ibm / ibm-watsonx-ai are core langflow-base deps importable on every
-# supported Python version (3.10-3.14), so import directly: a hard failure here
-# surfaces a real import regression instead of silently skipping the suite.
-# (ibm-watsonx-ai 1.5.13 fixed the Python 3.14 StrEnum initialization
-# incompatibility that previously forced the upstream <3.14 cap.)
-from langchain_ibm import ChatWatsonx
+import sys
+
+import pytest
 from langchain_openai import AzureChatOpenAI, ChatOpenAI
 from lfx.base.models.model_metadata import create_model_metadata
 from lfx.base.models.model_utils import fetch_live_watsonx_models, get_model_name
@@ -95,8 +92,11 @@ class TestGetModelName:
         )
         assert get_model_name(llm) == "my-gpt-4o-deployment"
 
+    @pytest.mark.skipif(sys.version_info >= (3, 15), reason="langchain-ibm does not support Python 3.15")
     def test_should_resolve_model_id_for_real_chat_watsonx(self):
         """ChatWatsonx exposes model=None and model_id=<actual>; built via model_construct to skip auth."""
+        from langchain_ibm import ChatWatsonx
+
         llm = ChatWatsonx.model_construct(
             model_id="meta-llama/llama-3-3-70b-instruct",
             url="https://us-south.ml.cloud.ibm.com",
