@@ -179,3 +179,28 @@ class TestGraphRAGComponent:
         assert {doc.data["type"] for doc in results if doc.data["_depth"] == 0} == {
             doc.data["type"] for doc in results if doc.data["_depth"] >= 1
         }
+
+    def test_should_offer_only_strategies_buildable_from_inputs(self, component_class):
+        options = next(i for i in component_class().inputs if i.name == "strategy").options
+
+        assert options == ["Eager", "Mmr"]
+
+    @pytest.mark.parametrize("strategy", ["Eager", "Mmr"])
+    def test_should_search_with_every_offered_strategy(self, component_class, vector_store, strategy):
+        component = component_class(
+            vector_store=vector_store, edge_definition="type, type", strategy=strategy, search_query="animal"
+        )
+
+        assert component.search_documents()
+
+    @pytest.mark.parametrize("strategy", ["NodeTracker", "Scored", "Strategy", "NotAStrategy", ""])
+    def test_should_name_valid_options_when_saved_strategy_is_unsupported(
+        self, component_class, vector_store, strategy
+    ):
+        component = component_class(
+            vector_store=vector_store, edge_definition="type, type", strategy=strategy, search_query="animal"
+        )
+
+        with pytest.raises(ValueError, match=f"Traversal strategy '{strategy}' is not supported") as exc_info:
+            component.search_documents()
+        assert "Choose one of: Eager, Mmr." in str(exc_info.value)

@@ -58,8 +58,8 @@ class AssemblyAIListTranscripts(Component):
             params.limit = self.limit
         if self.status_filter != "all":
             params.status = self.status_filter
-        if self.created_on and self.created_on.text:
-            params.created_on = self.created_on.text
+        if self.created_on:
+            params.created_on = self.created_on
         if self.throttled_only:
             params.throttled_only = True
 

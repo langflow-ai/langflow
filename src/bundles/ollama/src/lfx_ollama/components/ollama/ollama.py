@@ -28,6 +28,7 @@ from lfx.io import (
 from lfx.log.logger import logger
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
+from lfx.schema.message import Message
 from lfx.schema.table import EditMode
 from lfx.utils.ssrf_httpx import (
     ssrf_protected_httpx_client_kwargs_for_url,
@@ -188,7 +189,12 @@ class ChatOllamaComponent(LCModelComponent):
             advanced=True,
         ),
         FloatInput(name="tfs_z", display_name="TFS Z", info="Tail free sampling value. (Default: 1)", advanced=True),
-        IntInput(name="timeout", display_name="Timeout", info="Timeout for the request stream.", advanced=True),
+        IntInput(
+            name="timeout",
+            display_name="Timeout",
+            info="Request timeout in seconds. 0 or empty means no timeout.",
+            advanced=True,
+        ),
         IntInput(
             name="top_k", display_name="Top K", info="Limits token selection to top K. (Default: 40)", advanced=True
         ),
@@ -212,7 +218,10 @@ class ChatOllamaComponent(LCModelComponent):
             advanced=True,
         ),
         MessageTextInput(
-            name="system", display_name="System", info="System to use for generating text.", advanced=True
+            name="system",
+            display_name="System",
+            info="System message used when System Message is empty. System Message wins when both are set.",
+            advanced=True,
         ),
         BoolInput(
             name="tool_model_enabled",
@@ -222,7 +231,10 @@ class ChatOllamaComponent(LCModelComponent):
             real_time_refresh=True,
         ),
         MessageTextInput(
-            name="template", display_name="Template", info="Template to use for generating text.", advanced=True
+            name="template",
+            display_name="Template",
+            info="Not used: the Ollama chat API ignores prompt templates. Kept so saved flows still load.",
+            advanced=True,
         ),
         BoolInput(
             name="enable_structured_output",
@@ -295,17 +307,19 @@ class ChatOllamaComponent(LCModelComponent):
             "repeat_penalty": self.repeat_penalty or None,
             "temperature": self.temperature or None,
             "stop": self.stop_tokens.split(",") if self.stop_tokens else None,
-            "system": self.system,
             "tfs_z": self.tfs_z or None,
-            "timeout": self.timeout or None,
             "top_k": self.top_k or None,
             "top_p": self.top_p or None,
             "verbose": self.enable_verbose_output or False,
-            "template": self.template,
         }
-        headers = self.headers
-        if headers is not None:
-            llm_params["client_kwargs"] = {"headers": headers}
+        # ChatOllama declares no timeout field; it passes client_kwargs to both the sync and async client.
+        client_kwargs: dict[str, Any] = {}
+        if headers := self.headers:
+            client_kwargs["headers"] = headers
+        if self.timeout and self.timeout > 0:
+            client_kwargs["timeout"] = self.timeout
+        if client_kwargs:
+            llm_params["client_kwargs"] = client_kwargs
         if sync_client_kwargs:
             llm_params["sync_client_kwargs"] = sync_client_kwargs
         if async_client_kwargs:
@@ -324,6 +338,19 @@ class ChatOllamaComponent(LCModelComponent):
             raise ValueError(msg) from e
 
         return output
+
+    async def get_chat_result(self, *, system_message: str | None = None, **kwargs) -> Message:
+        # ChatOllama declares no system field, so the System input fills an empty System Message.
+        return await super().get_chat_result(system_message=system_message or self.system or None, **kwargs)
+
+    def _get_exception_message(self, e: Exception) -> str | None:
+        # httpx timeouts often carry an empty message, which left the build error blank.
+        if isinstance(e, httpx.TimeoutException):
+            return (
+                f"The Ollama request timed out after {self.timeout} seconds. "
+                "Increase Timeout, or set it to 0 for no timeout."
+            )
+        return super()._get_exception_message(e)
 
     async def is_valid_ollama_url(self, url: str) -> bool:
         try:

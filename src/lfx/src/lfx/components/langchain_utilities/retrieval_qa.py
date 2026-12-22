@@ -76,7 +76,7 @@ class RetrievalQAComponent(LCChainComponent):
                 config={"callbacks": callbacks},
             )
 
-        source_docs = self.to_data(result.get("source_documents", keys=[]))
+        source_docs = self.to_data(result.get("source_documents", []))
         result_str = str(result.get("result", ""))
         if self.return_source_documents and len(source_docs):
             references_str = self.create_references_from_data(source_docs)
