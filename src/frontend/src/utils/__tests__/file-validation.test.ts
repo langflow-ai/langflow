@@ -48,6 +48,18 @@ describe("file-validation", () => {
       expect(isAllowedChatAttachmentFile(file)).toBe(true);
     });
 
+    it.each([
+      ["rows.jsonl", "application/jsonl"],
+      ["rows.ndjson", "application/x-ndjson"],
+      ["rows.jsonl", "application/json"],
+      ["rows.ndjson", "text/plain"],
+      ["rows.jsonl", ""],
+      ["ROWS.NDJSON", ""],
+    ])("allows JSON Lines file %s with mime %p", (name, type) => {
+      const file = new File(["{}"], name, { type });
+      expect(isAllowedChatAttachmentFile(file)).toBe(true);
+    });
+
     it("blocks unsupported extension even if mime is empty", () => {
       const file = new File(["test"], "payload.exe", { type: "" });
       expect(isAllowedChatAttachmentFile(file)).toBe(false);

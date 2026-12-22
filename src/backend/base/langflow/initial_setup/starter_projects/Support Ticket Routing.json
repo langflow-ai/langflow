@@ -318,6 +318,8 @@
                   "js",
                   "ts",
                   "tsx",
+                  "jsonl",
+                  "ndjson",
                   "jpg",
                   "jpeg",
                   "png",
