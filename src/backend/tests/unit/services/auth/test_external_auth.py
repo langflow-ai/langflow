@@ -650,3 +650,43 @@ def test_configured_but_all_invalid_mapping_does_not_elevate_via_aliases(tmp_pat
     assert external_access_allows("read", context)
     assert not external_access_allows("write", context)
     assert not external_access_allows("delete", context)
+
+
+# ---------------------------------------------------------------------------
+# Key rotation: a token with a key ID Langflow does not know reaches external auth
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.anyio
+async def test_external_token_with_foreign_kid_falls_through_to_external_auth(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, patch
+    from uuid import uuid4
+
+    from langflow.services.auth.exceptions import InvalidTokenError as NativeInvalidTokenError
+    from langflow.services.auth.service import AuthService
+
+    settings = _auth_settings(tmp_path)
+    service = AuthService(SimpleNamespace(auth_settings=settings, settings=SimpleNamespace(config_dir=str(tmp_path))))
+    provider_token = jwt.encode(
+        {"sub": "idp-subject", "exp": datetime.now(timezone.utc) + timedelta(minutes=5)},
+        "provider-signing-secret-with-enough-length",  # pragma: allowlist secret
+        algorithm="HS256",
+        headers={"kid": "provider-key-1"},
+    )
+    external_user = SimpleNamespace(id=uuid4(), username="idp-user")
+    db = AsyncMock()
+
+    # Native verification rejects it as an ordinary invalid token, not as an unexpected error.
+    with pytest.raises(NativeInvalidTokenError):
+        await service._authenticate_with_token(provider_token, db)
+
+    with patch.object(
+        service, "_authenticate_with_external_token", new=AsyncMock(return_value=external_user)
+    ) as external_auth:
+        result = await service._authenticate_with_credentials_impl(
+            provider_token, None, db, external_token=provider_token
+        )
+
+    assert result is external_user
+    external_auth.assert_awaited_once_with(provider_token, db)

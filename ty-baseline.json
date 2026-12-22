@@ -6443,24 +6443,6 @@
         "startColumn": 16,
         "endColumn": 27,
         "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 57,
-        "endColumn": 68,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 15,
-        "endColumn": 26,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 27,
-        "lineCount": 1
       }
     ],
     "src/backend/base/langflow/services/auth/refresh_tokens.py": [

@@ -116,11 +116,15 @@ async def warn_on_unrefreshable_connections() -> list[str]:
 
 async def boot_services() -> None:
     """Bring up exactly the services a listener needs, and nothing else."""
+    from langflow.services.auth import keyring
+    from langflow.services.deps import get_settings_service
     from langflow.services.triggers.listeners.providers import load_installed_trigger_providers
     from langflow.services.utils import initialize_settings_service, register_all_service_factories
 
     initialize_settings_service()
     register_all_service_factories()
+    # As the API does: refuse to start on an unusable fallback key, and log the key IDs in use.
+    keyring.check_and_log(get_settings_service())
     load_installed_trigger_providers()
     register_builtin_adapters()
     await verify_schema()

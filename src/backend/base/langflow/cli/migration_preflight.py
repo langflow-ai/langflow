@@ -440,5 +440,8 @@ def _settings_with_key(secret_key: str):
     from langflow.services.settings.service import SettingsService
 
     current = get_settings_service()
-    auth = current.auth_settings.model_copy(update={"SECRET_KEY": SecretStr(secret_key)})
+    # The target is started with this key alone, so no fallback of this instance may open a value for it.
+    auth = current.auth_settings.model_copy(
+        update={"SECRET_KEY": SecretStr(secret_key), "SECRET_KEY_FALLBACKS": SecretStr("")}
+    )
     return SettingsService(current.settings, auth)

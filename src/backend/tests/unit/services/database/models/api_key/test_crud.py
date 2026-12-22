@@ -230,7 +230,7 @@ async def test_check_key_no_match_returns_none(async_session, mock_settings, mon
 
 
 @pytest.mark.anyio
-async def test_check_key_skips_orphaned_encrypted_keys(async_session, mock_settings, monkeypatch):
+async def test_check_key_skips_orphaned_encrypted_keys(async_session, mock_settings):
     """Orphaned encrypted keys (wrong secret) must not block valid key lookup."""
     user = _make_user()
     async_session.add(user)
@@ -244,21 +244,11 @@ async def test_check_key_skips_orphaned_encrypted_keys(async_session, mock_setti
         created_at=datetime.now(timezone.utc),
     )
     plaintext = "sk-valid-key"  # pragma: allowlist secret
-    valid = ApiKey(
-        api_key="encrypted-valid",  # pragma: allowlist secret
-        api_key_hash=hash_api_key(plaintext),
-        name="valid",
-        user_id=user.id,
-        created_at=datetime.now(timezone.utc),
-    )
+    valid = ApiKey(api_key=plaintext, api_key_hash=None, name="valid", user_id=user.id)
     async_session.add_all([orphaned, valid])
     await async_session.flush()
 
-    monkeypatch.setattr(
-        "langflow.services.database.models.api_key.crud.auth_utils.decrypt_api_key",
-        lambda val, **_kwargs: "" if val.startswith("gAAAAA") else val,
-    )
-
+    assert await _check_key_from_db(async_session, orphaned.api_key, mock_settings) is None
     result = await _check_key_from_db(async_session, plaintext, mock_settings)
     assert result is not None
     assert result.id == user.id

@@ -385,6 +385,46 @@ async def test_submit_writes_request_and_encrypted_overrides_atomically(real_ser
 
 
 @pytest.mark.parametrize(
+    ("secret_key_mode", "other_mode", "written_format"),
+    [("derived", "legacy", "aes-256-gcm"), ("legacy", "derived", "fernet")],
+)
+async def test_background_overrides_round_trip_in_both_modes_and_keep_the_label(
+    real_services_job_service, monkeypatch, secret_key_mode, other_mode, written_format
+):
+    """The override envelope is written in the mode's format under the unchanged label, and either mode reads it."""
+    from langflow.services.background_execution.service import BackgroundExecutionService
+    from langflow.services.deps import get_settings_service
+    from langflow.services.secrets import formats
+
+    settings_service = get_settings_service()
+    monkeypatch.setattr(settings_service.auth_settings, "SECRET_KEY_MODE", secret_key_mode)
+    job_service = real_services_job_service
+    flow_id = uuid4()
+    svc = BackgroundExecutionService(
+        settings_service=settings_service,
+        frame_source_factory=_echo_input_factory,
+        backend=_RecordingBackend(),
+    )
+    request = {
+        "flow_id": str(flow_id),
+        "mode": "background",
+        "stream_protocol": "langflow",
+        "input_value": f"overrides-{secret_key_mode}",
+        "globals": {"MODEL_API_KEY": "mode-secret"},  # pragma: allowlist secret
+        "tweaks": {"LanguageModelComponent-x": {"api_key": "mode-secret"}},  # pragma: allowlist secret
+    }
+    job_id = await svc.submit(flow_id=flow_id, request=request, user=_StubUser(uuid4()))
+
+    job = await job_service.get_job_by_job_id(job_id)
+    assert job.job_metadata["request_overrides_format"] == "fernet-json-v1"
+    assert formats.value_format(job.job_metadata["request_overrides"]) == written_format
+    assert "mode-secret" not in json.dumps(job.job_metadata)
+    assert svc._reconstruct_request(job) == request
+    monkeypatch.setattr(settings_service.auth_settings, "SECRET_KEY_MODE", other_mode)
+    assert svc._reconstruct_request(job) == request
+
+
+@pytest.mark.parametrize(
     ("field", "invalid_case"),
     [
         ("tweaks", "nan"),
@@ -771,7 +811,7 @@ async def test_startup_keeps_ambiguous_crypto_failures_queued_and_replays_after_
     real_services_job_service,
     failure,
 ):
-    """Unreadable Fernet tokens remain retryable because key loss and tampering are indistinguishable."""
+    """Unreadable ciphertext remains retryable because key loss and tampering are indistinguishable."""
     import asyncio
 
     from cryptography.fernet import Fernet

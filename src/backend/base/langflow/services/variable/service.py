@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 from lfx.log.logger import logger
 from lfx.services.authorization.base import ExecutionPrincipal, ResourceVisibilityScope
 from lfx.services.settings.constants import AGENTIC_VARIABLES
@@ -21,6 +22,7 @@ from langflow.services.deletion_hooks import (
     run_post_deletion_after_commit,
     run_pre_deletion_hooks,
 )
+from langflow.services.secrets import formats
 from langflow.services.variable.base import VariableService
 from langflow.services.variable.constants import (
     CREDENTIAL_TYPE,
@@ -56,6 +58,14 @@ def has_variable_value(variable: Variable) -> bool:
     except Exception:  # noqa: BLE001
         return False
     return bool(decrypted_value and decrypted_value.strip())
+
+
+def _opens_to(stored: str, value: str) -> bool:
+    """Whether a stored credential decrypts to ``value``. One that no key opens matches nothing."""
+    try:
+        return auth_utils.decrypt_api_key(stored) == value
+    except InvalidToken:
+        return False
 
 
 def _ensure_user_variable(name: str | None) -> None:
@@ -269,7 +279,7 @@ class DatabaseVariableService(VariableService, Service):
 
     async def _adopt_environment_variable(self, variable: Variable, value: str, session: AsyncSession) -> None:
         """Adopt an unknown legacy credential only while it matches the environment."""
-        if auth_utils.decrypt_api_key(variable.value) != value:
+        if not _opens_to(variable.value, value):
             return
         created_at = variable.created_at or datetime.now(timezone.utc)
         statement = (
@@ -291,7 +301,7 @@ class DatabaseVariableService(VariableService, Service):
 
     async def _update_environment_variable(self, variable: Variable, value: str, session: AsyncSession) -> None:
         """Rotate a managed credential only if no concurrent edit changed the row."""
-        if auth_utils.decrypt_api_key(variable.value) == value:
+        if _opens_to(variable.value, value):
             return
         statement = (
             update(Variable)
@@ -425,13 +435,12 @@ class DatabaseVariableService(VariableService, Service):
         if variable.type == CREDENTIAL_TYPE:
             from pydantic import SecretStr
 
-            decrypted = auth_utils.decrypt_api_key(variable.value)
+            msg = f"Could not decrypt credential variable '{name}'. Check LANGFLOW_SECRET_KEY and its fallbacks."
+            try:
+                decrypted = auth_utils.decrypt_api_key(variable.value)
+            except InvalidToken:
+                raise ValueError(msg) from None
             if not decrypted:
-                msg = (
-                    f"Could not decrypt credential variable '{name}'. The stored value cannot be "
-                    "decrypted with the current LANGFLOW_SECRET_KEY — it may have been encrypted "
-                    "with a different key."
-                )
                 raise ValueError(msg)
             return SecretStr(decrypted)
         # GENERIC type - return as-is
@@ -484,9 +493,9 @@ class DatabaseVariableService(VariableService, Service):
                     continue
                 if variable.value:
                     # Security defense-in-depth: a GENERIC variable is stored as plain text, so its
-                    # value must never be a Fernet token. If it is (e.g. a CREDENTIAL row that was
+                    # value must never be ciphertext. If it is (e.g. a CREDENTIAL row that was
                     # relabeled GENERIC), do NOT decrypt-and-return it — that would leak the secret.
-                    if isinstance(variable.value, str) and variable.value.startswith("gAAAAA"):
+                    if formats.ciphertext_prefix(variable.value) is not None:
                         await logger.awarning(
                             "Skipping variable '%s': a GENERIC variable holds ciphertext "
                             "(likely a CREDENTIAL row relabeled GENERIC); not decrypting or returning it.",
@@ -649,10 +658,10 @@ class DatabaseVariableService(VariableService, Service):
             msg = f"{name} variable not found."
             raise ValueError(msg)
 
-        # Validate that GENERIC variables don't start with Fernet signature
-        if variable.type == GENERIC_TYPE and value.startswith("gAAAAA"):
+        # Validate that GENERIC variables don't start with a ciphertext prefix
+        if variable.type == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(value)):
             msg = (
-                f"Generic variable '{name}' cannot start with 'gAAAAA' as this is reserved "
+                f"Generic variable '{name}' cannot start with '{prefix}' as this is reserved "
                 "for encrypted values. Please use a different value."
             )
             raise ValueError(msg)
@@ -688,16 +697,15 @@ class DatabaseVariableService(VariableService, Service):
         _ensure_user_variable(db_variable.name)
 
         # Security: prevent a CREDENTIAL -> GENERIC type-confusion that would expose the
-        # decrypted secret. Credential values are stored as Fernet ciphertext ("gAAAAA...").
-        # Relabeling the row GENERIC *without* supplying a fresh value would leave that
-        # ciphertext in place; get_all() then decrypts GENERIC values and returns the
-        # plaintext (e.g. the server's shared provider keys). Reject that transition.
+        # decrypted secret. Credential values are stored as ciphertext ("lf:v2:..." or, as
+        # Fernet tokens, "gAAAAA..."). Relabeling the row GENERIC *without* supplying a fresh
+        # value would leave that ciphertext in place; get_all() then decrypts GENERIC values
+        # and returns the plaintext (e.g. the server's shared provider keys). Reject that transition.
         resulting_type = variable.type if variable.type is not None else db_variable.type
         if (
             resulting_type == GENERIC_TYPE
             and variable.value is None
-            and isinstance(db_variable.value, str)
-            and db_variable.value.startswith("gAAAAA")
+            and formats.ciphertext_prefix(db_variable.value) is not None
         ):
             msg = "Cannot change a credential variable to a generic variable without providing a new value."
             raise ValueError(msg)
@@ -706,10 +714,10 @@ class DatabaseVariableService(VariableService, Service):
         if variable.value is not None:
             variable_type = variable.type if variable.type is not None else db_variable.type
 
-            # Validate that GENERIC variables don't start with Fernet signature
-            if variable_type == GENERIC_TYPE and variable.value.startswith("gAAAAA"):
+            # Validate that GENERIC variables don't start with a ciphertext prefix
+            if variable_type == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(variable.value)):
                 msg = (
-                    f"Generic variable '{db_variable.name}' cannot start with 'gAAAAA' as this is reserved "
+                    f"Generic variable '{db_variable.name}' cannot start with '{prefix}' as this is reserved "
                     "for encrypted values. Please use a different value."
                 )
                 raise ValueError(msg)
@@ -800,10 +808,10 @@ class DatabaseVariableService(VariableService, Service):
         """Store a user-owned value with type-appropriate encryption and reject OAuth storage names."""
         _ensure_user_variable(name)
         await guard_variable_mutation(session=session, user_id=user_id, new_name=name)
-        # Validate that GENERIC variables don't start with Fernet signature
-        if type_ == GENERIC_TYPE and value.startswith("gAAAAA"):
+        # Validate that GENERIC variables don't start with a ciphertext prefix
+        if type_ == GENERIC_TYPE and (prefix := formats.ciphertext_prefix(value)):
             msg = (
-                f"Generic variable '{name}' cannot start with 'gAAAAA' as this is reserved "
+                f"Generic variable '{name}' cannot start with '{prefix}' as this is reserved "
                 "for encrypted values. Please use a different value."
             )
             raise ValueError(msg)

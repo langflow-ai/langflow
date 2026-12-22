@@ -23,6 +23,11 @@ if TYPE_CHECKING:
     from langflow.services.database.models.variable.model import Variable
 
 
+def new_session_version() -> str:
+    """Return a fresh random session version: 43 URL-safe characters, within the column's 64."""
+    return token_urlsafe(32)
+
+
 class UserOptin(BaseModel):
     github_starred: bool = Field(default=False)
     dialog_dismissed: bool = Field(default=False)
@@ -39,7 +44,9 @@ class User(SQLModel, table=True):  # type: ignore[call-arg]
     id: UUIDstr = Field(default_factory=uuid4, primary_key=True, unique=True)
     username: str = Field(index=True, unique=True)
     password: str = Field()
-    session_version: str | None = Field(default=None, nullable=True, max_length=64)
+    # Random from creation, so a token forged without the claim never matches a new user. Rows created
+    # before this default keep NULL until a password change or `langflow secrets sign-out-all`.
+    session_version: str | None = Field(default_factory=new_session_version, nullable=True, max_length=64)
     profile_image: str | None = Field(default=None, nullable=True)
     is_active: bool = Field(default=False)
     is_superuser: bool = Field(default=False)
@@ -120,7 +127,7 @@ class User(SQLModel, table=True):  # type: ignore[call-arg]
 def _rotate_password_session_version(_mapper, _connection, user: User) -> None:
     """Retire native sessions in the same transaction as a password change."""
     if inspect(user).attrs.password.history.has_changes():
-        user.session_version = token_urlsafe(32)
+        user.session_version = new_session_version()
 
 
 class UserCreate(SQLModel):

@@ -7,6 +7,7 @@ from cryptography.fernet import InvalidToken
 from lfx.log.logger import logger
 
 from langflow.services.auth import utils as auth_utils
+from langflow.services.secrets import formats
 from langflow.utils.mcp_config_secrets import MCP_SECRET_CONFIG_MAPS
 
 # Fields that should be encrypted when stored
@@ -79,7 +80,7 @@ def decrypt_auth_settings(auth_settings: dict[str, Any] | None) -> dict[str, Any
             except (ValueError, TypeError, KeyError, InvalidToken) as e:
                 # If decryption fails, check if the value appears encrypted
                 field_value = field_to_decrypt
-                if isinstance(field_value, str) and field_value.startswith("gAAAAAB"):
+                if formats.ciphertext_prefix(field_value) is not None:
                     # Value appears to be encrypted but decryption failed
                     logger.error(f"Failed to decrypt encrypted field {field}: {e}")
                     # For OAuth flows, we need the decrypted value, so raise the error
@@ -140,13 +141,28 @@ def encrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
     return encrypted
 
 
-def decrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
+def _open(value: str, *, keep_unreadable: bool) -> str:
+    try:
+        return auth_utils.decrypt_api_key(value)
+    except InvalidToken:
+        if keep_unreadable:
+            return value
+        raise
+
+
+def decrypt_mcp_config(config: dict[str, Any] | None, *, keep_unreadable: bool = False) -> dict[str, Any] | None:
     """Decrypt an ``mcpServers`` entry read from storage into a runnable config.
 
     Inverse of :func:`encrypt_mcp_config`. ``decrypt_api_key`` returns non-token
     input unchanged, so plaintext values (e.g. rows written before encryption
     shipped, or imported legacy files) pass through untouched for backward
     compatibility. Returns a copy; the input is not mutated.
+
+    A value that no configured key opens raises ``InvalidToken``, so a runtime never
+    sends stored ciphertext to an MCP server. ``keep_unreadable=True`` is for the
+    management API only: it leaves such a value as its stored ciphertext, which the
+    response masks and a write stores back unchanged, so the server can still be
+    listed and repaired.
     """
     if not config:
         return config
@@ -158,12 +174,13 @@ def decrypt_mcp_config(config: dict[str, Any] | None) -> dict[str, Any] | None:
             continue
         for key, value in values.items():
             if isinstance(value, str) and value:
-                values[key] = auth_utils.decrypt_api_key(value)
+                values[key] = _open(value, keep_unreadable=keep_unreadable)
     args = decrypted.get("args")
-    for positions in _header_arg_positions(args).values():
-        for index in positions:
-            if args[index]:
-                args[index] = auth_utils.decrypt_api_key(args[index])
+    if isinstance(args, list):
+        for positions in _header_arg_positions(args).values():
+            for index in positions:
+                if args[index]:
+                    args[index] = _open(args[index], keep_unreadable=keep_unreadable)
     return decrypted
 
 
@@ -228,26 +245,13 @@ def restore_mcp_config_secrets(config: dict[str, Any], existing: dict[str, Any] 
 
 
 def is_encrypted(value: str) -> bool:  # pragma: allowlist secret
-    """Check if a value appears to be encrypted.
-
-    Args:
-        value: String value to check
-
-    Returns:
-        True if the value appears to be encrypted (base64 Fernet token)
-    """
+    """Recognize native formats without decrypting. Plugins can use their own formats."""
     if not value:
         return False
-
-    try:
-        # Try to decrypt - if it succeeds and returns a different value, it's encrypted
-        decrypted = auth_utils.decrypt_api_key(value)
-        # If decryption returns empty string, it's encrypted with wrong key
-        if not decrypted:
-            return True
-        # If it returns a different value, it's successfully decrypted (was encrypted)
-        # If it returns the same value, something unexpected happened
-        return decrypted != value  # noqa: TRY300
-    except (ValueError, TypeError, KeyError, InvalidToken):
-        # If decryption fails with exception, assume it's encrypted but can't be decrypted
+    if formats.ciphertext_prefix(value) is not None:
         return True
+    try:
+        decrypted = auth_utils.decrypt_api_key(value)
+    except (ValueError, TypeError, KeyError, InvalidToken):
+        return True
+    return not decrypted or decrypted != value

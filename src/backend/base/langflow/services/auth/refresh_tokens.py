@@ -7,11 +7,11 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-import jwt
 from jwt import InvalidTokenError
 from sqlalchemy import case, delete, false, insert, literal, update
 from sqlmodel import col, select
 
+from langflow.services.auth.keyring import verify_jwt
 from langflow.services.database.models.auth.refresh_token import RefreshTokenSession
 from langflow.services.database.models.user.model import User
 
@@ -90,13 +90,10 @@ async def register_refresh_session(session_id: str, user_id: str, expires_at: da
 
 async def revoke_refresh_token(token: str, db: AsyncSession, settings: SettingsService) -> None:
     """Revoke a valid native login session and leave malformed cookies harmless."""
-    from langflow.services.auth.utils import get_jwt_verification_key
-
     try:
-        payload = jwt.decode(
+        payload = verify_jwt(
+            settings,
             token,
-            get_jwt_verification_key(settings),
-            algorithms=[settings.auth_settings.ALGORITHM],
             # An expired ancestor may still have live descendants from a refresh
             # that overlapped expiry. Verify its signature before revoking them.
             options={"require": ["exp", "sub"], "verify_exp": False},

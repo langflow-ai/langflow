@@ -461,6 +461,25 @@ class TestTargetKey:
         assert "before its first start" in check.summary
         assert any(p.startswith("variable.value row ") for p in check.problems)
 
+    async def test_target_key_check_ignores_current_fallbacks(self, safe_superuser, monkeypatch):
+        from langflow.services.secrets.crypto import encrypt_with_key
+
+        old = Fernet.generate_key().decode()
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(old))
+        await _add(
+            Variable(
+                name=f"KEY_{uuid.uuid4().hex[:6]}",
+                value=encrypt_with_key("sk-old", old),
+                type=CREDENTIAL_TYPE,
+                user_id=safe_superuser.id,
+            )
+        )
+
+        check = _check(await run_preflight(target_secret_key=_current_key()), "target key")
+
+        assert check.status == "fail"
+        assert any(p.startswith("variable.value row ") for p in check.problems)
+
     async def test_no_target_key_is_a_warning(self, safe_superuser):  # noqa: ARG002
         assert _check(await run_preflight(), "target key").status == "warn"
 
@@ -490,9 +509,11 @@ class TestTargetKey:
             assert "not usable" in check.summary
         assert _check(report, "embedding models")
 
-    async def test_a_default_key_file_newline_follows_runtime_base64_rules(self, safe_superuser):
+    async def test_a_default_key_file_newline_follows_runtime_base64_rules(self, safe_superuser, monkeypatch):
         # Python 3.15 accepts this unpadded key with its newline. Earlier runtimes
         # reject it. The preflight must match whether the target can decrypt values.
+        # An lf:v2: value is under the key string exactly as written, so this holds only for legacy mode.
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_MODE", "legacy")
         await _add(
             Variable(
                 name=f"KEY_{uuid.uuid4().hex[:6]}",
@@ -512,8 +533,10 @@ class TestTargetKey:
         assert "trailing newline" in check.summary
         assert "--from-literal" in check.summary
 
-    async def test_a_newline_that_the_key_still_opens_every_value_with_passes(self, safe_superuser):
-        # A padded Fernet key decodes the same with the newline, so the target opens every value.
+    async def test_a_newline_that_the_key_still_opens_every_value_with_passes(self, safe_superuser, monkeypatch):
+        # A padded Fernet key decodes the same with the newline, so the target opens every Fernet value.
+        # An lf:v2: value is under the key string exactly as written, so this holds only for legacy mode.
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_MODE", "legacy")
         await _add(
             Variable(
                 name=f"KEY_{uuid.uuid4().hex[:6]}",

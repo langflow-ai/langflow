@@ -17,6 +17,7 @@ from langflow.services.database.models.user.crud import update_user_last_login_a
 from langflow.services.database.models.user.model import User
 from langflow.services.database.models.variable.model import Variable, VariableUpdate
 from langflow.services.deps import get_settings_service
+from langflow.services.secrets import formats
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 from langflow.services.variable.service import DatabaseVariableService, has_variable_value
 from lfx.services.authorization.base import ResourceVisibilityScope
@@ -219,6 +220,50 @@ async def test_environment_sync_adopts_matching_legacy_value(service, session, m
     await service.initialize_user_variables(user_id, session)
     stored = await service.get_variable(user_id, "OPENAI_API_KEY", "", session)
     assert stored.get_secret_value() == "rotated-key"
+
+
+async def test_environment_sync_rewrites_a_managed_value_no_key_opens(service, session, monkeypatch):
+    """A managed credential under a key the process lacks is rewritten from the environment."""
+    user_id = uuid4()
+    monkeypatch.setattr(service.settings_service.settings, "store_environment_variables", True)
+    monkeypatch.setattr(service.settings_service.settings, "variables_to_get_from_environment", ["OPENAI_API_KEY"])
+    monkeypatch.setenv("OPENAI_API_KEY", "environment-key")
+    await service.initialize_user_variables(user_id, session)
+    variable = await service.get_variable_object(user_id, "OPENAI_API_KEY", session)
+    unreadable = formats.encrypt_v2(b"environment-key", "a-key-this-process-does-not-have")
+    # A Core update keeps the timestamps that mark the row as environment-managed.
+    await session.exec(
+        sa.update(Variable)
+        .where(Variable.id == variable.id)
+        .values(value=unreadable, updated_at=variable.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    await session.refresh(variable)
+    assert variable.value == unreadable
+
+    await service.initialize_user_variables(user_id, session)
+
+    stored = await service.get_variable(user_id, "OPENAI_API_KEY", "", session)
+    assert stored.get_secret_value() == "environment-key"
+
+
+async def test_environment_sync_does_not_adopt_a_legacy_value_no_key_opens(service, session):
+    """An unmanaged credential that no key opens cannot match the environment, so it stays as it is."""
+    variable = Variable(
+        user_id=uuid4(),
+        name="OPENAI_API_KEY",
+        type=CREDENTIAL_TYPE,
+        value=formats.encrypt_v2(b"legacy-key", "a-key-this-process-does-not-have"),
+    )
+    session.add(variable)
+    await session.flush()
+    ciphertext = variable.value
+
+    await service._adopt_environment_variable(variable, "legacy-key", session)
+
+    await session.refresh(variable)
+    assert variable.value == ciphertext
+    assert variable.is_environment_managed is None
 
 
 async def test_environment_sync_preserves_edits_by_older_workers(service, session, monkeypatch):
@@ -815,12 +860,9 @@ async def test_get_variable__credential_decrypt_failure(service, session: AsyncS
     ):
         await service.create_variable(user_id, name, "secret123", type_=CREDENTIAL_TYPE, session=session)
 
-    # Phase 2: resolve with SECRET_KEY = secret_key_b (mismatched) — Fernet raises InvalidToken → "".
+    # The reader raises InvalidToken when the old key is missing.
     def decrypt_with_wrong_key(ciphertext: str) -> str:
-        try:
-            return fernet_b.decrypt(ciphertext.encode()).decode()
-        except Exception:
-            return ""
+        return fernet_b.decrypt(ciphertext.encode()).decode()
 
     with (
         patch("langflow.services.variable.service.auth_utils.decrypt_api_key", side_effect=decrypt_with_wrong_key),
@@ -1067,6 +1109,25 @@ async def test_create_variable(service, session: AsyncSession):
     assert result.updated_at is None  # Should be None on creation
 
 
+@pytest.mark.parametrize(
+    ("secret_key_mode", "written_format"), [("derived", formats.AES_256_GCM), ("legacy", formats.FERNET)]
+)
+async def test_variable_service_writes_the_mode_format(
+    service, session: AsyncSession, monkeypatch, secret_key_mode, written_format
+):
+    """A Credential variable is stored in the mode's format, on create and on update, and reads back."""
+    monkeypatch.setattr(service.settings_service.auth_settings, "SECRET_KEY_MODE", secret_key_mode)
+    user_id = uuid4()
+
+    created = await service.create_variable(user_id, "MY_CRED", "sk-123", type_=CREDENTIAL_TYPE, session=session)
+    assert formats.value_format(created.value) == written_format
+    assert (await service.get_variable(user_id, "MY_CRED", "", session=session)).get_secret_value() == "sk-123"
+
+    updated = await service.update_variable(user_id, "MY_CRED", "sk-456", session=session)
+    assert formats.value_format(updated.value) == written_format
+    assert (await service.get_variable(user_id, "MY_CRED", "", session=session)).get_secret_value() == "sk-456"
+
+
 async def test_get_all_decrypted_variables(service, session: AsyncSession):
     """Test get_all_decrypted_variables returns all variables with decrypted values."""
     user_id = uuid4()
@@ -1139,6 +1200,29 @@ async def test_update_generic_variable_with_fernet_signature_fails(service, sess
     # Try to update it to a value starting with gAAAAA
     with pytest.raises(ValueError, match="cannot start with 'gAAAAA'"):
         await service.update_variable(user_id, "TEST_VAR", "gAAAAABthis-looks-like-encrypted", session=session)
+
+
+async def test_generic_variable_cannot_start_with_lf_v2(service, session: AsyncSession):
+    """Creating or updating a GENERIC variable to a value starting with lf:v2: fails, and the error names lf:v2:."""
+    user_id = uuid4()
+    reserved = "lf:v2:this-looks-like-encrypted-but-is-generic"
+
+    with pytest.raises(ValueError, match="cannot start with 'lf:v2:'"):
+        await service.create_variable(user_id, "TEST_VAR", reserved, type_=GENERIC_TYPE, session=session)
+
+    variable = await service.create_variable(user_id, "TEST_VAR", "normal_value", type_=GENERIC_TYPE, session=session)
+    with pytest.raises(ValueError, match="cannot start with 'lf:v2:'"):
+        await service.update_variable(user_id, "TEST_VAR", reserved, session=session)
+    with pytest.raises(ValueError, match="cannot start with 'lf:v2:'"):
+        await service.update_variable_fields(
+            user_id=user_id,
+            variable_id=variable.id,
+            variable=VariableUpdate(id=variable.id, value=reserved),
+            session=session,
+        )
+
+    stored = await service.get_variable_by_id(user_id, variable.id, session=session)
+    assert stored.value == "normal_value"
 
 
 async def test_get_all__empty_value_warns_and_skips(service, session: AsyncSession):
@@ -1379,3 +1463,37 @@ async def test_get_all_never_returns_decrypted_credential_as_generic(service, se
     leaked = [v for v in results if v.value and v.value.startswith("gAAAAA")]
     assert leaked == []
     assert all(v.id != saved_id for v in results if v.value is not None)
+
+
+async def test_credential_stored_as_v2_is_treated_as_ciphertext(service, session: AsyncSession):
+    """Both type-confusion guards treat an lf:v2: value as ciphertext, as they do a Fernet token.
+
+    The value is under the active key, so a guard that let it through would hand back the plaintext.
+    """
+    user_id = uuid4()
+    active_key = service.settings_service.auth_settings.SECRET_KEY.get_secret_value()
+    variable = await service.create_variable(
+        user_id, "OPENAI_API_KEY", "placeholder", type_=CREDENTIAL_TYPE, session=session
+    )
+    db_var = await service.get_variable_by_id(user_id, variable.id, session=session)
+    db_var.value = formats.encrypt_v2(b"sk-123", active_key)
+    session.add(db_var)
+    await session.flush()
+
+    # Relabeling the row GENERIC without a new value is rejected.
+    with pytest.raises(ValueError, match="without providing a new value"):
+        await service.update_variable_fields(
+            user_id=user_id,
+            variable_id=variable.id,
+            variable=VariableUpdate(id=variable.id, type=GENERIC_TYPE),
+            session=session,
+        )
+    assert (await service.get_variable_by_id(user_id, variable.id, session=session)).type == CREDENTIAL_TYPE
+
+    # A row already relabeled GENERIC is skipped by get_all, never decrypted and returned.
+    db_var.type = GENERIC_TYPE
+    session.add(db_var)
+    await session.flush()
+    results = await service.get_all(user_id, session=session)
+    assert variable.id not in {v.id for v in results}
+    assert all(v.value != "sk-123" for v in results)

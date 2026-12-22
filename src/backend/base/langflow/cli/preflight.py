@@ -265,6 +265,36 @@ async def probe_storage(settings_service: SettingsService) -> CheckResult:
     )
 
 
+_SYMMETRIC_FALLBACK_HINT = (
+    "Fix LANGFLOW_SECRET_KEY_FALLBACKS: list only usable keys, separated by commas, and remove "
+    "any entry that is the same as LANGFLOW_SECRET_KEY."
+)
+_PUBLIC_FALLBACK_HINT = (
+    "Fix LANGFLOW_PUBLIC_KEY_FALLBACKS: list only PEM-encoded RSA public keys, concatenated, and remove "
+    "any that is the same as the active public key."
+)
+_SECRET_KEY_MODE_HINT = (
+    "Fix LANGFLOW_SECRET_KEY_MODE: legacy mode cannot be combined with a token-signing key. Remove "  # noqa: S105
+    "LANGFLOW_TOKEN_SIGNING_KEY, or set LANGFLOW_SECRET_KEY_MODE=derived."
+)
+_TOKEN_SIGNING_FALLBACK_HINT = (
+    "Fix LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS: remove any entry that is the same as the active token-signing "  # noqa: S105
+    "key, which is LANGFLOW_TOKEN_SIGNING_KEY when it is set and LANGFLOW_SECRET_KEY when it is not."
+)
+# Keyed by the variable a keyring error names; when it names none, the hint covers both fallback variables.
+_FALLBACK_HINTS = {
+    "LANGFLOW_SECRET_KEY_FALLBACKS": _SYMMETRIC_FALLBACK_HINT,
+    "LANGFLOW_PUBLIC_KEY_FALLBACKS": _PUBLIC_FALLBACK_HINT,
+    "LANGFLOW_SECRET_KEY_MODE": _SECRET_KEY_MODE_HINT,
+    "LANGFLOW_TOKEN_SIGNING_KEY_FALLBACKS": _TOKEN_SIGNING_FALLBACK_HINT,
+}
+_EITHER_FALLBACK_HINT = (
+    "Fix LANGFLOW_SECRET_KEY_FALLBACKS and LANGFLOW_PUBLIC_KEY_FALLBACKS. In the first, list only usable keys, "
+    "separated by commas, and remove any entry that is the same as LANGFLOW_SECRET_KEY. In the second, list only "
+    "PEM-encoded RSA public keys, concatenated, and remove any that is the same as the active public key."
+)
+
+
 async def probe_secret_key(settings_service: SettingsService) -> CheckResult:
     """Require a usable operator-supplied encryption secret key (not auto-generated).
 
@@ -287,6 +317,12 @@ async def probe_secret_key(settings_service: SettingsService) -> CheckResult:
                 "Set LANGFLOW_SECRET_KEY to a URL-safe base64-encoded 32-byte key, such as the output of "
                 "Fernet.generate_key(), and use the same value in every replica.",
             )
+        from langflow.services.auth import keyring
+
+        try:
+            keyring.validate(settings_service)
+        except keyring.KeyringError as exc:
+            return CheckResult("fail", str(exc), _FALLBACK_HINTS.get(exc.setting or "", _EITHER_FALLBACK_HINT))
         return CheckResult("ok", "operator-supplied (LANGFLOW_SECRET_KEY)")
 
     config_dir = settings_service.settings.config_dir

@@ -345,6 +345,7 @@ def _validate_and_get_enabled_providers(
     """Return set of enabled providers based on credential existence."""
     from langflow.services.auth import utils as auth_utils
     from langflow.services.deps import get_settings_service
+    from langflow.services.secrets import formats
 
     settings_service = get_settings_service()
     enabled = set()
@@ -373,7 +374,9 @@ def _validate_and_get_enabled_providers(
                             value = decrypted_value
                     except Exception as e:  # noqa: BLE001
                         raw_value = variable.value
-                        if raw_value is not None and str(raw_value).strip():
+                        # Ciphertext that no key opens is not a credential. Never send it to a provider.
+                        unreadable = formats.ciphertext_prefix(raw_value) is not None
+                        if raw_value is not None and str(raw_value).strip() and not unreadable:
                             value = str(raw_value)
                         else:
                             logger.debug(

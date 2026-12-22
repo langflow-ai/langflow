@@ -5,6 +5,7 @@ from asyncio.subprocess import create_subprocess_exec
 from datetime import datetime, timezone
 from uuid import UUID
 
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException
 from lfx.base.mcp.constants import MAX_MCP_SERVER_NAME_LENGTH
 from lfx.base.mcp.util import project_mcp_server_name, sanitize_mcp_name
@@ -416,7 +417,10 @@ async def _get_starter_project_api_key(
     for key in valid_keys:
         if key.name != api_key_name:
             continue
-        candidate = decrypt_api_key(key.api_key)
+        try:
+            candidate = decrypt_api_key(key.api_key)
+        except InvalidToken:
+            continue
         if not candidate and key.api_key.startswith("sk-"):
             candidate = key.api_key
         if candidate and (key.api_key_hash is None or hash_api_key(candidate) == key.api_key_hash):
