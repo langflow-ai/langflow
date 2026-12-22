@@ -119,6 +119,11 @@ def read_mongodb_uri_from_env() -> str | None:
     return os.getenv(DEFAULT_URI_VARIABLE, "").strip() or None
 
 
+def mongodb_env_configured() -> bool:
+    """Return True when MongoDB Atlas is provisioned via env (an auto-default trigger)."""
+    return bool(read_mongodb_uri_from_env())
+
+
 def mongodb_hosts(uri: str) -> list[str]:
     """List every host a connection string names.
 

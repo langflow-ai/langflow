@@ -22,7 +22,7 @@ _CREATION_ALLOWED_BACKENDS: frozenset[str] = frozenset(
         BackendType.OPENSEARCH.value,
         BackendType.POSTGRES.value,
         # MongoDB Atlas: configured like OpenSearch, through Langflow variables with an env
-        # fallback (MONGODB_ATLAS_URI, MONGODB_ATLAS_DB_NAME). Never the automatic default.
+        # fallback (MONGODB_ATLAS_URI, MONGODB_ATLAS_DB_NAME).
         BackendType.MONGODB.value,
     }
 )
@@ -71,7 +71,7 @@ class CreateKnowledgeBaseRequest(BaseModel):
     model_selection: dict[str, Any] | list[dict[str, Any]] | None = None
     column_config: list[ColumnConfigItem] | None = None
     # ``None`` means "auto" — the server resolves the default backend at create
-    # time (pgVector when PGVECTOR_CONNECTION_STRING is set, else SQLite). An
+    # time (see ``resolve_default_kb_backend``: a shared store set up via env, else SQLite). An
     # explicit value (sqlite / opensearch / postgres / mongodb) is validated and honored.
     backend_type: str | None = None
     backend_config: dict[str, Any] = Field(default_factory=dict)
