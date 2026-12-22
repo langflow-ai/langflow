@@ -1484,8 +1484,17 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         return int(stats.get("storageSize", 0)) + int(stats.get("totalIndexSize", 0))
 
     async def delete_collection(self) -> None:
-        """Drop this KB's collection. Atlas drops its vector index with it, leaving nothing behind."""
+        """Drop this KB's vector index and collection, leaving nothing behind.
+
+        The index goes first. Atlas would drop it with the collection too, but then it keeps
+        counting towards the cluster's index limit for about 20 seconds, and uploading to a
+        new KB in that time can be refused.
+        """
+        from pymongo.errors import OperationFailure
+
         await self.ensure_ready()
+        with contextlib.suppress(OperationFailure):  # no index yet; the drop below still cleans up
+            await self._collection().drop_search_index(INDEX_NAME)
         await self._collection().drop()
         self._index_dimension = None  # a later upload must build a fresh index
 
