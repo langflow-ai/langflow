@@ -415,7 +415,11 @@ describe("TriggersPage", () => {
     await user.click(screen.getByRole("combobox", { name: "Scope" }));
     await user.click(screen.getByRole("option", { name: "All triggers" }));
     expect(screen.getByText("priya")).toBeInTheDocument();
-    expect(screen.getByTestId("triggers-bulk-pause")).toBeDisabled();
+    for (const action of ["pause", "resume"]) {
+      const button = screen.getByTestId(`triggers-bulk-${action}`);
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAccessibleDescription("Choose a provider first.");
+    }
 
     await user.click(screen.getByTestId("triggers-provider-filter"));
     await user.click(screen.getByRole("option", { name: "Slack" }));
@@ -434,4 +438,42 @@ describe("TriggersPage", () => {
       body: { provider: "slack" },
     });
   });
+
+  it.each([
+    ["Schedule", "schedule"],
+    ["Webhook", "inbound_webhook"],
+  ] as const)(
+    "lets a superuser pause every %s trigger, which has no provider",
+    async (label, kind) => {
+      mockUser = { id: "admin", is_superuser: true };
+      const core = { provider: null, connection_id: null, config: {} };
+      mockAll = [
+        makeTrigger({ id: "slack" }),
+        makeTrigger({ ...core, id: "s1", kind: "schedule" }),
+        makeTrigger({ ...core, id: "s2", kind: "schedule", state: "paused" }),
+        makeTrigger({ ...core, id: "w1", kind: "inbound_webhook" }),
+      ];
+      mockBulk.mockResolvedValue({ changed: ["a", "b"], failed: [] });
+      const user = userEvent.setup();
+      render(<TriggersPage />);
+
+      await user.click(screen.getByRole("combobox", { name: "Scope" }));
+      await user.click(screen.getByRole("option", { name: "All triggers" }));
+      await user.click(screen.getByTestId("triggers-provider-filter"));
+      await user.click(screen.getByRole("option", { name: label }));
+      expect(screen.queryByTestId("trigger-row-slack")).toBeNull();
+      expect(
+        mockAll.filter(({ id }) => screen.queryByTestId(`trigger-row-${id}`)),
+      ).toEqual(mockAll.filter((trigger) => trigger.kind === kind));
+
+      await user.click(screen.getByTestId("triggers-bulk-pause"));
+      const request = { action: "pause", body: { kind } };
+      expect(mockDryRun).toHaveBeenCalledWith(request);
+      expect(screen.getByTestId("triggers-bulk-dialog")).toHaveTextContent(
+        `Pause 2 active ${label} triggers?`,
+      );
+      await user.click(screen.getByTestId("triggers-bulk-confirm"));
+      expect(mockBulk).toHaveBeenCalledWith(request);
+    },
+  );
 });

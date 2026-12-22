@@ -878,7 +878,7 @@ async def test_auto_login_reactivates_a_retired_default_superuser(
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
         response = await client.get("/api/v1/auto_login")
     assert response.status_code == 200
-    claims = jwt.decode(response.json()["access_token"], options={"verify_signature": False})
+    claims = jwt.decode(response.cookies["access_token_lf"], options={"verify_signature": False})
     assert claims["sub"] == str(user_id)
     async with session_scope() as session:
         assert (await get_auth_service().api_key_security(None, None, session)).id == user_id
