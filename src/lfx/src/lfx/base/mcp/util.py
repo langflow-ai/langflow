@@ -2640,8 +2640,8 @@ class MCPStdioClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
                 if attempt == 0:
-                    self._invalidate_stale_retry_hints(session)
                     session = await self._ensure_session_alive(session, effective_timeout)
+                    self._invalidate_stale_retry_hints(session)
                     retry_safe = self._is_tool_retry_safe(tool_name)
                 else:
                     # The replacement session has not been listed yet; fail closed for future calls.
@@ -2679,6 +2679,15 @@ class MCPStdioClient(_PooledSessionClient):
                 # Detect timeout errors
                 is_timeout_error = isinstance(e, asyncio.TimeoutError | TimeoutError)
 
+                # Always discard dead sessions before the repeated-error guard so a retry-safe
+                # tool that hits the same disconnect error on attempt 2 does not leave it pooled.
+                if bust_session:
+                    # Releasing only this context's reference would leave the dead
+                    # session pooled for every other context that holds it.
+                    if session is not None:
+                        await self._discard_dead_session(session)
+                    self._clear_tool_retry_safety()
+
                 # If we're getting the same error type repeatedly, don't retry
                 if last_error_type == current_error_type and attempt > 0:
                     await logger.aerror(f"Repeated {current_error_type} error for tool '{tool_name}', not retrying")
@@ -2686,22 +2695,15 @@ class MCPStdioClient(_PooledSessionClient):
 
                 last_error_type = current_error_type
 
-                # If it's a connection error (ClosedResourceError or MCP connection closed), always discard the dead
-                # session so future calls get a fresh one, but only retry mid-call failures when tool hints opt in.
-                if bust_session:
-                    # Releasing only this context's reference would leave the dead
-                    # session pooled for every other context that holds it.
-                    if session is not None:
-                        await self._discard_dead_session(session)
-                    self._clear_tool_retry_safety()
-                    if attempt < max_retries - 1 and retry_safe:
-                        await logger.awarning(
-                            f"MCP session connection issue for retry-safe tool '{tool_name}', "
-                            "retrying with fresh session..."
-                        )
-                        # Add a small delay before retry
-                        await asyncio.sleep(0.5)
-                        continue
+                # Only retry mid-call disconnects when tool hints opt in.
+                if bust_session and attempt < max_retries - 1 and retry_safe:
+                    await logger.awarning(
+                        f"MCP session connection issue for retry-safe tool '{tool_name}', "
+                        "retrying with fresh session..."
+                    )
+                    # Add a small delay before retry
+                    await asyncio.sleep(0.5)
+                    continue
 
                 if is_timeout_error:
                     msg = describe_mcp_tool_timeout(tool_name, effective_timeout)
@@ -2995,8 +2997,8 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
                 if attempt == 0:
-                    self._invalidate_stale_retry_hints(session)
                     session = await self._ensure_session_alive(session, effective_timeout)
+                    self._invalidate_stale_retry_hints(session)
                     retry_safe = self._is_tool_retry_safe(tool_name)
                 else:
                     # The replacement session has not been listed yet; fail closed for future calls.
@@ -3027,6 +3029,13 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 # Detect timeout errors
                 is_timeout_error = isinstance(e, asyncio.TimeoutError | TimeoutError)
 
+                # Always discard dead sessions before the repeated-error guard so a retry-safe
+                # tool that hits the same disconnect error on attempt 2 does not leave it pooled.
+                if bust_session:
+                    if session is not None:
+                        await self._discard_dead_session(session)
+                    self._clear_tool_retry_safety()
+
                 # If we're getting the same error type repeatedly, don't retry
                 if last_error_type == current_error_type and attempt > 0:
                     await logger.aerror(f"Repeated {current_error_type} error for tool '{tool_name}', not retrying")
@@ -3034,16 +3043,12 @@ class MCPStreamableHttpClient(_PooledSessionClient):
 
                 last_error_type = current_error_type
 
-                if bust_session:
-                    if session is not None:
-                        await self._discard_dead_session(session)
-                    self._clear_tool_retry_safety()
-                    if attempt < max_retries - 1 and retry_safe:
-                        await logger.awarning(
-                            f"MCP session issue for retry-safe tool '{tool_name}', retrying with fresh session..."
-                        )
-                        await asyncio.sleep(0.5)
-                        continue
+                if bust_session and attempt < max_retries - 1 and retry_safe:
+                    await logger.awarning(
+                        f"MCP session issue for retry-safe tool '{tool_name}', retrying with fresh session..."
+                    )
+                    await asyncio.sleep(0.5)
+                    continue
 
                 if is_timeout_error:
                     msg = describe_mcp_tool_timeout(tool_name, effective_timeout)

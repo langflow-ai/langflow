@@ -544,3 +544,38 @@ async def test_should_clear_retry_hints_when_get_session_returns_new_session(cli
     assert client._connected is True
     assert swapped_session.call_tool.await_count == 1
     assert manager.discard_session.await_args.args[1] is swapped_session
+
+
+@CLIENTS
+@pytest.mark.asyncio
+async def test_should_discard_second_dead_session_when_safe_tool_repeats_disconnect(client_class, connection_params):
+    """A retry-safe tool hitting the same disconnect on attempt 2 must still discard the second dead session."""
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+
+    first_session = AsyncMock()
+    first_session.send_ping.return_value = None
+    first_session.call_tool.side_effect = ClosedResourceError()
+    second_session = AsyncMock()
+    second_session.call_tool.side_effect = ClosedResourceError()
+    read_only = SimpleNamespace(readOnlyHint=True, idempotentHint=None)
+    client._record_tool_retry_safety(
+        [SimpleNamespace(name="safe_op", annotations=read_only)],
+        session=first_session,
+    )
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(side_effect=[first_session, second_session])),
+        patch.object(client, "_get_session_manager", return_value=manager),
+        patch("lfx.base.mcp.util.asyncio.sleep", new=AsyncMock()),
+        pytest.raises(ValueError, match="Maximum retries exceeded"),
+    ):
+        await client._run_tool("safe_op", {})
+
+    assert client._tool_retry_safe == {}
+    assert manager.discard_session.await_count == 2
+    assert manager.discard_session.await_args_list[0].args[1] is first_session
+    assert manager.discard_session.await_args_list[1].args[1] is second_session
