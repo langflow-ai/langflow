@@ -83,6 +83,20 @@ the server log only. A failed write is reduced to its error codes before it is
 logged or passed on, because pymongo's write errors quote the chunks they were
 writing.
 
+### Default provider and production startup
+
+A new knowledge base or memory base that names no provider goes to pgvector when
+`PGVECTOR_CONNECTION_STRING` is set, else to OpenSearch when `OPENSEARCH_URL` is
+set, else to MongoDB Atlas when `MONGODB_ATLAS_URI` is set, else to local SQLite.
+
+The production startup check needs that default provider to be reachable, so a
+server with only MongoDB Atlas set up starts. The check reads the environment
+only: a connection string stored just as a Langflow variable doesn't count, the
+same as for OpenSearch.
+
+The UI doesn't know MongoDB Atlas yet. On a production server with only Atlas, it
+still asks for pgvector, so create knowledge bases through the API there.
+
 ## Storage layout
 
 Each knowledge base and memory base gets its own collection, named `lf_`
