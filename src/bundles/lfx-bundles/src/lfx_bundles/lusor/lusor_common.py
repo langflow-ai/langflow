@@ -341,9 +341,18 @@ def validate_direct_actions(direct: Any) -> dict[str, Any] | list[dict[str, Any]
 
 
 def error_payload(exc: Exception) -> dict[str, Any]:
-    """Return a dict carrying both ``error`` and ``text`` for a ``Data`` error output."""
+    """Return a dict carrying ``error``, ``text``, and any accepted ``task_id`` for a ``Data`` error output."""
     message = str(exc)
-    return {"error": message, "text": message}
+    payload: dict[str, Any] = {"error": message, "text": message}
+    if isinstance(exc, LusorClientError):
+        if exc.task_id:
+            payload["task_id"] = exc.task_id
+            payload["id"] = exc.task_id
+        if exc.error_code:
+            payload["error_code"] = exc.error_code
+        if exc.status_code is not None:
+            payload["status_code"] = exc.status_code
+    return payload
 
 
 def result_payload(result: dict[str, Any], *, text: str | None = None) -> dict[str, Any]:
@@ -367,8 +376,17 @@ class LusorRestClient:
         sleep_fn: Callable[[float], None] = time.sleep,
         monotonic_fn: Callable[[], float] = time.monotonic,
     ) -> None:
-        self._api_key = resolve_api_key(api_key)
+        raw_key = secret_value(api_key)
+        used_env_api_key = not raw_key
+        self._api_key = validate_api_key(raw_key if raw_key else os.environ.get("LUSOR_API_KEY"))
+        explicit_base_url = base_url is not None and (not isinstance(base_url, str) or base_url.strip() != "")
         self.base_url = resolve_base_url(base_url)
+        if used_env_api_key and explicit_base_url and self.base_url != resolve_base_url(None):
+            msg = (
+                "Cannot send environment LUSOR_API_KEY to a custom base_url. "
+                "Provide api_key explicitly or configure LUSOR_API_BASE_URL."
+            )
+            raise ValueError(msg)
         self._request_timeout = validate_positive_seconds("request_timeout", request_timeout)
         self._sleep = sleep_fn
         self._monotonic = monotonic_fn
@@ -407,6 +425,45 @@ class LusorRestClient:
     def _redact(self, text: str) -> str:
         return redact_secret(text, self._api_key)
 
+    def _read_response_with_deadline(
+        self,
+        method: str,
+        path: str,
+        request_kwargs: dict[str, Any],
+        deadline: float,
+    ) -> tuple[int, bytes, str]:
+        remaining = deadline - self._monotonic()
+        if remaining <= 0:
+            msg = "Lusor API request exceeded polling deadline."
+            raise LusorClientError(msg, error_code="deadline_exceeded")
+        configured_timeout = request_kwargs.get("timeout", self._request_timeout)
+        request_kwargs["timeout"] = min(float(configured_timeout), remaining)
+        try:
+            with self._http.stream(method, path, **request_kwargs) as response:
+                if deadline - self._monotonic() <= 0:
+                    msg = "Lusor API request exceeded polling deadline."
+                    raise LusorClientError(msg, error_code="deadline_exceeded")
+                status_code = response.status_code
+                encoding = response.encoding or "utf-8"
+                if _HTTP_REDIRECT_MIN <= status_code < _HTTP_ERROR_MIN:
+                    return status_code, b"", encoding
+                chunks: list[bytes] = []
+                for chunk in response.iter_bytes():
+                    if deadline - self._monotonic() <= 0:
+                        msg = "Lusor API request exceeded polling deadline."
+                        raise LusorClientError(msg, error_code="deadline_exceeded")
+                    chunks.append(chunk)
+                if deadline - self._monotonic() <= 0:
+                    msg = "Lusor API request exceeded polling deadline."
+                    raise LusorClientError(msg, error_code="deadline_exceeded")
+                return status_code, b"".join(chunks), encoding
+        except httpx.TimeoutException as exc:
+            msg = f"Lusor API request failed: {self._redact(str(exc))}"
+            raise LusorClientError(msg, error_code="request_timeout") from None
+        except httpx.HTTPError as exc:
+            msg = f"Lusor API request failed: {self._redact(str(exc))}"
+            raise LusorClientError(msg) from None
+
     def request_json(
         self,
         method: str,
@@ -415,6 +472,7 @@ class LusorRestClient:
         body: dict[str, Any] | None = None,
         params: dict[str, Any] | None = None,
         timeout: float | None = None,
+        deadline: float | None = None,
     ) -> dict[str, Any]:
         if not path.startswith("/v1/"):
             msg = "API path must start with /v1/."
@@ -423,33 +481,45 @@ class LusorRestClient:
         request_kwargs: dict[str, Any] = {"json": body, "params": filtered_params}
         if timeout is not None:
             request_kwargs["timeout"] = validate_positive_seconds("timeout", timeout)
-        try:
-            response = self._http.request(method, path, **request_kwargs)
-        except httpx.TimeoutException as exc:
-            msg = f"Lusor API request failed: {self._redact(str(exc))}"
-            raise LusorClientError(msg, error_code="request_timeout") from None
-        except httpx.HTTPError as exc:
-            msg = f"Lusor API request failed: {self._redact(str(exc))}"
-            raise LusorClientError(msg) from None
 
-        if _HTTP_REDIRECT_MIN <= response.status_code < _HTTP_ERROR_MIN:
-            msg = f"Lusor API returned redirect HTTP {response.status_code}; redirects are blocked to protect API keys."
+        if deadline is not None:
+            status_code, raw_bytes, encoding = self._read_response_with_deadline(
+                method,
+                path,
+                request_kwargs,
+                deadline,
+            )
+        else:
+            try:
+                response = self._http.request(method, path, **request_kwargs)
+            except httpx.TimeoutException as exc:
+                msg = f"Lusor API request failed: {self._redact(str(exc))}"
+                raise LusorClientError(msg, error_code="request_timeout") from None
+            except httpx.HTTPError as exc:
+                msg = f"Lusor API request failed: {self._redact(str(exc))}"
+                raise LusorClientError(msg) from None
+            status_code = response.status_code
+            raw_bytes = response.content
+            encoding = response.encoding or "utf-8"
+
+        if _HTTP_REDIRECT_MIN <= status_code < _HTTP_ERROR_MIN:
+            msg = f"Lusor API returned redirect HTTP {status_code}; redirects are blocked to protect API keys."
             raise LusorClientError(
                 msg,
-                status_code=response.status_code,
+                status_code=status_code,
                 error_code="redirect_blocked",
             )
 
         payload: Any = None
-        if response.content:
+        if raw_bytes:
             try:
-                payload = response.json()
+                payload = json.loads(raw_bytes.decode(encoding, errors="replace"))
             except ValueError:
                 payload = None
 
-        if response.status_code >= _HTTP_ERROR_MIN:
+        if status_code >= _HTTP_ERROR_MIN:
             error_code: str | None = None
-            detail = f"HTTP {response.status_code}"
+            detail = f"HTTP {status_code}"
             if isinstance(payload, dict):
                 raw_err = payload.get("error")
                 raw_msg = payload.get("message")
@@ -459,20 +529,20 @@ class LusorRestClient:
                     detail = raw_msg
                 elif error_code:
                     detail = error_code
-            elif response.text:
-                detail = response.text.strip()
+            elif raw_bytes:
+                detail = raw_bytes.decode(encoding, errors="replace").strip()
             # Redact before truncating so a secret split at the limit cannot leak.
             safe_detail = self._redact(detail)[:_ERROR_DETAIL_LIMIT]
-            msg = f"Lusor API error ({response.status_code}): {safe_detail}"
+            msg = f"Lusor API error ({status_code}): {safe_detail}"
             raise LusorClientError(
                 msg,
-                status_code=response.status_code,
+                status_code=status_code,
                 error_code=error_code,
             )
 
         if not isinstance(payload, dict):
             msg = f"Lusor API returned an unexpected non-object response for {method} {path}."
-            raise LusorClientError(msg, status_code=response.status_code)
+            raise LusorClientError(msg, status_code=status_code)
         return payload
 
     @staticmethod
@@ -482,6 +552,18 @@ class LusorRestClient:
             "Check status by task_id instead of starting a duplicate."
         )
         return LusorTimeoutError(msg, error_code="timeout", task_id=task_id)
+
+    @staticmethod
+    def _poll_failure_error(task_id: str, exc: LusorClientError) -> LusorClientError:
+        base_message = str(exc)
+        suffix = f"(task_id: {task_id}; check status or stop using this task_id instead of starting a duplicate)"
+        msg = base_message if suffix in base_message else f"{base_message} {suffix}"
+        return LusorClientError(
+            msg,
+            status_code=exc.status_code,
+            error_code=exc.error_code,
+            task_id=task_id,
+        )
 
     def poll_task(
         self,
@@ -510,24 +592,25 @@ class LusorRestClient:
                     f"{status_path}/{safe_id}",
                     params={"workspaceId": workspace_id},
                     timeout=request_timeout,
+                    deadline=deadline,
                 )
             except LusorClientError as exc:
-                if (
+                if exc.error_code == "deadline_exceeded" or (
                     exc.status_code is None
                     and exc.error_code == "request_timeout"
                     and (clamped or deadline - self._monotonic() <= 0)
                 ):
                     raise self._poll_timeout_error(safe_id, timeout, last_status) from None
-                raise
+                raise self._poll_failure_error(safe_id, exc) from None
+            remaining = deadline - self._monotonic()
+            if remaining <= 0:
+                raise self._poll_timeout_error(safe_id, timeout, last_status)
             status = result.get("status")
             if isinstance(status, str) and status:
                 last_status = status
             if status in terminal_statuses:
                 result.setdefault("id", safe_id)
                 return result
-            remaining = deadline - self._monotonic()
-            if remaining <= 0:
-                raise self._poll_timeout_error(safe_id, timeout, last_status)
             self._sleep(min(interval, remaining))
 
     def _start_and_maybe_poll(

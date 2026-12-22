@@ -20,8 +20,8 @@ All components require a Lusor API key sent in the `X-Api-Key` header.
 Enter your key in the **Lusor API Key** field, or store it in a [global variable](/configuration-global-variables) named `LUSOR_API_KEY`.
 
 By default, requests go to `https://api.lusor.ai`.
-Custom base URLs must use `https://`, or `http://` strictly on loopback hosts (`localhost`, `127.0.0.1`, `::1`).
-Embedded credentials, query strings, fragments, and HTTP redirects are rejected to protect API keys.
+Server operators can configure an alternate endpoint with the `LUSOR_API_BASE_URL` environment variable; custom base URLs must use `https://`, or `http://` strictly on loopback hosts (`localhost`, `127.0.0.1`, `::1`).
+Components do not expose a user-editable base URL input, and embedded credentials, query strings, fragments, and HTTP redirects are rejected to protect API keys.
 
 For more information, see the [Lusor documentation](https://docs.lusor.ai/api-reference/introduction) and the [Lusor Langflow integration guide](https://github.com/lusor-ai/lusor/tree/main/integrations/langflow).
 
@@ -47,7 +47,6 @@ When the response includes Markdown content in `data.markdown`, the component se
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
 | Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task reaches a terminal status. Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
-| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
 
 ## Lusor Search
 
@@ -69,7 +68,6 @@ It outputs a [`Data`](/data-types#json) object containing the search task respon
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
 | Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task finishes. Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
-| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
 
 ## Lusor Interact
 
@@ -101,7 +99,6 @@ Stopping an active interaction sends `POST /v1/interact/{id}/stop`.
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
 | Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the turn finishes. Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
-| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
 
 ## Lusor Agent
 
@@ -125,7 +122,6 @@ When the response returns string output in `data`, the component sets `text` to 
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
 | Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the agent reaches a terminal status. Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
-| Base URL (`base_url`) | String | Input parameter. Lusor API base URL. Default: `https://api.lusor.ai`. |
 
 ## See also
 

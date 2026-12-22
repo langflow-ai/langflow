@@ -11,7 +11,6 @@ from lfx.schema.data import Data
 
 from lfx_bundles.lusor.lusor_common import (
     API_KEY_INFO,
-    DEFAULT_BASE_URL,
     DEFAULT_TIMEOUT_SECONDS,
     DOCUMENTATION_URL,
     LusorClientError,
@@ -104,13 +103,6 @@ class LusorAgentComponent(Component):
             value=int(DEFAULT_TIMEOUT_SECONDS),
             advanced=True,
         ),
-        StrInput(
-            name="base_url",
-            display_name="Base URL",
-            value=DEFAULT_BASE_URL,
-            info="Must use https://, or http:// strictly on loopback.",
-            advanced=True,
-        ),
     ]
 
     outputs = [
@@ -126,7 +118,7 @@ class LusorAgentComponent(Component):
         try:
             with LusorRestClient(
                 api_key=self.api_key,
-                base_url=self.base_url or DEFAULT_BASE_URL,
+                base_url=None,
             ) as client:
                 if operation == "status":
                     if not self.task_id:
