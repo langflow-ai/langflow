@@ -50,7 +50,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -1099,7 +1099,10 @@ class MongoAtlasErrors:
 # --------------------------------------------------------------------------------------------
 
 
-def _without_addresses(cls: type) -> type:
+_Class = TypeVar("_Class", bound=type)
+
+
+def _without_addresses(cls: _Class) -> _Class:
     """Class decorator: no public async method lets the cluster's address out in an error.
 
     Uploads save the error on the knowledge base and flows show it, so every user would see it.
