@@ -145,12 +145,15 @@ sequenceDiagram
   uploads race, both try to create the index; the one that loses uses the
   winner's index instead of failing.
 * **Index build lag.** Atlas builds a search index asynchronously. The first
-  upload waits up to 60 seconds for the index to become queryable. A search that
-  arrives earlier gets a "still indexing" error instead of empty results.
+  upload doesn't wait for it, because it holds the knowledge base's storage lock and
+  other calls give up on that after 30 seconds. A search that arrives before the index
+  is ready gets a "still indexing" error instead of empty results.
+* **Failed index.** Atlas can fail to build an index. Searches and uploads then say
+  so, until someone deletes the index in Atlas and uploads again.
 * **Quick recreate.** Atlas forgets a deleted collection's search index in the
   background. When a knowledge base is deleted and recreated under the same name
   within that window, the old index shows up on the new collection. The first
-  upload removes it and waits until it's gone, for at most 60 seconds, before it
+  upload removes it and waits until it's gone, for at most 20 seconds, before it
   builds the new index. The fix is on the upload rather than the delete because
   Atlas lists no index while the collection is gone, so a delete has nothing to
   wait for.
