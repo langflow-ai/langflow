@@ -10,6 +10,7 @@ from typing import Any
 from unittest.mock import patch
 
 import httpx
+import pandas as pd
 import pytest
 from lfx.custom.custom_component.component import Component
 from lfx_bundles.socialscrape.socialscrape_common import API_BASE_URL
@@ -288,7 +289,8 @@ class TestPosts:
         assert get.call_args.args[0] == f"{API_BASE_URL}/v1/instagram/profile/posts"
         assert get.call_args.kwargs["params"] == {"handle": "nasa"}
         assert list(frame["id"]) == ["p1", "p2"]
-        assert list(frame["text"]) == ["First post", None]
+        assert [None if pd.isna(value) else value for value in frame["text"]] == ["First post", None]
+        assert [row.data["text"] for row in frame.to_data_list()] == ["First post", None]
 
     async def test_tiktok_uses_the_videos_route(self) -> None:
         with patch("httpx.AsyncClient.get", return_value=_response(data=POSTS_PAGE)) as get:

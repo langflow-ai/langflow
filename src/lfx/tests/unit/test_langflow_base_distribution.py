@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from packaging.markers import Marker
 from packaging.requirements import Requirement
 
 try:
@@ -61,12 +62,33 @@ def test_langflow_base_default_is_service_complete_without_extensions_or_torch()
     assert not any(name.startswith("lfx-") for name in requirement_names)
     assert requirement_names.isdisjoint({"torch", "torchvision", "chromadb", "langchain-chroma", "altk"})
 
-    # Opik brings in LiteLLM, so the default metadata must publish its security guard.
-    litellm = next(requirement for requirement in requirements if requirement.name == "litellm")
-    assert litellm.marker is None
-    assert "1.107.0" not in litellm.specifier
-    assert "1.109.0" not in litellm.specifier
-    assert "1.109.1" in litellm.specifier
+    # Opik brings in LiteLLM, so the default metadata must publish its security guard per Python line.
+    litellm_requirements = [requirement for requirement in requirements if requirement.name == "litellm"]
+    stable_env = {"python_version": "3.14", "python_full_version": "3.14.0", "sys_platform": "linux"}
+    preview_env = {"python_version": "3.15", "python_full_version": "3.15.0", "sys_platform": "linux"}
+
+    stable_active = [req for req in litellm_requirements if req.marker is None or req.marker.evaluate(stable_env)]
+    assert len(stable_active) == 1
+    assert "1.107.0" not in stable_active[0].specifier
+    assert "1.109.0" not in stable_active[0].specifier
+    assert "1.109.1" in stable_active[0].specifier
+    assert "1.109.5" in stable_active[0].specifier
+    assert "1.110.0" not in stable_active[0].specifier
+
+    preview_active = [req for req in litellm_requirements if req.marker is None or req.marker.evaluate(preview_env)]
+    assert len(preview_active) == 1
+    assert str(preview_active[0].specifier) == "==1.110.4"
+
+    lock = _load_pyproject(REPO_ROOT / "uv.lock")
+    litellm_locked = [pkg for pkg in lock["package"] if pkg["name"] == "litellm"]
+    for env, expected_version in ((stable_env, "1.109.5"), (preview_env, "1.110.4")):
+        resolved = [
+            pkg["version"]
+            for pkg in litellm_locked
+            if not pkg.get("resolution-markers")
+            or any(Marker(marker).evaluate(env) for marker in pkg["resolution-markers"])
+        ]
+        assert resolved == [expected_version]
 
 
 def test_full_langflow_consumes_base_workspace_distribution():

@@ -1,8 +1,8 @@
 [project]
 name = "langflow-base"
-version = "1.14.1"
+version = "1.15.0"
 description = "A Python package with a built-in web application"
-requires-python = ">=3.11,<3.15"
+requires-python = ">=3.11,<3.16"
 license = "MIT"
 keywords = ["nlp", "langchain", "openai", "gpt", "gui"]
 readme = "README.md"
@@ -17,7 +17,7 @@ maintainers = [
 ]
 
 dependencies = [
-    "lfx[sqlite]==1.14.1",
+    "lfx[sqlite]==1.15.0",
     "fastapi>=0.139.0,<1.0.0",
     "starlette>=1.5.0",
     "slowapi>=0.1.9,<1.0.0",
@@ -151,7 +151,8 @@ dependencies = [
     "opik>=2.0.0,<3.0.0",
     # Opik installs LiteLLM even without the optional litellm extra.
     # Block the compromised 1.107.0 release in published wheel metadata.
-    "litellm>=1.109.1,<1.110.0,!=1.104.0rc1,!=1.107.0",
+    "litellm>=1.109.1,<1.110.0,!=1.104.0rc1,!=1.107.0; python_version < '3.15'",
+    "litellm==1.110.4; python_version >= '3.15'",
     # Newer Opik releases cap LiteLLM below its security floor on Python 3.10.
     # Publish the compatible version constraint so fresh wheel installs stay valid.
     "opik==2.2.7; python_version < '3.11'",
@@ -243,11 +244,11 @@ local = [
 ]
 
 # Opt-in microVM sandbox backend for code-execution components (issue #12029).
-sandbox = ["lfx[sandbox]==1.14.1"]
+sandbox = ["lfx[sandbox]==1.15.0"]
 
 # Individual database providers
 couchbase = ["couchbase>=4.2.1"]
-cassandra = ["lfx[cassandra]==1.14.1"]  # Compatibility spelling for the lfx-datastax extension.
+cassandra = ["lfx[cassandra]==1.15.0"]  # Compatibility spelling for the lfx-datastax extension.
 clickhouse = ["clickhouse-connect==0.7.19"]
 
 
@@ -312,7 +313,7 @@ pytube = ["pytube==15.0.0"]
 smolagents = ["smolagents>=1.8.0"]
 
 # Individual tools
-beautifulsoup = ["lfx==1.14.1"]  # beautifulsoup4 is now a hard lfx dependency
+beautifulsoup = ["lfx==1.15.0"]  # beautifulsoup4 is now a hard lfx dependency
 serpapi = ["google-search-results>=2.4.1,<3.0.0"]
 google-api = ["google-api-python-client~=2.161"]
 wikipedia = ["wikipedia==1.4.0"]
@@ -361,7 +362,8 @@ pgvector = [
     "psycopg[binary]>=3.1,<4.0",
 ]
 litellm = [
-    "litellm>=1.109.1,<1.110.0,!=1.104.0rc1,!=1.107.0",
+    "litellm>=1.109.1,<1.110.0,!=1.104.0rc1,!=1.107.0; python_version < '3.15'",
+    "litellm==1.110.4; python_version >= '3.15'",
     # Runtime deps from litellm[proxy] that langflow-ide hits when logging
     # to langfuse via litellm.proxy.proxy_server (issue #12228). The full
     # Pull in only the modules Langflow uses from litellm[proxy] rather than
@@ -395,7 +397,7 @@ spider = ["spider-client>=0.0.27,<1.0.0"]
 altk = []
 
 # Toolguard Integration
-toolguard = ["lfx[toolguard]==1.14.1"]  # toolguard relocated to lfx
+toolguard = ["lfx[toolguard]==1.15.0"]  # toolguard relocated to lfx
 
 # Additional LangChain integrations
 # Excluded on macOS x86_64: transitive torch dependency (via sentence-transformers) has no Intel Mac wheels
@@ -428,7 +430,7 @@ docling-image-description = [
 easyocr = ["easyocr>=1.7.2,<2.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'"]
 
 # Additional tools
-cleanlab = ["cleanlab-tlm>=1.1.2,<2.0.0"]
+cleanlab = ["cleanlab-tlm>=1.1.2,<2.0.0; python_version < '3.15'"]
 twelvelabs = ["twelvelabs>=0.4.7,<1.0.0"]
 jigsawstack = ["jigsawstack==0.2.7"]
 assemblyai = ["assemblyai==0.35.1"]
