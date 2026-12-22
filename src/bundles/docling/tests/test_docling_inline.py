@@ -67,13 +67,26 @@ def test_other_ocr_choices_do_not_need_onnxruntime(monkeypatch, capsys, ocr_engi
     assert payload == {"ok": True, "results": []}
 
 
-@pytest.mark.parametrize(("python_version", "installed"), [("3.12", True), ("3.14", True), ("3.15", False)])
-def test_local_extra_omits_rapidocr_onnxruntime_on_python_315(python_version, installed):
+@pytest.mark.parametrize(
+    ("python_version", "ocr_runtime"),
+    [
+        ("3.11", {"rapidocr-onnxruntime"}),
+        ("3.12", {"rapidocr-onnxruntime"}),
+        # rapidocr-onnxruntime requires Python <3.13, so pip cannot install it here.
+        ("3.13", {"onnxruntime"}),
+        ("3.14", {"onnxruntime"}),
+        ("3.15", set()),
+    ],
+)
+def test_local_extra_installs_a_rapidocr_runtime_that_supports_the_python_version(python_version, ocr_runtime):
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]
-    [requirement] = [
-        parsed
-        for value in project["optional-dependencies"]["local"]
-        if (parsed := Requirement(value)).name == "rapidocr-onnxruntime"
-    ]
+    requirements = [Requirement(value) for value in project["optional-dependencies"]["local"]]
 
-    assert requirement.marker.evaluate({"python_version": python_version}) is installed
+    installed = {
+        requirement.name
+        for requirement in requirements
+        if requirement.name in {"onnxruntime", "rapidocr-onnxruntime"}
+        and (requirement.marker is None or requirement.marker.evaluate({"python_version": python_version}))
+    }
+
+    assert installed == ocr_runtime

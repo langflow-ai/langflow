@@ -25,8 +25,8 @@ Known Python 3.15 preview limitations:
   component discovery and `CleanlabRemediator`.
 - `markitdown` (`URL` component `Markdown` output format) is unavailable on
   Python 3.15; `URL` `Text` and `HTML` modes remain available.
-- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits
-  `rapidocr-onnxruntime` and Docling's `rapidocr` OCR engine is unavailable there.
+- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits it
+  and Docling's `rapidocr` OCR engine is unavailable there.
 - `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
   `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
   `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf` on Python 3.15,
