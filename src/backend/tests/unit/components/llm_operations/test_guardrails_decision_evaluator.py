@@ -280,6 +280,18 @@ def test_a_failure_blocks_and_leaves_later_categories_unrequested_when_fail_clos
     assert verdict["unverified_categories"] == ["Jailbreak", "Prompt Injection"]
 
 
+def test_an_incomplete_block_keeps_the_probabilities_already_answered(transport):
+    """The scores agree with the decision evidence, even though a later check stopped the run."""
+    transport.probabilities["PII"] = 0.9
+    transport.replies["Jailbreak"] = httpx.ReadTimeout("slow")
+    verdict = build().result_data().data
+    assert verdict["violations"] == ["Incomplete Evaluation"]
+    assert verdict["scores"]["PII"] == verdict["top_score"] == 0.9
+    assert verdict["detail"]["PII"]["source"] == "decision"
+    assert verdict["detail"]["PII"]["decision_probability"] == 0.9
+    assert verdict["unverified_categories"] == ["Jailbreak", "Prompt Injection"]
+
+
 def test_fail_open_keeps_rule_scores_for_unverified_categories(transport):
     """The documented fallback: answered categories merge, the rest stay unverified and keep their rule score."""
     transport.replies["PII"] = httpx.ReadTimeout("slow")

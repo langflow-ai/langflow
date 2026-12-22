@@ -2277,6 +2277,22 @@ JSON:"""
             llm_scores, llm_error = self._run_llm(findings)
         unverified = self._unverified(llm_scores)
 
+        # The model can only raise a category's risk, so a rule-based block is never cleared.
+        model_source = "decision" if self._decision_mode else "llm"
+        for name, entry in findings.items():
+            llm_entry = llm_scores.get(name)
+            if not llm_entry:
+                continue
+            if self._decision_mode:
+                entry["decision_probability"] = llm_entry["score"]
+            else:
+                entry["llm_score"] = llm_entry["score"]
+                entry["llm_reason"] = llm_entry["reason"]
+            if llm_entry["score"] > entry["score"]:
+                entry["score"], entry["source"] = llm_entry["score"], model_source
+            elif entry["score"] > 0:
+                entry["source"] = f"heuristic+{model_source}"
+
         # A requested model evaluation must return a complete verdict before
         # the text can pass. Deliberately running rules only is not a failure.
         llm_failed = bool(llm_error) and llm_error not in LLM_NOT_ATTEMPTED
@@ -2295,22 +2311,6 @@ JSON:"""
                 "violations": ["Incomplete Evaluation"],
             }
             return self._result
-
-        # The model can only raise a category's risk, so a rule-based block is never cleared.
-        model_source = "decision" if self._decision_mode else "llm"
-        for name, entry in findings.items():
-            llm_entry = llm_scores.get(name)
-            if not llm_entry:
-                continue
-            if self._decision_mode:
-                entry["decision_probability"] = llm_entry["score"]
-            else:
-                entry["llm_score"] = llm_entry["score"]
-                entry["llm_reason"] = llm_entry["reason"]
-            if llm_entry["score"] > entry["score"]:
-                entry["score"], entry["source"] = llm_entry["score"], model_source
-            elif entry["score"] > 0:
-                entry["source"] = f"heuristic+{model_source}"
 
         scores = {name: entry["score"] for name, entry in findings.items()}
         top = max(scores.values()) if scores else 0.0

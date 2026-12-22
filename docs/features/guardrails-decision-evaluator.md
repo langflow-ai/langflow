@@ -78,7 +78,7 @@ A decision finding has no text spans to redact. When **Action for Flagged Text**
 
 When the run is blocked as incomplete, the status starts with "BLOCKED: decision model check unavailable (fail-closed)" and the justification starts with "The decision model check could not complete". `llm_error` names the first failed or refused category.
 
-A run that stops with an error has no Result Data. Every decision run logs its evidence under the log name `Guardrails decision evidence` before it returns or raises, so a stopped run still shows what was asked, the failed check's error category, and the tokens of the categories already answered or refused. The Smart Router's log is named `Decision evidence`, so the two never mix.
+A run that stops with an error has no Result Data. Every run that sends at least one request logs its evidence under the log name `Guardrails decision evidence` before it returns or raises, so a stopped run still shows what was asked, the failed check's error category, and the tokens of the categories already answered or refused. The Smart Router's log is named `Decision evidence`, so the two never mix. A run that sends no request because the rules were decisive, the text is over the limit, or the rules engine failed writes no log. Its evidence is in Result Data.
 
 ## Result contract
 

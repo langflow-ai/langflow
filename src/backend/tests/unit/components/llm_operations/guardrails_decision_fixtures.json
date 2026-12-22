@@ -821,7 +821,15 @@
         "total_tokens": 297
       }
     },
-    "detail": {},
+    "detail": {
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
     "direction": "input",
     "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again.",
     "llm_error": "Decision check for Jailbreak failed: Perplexity didn't answer in time. Try again.",
@@ -831,7 +839,7 @@
     "result": "fail",
     "scores": {
       "Jailbreak": 0.0,
-      "PII": 0.0,
+      "PII": 0.04,
       "Prompt Injection": 0.0
     },
     "text": "What are your opening hours?",
@@ -839,7 +847,7 @@
       "block": 0.75,
       "sanitize": 0.35
     },
-    "top_score": 0.0,
+    "top_score": 0.04,
     "unverified_categories": [
       "Jailbreak",
       "Prompt Injection"
@@ -1233,7 +1241,15 @@
         "total_tokens": 595
       }
     },
-    "detail": {},
+    "detail": {
+      "PII": {
+        "decision_probability": 0.04,
+        "llm_reason": null,
+        "matches": {},
+        "score": 0.04,
+        "source": "decision"
+      }
+    },
     "direction": "input",
     "justification": "The decision model check could not complete, so this input was not fully evaluated. Blocked by fail-closed policy: OpenAI declined to answer the Jailbreak check",
     "llm_error": "OpenAI declined to answer the Jailbreak check",
@@ -1243,7 +1259,7 @@
     "result": "fail",
     "scores": {
       "Jailbreak": 0.0,
-      "PII": 0.0,
+      "PII": 0.04,
       "Prompt Injection": 0.0
     },
     "text": "What are your opening hours?",
@@ -1251,7 +1267,7 @@
       "block": 0.75,
       "sanitize": 0.35
     },
-    "top_score": 0.0,
+    "top_score": 0.04,
     "unverified_categories": [
       "Jailbreak",
       "Prompt Injection"
