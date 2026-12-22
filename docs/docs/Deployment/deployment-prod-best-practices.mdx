@@ -161,7 +161,7 @@ These checks abort boot when they fail:
 | Database | `LANGFLOW_DATABASE_URL` is a reachable **PostgreSQL** database. SQLite fails this check. |
 | File storage | `LANGFLOW_STORAGE_TYPE` is an external object store such as `s3`, not local disk. |
 | Encryption secret | `LANGFLOW_SECRET_KEY` is set in the environment to a usable Fernet key. An auto-generated key or a node-local `config_dir/secret_key` file is not enough. See [`LANGFLOW_SECRET_KEY`](/api-keys-and-authentication#langflow-secret-key). |
-| pgVector | `PGVECTOR_CONNECTION_STRING` is set, the database is reachable, and the Postgres `vector` extension is installed (`CREATE EXTENSION vector;`). Production Langflow requires pgVector even if you are not creating knowledge bases yet. |
+| Vector store | At least one of `PGVECTOR_CONNECTION_STRING`, `OPENSEARCH_URL`, or `MONGODB_ATLAS_URI` is set, and the default store is reachable. The default is the first one set, in that order. Postgres also needs the `vector` extension (`CREATE EXTENSION vector;`). Production Langflow requires a vector store even if you are not creating knowledge bases yet. |
 
 ### Degraded checks
 
