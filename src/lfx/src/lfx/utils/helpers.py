@@ -31,4 +31,7 @@ def get_mime_type(file_path: str | Path) -> str:
 
 
 def build_content_type_from_extension(extension: str):
-    return EXTENSION_TO_CONTENT_TYPE.get(extension.lower(), "application/octet-stream")
+    # Callers pass either an extension ("pdf") or a whole file name ("summary.pdf"),
+    # as MCP resource listing does; take the last dotted part in both cases.
+    extension = extension.lower().rsplit(".", 1)[-1].lstrip(".")
+    return EXTENSION_TO_CONTENT_TYPE.get(extension, "application/octet-stream")
