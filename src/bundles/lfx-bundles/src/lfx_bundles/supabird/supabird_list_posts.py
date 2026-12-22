@@ -126,7 +126,7 @@ class SupaBirdListPostsComponent(Component):
                 self._page = page
                 self._page_error = None
             except SupaBirdAPIError as exc:
-                self._page = None
+                self._page = {}
                 self._page_error = exc
         if self._page_error is not None:
             raise self._page_error
