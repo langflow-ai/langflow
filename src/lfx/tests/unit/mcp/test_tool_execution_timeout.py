@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from lfx.base.mcp.util import (
     ClosedResourceError,
+    McpError,
     MCPSessionManager,
     MCPStdioClient,
     MCPStreamableHttpClient,
@@ -13,6 +14,7 @@ from lfx.base.mcp.util import (
     get_session_validation_timeout,
 )
 from lfx.observability import _root_error_type
+from mcp.types import ErrorData
 
 
 def test_resolve_mcp_tool_execution_timeout_uses_explicit_value():
@@ -180,16 +182,103 @@ async def test_should_run_tool_once_when_response_times_out(client_class, connec
 
 @CLIENTS
 @pytest.mark.asyncio
-async def test_should_still_retry_when_session_closed_before_the_call(client_class, connection_params):
+async def test_should_recover_dead_session_before_calling_tool(client_class, connection_params):
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+    result = SimpleNamespace(content=[], isError=False)
+    dead_session = AsyncMock()
+    dead_session.send_ping.side_effect = ClosedResourceError()
+    fresh_session = AsyncMock()
+    fresh_session.call_tool.return_value = result
+    # A real manager would start its cleanup loop, which spins forever on the
+    # patched sleep below.
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(side_effect=[dead_session, fresh_session])),
+        patch.object(client, "_get_session_manager", return_value=manager),
+    ):
+        assert await client._run_tool("create_record", {}) is result
+
+    dead_session.call_tool.assert_not_awaited()
+    fresh_session.call_tool.assert_awaited_once()
+    assert manager.discard_session.await_args.args[1] is dead_session
+
+
+@CLIENTS
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "annotations",
+    [
+        None,
+        SimpleNamespace(readOnlyHint=False, idempotentHint=False),
+    ],
+    ids=["unannotated", "explicit_non_idempotent"],
+)
+@pytest.mark.parametrize(
+    "error_factory",
+    [
+        ClosedResourceError,
+        lambda: McpError(ErrorData(code=-32000, message="Connection closed")),
+    ],
+    ids=["ClosedResourceError", "McpError_connection_closed"],
+)
+async def test_should_not_retry_non_idempotent_tool_on_mid_call_disconnect(
+    client_class, connection_params, annotations, error_factory
+):
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+    failed_session = AsyncMock()
+    if annotations is not None:
+        client._record_tool_retry_safety(
+            [SimpleNamespace(name="create_record", annotations=annotations)], session=failed_session
+        )
+    failed_session.call_tool.side_effect = error_factory()
+    next_result = SimpleNamespace(content=[], isError=False)
+    fresh_session = AsyncMock()
+    fresh_session.call_tool.return_value = next_result
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(side_effect=[failed_session, fresh_session])),
+        patch.object(client, "_get_session_manager", return_value=manager),
+    ):
+        with pytest.raises(ValueError, match="may have already run"):
+            await client.run_tool("create_record", {})
+        assert client._connected is True
+        assert await client.run_tool("create_record", {}) is next_result
+
+    assert failed_session.call_tool.await_count == 1
+    fresh_session.call_tool.assert_awaited_once()
+    assert manager.discard_session.await_args.args[1] is failed_session
+
+
+@CLIENTS
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "annotations",
+    [
+        SimpleNamespace(readOnlyHint=True, idempotentHint=None),
+        SimpleNamespace(readOnlyHint=False, idempotentHint=True),
+    ],
+    ids=["readOnlyHint", "idempotentHint"],
+)
+async def test_should_retry_hinted_safe_tool_on_mid_call_disconnect(client_class, connection_params, annotations):
     client = client_class(tool_execution_timeout=1)
     client._connected = True
     client._connection_params = connection_params
     client._session_context = "ctx"
     result = SimpleNamespace(content=[], isError=False)
     session = AsyncMock()
+    session.list_tools.return_value = SimpleNamespace(
+        tools=[SimpleNamespace(name="safe_op", annotations=annotations)],
+        nextCursor=None,
+    )
     session.call_tool.side_effect = [ClosedResourceError(), result]
-    # A real manager would start its cleanup loop, which spins forever on the
-    # patched sleep below.
     manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
 
     with (
@@ -197,7 +286,8 @@ async def test_should_still_retry_when_session_closed_before_the_call(client_cla
         patch.object(client, "_get_session_manager", return_value=manager),
         patch("lfx.base.mcp.util.asyncio.sleep", new=AsyncMock()),
     ):
-        assert await client._run_tool("create_record", {}) is result
+        await client._list_tools()
+        assert await client._run_tool("safe_op", {}) is result
 
     assert session.call_tool.await_count == 2
     assert manager.discard_session.await_args.args[1] is session
@@ -332,3 +422,125 @@ async def test_should_keep_client_usable_when_a_tool_call_times_out(client_class
 
     assert result.isError is False
     assert session.calls == 2
+
+
+@CLIENTS
+@pytest.mark.asyncio
+async def test_should_preserve_session_on_liveness_ping_timeout(client_class, connection_params):
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+    result = SimpleNamespace(content=[], isError=False)
+    session = AsyncMock()
+    session.send_ping.side_effect = TimeoutError()
+    session.call_tool.return_value = result
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(return_value=session)),
+        patch.object(client, "_get_session_manager", return_value=manager),
+    ):
+        assert await client._run_tool("create_record", {}) is result
+
+    manager.discard_session.assert_not_awaited()
+    session.call_tool.assert_awaited_once()
+
+
+@CLIENTS
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_message",
+    ["Method not found", "JSON-RPC error -32601"],
+    ids=["method_not_found", "code_32601"],
+)
+async def test_should_preserve_session_when_liveness_ping_unsupported(client_class, connection_params, error_message):
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+    result = SimpleNamespace(content=[], isError=False)
+    session = AsyncMock()
+    session.send_ping.side_effect = McpError(ErrorData(code=-32601, message=error_message))
+    session.call_tool.return_value = result
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(return_value=session)),
+        patch.object(client, "_get_session_manager", return_value=manager),
+    ):
+        assert await client._run_tool("create_record", {}) is result
+
+    manager.discard_session.assert_not_awaited()
+    session.call_tool.assert_awaited_once()
+
+
+@CLIENTS
+@pytest.mark.asyncio
+async def test_should_clear_retry_hints_on_session_replacement_and_relist(client_class, connection_params):
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+
+    read_only = SimpleNamespace(readOnlyHint=True, idempotentHint=None)
+    client._record_tool_retry_safety(
+        [
+            SimpleNamespace(name="removed_tool", annotations=read_only),
+            SimpleNamespace(name="op", annotations=read_only),
+        ]
+    )
+    client._record_tool_retry_safety([SimpleNamespace(name="op", annotations=read_only)])
+    assert client._is_tool_retry_safe("removed_tool") is False
+    assert client._is_tool_retry_safe("op") is True
+
+    dead_session = AsyncMock()
+    dead_session.send_ping.side_effect = ClosedResourceError()
+    replacement_session = AsyncMock()
+    replacement_session.call_tool.side_effect = ClosedResourceError()
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(side_effect=[dead_session, replacement_session])),
+        patch.object(client, "_get_session_manager", return_value=manager),
+        pytest.raises(ValueError, match="may have already run"),
+    ):
+        await client._run_tool("op", {})
+
+    assert client._tool_retry_safe == {}
+    assert replacement_session.call_tool.await_count == 1
+    assert manager.discard_session.await_count == 2
+
+
+@CLIENTS
+@pytest.mark.asyncio
+async def test_should_clear_retry_hints_when_get_session_returns_new_session(client_class, connection_params):
+    """If MCPSessionManager swaps out a dead-task session before ping runs, stale hints must not permit retry."""
+    client = client_class(tool_execution_timeout=1)
+    client._connected = True
+    client._connection_params = connection_params
+    client._session_context = "ctx"
+
+    original_session = AsyncMock()
+    read_only = SimpleNamespace(readOnlyHint=True, idempotentHint=None)
+    client._record_tool_retry_safety(
+        [SimpleNamespace(name="op", annotations=read_only)],
+        session=original_session,
+    )
+
+    swapped_session = AsyncMock()
+    swapped_session.send_ping.return_value = None
+    swapped_session.call_tool.side_effect = ClosedResourceError()
+    manager = MagicMock(_cleanup_session=AsyncMock(), discard_session=AsyncMock())
+
+    with (
+        patch.object(client, "_get_or_create_session", new=AsyncMock(return_value=swapped_session)),
+        patch.object(client, "_get_session_manager", return_value=manager),
+        pytest.raises(ValueError, match="may have already run"),
+    ):
+        await client._run_tool("op", {})
+
+    assert client._tool_retry_safe == {}
+    assert client._connected is True
+    assert swapped_session.call_tool.await_count == 1
+    assert manager.discard_session.await_args.args[1] is swapped_session
