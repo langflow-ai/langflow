@@ -3401,6 +3401,7 @@
   "triggers.events.runNotStarted": "이 이벤트의 실행이 아직 시작되지 않았습니다.",
   "triggers.events.noRunStarted": "이 이벤트는 실행이 시작되기 전에 끝났으므로 열 수 있는 실행이 없습니다.",
   "triggers.events.payload": "Payload",
+  "triggers.events.payloadNote": "정규화된 필드만 표시합니다. Provider의 원본 요청은 브라우저로 보내지 않습니다.",
   "structuredValue.type.object": "객체",
   "structuredValue.type.array": "배열",
   "structuredValue.type.string": "텍스트",

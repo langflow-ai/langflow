@@ -3402,6 +3402,7 @@
   "triggers.events.runNotStarted": "このイベントの実行はまだ開始されていません。",
   "triggers.events.noRunStarted": "このイベントは実行が開始される前に終了したため、開ける実行はありません。",
   "triggers.events.payload": "ペイロード",
+  "triggers.events.payloadNote": "正規化されたフィールドのみです。プロバイダーの元のリクエストがブラウザーに送信されることはありません。",
   "structuredValue.type.object": "オブジェクト",
   "structuredValue.type.array": "配列",
   "structuredValue.type.string": "テキスト",

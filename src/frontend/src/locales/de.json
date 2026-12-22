@@ -3402,6 +3402,7 @@
   "triggers.events.runNotStarted": "Für dieses Ereignis wurde noch kein Lauf gestartet.",
   "triggers.events.noRunStarted": "Dieses Ereignis endete, bevor ein Lauf gestartet wurde, daher gibt es keinen Lauf zum Öffnen.",
   "triggers.events.payload": "Payload",
+  "triggers.events.payloadNote": "Nur normalisierte Felder. Die rohe Anfrage des Anbieters wird nie an den Browser gesendet.",
   "structuredValue.type.object": "Objekt",
   "structuredValue.type.array": "Array",
   "structuredValue.type.string": "Text",

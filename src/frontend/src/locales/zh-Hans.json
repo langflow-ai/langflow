@@ -3401,6 +3401,7 @@
   "triggers.events.runNotStarted": "此事件尚未开始运行。",
   "triggers.events.noRunStarted": "此事件在开始运行之前就已结束，因此没有可打开的运行。",
   "triggers.events.payload": "负载",
+  "triggers.events.payloadNote": "仅显示规范化后的字段。提供方的原始请求绝不会发送到浏览器。",
   "structuredValue.type.object": "对象",
   "structuredValue.type.array": "数组",
   "structuredValue.type.string": "文本",

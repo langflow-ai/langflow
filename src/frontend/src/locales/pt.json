@@ -3402,6 +3402,7 @@
   "triggers.events.runNotStarted": "Nenhuma execução foi iniciada para este evento ainda.",
   "triggers.events.noRunStarted": "Este evento terminou antes de uma execução ser iniciada, então não há execução para abrir.",
   "triggers.events.payload": "Payload",
+  "triggers.events.payloadNote": "Somente campos normalizados. A requisição bruta do provedor nunca é enviada ao navegador.",
   "structuredValue.type.object": "Objeto",
   "structuredValue.type.array": "Array",
   "structuredValue.type.string": "Texto",

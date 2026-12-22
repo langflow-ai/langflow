@@ -3401,6 +3401,7 @@
   "triggers.events.runNotStarted": "Bu olay için henüz bir çalıştırma başlamadı.",
   "triggers.events.noRunStarted": "Bu olay, bir çalıştırma başlamadan sona erdi; açılacak bir çalıştırma yok.",
   "triggers.events.payload": "Yük (payload)",
+  "triggers.events.payloadNote": "Yalnızca normalleştirilmiş alanlar. Ham Provider isteği hiçbir zaman tarayıcıya gönderilmez.",
   "structuredValue.type.object": "Nesne",
   "structuredValue.type.array": "Dizi",
   "structuredValue.type.string": "Metin",

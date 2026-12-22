@@ -3401,6 +3401,7 @@
   "triggers.events.runNotStarted": "No run has started for this event yet.",
   "triggers.events.noRunStarted": "This event ended before a run was started, so there is no run to open.",
   "triggers.events.payload": "Payload",
+  "triggers.events.payloadNote": "Normalized fields only. The raw provider request is never sent to the browser.",
   "structuredValue.type.object": "Object",
   "structuredValue.type.array": "Array",
   "structuredValue.type.string": "Text",
