@@ -70,7 +70,7 @@ If a check fails or the provider declines to answer, the evaluation is incomplet
 
 A configuration or permission problem with the decision model stops the flow with an error in either method. Examples include an invalid key, a model that an administrator turned off, or a model provider that isn't allowed.
 
-**Result Data** adds `model_evaluator` and `decision_evaluation`. `decision_evaluation` lists each category's status, probability of violation, and any error. The component also writes it to its logs as **Guardrails decision evidence**, so a run that stopped with an error still shows what was asked.
+**Result Data** adds `model_evaluator` and `decision_evaluation`. `decision_evaluation` lists each category's status, probability of violation, and any error. When the component sends at least one request, it also writes `decision_evaluation` to its logs as **Guardrails decision evidence**, so a run that stopped with an error still shows what was asked. If the heuristic or the rules decide the result first, or the text is over the 12,000-character limit, the component sends no request and writes no log. Check **Result Data** instead.
 
 ## Create custom guardrails
 
@@ -93,6 +93,12 @@ The original component remains available as [**Guardrails (Legacy)**](#guardrail
 The current component is displayed as **Guardrails**.
 Its default **AI checks** method preserves the original prompts, heuristics, Pass/Fail routing, and Result Data payload.
 **Model Type** defaults to **Language Model**, so saved flows keep their model.
+
+There is one exception. The strictest **Heuristic Strictness** setting, `1.0`, which is stored as a `heuristic_threshold` of `0`, now takes effect.
+With this setting, any match by the jailbreak/injection heuristic fails the text.
+Earlier versions, which named this setting **Strictness**, ignored it and used the default instead.
+To keep the earlier behavior, set **Heuristic Strictness** to `0.3`.
+The same change applies to a **Heuristic Detection Threshold** of `0.0` in **Guardrails (Legacy)**. To keep the earlier behavior there, set it to `0.7`.
 
 Adopt **Rules + AI** explicitly to use the combined evaluation. In that method, a model can raise a rule's risk score but cannot override a rule block. All outputs share one cached verdict, so connecting Pass, Fail, and Result Data does not add model calls.
 
