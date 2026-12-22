@@ -57,6 +57,7 @@ from lfx.base.knowledge_bases.backends.base import (
     BackendType,
     BaseVectorStoreBackend,
     IngestedDocument,
+    MissingDataError,
     TestConnectionResult,
 )
 from lfx.base.knowledge_bases.backends.destination_policy import enforce_kb_destination
@@ -1119,13 +1120,13 @@ class MongoAtlasErrors:
         return BackendConfigurationError(msg)
 
     @staticmethod
-    def data_missing() -> BackendConfigurationError:
+    def data_missing() -> MissingDataError:
         """Build the error for a KB whose chunks aren't on the connected database.
 
         Returns:
             The error to raise. It points at the two settings that most likely moved.
         """
-        return BackendConfigurationError(
+        return MissingDataError(
             "Langflow has chunks on record for this knowledge base, but the connected MongoDB Atlas database "
             "has none of them. Check that MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME still point to the "
             "cluster and database where it was created."
@@ -1702,7 +1703,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 copied += len(batch)
         return copied
 
-    async def missing_data_error(self) -> BackendConfigurationError | None:
+    async def missing_data_error(self) -> MissingDataError | None:
         """Say whether Langflow has chunks on record for this KB but its collection doesn't exist.
 
         That is what changing ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` after the KB was

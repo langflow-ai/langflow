@@ -133,6 +133,13 @@ class BackendConfigurationError(ValueError):
     """
 
 
+class MissingDataError(BackendConfigurationError):
+    """The chunks Langflow has on record are not in the store it is connected to.
+
+    The message says which settings to check and holds no secret, so an API may show it.
+    """
+
+
 class BaseVectorStoreBackend(ABC):
     """Base class every KB vector-store backend inherits from.
 
@@ -456,7 +463,7 @@ class BaseVectorStoreBackend(ABC):
         """Convert this backend's distance score to the public higher-is-better contract."""
         return -float(score)
 
-    async def missing_data_error(self) -> BackendConfigurationError | None:
+    async def missing_data_error(self) -> MissingDataError | None:
         """Say whether the chunks Langflow has on record are not in the store it is connected to.
 
         The storage runtime asks before every delete, because deleting nothing looks finished.

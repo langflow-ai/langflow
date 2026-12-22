@@ -29,7 +29,8 @@ from langflow.services.database.models.data_subject_request import (
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.knowledge_base.model import KnowledgeBaseRecord
-from langflow.services.database.models.memory_base.model import MemoryBase
+from langflow.services.database.models.memory_base.model import MemoryBase, MemoryBaseSession
+from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import session_scope
 from langflow.services.knowledge_base_storage import runtime
@@ -168,7 +169,7 @@ async def test_an_account_erase_stays_open_until_the_data_is_reachable(cluster, 
     async with session_scope() as session:
         assert await session.get(User, uid) is not None
         request = await session.get(DataSubjectRequest, request_id)
-        assert request.error["code"] == "BackendConfigurationError"
+        assert request.error["code"] == "MissingDataError"
         past = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
         request.error = {**request.error, "retry_at": past}
         session.add(request)
@@ -234,6 +235,33 @@ async def test_a_partial_delete_fails(cluster, active_user, where):
     cluster.has_data = True
     await backend.delete_by(where)
     assert cluster.chunks == {}
+
+
+@pytest.mark.usefixtures("cluster")
+@pytest.mark.parametrize("path", ["chunks", "metadata/keys"])
+async def test_reading_a_kb_says_what_to_check(client, active_user, logged_in_headers, path):
+    _, name, *_ = await _seed(active_user.id)
+    response = await client.get(f"api/v1/knowledge_bases/{name}/{path}", headers=logged_in_headers)
+    assert response.status_code == 409
+    assert "Check that MONGODB_ATLAS_URI" in response.json()["detail"]
+
+
+@pytest.mark.usefixtures("cluster")
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_deleting_a_chat_session_says_what_to_check(client, active_user, logged_in_headers, bulk):
+    *_, flow_id, mb_id = await _seed(active_user.id, memory=True)
+    async with session_scope() as session:
+        session.add(MemoryBaseSession(memory_base_id=mb_id, session_id="s1", total_processed=1))
+        message = MessageTable(sender="User", sender_name="User", session_id="s1", text="hi", flow_id=flow_id)
+        session.add(message)
+        await session.flush()
+        message_id = message.id
+    url, body = ("sessions", ["s1"]) if bulk else ("session/s1", None)
+    response = await client.request("DELETE", f"api/v1/monitor/messages/{url}", headers=logged_in_headers, json=body)
+    assert response.status_code == 409
+    assert "Check that MONGODB_ATLAS_URI" in response.json()["detail"]
+    async with session_scope() as session:
+        assert await session.get(MessageTable, message_id) is not None  # kept, so the delete can be retried
 
 
 async def test_an_end_user_erase_fails(cluster, active_user):  # noqa: ARG001
