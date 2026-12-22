@@ -930,7 +930,10 @@ class MongoAtlasErrors:
         from pymongo.errors import OperationFailure, ServerSelectionTimeoutError
 
         if isinstance(exc, OperationFailure) and cls.lacks_role(exc):
-            return "The MongoDB Atlas user isn't allowed to do this. It needs the readWrite role on the database."
+            return (
+                "MongoDB Atlas accepted the login, but this database user isn't allowed to do that. Give it the "
+                "readWrite role in Atlas, under Database Access."
+            )
         if isinstance(exc, OperationFailure) and exc.code in cls.AUTH_FAILED_CODES:
             return "MongoDB Atlas authentication failed. Check the user name and password in the connection string."
         if isinstance(exc, ServerSelectionTimeoutError):
