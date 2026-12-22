@@ -64,12 +64,11 @@ class AssemblyAITranscriptionJobCreator(Component):
                 "mov",
                 "mp2",
                 "mp4",
-                "m4p",
                 "m4v",
                 "mxf",
             ],
-            info="The audio file to transcribe",
-            required=True,
+            info="The audio file to transcribe (or specify Audio File URL instead)",
+            required=False,
         ),
         MessageTextInput(
             name="audio_file_url",
@@ -199,14 +198,18 @@ class AssemblyAITranscriptionJobCreator(Component):
 
         # Convert speakers_expected to int if it's not empty
         speakers_expected = None
-        if self.speakers_expected and self.speakers_expected.strip():
+        if self.speakers_expected is not None and str(self.speakers_expected).strip():
             try:
-                speakers_expected = int(self.speakers_expected)
+                speakers_expected = int(str(self.speakers_expected).strip())
             except ValueError:
                 self.status = "Error: Expected Number of Speakers must be a valid integer"
                 return Data(data={"error": "Error: Expected Number of Speakers must be a valid integer"})
+            if speakers_expected < 1:
+                self.status = "Error: Expected Number of Speakers must be at least 1"
+                return Data(data={"error": "Error: Expected Number of Speakers must be at least 1"})
 
-        language_code = self.language_code or None
+        language_code = self.language_code.strip() if isinstance(self.language_code, str) else self.language_code
+        language_code = language_code or None
 
         config = aai.TranscriptionConfig(
             speech_model=self.speech_model,
@@ -220,16 +223,18 @@ class AssemblyAITranscriptionJobCreator(Component):
 
         audio = None
         uploaded_audio = None
-        if self.audio_file:
-            if self.audio_file_url:
-                logger.warning("Both an audio file an audio URL were specified. The audio URL was ignored.")
+        audio_file = self.audio_file.strip() if isinstance(self.audio_file, str) else self.audio_file
+        audio_file_url = self.audio_file_url.strip() if isinstance(self.audio_file_url, str) else self.audio_file_url
+        if audio_file:
+            if audio_file_url:
+                logger.warning("Both an audio file and an audio URL were specified. The audio URL was ignored.")
 
             uploaded_audio = self._open_uploaded_audio_file()
             if uploaded_audio is None:
                 self.status = "Error: Audio file not found"
                 return Data(data={"error": "Error: Audio file not found"})
-        elif self.audio_file_url:
-            audio = self.audio_file_url
+        elif audio_file_url:
+            audio = audio_file_url
         else:
             self.status = "Error: Either an audio file or an audio URL must be specified"
             return Data(data={"error": "Error: Either an audio file or an audio URL must be specified"})
