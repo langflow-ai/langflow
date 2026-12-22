@@ -417,6 +417,7 @@ jobs:
       sdk-artifact-name: "dist-nightly-sdk"
       bundles-artifact-name: "dist-nightly-bundles"
       pre_release: true
+      run-experimental: false
 
   publish-nightly-lfx:
     name: Publish LFX Nightly to PyPI
@@ -849,3 +850,17 @@ jobs:
   #     release_type: main-ep
   #     push_to_registry: ${{ inputs.push_to_registry }}
   #   secrets: inherit
+
+  test-cross-platform-experimental:
+    name: Experimental / Test Cross-Platform Installation (Python 3.15)
+    needs: [build-nightly-lfx, build-nightly-base, build-nightly-main]
+    uses: ./.github/workflows/cross-platform-test.yml
+    with:
+      base-artifact-name: "dist-nightly-base"
+      main-artifact-name: "dist-nightly-main"
+      lfx-artifact-name: "dist-nightly-lfx"
+      sdk-artifact-name: "dist-nightly-sdk"
+      bundles-artifact-name: "dist-nightly-bundles"
+      pre_release: true
+      run-stable: false
+      run-experimental: true

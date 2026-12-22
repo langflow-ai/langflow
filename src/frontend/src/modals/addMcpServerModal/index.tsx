@@ -536,6 +536,9 @@ export default function AddMcpServerModal({
                       placeholder={t("mcp.modal.placeholderCommand")}
                       data-testid="stdio-command-input"
                       disabled={isPending}
+                      autoCorrect="off"
+                      autoCapitalize="off"
+                      spellCheck={false}
                     />
                   </div>
                   {/*
@@ -560,6 +563,7 @@ export default function AddMcpServerModal({
                       editNode={false}
                       id="stdio-args"
                       data-testid="stdio-args-input"
+                      disableAutocorrect
                     />
                   </div>
                   <div
