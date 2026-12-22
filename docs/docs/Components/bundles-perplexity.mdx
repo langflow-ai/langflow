@@ -17,7 +17,7 @@ For more information about Perplexity features and functionality used by Perplex
 
 ## Perplexity text generation
 
-This component generates text using Perplexity's language models.
+This component generates text using models on the [Perplexity Orchestrator API](https://docs.perplexity.ai/docs/orchestrator/quickstart), such as `perplexity/glm-5.3`.
 
 It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
 
@@ -31,9 +31,11 @@ For more information, see [Language model components](/components-models).
 
 | Name | Type | Description |
 |------|------|-------------|
-| model_name | String | Input parameter. The name of the Perplexity model to use. Options include various Llama 3.1 models. |
+| model_name | String | Input parameter. The Orchestrator API model to use. Choose from the list or enter any model ID from the [model list](https://docs.perplexity.ai/docs/orchestrator/models). Default: `perplexity/glm-5.3`. |
 | max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |
 | api_key | SecretString | Input parameter. The Perplexity API Key for authentication. |
-| temperature | Float | Input parameter. Controls randomness in the output. Default: 0.75. |
-| top_p | Float | Input parameter. The maximum cumulative probability of tokens to consider when sampling. |
+| temperature | Float | Input parameter. Controls randomness in the output. Leave empty to use the model's default. Some models reject this parameter. |
+| top_p | Float | Input parameter. The maximum cumulative probability of tokens to consider when sampling. Leave empty to use the model's default. Some models reject this parameter. |
 | n | Integer | Input parameter. Number of chat completions to generate for each prompt. |
+
+A flow saved with one of the retired `llama-3.1-*` model IDs runs on `perplexity/glm-5.3` after you update the component, and the component logs a message that names both models.
