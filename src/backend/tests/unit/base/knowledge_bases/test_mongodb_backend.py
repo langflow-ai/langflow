@@ -1122,6 +1122,7 @@ class TestLifecycle:
         new.embedding_function = DeterministicFakeEmbedding(size=size)
         await new.add_documents(_docs("b"))
         await asyncio.sleep(3)  # long enough for a leftover index to disappear
+        await _wait_searchable(new, 1)  # a live cluster needs a few seconds more
         assert [doc.page_content for doc, _ in await new.similarity_search("b", 1)] == ["b"]
 
     async def test_index_deleted_by_hand_is_reported_then_rebuilt(self, atlas_backend, embeddings):  # 5.3
