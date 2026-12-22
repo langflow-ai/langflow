@@ -8,6 +8,7 @@ Numbers like (6.1) point to the MongoDB Atlas unhappy-path list in the plan.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import uuid
 from typing import TYPE_CHECKING
@@ -135,8 +136,10 @@ class TestEndToEnd:
                 # 3. Search (after Atlas syncs the new chunks into the index) and count.
                 import asyncio
 
-                for _ in range(60):
-                    found = await backend.similarity_search("blue sky", k=3, with_scores=True)
+                found = []
+                for _ in range(120):
+                    with contextlib.suppress(RuntimeError):  # "still indexing": the upload doesn't wait for that
+                        found = await backend.similarity_search("blue sky", k=3, with_scores=True)
                     if len(found) == 3:
                         break
                     await asyncio.sleep(0.5)
