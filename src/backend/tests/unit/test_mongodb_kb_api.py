@@ -274,3 +274,39 @@ class TestFailedIndex:
             kb = next(kb for kb in shown if kb["name"].replace(" ", "_") == "Broken_KB")
             assert kb["status"] == "failed"
             assert mongodb.INDEX_NAME in kb["failure_reason"]  # says which index to delete in Atlas
+
+    @pytest.mark.parametrize(
+        ("index_failure", "after"),
+        [(True, "ready"), (False, "failed")],  # a KB that failed for another reason stays failed
+    )
+    @pytest.mark.usefixtures("client")
+    async def test_a_search_that_works_again_clears_it(self, active_user, monkeypatch, index_failure, after):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from langflow.services.database.models.knowledge_base import KnowledgeBaseStatus
+        from langflow.services.knowledge_base_storage.runtime import backend_for_name
+        from lfx.base.knowledge_bases.backends import mongodb
+
+        async def repaired(_self):
+            return {"type": "vector", "numDimensions": 8}
+
+        async def found(_self, *_args, **_kwargs):
+            return []
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "queryable_vector_field", repaired)
+        monkeypatch.setattr(mongodb.MongoAtlasVectorSearcher, "search", found)
+        record = await knowledge_base_service.create_record(
+            user_id=active_user.id, name="Repaired_KB", model_selection=_MODEL, backend_type="mongodb", chunks=3
+        )
+        reason = mongodb.INDEX_FAILED_MESSAGE if index_failure else "the embedding provider refused"
+        await knowledge_base_service.update_status(record.id, status=KnowledgeBaseStatus.FAILED, failure_reason=reason)
+        backend = await backend_for_name(
+            active_user.id, "Repaired_KB", embedding_function=DeterministicFakeEmbedding(size=8)
+        )
+        try:
+            await backend.similarity_search("x", k=1)
+        finally:
+            await backend.teardown()
+        row = await knowledge_base_service.get_by_id(record.id)
+        assert (row.status, row.failure_reason) == (after, None if index_failure else reason)

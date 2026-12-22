@@ -27,7 +27,7 @@ from lfx.log.logger import logger
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import select, update
+from sqlmodel import col, select, update
 
 from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
@@ -452,6 +452,8 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
     if record.backend_type == BackendType.MONGODB.value:
         backend.mark_has_chunks = partial(_mark_has_chunks, record.id)
         backend.mark_failed = partial(_mark_failed, record.id)
+        if record.status == KnowledgeBaseStatus.FAILED.value:
+            backend.recorded_failure = record.failure_reason
     return backend
 
 
@@ -469,26 +471,28 @@ async def _mark_has_chunks(kb_id: UUID, has_chunks: bool) -> bool:  # noqa: FBT0
         return True
 
 
-async def _mark_failed(kb_id: UUID, reason: str) -> None:
-    """Show a ready KB as failed. One that is ingesting is left alone, because that run sets its own result.
+async def _mark_failed(kb_id: UUID, reason: str, failed: bool) -> None:  # noqa: FBT001 - see BaseVectorStoreBackend
+    """Show a ready KB as failed for ``reason``, or one that failed for it as ready again.
 
-    A search calls this while it holds the KB's shared lock, so it can't use ``update_status``, which
-    waits for the exclusive one.
+    One that is ingesting is left alone, because that run sets its own result. A search calls this
+    while it holds the KB's shared lock, so it can't use ``update_status``, which waits for the
+    exclusive one.
     """
+    ready, broken = (KnowledgeBaseStatus.READY.value, None), (KnowledgeBaseStatus.FAILED.value, reason)
+    before, after = (ready, broken) if failed else (broken, ready)
+    query = update(KnowledgeBaseRecord).where(
+        col(KnowledgeBaseRecord.id) == kb_id, col(KnowledgeBaseRecord.status) == before[0]
+    )
+    if not failed:
+        query = query.where(col(KnowledgeBaseRecord.failure_reason) == reason)
     try:
         async with session_scope() as session:
             await session.exec(
-                update(KnowledgeBaseRecord)
-                .where(KnowledgeBaseRecord.id == kb_id, KnowledgeBaseRecord.status == KnowledgeBaseStatus.READY.value)
-                .values(
-                    status=KnowledgeBaseStatus.FAILED.value,
-                    failure_reason=reason,
-                    updated_at=datetime.now(timezone.utc),
-                )
+                query.values(status=after[0], failure_reason=after[1], updated_at=datetime.now(timezone.utc))
             )
             await session.commit()
     except SQLAlchemyError as exc:
-        await logger.awarning("Could not mark knowledge base %s as failed: %s", kb_id, exc)
+        await logger.awarning("Could not update the status of knowledge base %s: %s", kb_id, exc)
 
 
 async def chunks_to_record(record, chunks: int | None) -> int | None:

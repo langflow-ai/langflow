@@ -1589,11 +1589,14 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
         try:
             vector_field = await self._indexes().queryable_vector_field()
-        except IndexBuildFailedError as exc:
+        except IndexBuildFailedError:
             # The build failed after the upload had said it worked, so this is the first sign of it.
             if self.mark_failed and not self.staging_token:
-                await self.mark_failed(str(exc))
+                await self.mark_failed(INDEX_FAILED_MESSAGE, True)  # noqa: FBT003 - see BaseVectorStoreBackend
             raise
+        if self.mark_failed and self.recorded_failure == INDEX_FAILED_MESSAGE and not self.staging_token:
+            # Repaired since. A memory base has no upload page that would say so.
+            await self.mark_failed(INDEX_FAILED_MESSAGE, False)  # noqa: FBT003
         if vector_field is None:
             await self._ensure_data_is_here()  # an empty KB, or one whose chunks are elsewhere
             return []
