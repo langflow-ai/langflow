@@ -326,7 +326,8 @@ You can point both at the same PostgreSQL server, or use different databases.
 To use [MongoDB Atlas Vector Search](https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-overview/) as a database provider, you need an Atlas cluster that your Langflow server can reach, and a database user that can read and write the database and create search indexes.
 A self-managed MongoDB server without Atlas Search doesn't work. For local development, use [Atlas Local](https://www.mongodb.com/docs/atlas/cli/current/atlas-cli-deploy-local/).
 
-The **DB Providers** page doesn't list MongoDB Atlas yet, so create MongoDB Atlas knowledge bases through the Langflow API.
+If MongoDB Atlas is the only external provider in your server's environment, Langflow uses it by default when you create a knowledge base or memory base.
+The **DB Providers** page can't set up MongoDB Atlas yet, so if another provider is your server's default, create MongoDB Atlas knowledge bases through the Langflow API.
 
 1. In Atlas, open **Network Access** and add the IP address of your Langflow server.
 2. In Atlas, open **Database Access** and create a database user with the `readWrite` role on the database that Langflow uses.

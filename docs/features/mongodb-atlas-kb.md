@@ -94,8 +94,10 @@ server with only MongoDB Atlas set up starts. The check reads the environment
 only: a connection string stored just as a Langflow variable doesn't count, the
 same as for OpenSearch.
 
-The UI doesn't know MongoDB Atlas yet. On a production server with only Atlas, it
-still asks for pgvector, so create knowledge bases through the API there.
+The UI follows the same default, so on a server with only Atlas the knowledge
+base window, the memory base window and the canvas picker select it. With another
+default they show Atlas as coming soon, so create Atlas knowledge bases through the
+API there.
 
 ## Storage layout
 
@@ -257,7 +259,7 @@ Test files:
 
 ## Not included
 
-* The UI provider card and the memory base modal option.
+* The UI provider card: DB Providers still shows MongoDB Atlas as coming soon.
 * The EE control plane and `langflow_ctl` allow lists, which live in their own repositories.
 * A CI job with an Atlas Local service. Until one exists, the live tests run only
   where `LANGFLOW_TEST_MONGODB_ATLAS_URI` is set.
