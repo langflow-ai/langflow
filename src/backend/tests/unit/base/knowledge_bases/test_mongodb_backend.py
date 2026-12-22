@@ -438,6 +438,36 @@ class TestPreflightProbe:
         assert "unset OPENSEARCH_URL so MongoDB Atlas becomes the default" in result.remediation
 
     @pytest.mark.parametrize(
+        ("opensearch", "advice"),
+        [
+            ("ok", "unset PGVECTOR_CONNECTION_STRING so OpenSearch becomes the default"),
+            ("fail", "unset PGVECTOR_CONNECTION_STRING and OPENSEARCH_URL so MongoDB Atlas becomes the default"),
+        ],
+    )
+    async def test_advice_names_the_store_that_would_really_be_next(
+        self, monkeypatch: pytest.MonkeyPatch, opensearch: str, advice: str
+    ):
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.setenv("PGVECTOR_CONNECTION_STRING", "postgresql://db.example.com/v")
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        def probe(status: str):
+            async def run(*_args):
+                return CheckResult(status, "probe")
+
+            return run
+
+        monkeypatch.setattr(preflight, "probe_pgvector", probe("fail"))
+        monkeypatch.setattr(preflight, "probe_opensearch", probe(opensearch))
+        monkeypatch.setattr(preflight, "probe_mongodb", probe("ok"))
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == "fail"
+        assert advice in result.remediation
+
+    @pytest.mark.parametrize(
         ("others", "expected"),
         [
             ({}, "mongodb"),

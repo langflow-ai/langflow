@@ -38,6 +38,7 @@ import contextlib
 import os
 import platform
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -570,18 +571,26 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     # New KBs/MBs with no explicit backend resolve to the *default* backend from
     # env presence alone. If that one is down, every default create fails even
     # though a sibling is healthy, so the boot must not report success.
-    default_name, default_env_var = {
-        BackendType.POSTGRES.value: ("pgVector", "PGVECTOR_CONNECTION_STRING"),
-        BackendType.OPENSEARCH.value: ("OpenSearch", _OPENSEARCH_ENV_VAR),
-        BackendType.MONGODB.value: ("MongoDB Atlas", "MONGODB_ATLAS_URI"),
+    default_name = {
+        BackendType.POSTGRES.value: "pgVector",
+        BackendType.OPENSEARCH.value: "OpenSearch",
+        BackendType.MONGODB.value: "MongoDB Atlas",
     }[resolve_default_kb_backend()]
     default_result = dict(results)[default_name]
     if default_result.status != "ok":
+        # ``results`` is in the order the default is picked, so every store before the first
+        # reachable one has to go before that one becomes the default.
+        env_vars = {
+            "pgVector": "PGVECTOR_CONNECTION_STRING",
+            "OpenSearch": _OPENSEARCH_ENV_VAR,
+            "MongoDB Atlas": "MONGODB_ATLAS_URI",
+        }
+        ahead = [env_vars[name] for name, _ in takewhile(lambda item: item[0] != healthy[0], results)]
         return CheckResult(
             "fail",
             f"default vector backend {default_name} is unreachable ({default_result.detail}); "
             f"{', '.join(healthy)} is reachable but new knowledge bases and memory bases default to {default_name}",
-            f"{default_result.remediation} Or unset {default_env_var} so {', '.join(healthy)} becomes the default.",
+            f"{default_result.remediation} Or unset {' and '.join(ahead)} so {healthy[0]} becomes the default.",
         )
 
     if unhealthy:
