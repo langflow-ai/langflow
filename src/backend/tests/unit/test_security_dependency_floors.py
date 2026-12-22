@@ -406,12 +406,13 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
     assert "1.3.9" not in legacy_bundle.specifier
     assert "1.3.10" not in legacy_bundle.specifier
-    # 1.4.6 publishes the Python 3.15 Cleanlab marker + lazy SDK load while preserving 1.4.4/1.4.5 fixes.
+    # 1.4.7 publishes the Lusor bundle while preserving 1.4.4/1.4.5/1.4.6 fixes.
     assert "1.4.2" not in legacy_bundle.specifier
     assert "1.4.3" not in legacy_bundle.specifier
     assert "1.4.4" not in legacy_bundle.specifier
     assert "1.4.5" not in legacy_bundle.specifier
-    assert "1.4.6" in legacy_bundle.specifier
+    assert "1.4.6" not in legacy_bundle.specifier
+    assert "1.4.7" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
