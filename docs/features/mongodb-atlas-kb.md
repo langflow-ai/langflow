@@ -83,6 +83,20 @@ the server log only. A failed write is reduced to its error codes before it is
 logged or passed on, because pymongo's write errors quote the chunks they were
 writing.
 
+### Default provider and production startup
+
+A new knowledge base or memory base that names no provider goes to pgvector when
+`PGVECTOR_CONNECTION_STRING` is set, else to OpenSearch when `OPENSEARCH_URL` is
+set, else to MongoDB Atlas when `MONGODB_ATLAS_URI` is set, else to local SQLite.
+
+The production startup check needs that default provider to be reachable, so a
+server with only MongoDB Atlas set up starts. The check reads the environment
+only: a connection string stored just as a Langflow variable doesn't count, the
+same as for OpenSearch.
+
+The UI doesn't know MongoDB Atlas yet. On a production server with only Atlas, it
+still asks for pgvector, so create knowledge bases through the API there.
+
 ## Storage layout
 
 Each knowledge base and memory base gets its own collection, named `lf_`
@@ -127,6 +141,13 @@ sequenceDiagram
 * **Index build lag.** Atlas builds a search index asynchronously. The first
   upload waits up to 60 seconds for the index to become queryable. A search that
   arrives earlier gets a "still indexing" error instead of empty results.
+* **Quick recreate.** Atlas forgets a deleted collection's search index in the
+  background. When a knowledge base is deleted and recreated under the same name
+  within that window, the old index shows up on the new collection. The first
+  upload removes it and waits until it's gone, for at most 60 seconds, before it
+  builds the new index. The fix is on the upload rather than the delete because
+  Atlas lists no index while the collection is gone, so a delete has nothing to
+  wait for.
 * **Rights.** The database user needs the built-in `readWrite` role on the whole
   database. It includes the `createSearchIndexes` action; a `readWrite` grant
   scoped to single collections is not enough for search indexes.
