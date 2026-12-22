@@ -37,7 +37,7 @@ export type DBProviderId =
 
 export type AvailableDBProviderId = Extract<
   DBProviderId,
-  "sqlite" | "opensearch" | "postgres"
+  "sqlite" | "opensearch" | "postgres" | "mongodb"
 >;
 
 export type StoredDBProviderId =
@@ -263,8 +263,24 @@ function isEnvProvisionedDefault(
   serverDefaultBackend: string | undefined,
 ): boolean {
   return (
-    (providerType === "opensearch" || providerType === "postgres") &&
+    (providerType === "opensearch" ||
+      providerType === "postgres" ||
+      providerType === "mongodb") &&
     serverDefaultBackend === providerType
+  );
+}
+
+/**
+ * Whether a picker may offer this provider. MongoDB Atlas has no setup card yet, so it is
+ * offered only where the server already defaults to it.
+ */
+export function isDBProviderSelectable(
+  provider: DBProviderOption,
+  serverDefaultBackend: string | undefined,
+): boolean {
+  return (
+    provider.status === "available" ||
+    (provider.id === "mongodb" && serverDefaultBackend === "mongodb")
   );
 }
 
@@ -300,7 +316,8 @@ export function getActiveDBProvider(
   // deployment).
   if (
     serverDefaultBackend === "postgres" ||
-    serverDefaultBackend === "opensearch"
+    serverDefaultBackend === "opensearch" ||
+    serverDefaultBackend === "mongodb"
   )
     return serverDefaultBackend;
   // SQLite writes vectors to the serving box's own disk, which the
@@ -419,6 +436,7 @@ export function resolveUIBackendType(
   if (backendType === "sqlite") return "sqlite";
   if (backendType === "opensearch") return "opensearch";
   if (backendType === "postgres") return "postgres";
+  if (backendType === "mongodb") return "mongodb";
   // Already a frontend UI ID — pass through directly.
   if (backendType === "chroma_cloud") return "chroma_cloud";
   // Server always stores "chroma" for both modes; mode discriminates.
@@ -455,6 +473,9 @@ export function isDBProviderConfigured(
       "postgres"
     );
   }
+
+  // Atlas has no fields to fill in here, so only the server can say it is set up.
+  if (providerType === "mongodb") return false;
 
   const provider = getDBProviderOption(providerType);
   // Boolean fields always have a defined default, so they don't gate
