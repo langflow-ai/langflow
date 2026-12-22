@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import threading
 import zipfile
 from collections.abc import Awaitable, Callable, Collection
 from typing import Annotated
 from uuid import UUID, uuid4
 
-import orjson
 from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
@@ -22,6 +22,7 @@ from lfx.utils.flow_validation import (
     CatalogPolicyValidationError,
     validate_catalog_policy_for_flow,
 )
+from lfx.utils.json_decoding import decode_json
 from pydantic import ValidationError
 from sqlalchemy import case, null
 from sqlalchemy.exc import IntegrityError
@@ -1333,8 +1334,8 @@ async def upload_file(
         data = {"flows": flows_data}
     else:
         try:
-            data = orjson.loads(contents)
-        except orjson.JSONDecodeError as e:
+            data = decode_json(contents)
+        except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid JSON file: {e}") from e
 
     if not isinstance(data, dict):

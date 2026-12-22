@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import zipfile
 import zlib
 from copy import copy
 from dataclasses import dataclass, field
 
-import orjson
 from lfx.log.logger import logger
+from lfx.utils.json_decoding import decode_json
 
 # Safety limits to prevent zip bomb / DoS attacks
 MAX_ZIP_ENTRIES = 500
@@ -100,8 +101,8 @@ def _extract_flows_sync(contents: bytes) -> _ZipExtractionResult:
             # Each read verifies the entry's budget, including for invalid JSON.
             raw = _read_zip_entry(zf, info)
             try:
-                result.flows.append(orjson.loads(raw))
-            except orjson.JSONDecodeError:
+                result.flows.append(decode_json(raw))
+            except json.JSONDecodeError:
                 result.warnings.append(f"Skipping ZIP entry '{info.filename}': invalid JSON")
 
     return result

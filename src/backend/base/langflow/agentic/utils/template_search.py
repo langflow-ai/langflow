@@ -4,8 +4,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-import orjson
 from lfx.log.logger import logger
+from lfx.utils.json_decoding import decode_json
 
 from langflow.services.deps import get_catalog_policy_service
 from langflow.services.integration_policy_discovery import template_integration_filter
@@ -110,7 +110,7 @@ def list_templates(
             results.append(filtered_data)
             result_nodes.append(template_data.get("data", {}).get("nodes", []))
 
-        except (json.JSONDecodeError, orjson.JSONDecodeError) as e:
+        except json.JSONDecodeError as e:
             # Log and skip invalid JSON files
             logger.warning(f"Failed to parse {template_file}: {e}")
             continue
@@ -162,7 +162,7 @@ def get_template_by_id(
                     return {field: template_data.get(field) for field in fields if field in template_data}
                 return template_data
 
-        except (json.JSONDecodeError, orjson.JSONDecodeError):
+        except json.JSONDecodeError:
             continue
 
     return None
@@ -191,7 +191,7 @@ def get_all_tags(starter_projects_path: str | Path | None = None) -> list[str]:
 
     for template_file in starter_projects_dir.glob("*.json"):
         try:
-            template_data = orjson.loads(Path(template_file).read_text(encoding="utf-8"))
+            template_data = decode_json(Path(template_file).read_text(encoding="utf-8"))
 
             if not _is_template_allowed(template_data, blocked_template_keys):
                 continue
@@ -199,7 +199,7 @@ def get_all_tags(starter_projects_path: str | Path | None = None) -> list[str]:
             tags = template_data.get("tags", [])
             all_tags.update(tags)
 
-        except (json.JSONDecodeError, orjson.JSONDecodeError) as e:
+        except json.JSONDecodeError as e:
             logger.exception(f"Error loading template {template_file}: {e}")
             continue
 

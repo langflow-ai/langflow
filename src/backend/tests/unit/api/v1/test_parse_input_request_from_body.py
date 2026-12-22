@@ -9,6 +9,7 @@ and other form fields, routing conversations into the default session
 from __future__ import annotations
 
 import io
+import json
 import logging
 
 import orjson
@@ -217,6 +218,33 @@ async def test_malformed_json_returns_default(parser_client: AsyncClient):
 
     assert response.status_code == 200
     assert response.json() == SimplifiedAPIRequest().model_dump()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("body", "parsed"),
+    [
+        (b'{"session_id": "s1", "session_id": "s2"}', {"session_id": "s2"}),
+        (b'{"input_value": "1234567890123456789"}', {"input_value": "1234567890123456789"}),
+        (b'{"tweaks": {"Model-1": {"seed": 18446744073709551617}}}', {"tweaks": {"Model-1": {"seed": 2.0**64}}}),
+        (
+            b'{"tweaks": {"Model-1": {"values": ' + b"[" * 250 + b"]" * 250 + b"}}}",
+            {"tweaks": {"Model-1": {"values": json.loads("[" * 250 + "]" * 250)}}},
+        ),
+        (b'{"tweaks": {"Model-1": {"temperature": 1E+400}}}', {}),
+        (b'{"session_id": 1e400, "session_id": "s1"}', {}),
+        (b'{"session_id": "s1", "unknown_field": NaN}', {}),
+        (b'{"input_value": "\xff"}', {}),
+        (b'{"session_id": "s1"} extra', {}),
+        (b'["hello"]', {}),
+    ],
+)
+async def test_json_body_decodes_like_orjson(parser_client: AsyncClient, body, parsed):
+    async with parser_client as client:
+        response = await client.post("/parse", content=body, headers={"content-type": "application/json"})
+
+    assert response.status_code == 200
+    assert response.json() == {**SimplifiedAPIRequest().model_dump(), **parsed}
 
 
 @pytest.mark.asyncio
