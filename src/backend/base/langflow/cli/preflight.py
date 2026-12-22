@@ -8,7 +8,7 @@ infrastructure checks in the CLI parent process *before* any worker is spawned:
   backend) abort the boot when they fail — the process exits non-zero and no
   worker starts, so a misconfigured production deployment never comes up "half
   working". The vector-backend check is satisfied by *any* reachable backend
-  (pgVector or OpenSearch): each backend configured via the environment is
+  (pgVector, OpenSearch or MongoDB Atlas): each backend configured via the environment is
   actively probed, and the check fails only when nothing is configured or every
   configured backend is unreachable.
 - **Degraded** checks (telemetry, cache, shared queue) surface reduced
@@ -515,8 +515,8 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     """Require at least one *reachable* vector-store backend in prod.
 
     pgVector is Langflow's default production vector store, but a deployment that
-    provisions OpenSearch instead should boot without a pgVector connection
-    string (new KBs then default to OpenSearch — see ``resolve_default_kb_backend``).
+    provisions OpenSearch or MongoDB Atlas instead should boot without a pgVector connection
+    string (new KBs then default to that store — see ``resolve_default_kb_backend``).
     Every backend configured via the server environment is actively probed
     (throwaway client, torn down before returning), and the verdict is:
 
@@ -525,7 +525,7 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     - **All configured backends unreachable** → ``fail``.
     - **The default backend unreachable** → ``fail`` even when a sibling is
       healthy: the default is picked from env presence alone (pgVector when
-      ``PGVECTOR_CONNECTION_STRING`` is set, else OpenSearch), so every KB/MB
+      ``PGVECTOR_CONNECTION_STRING`` is set, else OpenSearch, else MongoDB Atlas), so every KB/MB
       created without an explicit backend would target the broken one.
     - **Default reachable** → ``ok``, or ``warn`` when a non-default configured
       backend failed its probe (the operator still sees the broken sibling).
@@ -546,19 +546,18 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     opensearch_result = await probe_opensearch()
     if opensearch_result is not None:
         results.append(("OpenSearch", opensearch_result))
+    mongodb_result = await probe_mongodb()
+    if mongodb_result is not None:
+        results.append(("MongoDB Atlas", mongodb_result))
 
     if not results:
         return CheckResult(
             "fail",
             "no vector backend configured",
             "Configure at least one vector backend before booting in prod: set "
-            "PGVECTOR_CONNECTION_STRING (pgVector, the default) or OPENSEARCH_URL (OpenSearch).",
+            "PGVECTOR_CONNECTION_STRING (pgVector, the default), OPENSEARCH_URL (OpenSearch) or "
+            "MONGODB_ATLAS_URI (MongoDB Atlas).",
         )
-    # MongoDB Atlas is never the default for new KBs, so it is probed only after the check above:
-    # it shows up as a row, and a broken cluster warns, but on its own it doesn't satisfy the gate.
-    mongodb_result = await probe_mongodb()
-    if mongodb_result is not None:
-        results.append(("MongoDB Atlas", mongodb_result))
 
     healthy = [name for name, result in results if result.status == "ok"]
     unhealthy = [(name, result) for name, result in results if result.status != "ok"]
@@ -571,15 +570,18 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     # New KBs/MBs with no explicit backend resolve to the *default* backend from
     # env presence alone. If that one is down, every default create fails even
     # though a sibling is healthy, so the boot must not report success.
-    default_name = "pgVector" if resolve_default_kb_backend() == BackendType.POSTGRES.value else "OpenSearch"
+    default_name, default_env_var = {
+        BackendType.POSTGRES.value: ("pgVector", "PGVECTOR_CONNECTION_STRING"),
+        BackendType.OPENSEARCH.value: ("OpenSearch", _OPENSEARCH_ENV_VAR),
+        BackendType.MONGODB.value: ("MongoDB Atlas", "MONGODB_ATLAS_URI"),
+    }[resolve_default_kb_backend()]
     default_result = dict(results)[default_name]
     if default_result.status != "ok":
         return CheckResult(
             "fail",
             f"default vector backend {default_name} is unreachable ({default_result.detail}); "
             f"{', '.join(healthy)} is reachable but new knowledge bases and memory bases default to {default_name}",
-            f"{default_result.remediation} Or unset PGVECTOR_CONNECTION_STRING so {', '.join(healthy)} becomes "
-            "the default.",
+            f"{default_result.remediation} Or unset {default_env_var} so {', '.join(healthy)} becomes the default.",
         )
 
     if unhealthy:
