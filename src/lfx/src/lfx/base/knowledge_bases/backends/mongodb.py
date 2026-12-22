@@ -488,6 +488,10 @@ class MongoAtlasIndexManager:
                     f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
                 )
                 raise BackendConfigurationError(msg)
+            if for_upload and index.get("status") == "DELETING":
+                # Someone deleted it to repair the KB. Not permanent: the ingestion helper retries.
+                msg = "MongoDB Atlas is still deleting this knowledge base's old search index. Try again in a minute."
+                raise RuntimeError(msg)
             definition = index.get("latestDefinition") or {}
             return next((f for f in definition.get("fields", []) if f.get("type") == "vector"), None)
         return None
@@ -904,7 +908,8 @@ class MongoAtlasErrors:
     never contain the URI or password.
     """
 
-    AUTH_FAILED_CODES = frozenset({18, 8000})  # Atlas's codes for a wrong user or password
+    AUTH_FAILED_CODE = 18  # a wrong user or password; Atlas often says it with its generic 8000 instead
+    ATLAS_CODE = 8000
     UNAUTHORIZED_CODE = 13  # the user lacks a role the command needs
     # A plain MongoDB server (not Atlas or Atlas Local) answers search index commands with this.
     SEARCH_NOT_ENABLED_CODE = 31082
@@ -938,8 +943,14 @@ class MongoAtlasErrors:
                 "MongoDB Atlas accepted the login, but this database user isn't allowed to do that. Give it the "
                 "readWrite role in Atlas, under Database Access."
             )
-        if isinstance(exc, OperationFailure) and exc.code in cls.AUTH_FAILED_CODES:
-            return "MongoDB Atlas authentication failed. Check the user name and password in the connection string."
+        if isinstance(exc, OperationFailure):
+            # A full or throttled cluster answers with 8000 too, so there only the text tells.
+            text = str(exc).lower()
+            if "space quota" in text:
+                return "MongoDB Atlas refused the request: the cluster's storage is full."
+            if exc.code == cls.AUTH_FAILED_CODE or (exc.code == cls.ATLAS_CODE and "auth" in text):
+                return "MongoDB Atlas authentication failed. Check the user name and password in the connection string."
+            return "MongoDB Atlas refused the request. See the server log for details."
         if isinstance(exc, ServerSelectionTimeoutError):
             return (
                 "Could not reach the MongoDB Atlas cluster. Check that it isn't paused and that this "
