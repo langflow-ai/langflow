@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from lfx.base.knowledge_bases.backends import BackendType, create_backend, get_backend_class
 from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasSimilarity
 from lfx.log.logger import logger
 from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from sqlmodel import select, update
@@ -49,7 +50,7 @@ _UNIT_NORM_TOLERANCE = 1e-3
 _UNIT_EQUIVALENT_METRICS = {"cosine", "l2", "inner_product"}
 _OPENSEARCH_SPACE_TYPES = {"cosine": "cosinesimil", "l2": "l2", "inner_product": "innerproduct"}
 # The same three metrics as MongoDB Atlas names them, for its ``similarity`` config.
-_MONGODB_SIMILARITIES = {"cosine": "cosine", "l2": "euclidean", "inner_product": "dotProduct"}
+_MONGODB_SIMILARITIES = {similarity.metric: similarity.value for similarity in MongoAtlasSimilarity}
 
 # What a write or a count raises when the target cannot be reached, by the type
 # each driver has for it.
