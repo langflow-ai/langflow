@@ -370,7 +370,7 @@ async def _drop_partial_target(
     try:
         if await _row_since_read(record) == "deleted":
             # A store is named after its owner and KB, so a KB created meanwhile under the same name uses this one.
-            if await _name_was_reused(record):
+            if await _name_was_reused(record, BackendType(target.backend_type)):
                 result.warnings.append(
                     f"left the copied target in place: a new knowledge base named {record.name!r} uses it now, "
                     "and it may hold some of the deleted one's chunks"
@@ -603,13 +603,14 @@ async def _row_since_read(record: KnowledgeBaseRecord) -> Literal["deleted", "ch
     return "changed" if any(getattr(row, column) != getattr(record, column) for column in routing) else None
 
 
-async def _name_was_reused(record: KnowledgeBaseRecord) -> bool:
-    """Whether another knowledge base now has the owner and name that ``record`` had."""
+async def _name_was_reused(record: KnowledgeBaseRecord, backend_type: BackendType) -> bool:
+    """Whether another knowledge base on this backend now has the owner and name that ``record`` had."""
     async with session_scope() as session:
         query = select(KnowledgeBaseRecord.id).where(
             KnowledgeBaseRecord.user_id == record.user_id,
             KnowledgeBaseRecord.name == record.name,
             KnowledgeBaseRecord.id != record.id,
+            KnowledgeBaseRecord.backend_type == backend_type.value,
         )
         return (await session.exec(query)).first() is not None
 
