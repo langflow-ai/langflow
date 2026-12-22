@@ -422,6 +422,35 @@ class TestHumanReview:
         assert "readWrite" in str(mongodb.MongoAtlasErrors.index_refused(denied))
         assert "authentication failed" in mongodb.MongoAtlasErrors.explain(wrong)
 
+    @pytest.mark.parametrize(
+        ("text", "says"),
+        [
+            ("you are over your space quota, using 513 MB of 512 MB", "storage is full"),
+            ("Too many requests: throttled", "refused the request"),
+        ],
+    )
+    def test_a_full_or_busy_cluster_is_not_a_wrong_password(self, text, says):
+        from pymongo.errors import OperationFailure
+
+        shown = str(mongodb.MongoAtlasErrors.without_address(OperationFailure(text, 8000)))
+        assert says in shown
+        assert "password" not in shown
+
+    async def test_an_upload_waits_for_an_index_that_is_being_deleted(self, monkeypatch: pytest.MonkeyPatch):
+        async def deleting(_self):
+            return [{"name": mongodb.INDEX_NAME, "status": "DELETING"}]
+
+        async def finished(_self):
+            return False
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", deleting)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "is_unfinished", finished)
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(RuntimeError, match="still deleting"):  # not a permanent error, so it is retried
+            await backend.ensure_index(8)
+        await backend.teardown()
+
 
 @needs_atlas
 class TestAtlasLocalConnection:

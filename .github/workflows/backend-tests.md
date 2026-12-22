@@ -23,9 +23,10 @@ Known Python 3.15 preview limitations:
   `langflow-base[cleanlab]` and `lfx-bundles[cleanlab]` on Python 3.15; Cleanlab
   evaluators raise an actionable runtime message on 3.15 while preserving
   component discovery and `CleanlabRemediator`.
-- `markitdown` (`URL` component `Markdown` output format) and local Docling
-  RapidOCR (`onnxruntime`) are unavailable on Python 3.15; `URL` `Text` and
-  `HTML` modes remain available.
+- `markitdown` (`URL` component `Markdown` output format) is unavailable on
+  Python 3.15; `URL` `Text` and `HTML` modes remain available.
+- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits it
+  and Docling's `rapidocr` OCR engine is unavailable there.
 - `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
   `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
   `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf` on Python 3.15,
@@ -34,8 +35,6 @@ Known Python 3.15 preview limitations:
   are unavailable; the components still load and raise a clear message when they run.
   To use Phoenix tracing there, install `langflow-base[openinference]` with uv, which
   ignores the upper bound.
-- `locust` (gevent/zope stack) is excluded from the Python 3.15 `dev` dependency
-  group.
 - On Windows x64, `lz4` and `cassandra-driver` compile from source on Python 3.15
   (requiring MSVC Build Tools and `libev`), and `faiss-cpu` does not yet publish
   Windows x64 Python 3.15 wheels for `langflow[bundles]`.

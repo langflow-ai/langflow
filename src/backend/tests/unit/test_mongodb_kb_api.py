@@ -276,18 +276,29 @@ class TestFailedIndex:
             assert mongodb.INDEX_NAME in kb["failure_reason"]  # says which index to delete in Atlas
 
     @pytest.mark.parametrize(
-        ("index_failure", "after"),
-        [(True, "ready"), (False, "failed")],  # a KB that failed for another reason stays failed
+        ("index_failure", "data_is_here", "after"),
+        [
+            (True, True, "ready"),
+            (False, True, "failed"),  # a KB that failed for another reason stays failed
+            (True, False, "failed"),  # no index because the chunks are on another cluster
+        ],
     )
     @pytest.mark.usefixtures("client")
-    async def test_a_search_that_works_again_clears_it(self, active_user, monkeypatch, index_failure, after):
+    async def test_a_search_that_works_again_clears_it(
+        self, active_user, monkeypatch, index_failure, data_is_here, after
+    ):
         from langchain_core.embeddings import DeterministicFakeEmbedding
         from langflow.services.database.models.knowledge_base import KnowledgeBaseStatus
         from langflow.services.knowledge_base_storage.runtime import backend_for_name
         from lfx.base.knowledge_bases.backends import mongodb
+        from lfx.base.knowledge_bases.backends.base import MissingDataError
 
         async def repaired(_self):
-            return {"type": "vector", "numDimensions": 8}
+            return {"type": "vector", "numDimensions": 8} if data_is_here else None
+
+        async def gone(_self):
+            msg = "the chunks are elsewhere"
+            raise MissingDataError(msg)
 
         async def found(_self, *_args, **_kwargs):
             return []
@@ -296,6 +307,7 @@ class TestFailedIndex:
         monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
         monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "queryable_vector_field", repaired)
         monkeypatch.setattr(mongodb.MongoAtlasVectorSearcher, "search", found)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_ensure_data_is_here", gone)
         record = await knowledge_base_service.create_record(
             user_id=active_user.id, name="Repaired_KB", model_selection=_MODEL, backend_type="mongodb", chunks=3
         )
@@ -305,8 +317,9 @@ class TestFailedIndex:
             active_user.id, "Repaired_KB", embedding_function=DeterministicFakeEmbedding(size=8)
         )
         try:
-            await backend.similarity_search("x", k=1)
+            with contextlib.nullcontext() if data_is_here else pytest.raises(MissingDataError):
+                await backend.similarity_search("x", k=1)
         finally:
             await backend.teardown()
         row = await knowledge_base_service.get_by_id(record.id)
-        assert (row.status, row.failure_reason) == (after, None if index_failure else reason)
+        assert (row.status, row.failure_reason) == (after, None if after == "ready" else reason)
