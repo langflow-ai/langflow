@@ -89,6 +89,8 @@ EMBEDDING_FIELD = "embedding"
 FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 # Atlas builds an index in the background. Wait this long on the first upload before writing anyway.
 INDEX_READY_TIMEOUT_S = 60
+# How long to wait for Atlas to forget the index of a deleted KB that had the same name.
+LEFTOVER_INDEX_TIMEOUT_S = 60
 # The server's code for "collection already exists", when two creates race past pymongo's own check.
 NAMESPACE_EXISTS_CODE = 48
 # Chunks per bulk write. Small enough that a retry after a dropped connection is cheap.
@@ -489,7 +491,8 @@ class MongoAtlasIndexManager:
         ]
         model = SearchIndexModel(definition={"fields": fields}, name=INDEX_NAME, type="vectorSearch")
         try:
-            await self._create_collection()
+            if await self._create_collection():
+                await self._clear_leftover_index()
             # Regular indexes on the filter keys too: the search index can't serve a count or a
             # delete by job or session, which would otherwise scan the whole collection.
             await self._collection.create_indexes([IndexModel(f"metadata.{key}") for key in FILTER_FIELDS])
@@ -501,11 +504,14 @@ class MongoAtlasIndexManager:
             raise MongoAtlasErrors.index_refused(exc) from exc
         return None
 
-    async def _create_collection(self) -> None:
+    async def _create_collection(self) -> bool:
         """Create the KB's collection, or do nothing when another upload created it first.
 
         pymongo reports an existing collection as ``CollectionInvalid`` when it sees it first,
         and the server as ``NamespaceExists`` when both uploads checked before either created it.
+
+        Returns:
+            True when this call created the collection.
 
         Raises:
             OperationFailure: Atlas refused the create for another reason.
@@ -513,11 +519,44 @@ class MongoAtlasIndexManager:
         from pymongo.errors import CollectionInvalid, OperationFailure
 
         try:
-            with contextlib.suppress(CollectionInvalid):
-                await self._database.create_collection(self._collection_name)
+            await self._database.create_collection(self._collection_name)
+        except CollectionInvalid:
+            return False
         except OperationFailure as exc:
             if exc.code != NAMESPACE_EXISTS_CODE:
                 raise
+            return False
+        return True
+
+    async def _clear_leftover_index(self) -> None:
+        """Remove the index of a deleted KB from the collection this call just created.
+
+        Atlas forgets a dropped collection's search index in the background. Recreate the
+        collection under the same name before that, and the old index shows up on it, still
+        "ready". Creating the new index then does nothing, the old one disappears, and the
+        chunks can't be searched. A collection created a moment ago has no index of its own,
+        so whatever is listed is a leftover.
+
+        Raises:
+            RuntimeError: Atlas still lists the old index after ``LEFTOVER_INDEX_TIMEOUT_S``.
+                Nothing was written, so the ingestion helper can retry.
+        """
+        from pymongo.errors import OperationFailure
+
+        if not await self.search_indexes():
+            return
+        with contextlib.suppress(OperationFailure):  # it may vanish by itself first; the loop checks
+            await self._collection.drop_search_index(INDEX_NAME)
+        deadline = time.monotonic() + LEFTOVER_INDEX_TIMEOUT_S
+        while await self.search_indexes():
+            if time.monotonic() >= deadline:
+                # Without the collection, the retry starts here again instead of trusting the old index.
+                await self._collection.drop()
+                msg = (
+                    "MongoDB Atlas is still removing the old index of a deleted knowledge base. Try again in a minute."
+                )
+                raise RuntimeError(msg)
+            await asyncio.sleep(1)
 
     async def queryable_vector_field(self) -> dict[str, Any] | None:
         """Read the vector field of the index, once Atlas can search it.

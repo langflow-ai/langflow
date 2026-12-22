@@ -141,6 +141,13 @@ sequenceDiagram
 * **Index build lag.** Atlas builds a search index asynchronously. The first
   upload waits up to 60 seconds for the index to become queryable. A search that
   arrives earlier gets a "still indexing" error instead of empty results.
+* **Quick recreate.** Atlas forgets a deleted collection's search index in the
+  background. When a knowledge base is deleted and recreated under the same name
+  within that window, the old index shows up on the new collection. The first
+  upload removes it and waits until it's gone, for at most 60 seconds, before it
+  builds the new index. The fix is on the upload rather than the delete because
+  Atlas lists no index while the collection is gone, so a delete has nothing to
+  wait for.
 * **Rights.** The database user needs the built-in `readWrite` role on the whole
   database. It includes the `createSearchIndexes` action; a `readWrite` grant
   scoped to single collections is not enough for search indexes.
