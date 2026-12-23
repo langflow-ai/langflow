@@ -50,7 +50,9 @@ class PrimitiveRunStatusComponent(Component):
 
     async def check_run(self) -> Data:
         """Return a small, bounded set of status fields. Never return partial output."""
-        receipt = self.saved_receipt.data if isinstance(self.saved_receipt, Data) else {}
+        receipt = self.saved_receipt.data if isinstance(self.saved_receipt, Data) else self.saved_receipt
+        if not isinstance(receipt, dict):
+            receipt = {}
         run_id, job, version = (receipt.get(field) for field in ("run_id", "job", "version_id"))
         if (
             receipt.get("project_id") != self.project_id

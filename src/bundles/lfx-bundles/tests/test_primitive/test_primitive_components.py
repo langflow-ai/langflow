@@ -72,6 +72,22 @@ def reader(receipt=RECEIPT, **changes):
     return component
 
 
+async def test_restored_dictionary_is_checked_before_reading_run(service):
+    replies, calls = service
+    replies["GET /v1/me"]["scopes"] = ["read"]
+    saved = json.loads(json.dumps(RECEIPT))
+    component = PrimitiveRunStatusComponent()
+    component.set(api_key=KEY, project_id=PROJECT, saved_receipt={**saved, "project_id": "other"})
+    with pytest.raises(PrimitiveError, match="receipt"):
+        await component.check_run()
+    assert not calls
+
+    component.set(saved_receipt=saved)
+    result = await component.check_run()
+    assert result.data == {"status": "succeeded", "pending": False, "has_inline_output": True}
+    assert [(call.method, call.url.path) for call in calls] == [("GET", "/v1/me"), ("GET", f"/v1/runs/{RUN}")]
+
+
 async def test_only_status_can_be_called_as_a_tool(service):
     replies, calls = service
     submit = submitter()
