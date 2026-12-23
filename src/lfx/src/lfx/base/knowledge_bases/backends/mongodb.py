@@ -776,6 +776,11 @@ class MongoAtlasChunkReader:
         """
         self._collection = collection
 
+    async def vector_size(self) -> int | None:
+        """Return the length of a stored chunk's vector, or None when there are no chunks."""
+        chunk = await self._collection.find_one({}, {EMBEDDING_FIELD: 1})
+        return len(chunk[EMBEDDING_FIELD]) if chunk else None
+
     async def by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id, without their vectors.
 
@@ -887,7 +892,8 @@ class MongoAtlasVectorSearcher:
         """Find the ``k`` chunks closest to ``query_vector``.
 
         Filters on indexed keys run inside the search. Others run after it, so the search
-        fetches more candidates to still have ``k`` results once they drop some.
+        fetches more candidates to still have ``k`` results once they drop some. If that isn't
+        enough, it runs once more with as many as Atlas allows, ``MAX_CANDIDATES``.
 
         Args:
             query_vector: The embedded query. Its length must match the index.
@@ -902,6 +908,21 @@ class MongoAtlasVectorSearcher:
 
         indexed, other = MongoAtlasFilter.split(where)
         limit = min(k * CANDIDATES_PER_RESULT, MAX_CANDIDATES) if other else k
+        rows = await self._run(query_vector, k, limit, indexed, other)
+        if other and len(rows) < k and limit < MAX_CANDIDATES:
+            rows = await self._run(query_vector, k, MAX_CANDIDATES, indexed, other)
+        return [
+            (
+                Document(id=r["_id"], page_content=r.get("text", ""), metadata=r.get("metadata", {})),
+                r["score"] if with_scores else 0.0,
+            )
+            for r in rows
+        ]
+
+    async def _run(
+        self, query_vector: list[float], k: int, limit: int, indexed: dict[str, Any], other: dict[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Run the query: fetch ``limit`` chunks, apply ``other`` to them, and keep the first ``k``."""
         search: dict[str, Any] = {
             "index": INDEX_NAME,
             "path": EMBEDDING_FIELD,
@@ -917,14 +938,7 @@ class MongoAtlasVectorSearcher:
             {"$limit": k},
             {"$project": {EMBEDDING_FIELD: 0, "score": {"$meta": "vectorSearchScore"}}},
         ]
-        rows = await (await self._collection.aggregate(pipeline)).to_list()
-        return [
-            (
-                Document(id=r["_id"], page_content=r.get("text", ""), metadata=r.get("metadata", {})),
-                r["score"] if with_scores else 0.0,
-            )
-            for r in rows
-        ]
+        return await (await self._collection.aggregate(pipeline)).to_list()
 
 
 class MongoAtlasMerger:
@@ -1448,6 +1462,10 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         indexes = self._indexes()
         vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
+            # The index may be missing while the chunks are still there. One of another size would fit none of them.
+            stored = await MongoAtlasChunkReader(self._collection()).vector_size()
+            if stored not in (None, dimension):
+                raise MongoAtlasErrors.dimension_mismatch(self.kb_name, stored, dimension)
             # Atlas builds the index in the background. Writes work meanwhile, and a search says so.
             vector = await indexes.create(dimension, self.similarity.value)
         if vector is not None and vector["numDimensions"] != dimension:
