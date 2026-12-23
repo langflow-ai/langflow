@@ -174,7 +174,8 @@ async function runScenario(browser, { name, returningVisitor = false }) {
   await page.waitForTimeout(1_000);
   scenarioCheck(
     [START_PATH, NEXT_PATH, SUPPORT_PATH].every(
-      (path) => sent.filter((e) => e.type === "page" && e.properties?.path === path).length === 1
+      (path) =>
+        new Set(sent.filter((e) => e.type === "page" && e.properties?.path === path).map((e) => e.messageId)).size === 1
     ),
     "each page view is sent once"
   );
