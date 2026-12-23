@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "provider_id": "pixeldojo",
+  "display_name": "PixelDojo",
+  "icon": "Image",
+  "docs_url": "https://pixeldojo.ai/api-platform",
+  "auth_profiles": [
+    {
+      "id": "pixeldojo-api-key",
+      "kind": "api_key",
+      "identity": "service",
+      "supports_pkce": false,
+      "supports_refresh": false,
+      "default_scopes": [],
+      "client_type_by_context": {
+        "hosted": "external",
+        "self_managed": "external",
+        "desktop": "external",
+        "headless": "external"
+      },
+      "owner_by_context": {
+        "hosted": "customer",
+        "self_managed": "customer",
+        "desktop": "customer",
+        "headless": "customer"
+      }
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "pixeldojo.media.generate",
+      "display_name": "PixelDojo Generate Media",
+      "auth_profile_id": "pixeldojo-api-key",
+      "identity": "service",
+      "required_scopes": [],
+      "policy_keys": [
+        "integrations.pixeldojo.media.generate"
+      ],
+      "substrate": "rest",
+      "maturity": "preview",
+      "deployment_contexts": [
+        "hosted",
+        "self_managed",
+        "desktop",
+        "headless"
+      ],
+      "risk": "write",
+      "component_ref": "PixelDojoMedia"
+    },
+    {
+      "id": "pixeldojo.media.status",
+      "display_name": "PixelDojo Check Job",
+      "auth_profile_id": "pixeldojo-api-key",
+      "identity": "service",
+      "required_scopes": [],
+      "policy_keys": [
+        "integrations.pixeldojo.media.status"
+      ],
+      "substrate": "rest",
+      "maturity": "preview",
+      "deployment_contexts": [
+        "hosted",
+        "self_managed",
+        "desktop",
+        "headless"
+      ],
+      "risk": "read",
+      "component_ref": "PixelDojoMedia"
+    }
+  ]
+}
