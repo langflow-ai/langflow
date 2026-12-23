@@ -122,21 +122,80 @@ def test_empty_groups():
     assert flow == original
 
 
-@pytest.mark.parametrize("malformed", ["missing-node", "missing-field", "missing-type"])
-def test_malformed_group_references(malformed):
+def _nested_proxy(field):
+    inner = _group("inner", [_node("leaf")])
+    inner["data"]["node"]["template"] = {
+        "input_value": {
+            "proxy": {"id": "leaf", "field": field},
+            "show": True,
+            "advanced": False,
+            "name": "Input",
+        }
+    }
+    outer = _group("outer", [inner])
+    outer["data"]["node"]["template"] = {
+        "input_value": {"proxy": {"id": "inner", "field": "input_value"}, "value": "override"}
+    }
+    return outer
+
+
+def test_target_handle_crosses_two_group_boundaries():
+    flow = {
+        "nodes": [_node("start"), _nested_proxy("input_value")],
+        "edges": [_edge("start", "outer", proxy="inner")],
+    }
+    original = copy.deepcopy(flow)
+    result = utils.process_flow(flow)
+
+    assert [(n["id"], n.get("parent_node_id")) for n in result["nodes"]] == [("start", None), ("leaf", "inner")]
+    expected = _edge("start", "leaf")
+    expected["id"] = "start-outer"
+    assert result["edges"] == [expected]
+    assert flow == original
+
+
+def test_outer_proxy_replaces_malformed_inner_field_before_expansion():
+    flow = {"nodes": [_nested_proxy("MISSING")], "edges": []}
+    original = copy.deepcopy(flow)
+
+    result = utils.process_flow(flow)
+
+    assert [node["id"] for node in result["nodes"]] == ["leaf"]
+    assert result["edges"] == []
+    assert flow == original
+
+
+def _edge_without_type():
+    edge = _edge("start", "group", proxy="leaf")
+    del edge["data"]["targetHandle"]["type"]
+    return edge
+
+
+@pytest.mark.parametrize(
+    ("template", "outputs", "edge", "error", "match"),
+    [
+        (
+            {},
+            [{"name": "output", "proxy": {"id": "missing", "name": "output"}}],
+            _edge("group", "end"),
+            ValueError,
+            "missing node missing",
+        ),
+        (
+            {"input_value": {"proxy": {"id": "leaf", "field": "MISSING"}}},
+            [],
+            _edge("group", "end"),
+            KeyError,
+            "MISSING",
+        ),
+        ({}, [], _edge_without_type(), KeyError, "'type' key must be present"),
+    ],
+    ids=["missing-node", "missing-field", "missing-type"],
+)
+def test_malformed_group_references(template, outputs, edge, error, match):
     group = _group("group", [_node("leaf")])
-    edge = _edge("group", "end")
-    error, match = ValueError, "missing node missing"
-    if malformed == "missing-node":
-        group["data"]["node"]["outputs"] = [{"name": "output", "proxy": {"id": "missing", "name": "output"}}]
-    elif malformed == "missing-field":
-        group["data"]["node"]["template"] = {"input_value": {"proxy": {"id": "leaf", "field": "missing"}}}
-        error, match = KeyError, "missing"
-    else:
-        edge = _edge("start", "group", proxy="leaf")
-        del edge["data"]["targetHandle"]["type"]
-        error, match = KeyError, "'type' key must be present"
-    flow = {"nodes": [group, _node("end")], "edges": [edge]}
+    group["data"]["node"].update(template=template, outputs=outputs)
+    flow = {"nodes": [_node("start"), group, _node("end")], "edges": [edge]}
     original = copy.deepcopy(flow)
     with pytest.raises(error, match=match):
         utils.process_flow(flow)
