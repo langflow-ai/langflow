@@ -369,6 +369,8 @@ async def test_create_app_streams_response(disconnect):
         "query_string": b"",
         "headers": [],
     }
+    # Keep lazy middleware setup outside the deadline for streaming and cancellation.
+    app.middleware_stack = app.build_middleware_stack()
     with anyio.fail_after(5):
         await app(scope, receive, send)
 
