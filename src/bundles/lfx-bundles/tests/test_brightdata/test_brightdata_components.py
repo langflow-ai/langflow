@@ -6,7 +6,11 @@ real endpoints, headers, payloads and error handling of the client.
 
 from __future__ import annotations
 
+import contextlib
+import threading
+import time
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
@@ -452,6 +456,44 @@ class TestRunScraper:
         assert run["snapshot_id"] == "sd_1"
         assert timeouts == expected_timeouts
         assert clock.now == wait_seconds
+
+    def test_slow_chunked_response_does_not_outlast_the_wait(self, monkeypatch) -> None:
+        stop = threading.Event()
+
+        class SlowHandler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self) -> None:
+                self.send_response(200)
+                self.send_header("Transfer-Encoding", "chunked")
+                self.end_headers()
+                # Each chunk arrives well within the timeout, but the whole response takes 5 seconds.
+                with contextlib.suppress(OSError):
+                    for chunk in [b"["] + [b" "] * 48 + [b"]"]:
+                        self.wfile.write(b"1\r\n" + chunk + b"\r\n")
+                        if stop.wait(0.1):
+                            return
+                    self.wfile.write(b"0\r\n\r\n")
+
+            def log_message(self, *_args) -> None:
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), SlowHandler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+        monkeypatch.setattr(brightdata_common, "API_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+        monkeypatch.setattr(brightdata_scraper_api, "POLL_INTERVAL_SECONDS", 0.0)
+        try:
+            started = time.monotonic()
+            run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", 1)
+            elapsed = time.monotonic() - started
+        finally:
+            stop.set()
+            server.shutdown()
+            server.server_close()
+        assert run["status"] == "running"
+        assert run["snapshot_id"] == "sd_1"
+        assert elapsed < 3
 
     def test_permanent_error_while_waiting_names_the_run(self) -> None:
         responses = (

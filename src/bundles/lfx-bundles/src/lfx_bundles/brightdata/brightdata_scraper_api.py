@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from concurrent import futures
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -235,17 +236,32 @@ def get_run(api_key: Any, snapshot_id: str, timeout: float = REQUEST_TIMEOUT_SEC
     return _result(snapshot_id, "ready", [row for row in rows if isinstance(row, dict)])
 
 
+def _get_run_within(api_key: Any, snapshot_id: str, seconds: float) -> dict[str, Any]:
+    """Return the state of a run, or a running state when the whole answer takes longer than ``seconds``.
+
+    The httpx timeout applies to each read, so a response that arrives slowly can outlast it. The
+    request runs in a thread to limit the total time. A request that is given up ends on its own.
+    """
+    pool = futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        request = pool.submit(get_run, api_key, snapshot_id, timeout=min(seconds, REQUEST_TIMEOUT_SECONDS))
+        return request.result(timeout=seconds)
+    except futures.TimeoutError:
+        return _result(snapshot_id, "running", [])
+    finally:
+        pool.shutdown(wait=False)
+
+
 def wait_for_run(api_key: Any, snapshot_id: str, wait_seconds: float) -> dict[str, Any]:
     """Poll a run until it is ready or the wait is over, and return its latest state."""
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() + POLL_INTERVAL_SECONDS <= deadline:
         time.sleep(POLL_INTERVAL_SECONDS)
-        # A slow answer must not outlast the wait.
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         try:
-            run = get_run(api_key, snapshot_id, timeout=min(remaining, REQUEST_TIMEOUT_SECONDS))
+            run = _get_run_within(api_key, snapshot_id, remaining)
         except BrightDataAPIError as exc:
             if exc.is_temporary:
                 continue
