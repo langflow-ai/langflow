@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lfx.base.knowledge_bases.backends.mongodb import DEFAULT_URI_VARIABLE as _MONGODB_URI_VARIABLE
 from lfx.utils.env_var_security import is_protected_env_var
 
 from langflow.api.utils.migration_copies import DIAL_SETTINGS as _DIAL_SETTINGS
@@ -21,7 +22,7 @@ from langflow.api.utils.migration_copies import bucket_environment, foreign_envi
 from langflow.services.database.sqlite_to_postgres import _sync_postgres_url
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 # The step that checks what the copies wrote. Its command is a run, like a copy.
 CHECK_STEP = "check_target"
@@ -92,26 +93,54 @@ def start_settings(
         else:
             add(name, _SAME, fill=True)
     named = {setting["name"] for setting in settings}
+    # Despite its name, opensearch_variables holds every remote knowledge base's variable names
+    # (OpenSearch and MongoDB Atlas); the parameter keeps its name for existing callers.
     for name in sorted(set(opensearch_variables) - named):
         # A knowledge base never reads a protected name from the environment, so the new instance has
-        # no use for it there.
-        if environment.get(name) and not is_protected_env_var(name):
+        # no use for it there. MONGODB_ATLAS_URI is the exception: it is reserved so flows can't read
+        # it, while the MongoDB backend reads it directly as the operator's setting.
+        if environment.get(name) and (name == _MONGODB_URI_VARIABLE or not is_protected_env_var(name)):
             # Even a URL can contain credentials. Keep only its variable name, never its value.
             add(name, _SAME, fill=True)
     return settings
 
 
-def opensearch_variables(knowledge_bases: Iterable[tuple[str, dict[str, Any] | None]]) -> list[str]:
+def opensearch_variables(knowledge_bases: Iterable[tuple[str, Mapping[str, Any] | None]]) -> list[str]:
     """The environment variable names an existing OpenSearch knowledge base may still need."""
+    fields = (
+        ("url_variable", "OPENSEARCH_URL"),
+        ("username_variable", "OPENSEARCH_USERNAME"),
+        ("password_variable", "OPENSEARCH_PASSWORD"),
+    )
+    return _variable_names(knowledge_bases, "opensearch", fields)
+
+
+def mongodb_variables(knowledge_bases: Iterable[tuple[str, Mapping[str, Any] | None]]) -> list[str]:
+    """The environment variable names an existing MongoDB Atlas knowledge base may still need.
+
+    Only the two default names: the backend reads no other name from the environment (a custom
+    name must be a Langflow variable, which moves with the database). The database name is not a
+    secret, but the new instance still needs it to find the same chunks.
+    """
+    if not any(backend == "mongodb" for backend, _config in knowledge_bases):
+        return []
+    return ["MONGODB_ATLAS_DB_NAME", _MONGODB_URI_VARIABLE]
+
+
+def _variable_names(
+    knowledge_bases: Iterable[tuple[str, Mapping[str, Any] | None]],
+    backend_type: str,
+    fields: tuple[tuple[str, str], ...],
+) -> list[str]:
+    """Each ``(field, default)`` variable name the knowledge bases on ``backend_type`` read.
+
+    Only names: never a value. A name that isn't a valid environment variable name is skipped.
+    """
     names = set()
     for backend, config in knowledge_bases:
-        if backend != "opensearch":
+        if backend != backend_type:
             continue
-        for field, default in (
-            ("url_variable", "OPENSEARCH_URL"),
-            ("username_variable", "OPENSEARCH_USERNAME"),
-            ("password_variable", "OPENSEARCH_PASSWORD"),
-        ):
+        for field, default in fields:
             name = (config or {}).get(field) or default
             if isinstance(name, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name):
                 names.add(name)

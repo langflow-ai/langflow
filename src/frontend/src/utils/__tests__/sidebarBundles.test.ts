@@ -192,6 +192,14 @@ it("classifies SocialScrape as a sidebar bundle", () => {
   });
 });
 
+it("classifies Atomic Mail as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Atomic Mail",
+    name: "atomicmail",
+    icon: "Mail",
+  });
+});
+
 it("classifies Roam as a sidebar bundle with its own logo", () => {
   expect(SIDEBAR_BUNDLES).toContainEqual({
     display_name: "Roam",

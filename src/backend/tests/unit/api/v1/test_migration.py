@@ -472,6 +472,52 @@ async def test_only_knowledge_bases_stored_here_keep_the_copy_step(
     )
 
 
+async def test_remote_knowledge_bases_list_their_variable_names_and_never_a_value(
+    client, logged_in_headers_super_user, active_super_user, monkeypatch
+):
+    # The connection string is in the environment here; only its variable name may leave.
+    uri = "mongodb+srv://lf:atlas-pass-7f3a@cluster0.example.mongodb.net/"  # pragma: allowlist secret
+    monkeypatch.setenv("MONGODB_ATLAS_URI", uri)
+    async with session_scope() as session:
+        for name, backend_type, backend_config in (
+            ("atlas_default", "mongodb", {}),
+            ("atlas_custom", "mongodb", {"uri_variable": "TEAM_ATLAS_URI", "similarity": "dotProduct"}),
+            ("search", "opensearch", {"url_variable": "SEARCH_CLUSTER"}),
+        ):
+            session.add(
+                KnowledgeBaseRecord(
+                    user_id=active_super_user.id, name=name, backend_type=backend_type, backend_config=backend_config
+                )
+            )
+        await session.commit()
+
+    migration = await _migration(client, logged_in_headers_super_user)
+
+    assert migration["instance"]["knowledge_bases"]["environment_variables"] == [
+        "MONGODB_ATLAS_DB_NAME",
+        "MONGODB_ATLAS_URI",
+        "OPENSEARCH_PASSWORD",
+        "OPENSEARCH_USERNAME",
+        "SEARCH_CLUSTER",
+    ]  # not TEAM_ATLAS_URI: a custom MongoDB name is a Langflow variable, never read from the env
+    assert migration["instance"]["knowledge_bases"]["local"] is False  # Atlas is remote: nothing to copy
+    assert "atlas-pass-7f3a" not in json.dumps(migration)
+
+
+async def test_mongodb_atlas_is_listed_before_its_first_knowledge_base(
+    client, logged_in_headers_super_user, monkeypatch
+):
+    """With no other store set up, the new instance would refuse to start in production without it."""
+    monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+    migration = await _migration(client, logged_in_headers_super_user)
+
+    assert migration["instance"]["knowledge_bases"]["environment_variables"] == [
+        "MONGODB_ATLAS_DB_NAME",
+        "MONGODB_ATLAS_URI",
+    ]
+
+
 async def test_files_stored_here_keep_the_copy_step(client, logged_in_headers_super_user, active_super_user):
     await _add_file_without_bytes(active_super_user.id)
 
