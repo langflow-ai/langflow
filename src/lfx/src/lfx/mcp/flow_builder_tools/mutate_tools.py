@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    prepare_prompt_inputs,
     validate_router_mode_update,
 )
 from lfx.graph.flow_builder.component import (
@@ -538,9 +539,25 @@ class ConfigureComponent(Component):
         ):
             text_params = {k: v for k, v in params.items() if isinstance(v, str) and k != "model"}
             if text_params:
-                proposed: list[str] = [
-                    k for k, v in text_params.items() if emit_field_edit_proposal(flow, self.component_id, k, v)
-                ]
+                # The syntax flag changes how the proposed text is parsed. Neither
+                # the flag nor its handles may change on the canvas before approval.
+                try:
+                    inputs = prepare_prompt_inputs(flow, node, params) if node and "template" in text_params else None
+                except ValueError as exc:
+                    return Data(data={"error": str(exc)})
+                proposed = []
+                for key, value in text_params.items():
+                    if emit_field_edit_proposal(
+                        flow,
+                        self.component_id,
+                        key,
+                        value,
+                        prompt_inputs=inputs if key == "template" else None,
+                        use_double_brackets=params.get("use_double_brackets"),
+                    ):
+                        proposed.append(key)
+                        if key == "template" and inputs is not None and "use_double_brackets" in params:
+                            proposed.append("use_double_brackets")
                 remaining = {k: v for k, v in params.items() if k not in proposed}
                 if remaining:
                     try:

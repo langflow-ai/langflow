@@ -20,6 +20,7 @@ const asInternals = (v: unknown): UpdateNodeInternalsFn =>
 
 // Mock the canvas store BEFORE the helper imports it.
 const setNodes = jest.fn();
+const mockEdges: unknown[] = [];
 const setEdges = jest.fn();
 const setNodesAndEdges = jest.fn();
 jest.mock("@/stores/flowStore", () => ({
@@ -29,6 +30,7 @@ jest.mock("@/stores/flowStore", () => ({
       setNodes,
       setEdges,
       setNodesAndEdges,
+      edges: mockEdges,
       reactFlowInstance: { fitView: jest.fn() },
     }),
   },
@@ -37,6 +39,7 @@ jest.mock("@/stores/flowStore", () => ({
 const noopUpdateNodeInternals = jest.fn();
 
 beforeEach(() => {
+  mockEdges.length = 0;
   setNodes.mockClear();
   setEdges.mockClear();
   setNodesAndEdges.mockClear();
@@ -45,6 +48,24 @@ beforeEach(() => {
 
 describe("applyFlowUpdate — boundary validation", () => {
   describe("configure", () => {
+    it("rejects removal of an input connected after the assistant read the graph", () => {
+      mockEdges.push({
+        target: "prompt",
+        data: { targetHandle: { fieldName: "old" } },
+      });
+      applyFlowUpdate(
+        asEvent({
+          action: "configure",
+          component_id: "prompt",
+          params: { template: "gone" },
+          prompt_inputs: {},
+        }),
+        asInternals(noopUpdateNodeInternals),
+      );
+      expect(setNodes).not.toHaveBeenCalled();
+      expect(noopUpdateNodeInternals).not.toHaveBeenCalled();
+    });
+
     it("refreshes prompt handles without resetting existing values", () => {
       const text = { name: "text", input_types: ["Message"], value: "" };
       applyFlowUpdate(
@@ -63,10 +84,11 @@ describe("applyFlowUpdate — boundary validation", () => {
           data: {
             type: "Prompt Template",
             node: {
-              custom_fields: { template: ["old", "keep"] },
+              custom_fields: { template: ["old", "keep", "tool_placeholder"] },
               template: {
                 template: { value: "{old} {keep}" },
                 old: { value: "" },
+                tool_placeholder: { value: "builtin" },
                 keep: { value: "saved" },
               },
             },
@@ -77,6 +99,7 @@ describe("applyFlowUpdate — boundary validation", () => {
       expect(node.template.text).toEqual(text);
       expect(node.template.keep.value).toBe("saved");
       expect(node.template.old).toBeUndefined();
+      expect(node.template.tool_placeholder.value).toBe("builtin");
       expect(node.custom_fields.template).toEqual(["text", "keep"]);
       expect(noopUpdateNodeInternals).toHaveBeenCalledWith("prompt");
     });

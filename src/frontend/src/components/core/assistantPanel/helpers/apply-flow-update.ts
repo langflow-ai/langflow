@@ -42,10 +42,19 @@ export function notifyNodesUntilMounted(
   });
 }
 
+// Older flows can list escaped built-in names as prompt variables.
+const promptFields = new Set([
+  "_type",
+  "code",
+  "template",
+  "tool_placeholder",
+  "use_double_brackets",
+]);
+
 export function applyFlowUpdate(
   event: AgenticFlowUpdateEvent,
   updateNodeInternals: UpdateNodeInternals,
-): void {
+): false | void {
   switch (event.action) {
     case "set_flow": {
       const flow = event.flow as {
@@ -138,11 +147,28 @@ export function applyFlowUpdate(
             ([key, field]) =>
               isPlainObject(field) &&
               field.name === key &&
-              !key.startsWith("_"),
+              !key.startsWith("_") &&
+              !promptFields.has(key),
           ))
       ) {
         warnDrop("configure", "invalid prompt inputs");
-        break;
+        return false;
+      }
+      // The user may have connected an input since the working flow was read.
+      if (
+        inputs &&
+        useFlowStore.getState().edges.some((edge) => {
+          const name = edge.data?.targetHandle?.fieldName;
+          return (
+            edge.target === compId &&
+            name &&
+            !promptFields.has(name) &&
+            !Object.hasOwn(inputs, name)
+          );
+        })
+      ) {
+        warnDrop("configure", "prompt input is now connected");
+        return false;
       }
       if (compId && params) {
         const setNodes = useFlowStore.getState().setNodes;
@@ -167,6 +193,7 @@ export function applyFlowUpdate(
               for (const key of old) {
                 if (
                   typeof key === "string" &&
+                  !promptFields.has(key) &&
                   !Object.hasOwn(promptInputs, key)
                 )
                   delete tpl[key];

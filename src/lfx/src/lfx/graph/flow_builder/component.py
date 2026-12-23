@@ -413,7 +413,18 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
-def _prompt_inputs(flow: dict, node: dict, params: dict) -> dict | None:
+def _previous_prompt_inputs(inner: dict) -> set[str]:
+    # Older MCP flows also list escaped placeholders that matched built-in fields.
+    return set((inner.get("custom_fields") or {}).get("template", [])) - {
+        "_type",
+        "template",
+        "code",
+        "tool_placeholder",
+        "use_double_brackets",
+    }
+
+
+def prepare_prompt_inputs(flow: dict, node: dict, params: dict) -> dict | None:
     """Prepare prompt handles without mutating the node before validation succeeds."""
     if node["data"].get("type") not in {"Prompt Template", "Prompt"} or not (
         "template" in params or "use_double_brackets" in params
@@ -428,11 +439,14 @@ def _prompt_inputs(flow: dict, node: dict, params: dict) -> dict | None:
     if not isinstance(text, str):
         return None
     double = params.get("use_double_brackets", template.get("use_double_brackets", {}).get("value"))
+    if "use_double_brackets" in params and not isinstance(double, bool):
+        msg = "use_double_brackets must be a boolean."
+        raise ValueError(msg)
     inputs = {}
     process_prompt_template(
         template=text, name="template", custom_fields={}, frontend_node_template=inputs, is_mustache=double is True
     )
-    previous = set((inner.get("custom_fields") or {}).get("template", []))
+    previous = _previous_prompt_inputs(inner)
     for name in inputs.keys() - previous:
         if name in template:
             msg = f"Prompt variable '{name}' conflicts with an existing field."
@@ -476,9 +490,9 @@ def configure_component(
         raise ValueError(msg)
 
     template = node["data"].get("node", {}).get("template", {})
-    prompt_inputs = _prompt_inputs(flow, node, params)
+    prompt_inputs = prepare_prompt_inputs(flow, node, params)
     if prompt_inputs is not None:
-        previous = (node["data"]["node"].get("custom_fields") or {}).get("template", [])
+        previous = _previous_prompt_inputs(node["data"]["node"])
         template = {**prompt_inputs, **template}
         for name in previous:
             if name not in prompt_inputs:

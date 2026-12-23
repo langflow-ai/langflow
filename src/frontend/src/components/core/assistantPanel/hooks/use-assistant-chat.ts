@@ -345,6 +345,11 @@ export function useAssistantChat(
                       field: event.field as string,
                       old_value: event.old_value,
                       new_value: event.new_value,
+                      prompt_inputs: event.prompt_inputs,
+                      use_double_brackets:
+                        typeof event.use_double_brackets === "boolean"
+                          ? event.use_double_brackets
+                          : undefined,
                       patch: event.patch as {
                         op: string;
                         path: string;

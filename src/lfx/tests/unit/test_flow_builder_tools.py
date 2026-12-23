@@ -639,6 +639,40 @@ class TestConfigurePrompt:
         tool.set(component_id=prompt, params=json.dumps(params))
         return tool.configure_component().data
 
+    @pytest.mark.parametrize("connected", [False, True])
+    def test_review_prompt_and_syntax_together(self, connected):
+        from lfx.mcp.flow_builder_tools import set_propose_existing_edits
+
+        prompt = self.add("Prompt Template")
+        assert "error" not in self.configure(prompt, template="{text}", text="saved")
+        if connected:
+            connect = ConnectComponents()
+            connect.set(source_id=self.add("ChatInput"), source_output="message", target_id=prompt, target_input="text")
+            assert "error" not in connect.connect_components().data
+        before = copy.deepcopy(get_working_flow())
+        assert before is not None
+        init_working_flow(copy.deepcopy(before), "flow-1")
+        set_propose_existing_edits(enabled=True)
+        drain_flow_events()
+
+        result = self.configure(prompt, template="{{text}} {{language}}", use_double_brackets=True)
+        assert "error" not in result
+        assert get_working_flow() == before
+        (event,) = drain_flow_events()
+        assert event["action"] == "edit_field"
+        assert event["use_double_brackets"] is True
+        assert set(event["prompt_inputs"]) == {"text", "language"}
+        assert event["prompt_inputs"]["text"]["value"] == ""
+
+    def test_legacy_variable_list_does_not_own_builtin_fields(self):
+        prompt = self.add("Prompt Template")
+        flow = get_working_flow()
+        assert flow is not None
+        inner = flow["data"]["nodes"][0]["data"]["node"]
+        inner["custom_fields"] = {"template": ["tool_placeholder"]}
+        assert "error" not in self.configure(prompt, template="{text}")
+        assert "tool_placeholder" in inner["template"]
+
     def test_prompt_variable_accepts_a_chat_connection(self):
         chat = self.add("ChatInput")
         prompt = self.add("Prompt Template")
