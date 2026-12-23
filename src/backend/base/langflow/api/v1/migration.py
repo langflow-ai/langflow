@@ -32,6 +32,7 @@ import psutil
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from lfx.base.knowledge_bases.backends import is_local_backend
+from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured
 from lfx.log.logger import logger
 from lfx.utils.file_path_security import flow_storage_scope, user_storage_scope
@@ -1222,9 +1223,13 @@ async def _instance() -> dict[str, Any]:
         "knowledge_bases": {
             "folder": str(Path(settings.knowledge_bases_dir).expanduser()) if settings.knowledge_bases_dir else None,
             "local": any(is_local_backend(backend, config) for backend, config in knowledge_bases),
-            # Variable names (never values) the remote knowledge bases read on the new instance.
+            # Variable names (never values) the remote knowledge bases read on the new instance. MongoDB
+            # Atlas counts without one too: it may be the only store the new instance could start with.
             "environment_variables": sorted(
-                {*opensearch_variables(knowledge_bases), *mongodb_variables(knowledge_bases)}
+                {
+                    *opensearch_variables(knowledge_bases),
+                    *mongodb_variables([*knowledge_bases, *([("mongodb", None)] if mongodb_env_configured() else [])]),
+                }
             ),
         },
         "files": files,

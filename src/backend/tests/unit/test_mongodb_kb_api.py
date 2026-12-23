@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import uuid
 from typing import TYPE_CHECKING
 
@@ -186,7 +187,10 @@ class TestEndToEnd:
         parsed = parse_uri(ATLAS_URI)
         if not parsed["username"]:
             pytest.skip("Atlas Local container runs without auth")
-        monkeypatch.setenv("MONGODB_ATLAS_URI", ATLAS_URI.replace(f":{parsed['password']}@", ":leaky-pass-42@"))
+        # The URI may hold the password URL-encoded, so replace whatever is between the user and the host.
+        wrong_uri = re.sub(r"(?<=://)([^:/@]+):[^@]*@", r"\1:leaky-pass-42@", ATLAS_URI, count=1)
+        assert "leaky-pass-42" in wrong_uri
+        monkeypatch.setenv("MONGODB_ATLAS_URI", wrong_uri)
         response = await client.post("api/v1/knowledge_bases", headers=logged_in_headers, json=_create_body("Bad_KB"))
         assert response.status_code == 422
         assert "authentication failed" in response.text
