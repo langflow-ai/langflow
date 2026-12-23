@@ -130,6 +130,7 @@ def test_default_form_is_small_and_legacy_remains_addressable():
         "input_text",
         "checking_method",
         "enabled_guardrails",
+        "model_evaluator",
         "model",
     }
     assert config["checking_method"]["value"] == "AI checks"

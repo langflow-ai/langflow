@@ -1,6 +1,12 @@
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
+
+# toolguard does not support Python 3.15, so lfx-toolguard omits it there.
+if sys.version_info >= (3, 15):
+    pytest.skip("toolguard does not support Python 3.15", allow_module_level=True)
+
 from lfx.components.models_and_agents.policies.tool_invoker import ToolInvoker
 from mcp.types import CallToolResult
 from pydantic import BaseModel
