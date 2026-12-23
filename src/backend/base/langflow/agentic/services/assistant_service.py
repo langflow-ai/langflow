@@ -1489,6 +1489,8 @@ async def execute_flow_with_validation_streaming(
                         if model_name
                         else "I couldn't apply that change to the canvas. Please rephrase the request or try again."
                     )
+                    if response_text and response_text.strip():
+                        no_action_message = f"{response_text.strip()}\n\n{no_action_message}"
                     yield format_error_event(no_action_message)
                     return
                 yield format_progress_event(

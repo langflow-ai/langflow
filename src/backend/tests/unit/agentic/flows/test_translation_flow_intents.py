@@ -156,3 +156,17 @@ class TestRunFlowIntentDeclared:
         run_phrase = re.compile(r"\b(rode o flow|run the flow|execute o flow|execute the flow)\b", re.IGNORECASE)
         offenders = [(i, intent) for i, intent in blocks if intent == "build_flow" and run_phrase.search(i)]
         assert not offenders, f"run-the-flow phrasings must be run_flow, not build_flow: {offenders}"
+
+
+class TestCurrentFlowQuestionsIntent:
+    """Bugfix #17273 — read-only questions about the current flow map to question, not build_flow."""
+
+    def test_current_flow_questions_are_classified_as_question_not_build_flow(self):
+        prompt = TRANSLATION_PROMPT
+        blocks = re.findall(
+            r'Input:\s*"([^"]+)"\s*\nOutput:\s*\{\{"translation":\s*"[^"]+",\s*"intent":\s*"([^"]+)"\}\}',
+            prompt,
+        )
+        question_examples = {inp.lower(): intent for inp, intent in blocks}
+        assert question_examples.get("what does this flow do?") == "question"
+        assert question_examples.get("which model does the language model on my canvas use?") == "question"
