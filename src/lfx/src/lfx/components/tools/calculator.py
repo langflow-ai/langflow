@@ -1,5 +1,6 @@
 import ast
 import operator
+from typing import TYPE_CHECKING
 
 from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
@@ -14,6 +15,9 @@ from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
 from lfx.schema.data import Data
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class CalculatorToolComponent(LCToolComponent):
@@ -104,7 +108,7 @@ class CalculatorToolComponent(LCToolComponent):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.operators = {
+        self.operators: dict[type[ast.operator | ast.unaryop], Callable] = {
             ast.Add: operator.add,
             ast.Sub: operator.sub,
             ast.Mult: operator.mul,
