@@ -1,0 +1,1 @@
+"""ScrapingRabbit bundle tests."""

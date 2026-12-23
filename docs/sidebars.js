@@ -632,6 +632,7 @@ module.exports = {
             "Components/bundles-redis",
             "Components/bundles-salesforce",
             "Components/bundles-sambanova",
+            "Components/bundles-scrapingrabbit",
             "Components/bundles-searchapi",
             "Components/bundles-serper",
             "Components/bundles-serpingapi",
