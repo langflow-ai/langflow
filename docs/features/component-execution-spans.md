@@ -27,7 +27,7 @@ filter already allows.
 
 | Attribute | Value |
 |---|---|
-| `component.type` | The vertex type, usually the component class, such as `ChatInput`. Bounded by the component catalog, so it suits a metric dimension, for example in the collector's spanmetrics connector. |
+| `component.type` | The component's catalog type key, such as `ChatInput`, `Agent`, or `Prompt Template`, rather than the Python class name or dispatch type. Unambiguous catalog aliases resolve to their canonical key (for example, `Prompt` reports `Prompt Template`), and any type outside the catalog is recorded as `unknown`. Bounded by the catalog plus `unknown`, so it suits a metric dimension, for example in the collector's spanmetrics connector. |
 | `component.id` | The vertex id, such as `ChatInput-a1B2c`. Unique per flow. Use it for trace search, not as a metric dimension. |
 | `status` | `ok`, `error`, `paused`, or `cancelled`, the same values as `flow.execute`. |
 | `error.type` | The root exception type, only when the component fails. |
@@ -79,7 +79,8 @@ spans per run, against roughly 50 database spans per run measured under load.
 `src/lfx/tests/unit/graph/test_component_execution_span.py` runs real graphs in a
 subprocess and exports through `ApplicationOnlySpanProcessor`. It checks
 parenting on both the current-span and async-generator paths, nesting of work
-inside a component, identifier-only attributes, error reporting without the
-message, the toggle, and the subgraph rule.
+inside a component, identifier-only attributes, catalog-bounded `component.type`
+normalization and unknown-type mapping, error reporting without the message,
+the toggle, and the subgraph rule.
 `test_flow_span_events_boundary.py` now expects one component span per
 component, and its prompt and exception-message sweeps cover those spans.

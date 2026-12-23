@@ -139,6 +139,32 @@ async def test_component_spans_reach_the_operators_apm_with_identifiers_only(
         assert span.parent.span_id == flow_span.context.span_id
         assert set(span.attributes) == {"component.type", "component.id", "status"}
         assert span.attributes["status"] == "ok"
+    by_id = {span.attributes["component.id"]: span for span in component_spans}
+    assert by_id["Prompt-VSSGR"].attributes["component.type"] == "Prompt Template"
+
+
+@pytest.mark.usefixtures("administrator_user")
+async def test_an_unrecognized_component_type_is_exported_as_unknown(
+    client, json_memory_chatbot_no_llm, logged_in_headers, span_exporter
+):
+    """Arbitrary data.type values from a stored flow must never reach span attributes."""
+    sentinel = "leakcanary-TYPE-7731-user@example.com"
+    payload = json.loads(json_memory_chatbot_no_llm)
+    for node in payload["data"]["nodes"]:
+        if node["id"] == "TypeConverterComponent-koSIz":
+            node["data"]["type"] = sentinel
+    span_exporter.clear()
+
+    await _run_a_v1_build(client, json.dumps(payload), logged_in_headers)
+
+    (converted,) = [
+        span
+        for span in _component_spans(span_exporter)
+        if span.attributes["component.id"] == "TypeConverterComponent-koSIz"
+    ]
+    assert converted.attributes["component.type"] == "unknown"
+    for span in span_exporter.get_finished_spans():
+        assert sentinel not in json.dumps(dict(span.attributes or {}))
 
 
 # The build driver catches a component failure, turns it into an error output and stops walking,

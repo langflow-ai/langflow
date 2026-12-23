@@ -177,7 +177,8 @@ def test_each_component_gets_one_span_under_the_flow_span():
         assert span["status_code"] == "UNSET"
     assert components["chat-input"]["attributes"]["component.type"] == "ChatInput"
     assert components["chat-output"]["attributes"]["component.type"] == "ChatOutput"
-    assert components["middle"]["attributes"]["component.type"] == "Middle"
+    # Middle is an inline custom Component not in the catalog, so it is mapped to unknown.
+    assert components["middle"]["attributes"]["component.type"] == "unknown"
 
 
 def test_component_spans_carry_identifiers_only():
@@ -274,6 +275,90 @@ def test_a_partly_built_vertex_still_gets_attributes_it_has():
     """The span must not turn a build into an AttributeError of its own."""
     assert _bare_vertex(id="node-1")._component_span_attributes() == {"component.id": "node-1"}
     assert _bare_vertex()._component_span_attributes() == {}
+
+
+def test_unrecognized_component_types_map_to_unknown():
+    """Arbitrary data.type values or unknown fallbacks must not become metric dimensions."""
+    from lfx.graph.vertex.base import UNKNOWN_COMPONENT_TYPE
+
+    sentinel = "leakcanary-TYPE-7731-user@example.com"
+    assert _bare_vertex(
+        id="custom-1", data={"type": sentinel}, vertex_type="Component"
+    )._component_span_attributes() == {
+        "component.type": UNKNOWN_COMPONENT_TYPE,
+        "component.id": "custom-1",
+    }
+    assert _bare_vertex(
+        id="custom-2", data={}, vertex_type="MyPrivateCustomComponent"
+    )._component_span_attributes() == {
+        "component.type": UNKNOWN_COMPONENT_TYPE,
+        "component.id": "custom-2",
+    }
+
+
+@pytest.mark.parametrize(
+    ("raw_type", "expected"),
+    [
+        ("Prompt", "Prompt Template"),
+        ("Prompt Template", "Prompt Template"),
+        ("PromptComponent", "Prompt Template"),
+        ("AgentComponent", "Agent"),
+        ("MCP", "MCPTools"),
+    ],
+)
+def test_unambiguous_catalog_aliases_resolve_to_canonical_key(raw_type, expected):
+    """Legacy and class-name aliases fold into one canonical catalog key."""
+    vertex = _bare_vertex(id="node-1", data={"type": raw_type}, vertex_type="Component")
+
+    assert vertex._component_span_attributes() == {
+        "component.type": expected,
+        "component.id": "node-1",
+    }
+
+
+def test_runtime_catalog_index_covers_extensions_and_ambiguous_aliases(monkeypatch):
+    """Canonical extension keys pass through, unique aliases normalize, and ambiguous aliases stay bounded."""
+    from types import MappingProxyType
+
+    from lfx.graph.vertex.base import UNKNOWN_COMPONENT_TYPE, _resolve_catalog_component_type
+    from lfx.utils.component_aliases import ComponentIdentityIndex
+
+    fake_index = ComponentIdentityIndex(
+        canonical_keys=frozenset(
+            {
+                "ext:example:CustomWidget@official",
+                "ext:example:AlphaIssue@official",
+                "ext:example:BetaIssue@official",
+            }
+        ),
+        aliases=MappingProxyType(
+            {
+                "CustomWidget": frozenset({"ext:example:CustomWidget@official"}),
+                "issue_create": frozenset(
+                    {
+                        "ext:example:AlphaIssue@official",
+                        "ext:example:BetaIssue@official",
+                    }
+                ),
+            }
+        ),
+    )
+    monkeypatch.setattr("lfx.interface.components.get_component_identity_index", lambda: fake_index)
+
+    assert _resolve_catalog_component_type("ext:example:CustomWidget@official") == "ext:example:CustomWidget@official"
+    assert _resolve_catalog_component_type("CustomWidget") == "ext:example:CustomWidget@official"
+    assert _resolve_catalog_component_type("issue_create") == "issue_create"
+    assert _resolve_catalog_component_type("not-in-catalog") == UNKNOWN_COMPONENT_TYPE
+
+
+def test_missing_catalog_index_fails_closed_to_unknown(monkeypatch):
+    """Without any catalog index, even built-in names map to unknown instead of raising."""
+    from lfx.graph.vertex.base import UNKNOWN_COMPONENT_TYPE, _resolve_catalog_component_type
+
+    monkeypatch.setattr("lfx.interface.components.get_component_identity_index", lambda: None)
+    monkeypatch.setattr("lfx.graph.vertex.base._bundled_component_identity_index", lambda: None)
+
+    assert _resolve_catalog_component_type("ChatInput") == UNKNOWN_COMPONENT_TYPE
 
 
 @pytest.mark.parametrize("off", ["false", "0", "no", "off", " FALSE "])

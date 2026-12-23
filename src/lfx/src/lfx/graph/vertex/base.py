@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import inspect
 import traceback
 import types
@@ -37,6 +38,7 @@ if TYPE_CHECKING:
     from lfx.graph.edge.base import CycleEdge, Edge
     from lfx.graph.graph.base import Graph
     from lfx.graph.vertex.schema import NodeData
+    from lfx.utils.component_aliases import ComponentIdentityIndex
 
     # Simple log type for tracing
     Log = dict
@@ -49,6 +51,59 @@ except ImportError:
     otel_trace = None
 
 COMPONENT_EXECUTION_SPAN_NAME = "component.execute"
+UNKNOWN_COMPONENT_TYPE = "unknown"
+
+
+@functools.lru_cache(maxsize=1)
+def _bundled_component_identity_index() -> ComponentIdentityIndex | None:
+    """Build an identity index from the shipped core component index.
+
+    Used when the runtime component cache is not ready, such as in standalone
+    ``lfx`` runs. Returning ``None`` lets the caller fall back to ``unknown``
+    instead of breaking component execution.
+    """
+    try:
+        from lfx.interface.components import _read_component_index
+        from lfx.utils.component_aliases import build_component_identity_index
+
+        blob = _read_component_index(None)
+        if not blob or not blob.get("entries"):
+            return None
+        core: dict[str, Any] = {}
+        for category, components in blob["entries"]:
+            if isinstance(category, str) and isinstance(components, Mapping):
+                core.setdefault(category, {}).update(components)
+        return build_component_identity_index(core) if core else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _resolve_catalog_component_type(raw_type: str) -> str:
+    """Map a node type to a catalog-bounded ``component.type`` span value.
+
+    Canonical catalog keys pass through unchanged. Unambiguous catalog aliases
+    resolve to their single canonical key so legacy names such as ``Prompt``
+    group with ``Prompt Template``. Ambiguous catalog aliases stay bounded as
+    that alias string. Anything outside the catalog, or when no index is
+    available, maps to ``unknown``.
+    """
+    index: ComponentIdentityIndex | None = None
+    try:
+        from lfx.interface.components import get_component_identity_index
+
+        index = get_component_identity_index()
+    except Exception:  # noqa: BLE001
+        index = None
+    if index is None:
+        index = _bundled_component_identity_index()
+    if index is None:
+        return UNKNOWN_COMPONENT_TYPE
+    if raw_type in index.canonical_keys:
+        return raw_type
+    resolved = index.aliases.get(raw_type)
+    if resolved:
+        return next(iter(resolved)) if len(resolved) == 1 else raw_type
+    return UNKNOWN_COMPONENT_TYPE
 
 
 class VertexStates(str, Enum):
@@ -822,18 +877,21 @@ class Vertex:
     def _component_span_attributes(self) -> dict[str, str]:
         """The identifiers a ``component.execute`` span carries, leaving out any that are missing.
 
-        The type is the node's catalog type, such as ``CalculatorComponent``. ``vertex_type`` is
-        the dispatch type instead, and for a component with a Tool output it is often the generic
-        ``Component``, which would put every tool component in one spanmetrics group. It is only
-        the fallback.
+        The type is resolved against the component catalog from ``data["type"]``, with
+        ``vertex_type`` only as the fallback. For a component with a Tool output, ``vertex_type``
+        is often the generic ``Component``, which would put every tool component in one
+        spanmetrics group. Unambiguous catalog aliases resolve to their canonical catalog key,
+        such as ``Prompt`` becoming ``Prompt Template``, and anything outside the catalog becomes
+        ``unknown``.
 
         Everything is read with getattr so a partly built vertex still builds. The span never
         turns a component's own result or error into an AttributeError of its own.
         """
         data = getattr(self, "data", None)
-        component_type = data.get("type") if isinstance(data, dict) else None
-        if not component_type:
-            component_type = getattr(self, "vertex_type", None)
+        raw_type = data.get("type") if isinstance(data, dict) else None
+        if not raw_type:
+            raw_type = getattr(self, "vertex_type", None)
+        component_type = _resolve_catalog_component_type(str(raw_type)) if raw_type else None
         return {
             key: str(value)
             for key, value in (("component.type", component_type), ("component.id", getattr(self, "id", None)))
@@ -844,14 +902,15 @@ class Vertex:
     def _component_execution_span(self) -> Generator[None]:
         """One application span per component execution, for the operator's APM.
 
-        ``flow.execute`` says a run was slow; this says which component it was slow in. It covers
-        the component's own work only: upstream builds, the build events and the transaction log
-        happen outside it, so a component's span is not inflated by the ones before it.
+        ``flow.execute`` says a run was slow and this says which component it was slow in. It
+        covers the component's own work only, because upstream builds, the build events, and the
+        transaction log happen outside it, so a component's span is not inflated by earlier ones.
 
-        Identifiers only, the same boundary as the flow span: the component's type and id, never
-        its inputs, outputs or display name, and on failure the exception type, never its message.
-        ``component.type`` is bounded by the component catalog and suits a metric dimension;
-        ``component.id`` is per flow and belongs in trace search only.
+        Identifiers only, the same boundary as the flow span. The span records the component's
+        catalog type key (or ``unknown``) and id, never its inputs, outputs, or display name, and
+        on failure the exception type, never its message. ``component.type`` is bounded by the
+        component catalog plus ``unknown`` and suits a metric dimension. ``component.id`` is per
+        flow and belongs in trace search only.
 
         Parented to the graph's own flow span when one is open, rather than to whatever is
         current. On the async-generator path the flow span cannot be current, and a component
