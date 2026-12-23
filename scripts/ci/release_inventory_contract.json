@@ -336,6 +336,7 @@
         "funasr",
         "git",
         "glean",
+        "gmicloud",
         "groq",
         "homeassistant",
         "huggingface",

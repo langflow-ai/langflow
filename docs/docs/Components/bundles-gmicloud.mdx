@@ -1,0 +1,45 @@
+---
+title: GMI Cloud
+slug: /bundles-gmicloud
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **GMI Cloud** bundle.
+
+[GMI Cloud](https://www.gmicloud.ai) serves open-weight and proprietary language models through an OpenAI-compatible inference API.
+
+Create an API key in the [GMI Cloud console](https://console.gmicloud.ai), then enter it in the **GMI Cloud API Key** field, or store it in a [global variable](/configuration-global-variables) named `GMI_API_KEY` and select that variable in the field.
+
+Langflow only sends requests to `api.gmi-serving.com`.
+
+To configure GMI Cloud once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://api.gmi-serving.com/v1`.
+
+For more information, see the [GMI Cloud LLM API reference](https://docs.gmicloud.ai/inference-engine/api-reference/llm-api-reference).
+
+## GMI Cloud text generation
+
+This component generates text using models served by GMI Cloud.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use a GMI Cloud model as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+
+For more information, see [Language model components](/components-models).
+
+### GMI Cloud text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your GMI Cloud API key. |
+| model_name | Dropdown | Input parameter. The model to use for chat completion. Before you enter an API key, the list shows a few open-weight models, such as `deepseek-ai/DeepSeek-V4-Flash`. After you enter a key, Langflow loads every model your account can use. To refresh the list, click <Icon name="RefreshCw" aria-hidden="true"/> **Refresh list**. You can also type a model ID. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: [0.0, 2.0]. Default: 0.7. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |
