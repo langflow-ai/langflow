@@ -315,6 +315,111 @@ class TestHumanReview:
         assert "OpenSearch" not in shown
         assert "secret-cluster" in logged[0]
 
+    async def test_an_upload_refuses_an_index_that_failed_to_build(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        async def failed(_self):
+            fields = [{"type": "vector", "numDimensions": 8, "similarity": "cosine"}]
+            return [{"name": mongodb.INDEX_NAME, "status": "FAILED", "latestDefinition": {"fields": fields}}]
+
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", failed)
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(BackendConfigurationError, match="could not build"):
+            await backend.ensure_index(8)
+        assert backend._index_dimension is None  # the next upload checks again
+        await backend.teardown()
+
+    @pytest.mark.parametrize(
+        "call",
+        [
+            lambda b: b.ensure_index(8),
+            lambda b: b.similarity_search("t", 1),
+            lambda b: b.count(),
+            lambda b: b.delete_by({"job_id": "j"}),
+            lambda b: b.delete_collection(),
+            lambda b: anext(b.iter_documents()),
+            lambda b: b.get_documents_by_ids(["1"]),
+        ],
+        ids=["upload", "search", "count", "delete", "drop", "stream", "read"],
+    )
+    async def test_an_unreachable_server_is_only_named_in_the_server_log(self, monkeypatch: pytest.MonkeyPatch, call):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from pymongo.errors import ServerSelectionTimeoutError
+
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb.logger, "error", lambda fmt, *a: logged.append(fmt % a))
+        monkeypatch.setattr(mongodb, "SERVER_SELECTION_TIMEOUT_MS", 50)
+        monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        backend = make_backend("mongodb://127.0.0.1:1/")
+        backend.embedding_function = DeterministicFakeEmbedding(size=8)
+        with pytest.raises(ServerSelectionTimeoutError, match="Could not reach") as info:  # same type: it is retried
+            await call(backend)
+        assert "127.0.0.1" not in str(info.value)
+        assert any("127.0.0.1" in line for line in logged)
+        await backend.teardown()
+
+    @pytest.mark.parametrize(
+        ("name", "args"), [("AutoReconnect", ()), ("NetworkTimeout", ()), ("OperationFailure", (6,))]
+    )
+    async def test_an_upload_cut_off_midway_does_not_name_the_server(self, monkeypatch: pytest.MonkeyPatch, name, args):
+        import pymongo.errors
+        from lfx.base.knowledge_bases.backends.base import IngestedDocument
+
+        error = getattr(pymongo.errors, name)
+
+        async def index_is_there(*_):
+            return None
+
+        class _Dropped:
+            async def bulk_write(self, *_, **__):
+                msg = "secret-shard.corp.example:27017: connection closed"
+                raise error(msg, *args)
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "ensure_index", index_is_there)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_collection", lambda _self: _Dropped())
+        backend = make_backend("mongodb://db.example.com")
+        # The storage guard sends every upload through this inherited method.
+        with pytest.raises(error) as info:
+            await backend.add_embedded_documents([IngestedDocument(id="1", content="t", embedding=[1.0] * 8)])
+        assert "secret-shard" not in str(info.value)
+        assert str(info.value).startswith("MongoDB Atlas")
+        await backend.teardown()
+
+    async def test_a_role_missing_on_the_first_command_says_so(self, monkeypatch: pytest.MonkeyPatch):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.errors import OperationFailure
+
+        class _Denied:
+            async def list_search_indexes(self, *_):
+                msg = "user is not allowed to do action [listSearchIndexes] on [lf.kb]"
+                raise OperationFailure(msg, 8000)
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_collection", lambda _self: _Denied())
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(BackendConfigurationError, match="readWrite"):  # permanent, so it isn't retried
+            await backend.ensure_index(8)
+        await backend.teardown()
+
+    @pytest.mark.parametrize("saved", [None, "", "cosine", "euclidean", "dotProduct"])
+    def test_a_saved_similarity_still_loads(self, saved):
+        config = {} if saved is None else {"similarity": saved}
+        assert make_backend("mongodb://db.example.com", **config).similarity.value == (saved or "cosine")
+
+    @pytest.mark.parametrize("wrong", ["dot", "Cosine", "dotproduct", 5, ["cosine"]])
+    async def test_the_connection_test_refuses_an_unknown_similarity(self, monkeypatch: pytest.MonkeyPatch, wrong):
+        async def never(_self):
+            pytest.fail("the settings are checked before the server is asked")
+
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "ensure_ready", never)
+        backend = make_backend("mongodb://db.example.com", similarity=wrong)
+        result = await backend.test_connection()
+        assert not result.ok
+        assert "cosine, euclidean, dotProduct" in result.message
+
     def test_a_missing_role_is_not_a_wrong_password(self):
         from pymongo.errors import OperationFailure
 
@@ -323,6 +428,35 @@ class TestHumanReview:
         assert "readWrite" in mongodb.MongoAtlasErrors.explain(denied)
         assert "readWrite" in str(mongodb.MongoAtlasErrors.index_refused(denied))
         assert "authentication failed" in mongodb.MongoAtlasErrors.explain(wrong)
+
+    @pytest.mark.parametrize(
+        ("text", "says"),
+        [
+            ("you are over your space quota, using 513 MB of 512 MB", "storage is full"),
+            ("Too many requests: throttled", "refused the request"),
+        ],
+    )
+    def test_a_full_or_busy_cluster_is_not_a_wrong_password(self, text, says):
+        from pymongo.errors import OperationFailure
+
+        shown = str(mongodb.MongoAtlasErrors.without_address(OperationFailure(text, 8000)))
+        assert says in shown
+        assert "password" not in shown
+
+    async def test_an_upload_waits_for_an_index_that_is_being_deleted(self, monkeypatch: pytest.MonkeyPatch):
+        async def deleting(_self):
+            return [{"name": mongodb.INDEX_NAME, "status": "DELETING"}]
+
+        async def finished(_self):
+            return False
+
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", deleting)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "is_unfinished", finished)
+        backend = make_backend("mongodb://db.example.com")
+        with pytest.raises(RuntimeError, match="still deleting"):  # not a permanent error, so it is retried
+            await backend.ensure_index(8)
+        await backend.teardown()
 
 
 @needs_atlas
@@ -556,15 +690,17 @@ class TestConcurrentFirstUpload:
         from pymongo.errors import CollectionInvalid, OperationFailure
 
         monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
-        monkeypatch.setattr(mongodb, "INDEX_READY_TIMEOUT_S", 0)
         backend = make_backend("mongodb://db.example.com")
         await backend.ensure_ready()
         seen = iter([None, winner])  # no index at first; then whatever the other upload left
 
-        async def index_field(*_):
+        async def index_field(*_, **__):
             return next(seen)
 
         class Coll:
+            async def find_one(self, *_):
+                return None
+
             async def create_indexes(self, _models):
                 return []
 
@@ -699,11 +835,11 @@ class TestVectorIndex:
     async def test_first_call_builds_collection_and_index(self, atlas_backend):
         backend = atlas_backend(similarity="euclidean")
         await backend.ensure_index(8)
+        await _wait_queryable(backend)
         indexes = [i async for i in await backend._collection().list_search_indexes()]
         assert len(indexes) == 1
         index = indexes[0]
         assert index["name"] == mongodb.INDEX_NAME
-        assert index["queryable"]
         fields = index["latestDefinition"]["fields"]
         assert {"type": "vector", "path": "embedding", "numDimensions": 8, "similarity": "euclidean"} in fields
         assert {f["path"] for f in fields if f["type"] == "filter"} == {
@@ -760,6 +896,22 @@ class TestVectorIndex:
         assert "outside Langflow" in str(info.value)  # other apps' indexes count toward the limit too
         assert any(raw in line for line in logged)
 
+    async def test_plain_mongodb_without_search_says_so(self, atlas_backend, monkeypatch: pytest.MonkeyPatch):
+        """A plain MongoDB server (no Atlas Search) answers 31082; say that, not "index limit"."""
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.asynchronous.collection import AsyncCollection
+        from pymongo.errors import OperationFailure
+
+        not_enabled = "Using Atlas Search Database Commands ... requires additional configuration"
+
+        async def no_search(*_args, **_kwargs):
+            raise OperationFailure(not_enabled, 31082)  # what a mongo:8 server answers to $listSearchIndexes
+
+        monkeypatch.setattr(AsyncCollection, "list_search_indexes", no_search)
+        with pytest.raises(BackendConfigurationError, match="doesn't support Atlas Vector Search") as info:
+            await atlas_backend().ensure_index(8)  # the first upload
+        assert "index limit" not in str(info.value)
+
     async def test_user_without_write_rights_gets_clear_error(self, atlas_backend):  # 2.1, 2.2
         from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
         from pymongo.uri_parser import parse_uri
@@ -784,6 +936,721 @@ class TestVectorIndex:
                 await reader.ensure_index(8)
         finally:
             await admin._get_client()[admin._settings.db_name].command("dropUser", user)
+
+
+# ---- PR 4: write path and Atlas error handling -----------------------------
+
+
+def _docs(*texts: str, job: str = "job-1"):
+    from langchain_core.documents import Document
+
+    return [Document(id=f"chunk-{i}", page_content=t, metadata={"job_id": job, "n": i}) for i, t in enumerate(texts)]
+
+
+@pytest.fixture
+def embeddings():
+    from langchain_core.embeddings import DeterministicFakeEmbedding
+
+    return DeterministicFakeEmbedding(size=8)
+
+
+class TestWrites:
+    async def test_add_documents_builds_index_and_stores_chunks(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.add_documents(_docs("alpha", "beta", "gamma")) == 3
+        stored = await backend._collection().find_one({"_id": "chunk-1"})
+        assert stored["text"] == "beta"
+        assert len(stored["embedding"]) == 8
+        assert stored["metadata"] == {"job_id": "job-1", "n": 1}
+        assert backend._index_dimension == 8
+
+    async def test_same_chunks_twice_are_not_duplicated(self, atlas_backend, embeddings):  # 4.5, 1.8
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        await backend.add_documents(_docs("alpha", "beta"))
+        # A re-ingest, or the ingestion helper's retry after a dropped connection, writes the same ids again.
+        assert await backend.add_documents(_docs("alpha", "beta")) == 0
+        assert await backend._collection().count_documents({}) == 2
+
+    async def test_get_documents_by_ids_skips_missing(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        await backend.add_documents(_docs("alpha", "beta"))
+        found = await backend.get_documents_by_ids(["chunk-0", "nope", "chunk-0"])
+        assert [d.id for d in found] == ["chunk-0"]
+        assert found[0].page_content == "alpha"
+
+    async def test_non_english_and_emoji_round_trip(self, atlas_backend, embeddings):  # 4.7
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        texts = ("日本語のテキスト", "Ünïcödé façade", "emoji 🚀🔥 test", "مرحبا بالعالم")
+        await backend.add_documents(_docs(*texts))
+        found = await backend.get_documents_by_ids([f"chunk-{i}" for i in range(4)])
+        assert sorted(d.page_content for d in found) == sorted(texts)
+
+    async def test_more_than_one_batch(self, atlas_backend, embeddings, monkeypatch):
+        monkeypatch.setattr(mongodb, "WRITE_BATCH_SIZE", 3)
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.add_documents(_docs(*(f"t{i}" for i in range(10)))) == 10
+        assert await backend._collection().count_documents({}) == 10
+
+    async def test_chunk_over_16mb_gets_clear_error(self, atlas_backend, embeddings):  # 3.3
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        with pytest.raises(BackendConfigurationError, match="16 MB"):
+            await backend.add_documents(_docs("x" * (17 * 1024 * 1024)))
+
+    async def test_needs_an_embedding_function(self, atlas_backend):
+        with pytest.raises(ValueError, match="embedding function"):
+            await atlas_backend().add_documents(_docs("alpha"))
+
+    @pytest.mark.parametrize("bad", [[0.0] * 8, [float("nan")] + [0.1] * 7, [float("inf")] + [0.1] * 7])
+    async def test_unusable_vector_fails_before_anything_is_written(self, atlas_backend, bad):
+        """An all-zero, NaN or infinite vector from a broken embedder stops the upload: no index, no chunks."""
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError, IngestedDocument
+
+        backend = atlas_backend()
+        good = IngestedDocument(id="good", content="fine", metadata={}, embedding=[0.1] * 8)
+        broken = IngestedDocument(id="broken", content="bad", metadata={}, embedding=bad)
+        with pytest.raises(BackendConfigurationError, match="all-zero or NaN"):
+            await backend.add_embedded_documents([good, broken])
+        assert await backend._indexes().vector_field() is None  # nothing was set up or written
+        assert await backend._collection().count_documents({}) == 0
+
+
+class TestWriteErrors:
+    """Which Atlas failures stop ingestion at once, and which the ingestion helper retries."""
+
+    def _bulk_error(self, code: int, errmsg: str):
+        from pymongo.errors import BulkWriteError
+
+        return BulkWriteError({"writeErrors": [{"index": 0, "code": code, "errmsg": errmsg}]})
+
+    @pytest.mark.parametrize(
+        ("code", "errmsg", "expected"),
+        [
+            (8000, "you are over your space quota, using 513 MB of 512 MB", "storage is full"),  # 3.5 on M0
+            (14031, "Out of disk space", "storage is full"),  # 3.5 on a dedicated tier
+            (13, "not authorized on lf to execute command { update: ... }", "needs readWrite"),  # 2.1
+            (8000, "user is not allowed to do action [insert] on [lf.kb]", "needs readWrite"),
+        ],
+    )
+    def test_permanent_errors_become_configuration_errors(self, code, errmsg, expected):
+        exc = self._bulk_error(code, errmsg)
+        mapped = mongodb.MongoAtlasErrors.write_error(exc, mongodb.MongoAtlasErrors.write_codes(exc))
+        assert expected in str(mapped)
+        assert errmsg not in str(mapped)
+
+    def test_a_chunk_about_space_quotas_is_not_a_full_cluster(self):
+        from pymongo.errors import BulkWriteError
+
+        op = {"u": {"text": "How to raise your space quota"}}
+        busy = BulkWriteError({"writeErrors": [{"index": 0, "code": 8000, "errmsg": "rate limited", "op": op}]})
+        assert "space quota" in str(busy)
+        assert mongodb.MongoAtlasErrors.write_error(busy, {8000}) is None
+
+    def test_throttling_is_left_for_the_retry_loop(self):  # 3.4
+        from pymongo.errors import OperationFailure
+
+        throttled = OperationFailure("rate limit exceeded for this tier", code=8000)
+        assert mongodb.MongoAtlasErrors.write_error(throttled, {8000}) is None
+
+    @pytest.mark.parametrize(("code", "permanent"), [(13, True), (8000, False)])
+    async def test_chunk_text_never_leaves_in_errors_or_logs(
+        self, atlas_backend, embeddings, monkeypatch, code, permanent
+    ):
+        """A BulkWriteError's text quotes the failed operation (chunk text). Only codes may travel on."""
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+        from pymongo.asynchronous.collection import AsyncCollection
+        from pymongo.errors import BulkWriteError, OperationFailure
+
+        private_text = "SSN 078-05-1120 jane@example.com"
+
+        async def failing_bulk_write(_self, ops, **_kwargs):
+            op = {"q": {"_id": "c"}, "u": ops[0]._doc}  # what pymongo puts in its details
+            raise BulkWriteError({"writeErrors": [{"index": 0, "code": code, "errmsg": "no", "op": op}]})
+
+        monkeypatch.setattr(AsyncCollection, "bulk_write", failing_bulk_write)
+        logged: list[str] = []
+        monkeypatch.setattr(mongodb.logger, "error", lambda fmt, *a: logged.append(fmt % a))
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        with pytest.raises((BackendConfigurationError, OperationFailure)) as info:
+            await backend.add_documents(_docs(private_text))
+        assert isinstance(info.value, BackendConfigurationError) is permanent
+        assert info.value.__cause__ is None
+        assert info.value.__suppress_context__
+        for text in (str(info.value), repr(info.value), *logged):
+            assert "078-05-1120" not in text
+        if not permanent:
+            assert str(code) in str(info.value)  # the retry loop still sees a plain, retryable failure
+
+    async def test_dropped_connection_is_retried_without_duplicates(
+        self, atlas_backend, embeddings, monkeypatch
+    ):  # 1.8
+        """Run the real ingestion helper: the first write drops mid-batch, the retry finishes it."""
+        from langflow.api.utils import kb_helpers
+        from pymongo.asynchronous.collection import AsyncCollection
+        from pymongo.errors import AutoReconnect
+
+        real_bulk_write = AsyncCollection.bulk_write
+        calls = {"n": 0}
+
+        async def flaky_bulk_write(self, ops, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                await real_bulk_write(self, ops[:2], **kwargs)  # half the batch lands, then the line drops
+                msg = "connection closed"
+                raise AutoReconnect(msg)
+            return await real_bulk_write(self, ops, **kwargs)
+
+        monkeypatch.setattr(AsyncCollection, "bulk_write", flaky_bulk_write)
+        monkeypatch.setattr(kb_helpers, "EXPONENTIAL_BACKOFF_MULTIPLIER", 0)
+
+        class _NeverCancelled:
+            async def get_job_by_job_id(self, _job_id):
+                return None
+
+        async def not_cancelled(*_args):
+            return False
+
+        monkeypatch.setattr(kb_helpers.KBIngestionHelper, "is_job_cancelled", staticmethod(not_cancelled))
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        result = await kb_helpers.KBIngestionHelper.write_documents_to_backend(
+            documents=_docs("a", "b", "c", "d"), backend=backend, task_job_id=uuid4(), job_service=_NeverCancelled()
+        )
+        assert calls["n"] == 2
+        assert result.processed == 4
+        assert await backend._collection().count_documents({}) == 4
+
+
+# ---- PR 5: search with $vectorSearch ---------------------------------------
+
+
+async def _wait_queryable(backend: MongoAtlasBackend) -> None:
+    """An upload doesn't wait for the index, and Atlas refuses a query until it is built."""
+    import asyncio
+
+    for _ in range(120):
+        if any(index.get("queryable") for index in await backend._indexes().search_indexes()):
+            return
+        await asyncio.sleep(0.5)
+    pytest.fail("the search index never became queryable")
+
+
+async def _wait_searchable(backend: MongoAtlasBackend, expected: int) -> None:
+    """Wait for the index, and for Atlas to sync new chunks into it about a second after the write."""
+    import asyncio
+
+    await _wait_queryable(backend)
+    for _ in range(60):
+        rows = await (
+            await backend._collection().aggregate(
+                [
+                    {
+                        "$vectorSearch": {
+                            "index": mongodb.INDEX_NAME,
+                            "path": "embedding",
+                            "queryVector": [0.1] * backend._index_dimension,
+                            "numCandidates": 1000,
+                            "limit": 1000,
+                        }
+                    }
+                ]
+            )
+        ).to_list()
+        if len(rows) >= expected:
+            return
+        await asyncio.sleep(0.5)
+    pytest.fail("Atlas never made the chunks searchable")
+
+
+@pytest.fixture
+async def searchable(atlas_backend, embeddings):
+    """A KB holding six chunks across two sessions, two end users and two files, ready to search."""
+    from langchain_core.documents import Document
+
+    backend = atlas_backend()
+    backend.embedding_function = embeddings
+    rows = [
+        ("apples are red", {"session_id": "s1", "end_user_id": "u1", "flow_id": "f1", "file_name": "fruit.txt"}),
+        ("bananas are yellow", {"session_id": "s1", "end_user_id": "u1", "flow_id": "f1", "file_name": "fruit.txt"}),
+        ("the sky is blue", {"session_id": "s2", "end_user_id": "u2", "flow_id": "f1", "file_name": "sky.txt"}),
+        ("grass is green", {"session_id": "s2", "end_user_id": "u2", "flow_id": "f2", "file_name": "nature.txt"}),
+        ("snow is white", {"session_id": "s2", "end_user_id": "u1", "flow_id": "f2", "file_name": "$weird.key"}),
+        ("coal is black", {"session_id": "s3", "end_user_id": "u3", "flow_id": "f2", "file_name": "nature.txt"}),
+    ]
+    await backend.add_documents([Document(id=f"c{i}", page_content=t, metadata=m) for i, (t, m) in enumerate(rows)])
+    await _wait_searchable(backend, len(rows))
+    return backend
+
+
+class TestSearch:
+    async def test_closest_chunk_comes_first_with_score(self, searchable):
+        results = await searchable.similarity_search("grass is green", k=3, with_scores=True)
+        assert len(results) == 3
+        doc, score = results[0]
+        assert doc.page_content == "grass is green"
+        assert doc.metadata["file_name"] == "nature.txt"
+        assert score == pytest.approx(1.0)
+        assert searchable.normalize_score(score) == pytest.approx(1.0)
+        assert all(0 <= s <= 1 for _, s in results)
+        assert "embedding" not in doc.metadata
+
+    async def test_without_scores_returns_zero(self, searchable):
+        results = await searchable.similarity_search("apples are red", k=1)
+        assert results[0][1] == 0.0
+
+    async def test_top_k_larger_than_kb_returns_everything(self, searchable):  # 4.6
+        assert len(await searchable.similarity_search("anything", k=50)) == 6
+
+    async def test_top_k_over_atlas_maximum_is_capped(self, searchable):
+        """Atlas refuses a $vectorSearch limit over 10,000; the backend caps k instead of failing."""
+        assert len(await searchable.similarity_search("anything", k=20_000)) == 6
+
+    @pytest.mark.parametrize(
+        ("where", "expected"),
+        [
+            ({"session_id": "s1"}, {"c0", "c1"}),
+            ({"end_user_id": "u1"}, {"c0", "c1", "c4"}),
+            ({"flow_id": "f2", "session_id": "s2"}, {"c3", "c4"}),
+            ({"file_name": "nature.txt"}, {"c3", "c5"}),  # not an index filter field: filtered after the search
+            ({"session_id": "s2", "file_name": "sky.txt"}, {"c2"}),  # both kinds at once
+            ({"file_name": "$weird.key"}, {"c4"}),  # "$" and "." in a value are matched literally
+            ({"session_id": "nobody"}, set()),
+        ],
+    )
+    async def test_filters_return_only_matching_chunks(self, searchable, where, expected):  # 8.2, 8.3
+        results = await searchable.similarity_search("colors", k=10, filter=where)
+        assert {doc.id for doc, _ in results} == expected
+
+    async def test_post_filter_still_fills_k(self, searchable):
+        results = await searchable.similarity_search("colors", k=2, filter={"file_name": "nature.txt"})
+        assert len(results) == 2
+
+    @pytest.mark.parametrize(
+        "where",
+        [
+            {"session_id": {"$ne": None}},  # operator smuggled in as a value
+            {"session_id": ["s1", "s2"]},
+            {"$where": "sleep(1000)"},
+            {"metadata.session_id": "s1"},  # dotted path
+            {"": "x"},
+        ],
+    )
+    def test_operator_injection_is_refused(self, where):  # 4.4
+        with pytest.raises(ValueError, match="filter"):
+            mongodb.MongoAtlasFilter.split(where)
+
+    async def test_empty_kb_returns_nothing(self, atlas_backend, embeddings):  # 4.3
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.similarity_search("anything", k=5) == []
+
+    @pytest.mark.parametrize(
+        ("status", "says"),
+        [("BUILDING", "still indexing"), ("FAILED", "could not build")],  # a failed build never turns queryable
+    )
+    async def test_index_not_ready_says_so(self, atlas_backend, embeddings, monkeypatch, status, says):  # 4.1, 8.5
+        from pymongo.asynchronous.collection import AsyncCollection
+
+        building_index = {"name": mongodb.INDEX_NAME, "queryable": False, "status": status}
+
+        class _Building:
+            def __aiter__(self):
+                async def gen():
+                    yield building_index
+
+                return gen()
+
+            async def to_list(self):
+                return [building_index]
+
+        async def building(_self, *_args, **_kwargs):
+            return _Building()
+
+        monkeypatch.setattr(AsyncCollection, "list_search_indexes", building)
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        with pytest.raises(RuntimeError, match=says):
+            await backend.similarity_search("anything", k=5)
+
+    async def test_query_with_other_dimension_is_blocked(self, searchable):  # 4.2
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        searchable.embedding_function = DeterministicFakeEmbedding(size=16)
+        with pytest.raises(BackendConfigurationError, match="8-dimension"):
+            await searchable.similarity_search("x", k=1)
+
+
+# ---- PR 6: lifecycle: delete, count, size, teardown ------------------------
+
+
+@pytest.mark.parametrize(("matches_at", "searches"), [(5, [20]), (21, [20, 10_000]), (None, [20, 10_000])])
+async def test_a_match_outside_the_first_candidates_is_found(matches_at, searches):
+    """A filter on a key the index doesn't hold runs after the search, so it can drop every candidate."""
+    limits: list[int] = []
+
+    class Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def to_list(self):
+            return self.rows
+
+    class Collection:
+        async def aggregate(self, pipeline):
+            limits.append(pipeline[0]["$vectorSearch"]["limit"])
+            found = matches_at is not None and matches_at <= limits[-1]
+            return Rows([{"_id": "c", "text": "match", "score": 0.5}] if found else [])
+
+    results = await mongodb.MongoAtlasVectorSearcher(Collection()).search(
+        [1.0], 1, {"file_name": "nature.txt"}, with_scores=True
+    )
+    assert [doc.id for doc, _ in results] == ([] if matches_at is None else ["c"])
+    assert limits == searches
+
+
+@pytest.mark.parametrize(("stored", "refused"), [(None, False), (8, False), (16, True)])
+async def test_a_lost_index_is_rebuilt_only_for_the_stored_vectors(monkeypatch: pytest.MonkeyPatch, stored, refused):
+    """The index was deleted in Atlas, the chunks are still there, and the embedding model may have changed."""
+    from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+    created: list[int] = []
+
+    class Collection:
+        async def find_one(self, *_):
+            return stored and {"_id": "c", "embedding": [0.0] * stored}
+
+    class Indexes:
+        async def vector_field(self, **_):
+            return None
+
+        async def create(self, dimension, _similarity):
+            created.append(dimension)
+            return {"numDimensions": dimension}
+
+    monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+    backend = make_backend("mongodb://db.example.com")
+    monkeypatch.setattr(backend, "_collection", Collection)
+    monkeypatch.setattr(backend, "_indexes", Indexes)
+    if refused:
+        with pytest.raises(BackendConfigurationError, match="built with 16-dimension embeddings"):
+            await backend.ensure_index(8)
+    else:
+        await backend.ensure_index(8)
+    assert created == ([] if refused else [8])
+
+
+async def _search_indexes(backend: MongoAtlasBackend) -> list[dict]:
+    return [i async for i in await backend._collection().list_search_indexes()]
+
+
+@pytest.mark.parametrize("has_index", [True, False])
+async def test_deleting_a_kb_drops_its_index_before_the_collection(monkeypatch: pytest.MonkeyPatch, *, has_index: bool):
+    # An index dropped together with its collection counts towards the cluster's index limit for
+    # about 20 more seconds. A KB that never had an upload has no index to drop.
+    from pymongo.errors import OperationFailure
+
+    dropped = []
+
+    class _Collection:
+        async def drop_search_index(self, name: str) -> None:
+            dropped.append(name)
+            if not has_index:
+                msg = "index not found"
+                raise OperationFailure(msg)
+
+        async def drop(self) -> None:
+            dropped.append("collection")
+
+    async def ready() -> None: ...
+
+    backend = make_backend("mongodb://db.example.com")
+    monkeypatch.setattr(backend, "ensure_ready", ready)
+    monkeypatch.setattr(backend, "_collection", _Collection)
+    await backend.delete_collection()
+    assert dropped == [mongodb.INDEX_NAME, "collection"]
+
+
+class TestLifecycle:
+    async def test_count_and_read_only_count(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.read_only_count() is None  # nothing uploaded, nothing created
+        assert await backend.count() == 0
+        assert await backend.read_only_count() is None  # count() didn't create the collection either
+        await backend.add_documents(_docs("a", "b", "c"))
+        assert await backend.count() == 3
+        assert await backend.read_only_count() == 3
+
+    async def test_storage_size(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        assert await backend.storage_size_bytes() == 0  # no collection yet: unknown, not an error
+        await backend.add_documents(_docs(*(f"chunk number {i}" for i in range(50))))
+        assert await backend.storage_size_bytes() > 0
+
+    async def test_delete_by_job_removes_only_that_job(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        await backend.add_documents(_docs("a", "b", job="job-1"))
+        from langchain_core.documents import Document
+
+        await backend.add_documents([Document(id="other", page_content="c", metadata={"job_id": "job-2"})])
+        await backend.delete_by({"job_id": "job-1"})
+        assert [d["_id"] async for d in backend._collection().find({})] == ["other"]
+
+    async def test_delete_by_end_user_and_session(self, searchable):  # 8.4
+        await searchable.delete_by({"end_user_id": "u1"})
+        assert await searchable.count() == 3
+        assert await searchable._collection().count_documents({"metadata.end_user_id": "u1"}) == 0
+        await searchable.delete_by({"session_id": "s2"})
+        assert {d["_id"] async for d in searchable._collection().find({})} == {"c5"}
+
+    async def test_empty_filter_deletes_nothing(self, searchable):
+        await searchable.delete_by({})
+        assert await searchable.count() == 6
+
+    async def test_delete_by_refuses_injection(self, searchable):  # 4.4
+        with pytest.raises(ValueError, match="filter"):
+            await searchable.delete_by({"session_id": {"$exists": True}})
+        assert await searchable.count() == 6
+
+    async def test_delete_by_refuses_none(self, searchable):
+        # {"$eq": None} would also match every chunk without the field.
+        with pytest.raises(ValueError, match="needs a value"):
+            await searchable.delete_by({"end_user_id": None})
+        assert await searchable.count() == 6
+
+    async def test_delete_collection_leaves_nothing_behind(self, atlas_backend, embeddings):  # 5.1
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        await backend.add_documents(_docs("a", "b"))
+        await backend.delete_collection()
+        db = backend._get_client()[backend._settings.db_name]
+        assert backend.collection_name not in await db.list_collection_names()
+        assert await _search_indexes(backend) == []
+        assert await backend.read_only_count() is None
+        await backend.delete_collection()  # deleting twice is fine
+
+    async def test_new_upload_after_delete_builds_a_fresh_index(self, atlas_backend):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+
+        backend = atlas_backend()
+        backend.embedding_function = DeterministicFakeEmbedding(size=8)
+        await backend.add_documents(_docs("a"))
+        await backend.delete_collection()
+        backend.embedding_function = DeterministicFakeEmbedding(size=16)  # a new model is fine on an empty KB
+        await backend.add_documents(_docs("a"))
+        fields = (await _search_indexes(backend))[0]["latestDefinition"]["fields"]
+        assert next(f for f in fields if f["type"] == "vector")["numDimensions"] == 16
+
+    @pytest.mark.parametrize("size", [8, 16])
+    async def test_recreating_a_deleted_kb_at_once_is_searchable(self, atlas_backend, size: int):
+        # Atlas lists the deleted KB's index on the new collection for about a second. Trusting it
+        # left the new chunks without an index (same size) or refused the upload (another size).
+        import asyncio
+
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+
+        owner = uuid4()
+        old = atlas_backend(user_id=owner)
+        old.embedding_function = DeterministicFakeEmbedding(size=8)
+        await old.add_documents(_docs("a"))
+        await old.delete_collection()
+        new = atlas_backend(user_id=owner)
+        new.embedding_function = DeterministicFakeEmbedding(size=size)
+        await new.add_documents(_docs("b"))
+        await asyncio.sleep(3)  # long enough for a leftover index to disappear
+        await _wait_searchable(new, 1)  # a live cluster needs a few seconds more
+        assert [doc.page_content for doc, _ in await new.similarity_search("b", 1)] == ["b"]
+
+    async def test_index_deleted_by_hand_is_reported_then_rebuilt(self, atlas_backend, embeddings):  # 5.3
+        import asyncio
+
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        owner = uuid4()
+        backend = atlas_backend(user_id=owner)
+        backend.embedding_function = embeddings
+        await backend.add_documents(_docs("a", "b"))
+        await backend._collection().drop_search_index(mongodb.INDEX_NAME)
+        for _ in range(60):  # Atlas drops search indexes in the background
+            if not await _search_indexes(backend):
+                break
+            await asyncio.sleep(0.5)
+        with pytest.raises(BackendConfigurationError, match="index is missing"):
+            await backend.similarity_search("a", k=1)
+        # The next upload (a fresh backend, as each request gets) rebuilds it.
+        again = atlas_backend(user_id=owner)
+        again.embedding_function = embeddings
+        await again.add_documents(_docs("a", "b", "c"))
+        await _wait_searchable(again, 3)
+        assert len(await again.similarity_search("a", k=5)) == 3
+
+    async def test_teardown_is_safe_twice_and_before_use(self, atlas_backend):
+        backend = atlas_backend()
+        await backend.teardown()
+        await backend.ensure_ready()
+        await backend.count()
+        await backend.teardown()
+        await backend.teardown()
+
+
+# ---- PR 7: streaming reads -------------------------------------------------
+
+
+@pytest.fixture
+async def big_kb(atlas_backend):
+    """10,000 chunks in three jobs, inserted straight into the collection (no embedding model needed)."""
+    backend = atlas_backend()
+    await backend.ensure_index(4)
+    rows = [
+        {
+            "_id": f"c{i:05d}",
+            "text": f"chunk {i}",
+            "embedding": [0.1, 0.2, 0.3, float(i)],
+            "metadata": {"job_id": f"j{i % 3}"},
+        }
+        for i in range(10_000)
+    ]
+    await backend._collection().insert_many(rows)
+    return backend
+
+
+@pytest.fixture
+def closed_cursors(monkeypatch):
+    """Record every pymongo cursor close, to prove a stream never leaves one open on the server."""
+    from pymongo.asynchronous.cursor import AsyncCursor
+
+    closed: list[AsyncCursor] = []
+    real_close = AsyncCursor.close
+
+    async def recording_close(self):
+        closed.append(self)
+        await real_close(self)
+
+    monkeypatch.setattr(AsyncCursor, "close", recording_close)
+    return closed
+
+
+class TestStreaming:
+    @pytest.mark.parametrize("name", ["iter_documents", "iter_job_documents"])
+    async def test_readers_pass_the_storage_guard(self, big_kb, monkeypatch, name):
+        """The app reads through langflow-base's storage guard, which refuses anything but async generators.
+
+        The real Atlas run found this: plain ``def`` readers made every uploaded KB look empty.
+        """
+        import contextlib
+
+        from langflow.services.knowledge_base_storage import runtime
+
+        @contextlib.asynccontextmanager
+        async def no_fence(*_args, **_kwargs):  # the guard's database lease, not under test here
+            yield
+
+        monkeypatch.setattr(runtime, "operation", no_fence)
+        guarded = runtime._GuardedMethods(big_kb, record=None)
+        reader = getattr(guarded, name)
+        batches = reader(batch_size=4000) if name == "iter_documents" else reader("j0", batch_size=4000)
+        assert sum([len(batch) async for batch in batches]) == (10_000 if name == "iter_documents" else 3334)
+
+    async def test_streams_everything_in_batches(self, big_kb):
+        sizes, ids = [], []
+        async for batch in big_kb.iter_documents(batch_size=1000):
+            sizes.append(len(batch))
+            ids += [doc.id for doc in batch]
+            assert all(doc.embedding is None for doc in batch)  # vectors only when asked for
+        assert sizes == [1000] * 10
+        assert len(set(ids)) == 10_000
+
+    async def test_memory_stays_flat(self, big_kb):
+        import tracemalloc
+
+        tracemalloc.start()
+        try:
+            async for _batch in big_kb.iter_documents(batch_size=200, include_embeddings=True):
+                pass
+            _, streaming_peak = tracemalloc.get_traced_memory()
+            tracemalloc.reset_peak()
+            everything = await big_kb._collection().find({}).to_list()
+            _, all_at_once_peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        assert len(everything) == 10_000
+        assert streaming_peak < all_at_once_peak / 3
+
+    async def test_include_embeddings(self, big_kb):
+        async for batch in big_kb.iter_documents(batch_size=5, include_embeddings=True):
+            assert batch[0].embedding == [0.1, 0.2, 0.3, 0.0]
+            assert batch[0].metadata == {"job_id": "j0"}
+            break
+
+    async def test_stopping_early_closes_the_cursor(self, big_kb, closed_cursors):
+        from contextlib import aclosing
+
+        async with aclosing(big_kb.iter_documents(batch_size=100)) as batches:
+            async for _batch in batches:
+                assert closed_cursors == []
+                break
+        assert len(closed_cursors) == 1
+        assert not closed_cursors[0].alive
+
+    async def test_cancelling_closes_the_cursor(self, big_kb, closed_cursors):
+        import asyncio
+
+        started = asyncio.Event()
+
+        async def consume():
+            from contextlib import aclosing
+
+            # Like every Langflow caller, wrap the stream in aclosing so a cancel closes it.
+            async with aclosing(big_kb.iter_documents(batch_size=100)) as batches:
+                async for _batch in batches:
+                    started.set()
+                    await asyncio.sleep(30)
+
+        task = asyncio.create_task(consume())
+        await started.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert len(closed_cursors) == 1
+        assert not closed_cursors[0].alive
+
+    async def test_job_documents_are_only_that_job_in_stable_order(self, big_kb):
+        async def read(job):
+            return [doc.id async for batch in big_kb.iter_job_documents(job, batch_size=700) for doc in batch]
+
+        first, second = await read("j1"), await read("j1")
+        assert first == second == sorted(first)
+        assert len(first) == await big_kb.count_job("j1") == 3333
+        assert all(int(i[1:]) % 3 == 1 for i in first)
+
+    async def test_job_documents_carry_vectors_and_resume_after_id(self, big_kb):
+        batches = [b async for b in big_kb.iter_job_documents("j2", batch_size=1000)]
+        assert all(doc.embedding is not None for doc in batches[0])
+        last = batches[0][-1].id
+        resumed = [d.id async for b in big_kb.iter_job_documents("j2", batch_size=1000, after_id=last) for d in b]
+        assert resumed[0] > last
+        assert len(resumed) + 1000 == await big_kb.count_job("j2")
+
+    async def test_none_job_reads_every_chunk(self, big_kb):
+        total = sum([len(b) async for b in big_kb.iter_job_documents(None, batch_size=5000)])
+        assert total == 10_000
+
+    async def test_kb_with_no_uploads_streams_nothing(self, atlas_backend):
+        backend = atlas_backend()
+        assert [b async for b in backend.iter_documents()] == []
+        assert [b async for b in backend.iter_job_documents("j", batch_size=10)] == []
+        assert await backend.count_job("j") == 0
 
 
 def test_old_class_name_still_imports():
