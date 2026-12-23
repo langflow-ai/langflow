@@ -443,6 +443,8 @@ async def run_flow(
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
     request_variables: Mapping[str, str] | None = None,
+    end_user_id: str | None = None,
+    persist_messages: bool | None = None,
 ) -> list[RunOutputs]:
     """Run a target flow as a sub-flow or flow-as-tool.
 
@@ -452,6 +454,10 @@ async def run_flow(
 
     ``request_variables`` are the calling run's. The target reads them only when the
     caller owns it; see ``_forward_request_variables``.
+
+    ``end_user_id`` and ``persist_messages`` are the calling run's identity and
+    message-storage setting. A nested run is part of the same request, so it
+    inherits both when the caller passes them; ``None`` leaves the target's own.
     """
     if user_id is None:
         msg = "Session is invalid"
@@ -483,6 +489,10 @@ async def run_flow(
         graph.user_id = str(user_id)
         if execution_principal is not None:
             graph.execution_principal = execution_principal
+        if end_user_id is not None:
+            graph.end_user_id = end_user_id
+        if persist_messages is not None:
+            graph.persist_messages = persist_messages
         _forward_request_variables(graph, target_flow, user_id=user_id, request_variables=request_variables)
 
         if inputs is None:

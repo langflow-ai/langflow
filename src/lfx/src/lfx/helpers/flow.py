@@ -270,6 +270,8 @@ async def run_flow(
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
     request_variables: Mapping[str, str] | None = None,  # noqa: ARG001
+    end_user_id: str | None = None,
+    persist_messages: bool | None = None,
 ) -> list[RunOutputs]:
     """Run a flow with given inputs.
 
@@ -289,6 +291,10 @@ async def run_flow(
         request_variables: The calling run's request variables. Ignored here: a
             child may read them only when the caller owns it, and without a flow
             store lfx cannot tell who owns the graph it was handed.
+        end_user_id: The calling run's end user. Inherited by the nested run
+            when passed; ``None`` leaves the target's own.
+        persist_messages: The calling run's message-storage setting. Inherited
+            by the nested run when passed; ``None`` leaves the target's own.
 
     Returns:
         List of run outputs.
@@ -310,6 +316,10 @@ async def run_flow(
         graph.user_id = user_id
     if execution_principal is not None:
         graph.execution_principal = execution_principal
+    if end_user_id is not None:
+        graph.end_user_id = end_user_id
+    if persist_messages is not None:
+        graph.persist_messages = persist_messages
 
     if inputs is None:
         inputs = []

@@ -656,3 +656,44 @@ class TestNestedRunConfigIsolation:
             assert var_child_runnable_config.get() == sentinel  # restored for the caller loop
         finally:
             var_child_runnable_config.reset(token)
+
+
+class TestInternalContextInheritance:
+    """The internal child inherits the parent request context, not its session.
+
+    A parent that sets request variables, an end user and
+    ``persist_messages=False`` expects the child to route and store messages
+    the same way. Dropping them silently re-enables message storage and loses
+    routing inputs, while the session must stay isolated (see above).
+    """
+
+    async def test_child_inherits_request_context(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from lfx import helpers
+
+        seen: dict = {}
+
+        async def fake_run_flow(**kwargs):
+            seen.update(kwargs)
+            return []
+
+        monkeypatch.setattr(helpers, "run_flow", fake_run_flow)
+
+        component = A2AAgentComponent(mode="Internal", input_value="hi")
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(
+                session_id="orders",
+                context={"request_variables": {"REGION": "west"}},
+                end_user_id="planner",
+                persist_messages=False,
+            )
+        )
+        component._user_id = "user-1"
+
+        await component._run_target_isolated(graph=object(), flow_id="target-flow")
+
+        assert seen["request_variables"] == {"REGION": "west"}
+        assert seen["end_user_id"] == "planner"
+        assert seen["persist_messages"] is False
+        assert seen["session_id"] == "orders:a2a:target-flow"
