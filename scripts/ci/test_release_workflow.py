@@ -466,19 +466,17 @@ def _nightly_bundle_plan_script() -> str:
     return match.group(1)
 
 
-def _run_nightly_bundle_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: list[object]) -> list[str]:
-    """Run the plan for one lfx-demo 1.1.0 wheel, answering each PyPI lookup from responses."""
+def _run_nightly_bundle_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: list[object]) -> None:
+    """Run the plan for one lfx-demo 1.1.0 wheel. Each PyPI lookup takes the next item off responses."""
     wheel = tmp_path / "lfx_demo-1.1.0-py3-none-any.whl"
     with zipfile.ZipFile(wheel, "w") as archive:
         archive.writestr("lfx_demo-1.1.0.dist-info/METADATA", "Metadata-Version: 2.4\nName: lfx-demo\nVersion: 1.1.0\n")
     (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["lfx-demo>=1.0"]\n', encoding="utf-8")
 
-    lookups: list[str] = []
-
     def fake_urlopen(url: str, timeout: float) -> io.BytesIO:
+        assert url == "https://pypi.org/pypi/lfx-demo/json"
         assert timeout
-        lookups.append(url)
-        response = responses[len(lookups) - 1]
+        response = responses.pop(0)
         if isinstance(response, Exception):
             raise response
         return io.BytesIO(json.dumps(response).encode())
@@ -488,7 +486,6 @@ def _run_nightly_bundle_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, re
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     monkeypatch.setattr(time, "sleep", lambda _seconds: None)
     exec(compile(_nightly_bundle_plan_script(), "publish-plan", "exec"), {"__name__": "__main__"})  # noqa: S102
-    return lookups
 
 
 def _pypi_http_error(code: int) -> urllib.error.HTTPError:
@@ -516,28 +513,32 @@ def test_nightly_bundle_plan_retries_transient_pypi_errors(
     published: str,
     expected: bool,  # noqa: FBT001
 ) -> None:
-    lookups = _run_nightly_bundle_plan(tmp_path, monkeypatch, [error, error, {"releases": {published: []}}])
+    responses = [error, error, {"releases": {published: []}}]
 
-    assert len(lookups) == 3
+    _run_nightly_bundle_plan(tmp_path, monkeypatch, responses)
+
+    assert responses == []
     assert capsys.readouterr().out.split() == (["lfx_demo-1.1.0-py3-none-any.whl"] if expected else [])
 
 
 def test_nightly_bundle_plan_fails_when_pypi_stays_unreachable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    error = urllib.error.URLError(TimeoutError("The handshake operation timed out"))
+    responses: list[object] = [urllib.error.URLError(TimeoutError("The handshake operation timed out"))] * 5
 
     with pytest.raises(urllib.error.URLError):
-        _run_nightly_bundle_plan(tmp_path, monkeypatch, [error] * 5)
+        _run_nightly_bundle_plan(tmp_path, monkeypatch, responses)
 
+    # All five attempts were used before giving up.
+    assert responses == []
     assert capsys.readouterr().out == ""
 
 
 def test_nightly_bundle_plan_does_not_retry_definitive_pypi_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    lookups = _run_nightly_bundle_plan(tmp_path, monkeypatch, [_pypi_http_error(404)])
-    assert len(lookups) == 1
+    # A second lookup would run out of responses and fail the test.
+    _run_nightly_bundle_plan(tmp_path, monkeypatch, [_pypi_http_error(404)])
     assert capsys.readouterr().out.split() == ["lfx_demo-1.1.0-py3-none-any.whl"]
 
     with pytest.raises(urllib.error.HTTPError):
