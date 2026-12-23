@@ -296,7 +296,7 @@ async def test_cached_ids_still_validate_reclaimed_ownership(ingestion, active_u
         await new_writer.teardown()
 
 
-@pytest.mark.parametrize("index", ["FAILED", "missing"])
+@pytest.mark.parametrize("index", ["FAILED", "missing", "missing, and the model changed"])
 @pytest.mark.usefixtures("client")
 async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active_user, monkeypatch, index):
     """Every chunk is a duplicate, so nothing is written, but the KB must not look repaired when it isn't."""
@@ -313,6 +313,9 @@ async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active
     async def create(_self, dimension, _similarity):
         built.append(dimension)
 
+    async def stored_size(_self):
+        return 2 if index == "missing" else 3
+
     async def already_stored(_self, ids):
         return [Document(id=i, page_content="x", metadata={"job_id": str(uuid4())}) for i in ids]
 
@@ -323,6 +326,7 @@ async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active
     monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
     monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", indexes)
     monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "create", create)
+    monkeypatch.setattr(mongodb.MongoAtlasChunkReader, "vector_size", stored_size)
     monkeypatch.setattr(mongodb.MongoAtlasBackend, "get_documents_by_ids", already_stored)
     monkeypatch.setattr(mongodb.MongoAtlasBackend, "_ensure_data_is_here", nothing_missing)
     record = await knowledge_base_service.create_record(
@@ -333,11 +337,12 @@ async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active
     )
     upload = backend.add_documents([Document(id="same", page_content="x", metadata={"job_id": str(uuid4())})])
     try:
-        if index == "FAILED":
-            with pytest.raises(BackendConfigurationError, match="could not build"):
-                await upload
-        else:
+        if index == "missing":
             assert await upload == 0
             assert built == [2]
+        else:
+            with pytest.raises(BackendConfigurationError, match=r"could not build|3-dimension"):
+                await upload
+            assert built == []
     finally:
         await backend.teardown()
