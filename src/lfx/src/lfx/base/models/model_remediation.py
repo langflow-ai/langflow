@@ -53,6 +53,8 @@ REMEDIATIONS: tuple[Remediation, ...] = (
         markers=(
             "function tools with reasoning_effort are not supported",
             "use function tools, use /v1/responses",
+            "function tools conflict with the default 'reasoning_effort'",
+            "function tools conflict with the requested 'reasoning_effort'",
         ),
         overrides={"use_responses_api": True},
         providers=("OpenAI",),

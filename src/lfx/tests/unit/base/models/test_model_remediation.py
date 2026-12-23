@@ -46,6 +46,16 @@ class TestFindRemediation:
         assert rem is not None
         assert rem.overrides == {"use_responses_api": True}
 
+    @pytest.mark.parametrize("effort", ["default", "requested"])
+    def test_should_match_openai_tools_conflict_wording(self, effort):
+        error = (
+            f"On this model, function tools conflict with the {effort} 'reasoning_effort' in Chat Completions. "
+            "For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+        )
+        rem = find_remediation(error, provider="OpenAI", already_applied=set())
+        assert rem is not None
+        assert rem.overrides == {"use_responses_api": True}
+
     def test_should_not_match_for_a_different_provider(self):
         assert find_remediation(GPT56_ERROR, provider="Anthropic", already_applied=set()) is None
 
