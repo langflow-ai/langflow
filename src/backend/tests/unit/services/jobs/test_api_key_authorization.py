@@ -408,9 +408,7 @@ async def test_queued_workflow_rechecks_actor_execute_permission(active_user, mo
 
     authorization = SimpleNamespace(enforce=enforce)
     monkeypatch.setattr(get_settings_service().auth_settings, "AUTHZ_ENABLED", True)
-    monkeypatch.setattr(
-        "langflow.services.authorization.guards.get_authorization_service", lambda: authorization
-    )
+    monkeypatch.setattr("langflow.services.authorization.guards.get_authorization_service", lambda: authorization)
     async with session_scope() as session:
         owner = User(username=f"flow-owner-{uuid4()}", password="unused", is_active=True)  # noqa: S106
         session.add(owner)
