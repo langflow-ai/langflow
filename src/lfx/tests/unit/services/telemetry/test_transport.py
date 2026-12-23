@@ -1,4 +1,6 @@
+import asyncio
 import json
+import threading
 from types import SimpleNamespace
 from uuid import UUID
 
@@ -152,6 +154,27 @@ async def test_restart_accepts_events_again(tmp_path, captured_requests) -> None
     await transport.stop()
 
     assert len(captured_requests) == 1
+
+
+def test_restart_on_another_event_loop_sends_again(tmp_path, captured_requests) -> None:
+    transport = _transport(tmp_path)
+
+    async def run_once() -> None:
+        transport.start()
+        await transport.enqueue(_payload(), "exception")
+        await asyncio.sleep(0.05)
+        await transport.stop()
+
+    asyncio.run(run_once())
+    second_loop = threading.Thread(target=lambda: asyncio.run(run_once()), daemon=True)
+    second_loop.start()
+    try:
+        second_loop.join(timeout=5)
+        assert not second_loop.is_alive()
+    finally:
+        transport.running = False
+        second_loop.join(timeout=5)
+    assert len(captured_requests) == 2
 
 
 @pytest.mark.asyncio

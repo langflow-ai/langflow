@@ -104,6 +104,7 @@ class SegmentTransport:
         if self.client:
             await self.client.aclose()
             self.client = None
+        self.queue = asyncio.Queue()
 
     def build_body(
         self,
