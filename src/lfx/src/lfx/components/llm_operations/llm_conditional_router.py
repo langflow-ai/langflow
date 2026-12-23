@@ -1,8 +1,9 @@
 import re
 from collections.abc import Mapping
-from math import floor, isfinite
-from typing import Any
+from math import floor
+from typing import Any, cast
 
+from lfx.base.models.decisions.policy import accept_top_outcome, validate_probability
 from lfx.base.models.decisions.runtime import decision_token_usage, evaluate_decision, request_variables_of
 from lfx.base.models.decisions.schema import (
     DecisionConfigurationError,
@@ -722,22 +723,6 @@ class SmartRouterComponent(Component):
 
         return self._categorization_result
 
-    @staticmethod
-    def _validate_probability(value: Any, name: str = "Minimum Probability") -> float:
-        if value is None or (isinstance(value, str) and not value.strip()):
-            msg = f"Enter a {name} from 0 to 1, such as 0.7."
-            raise DecisionConfigurationError(msg)
-        if isinstance(value, str):
-            # Table cells can hold the number as text.
-            try:
-                value = float(value.strip())
-            except ValueError:
-                value = None
-        if isinstance(value, bool) or not isinstance(value, int | float) or not isfinite(value) or not 0 <= value <= 1:
-            msg = f"{name} must be a number from 0 to 1."
-            raise DecisionConfigurationError(msg)
-        return float(value)
-
     def _validate_decision_graph(self) -> None:
         if (
             not self.enable_else_output
@@ -754,7 +739,7 @@ class SmartRouterComponent(Component):
         self._validate_decision_graph()
         kind = self._decision_kind()
         # Score rounds to a level and needs no threshold; the other types fall back to the router's.
-        threshold = None if kind == "score" else self._validate_probability(self.minimum_probability)
+        threshold = None if kind == "score" else validate_probability(self.minimum_probability)
         if self.evaluation_error_action not in {"Stop with error", "Route to Else"}:
             msg = "Unknown evaluation error action."
             raise DecisionConfigurationError(msg)
@@ -802,7 +787,7 @@ class SmartRouterComponent(Component):
         for candidate, own in zip(candidates, (self.yes_minimum_probability, self.no_minimum_probability), strict=True):
             blank = own is None or not str(own).strip()
             name = f"{candidate['label']} Minimum Probability"
-            thresholds[candidate["id"]] = threshold if blank else self._validate_probability(own, name)
+            thresholds[candidate["id"]] = threshold if blank else validate_probability(own, name)
         return candidates, thresholds
 
     def _route_branches(self, kind: str, threshold: float | None) -> tuple[list[dict], dict]:
@@ -832,7 +817,7 @@ class SmartRouterComponent(Component):
                 own = row.get("minimum_probability")
                 blank = own is None or not str(own).strip()
                 minimum = f"Minimum Probability for {name!r}"
-                thresholds[candidate["id"]] = threshold if blank else self._validate_probability(own, minimum)
+                thresholds[candidate["id"]] = threshold if blank else validate_probability(own, minimum)
         return candidates, thresholds
 
     def _apply_decision(self, request: DecisionRequest, thresholds: dict, evidence: dict) -> str:
@@ -882,19 +867,18 @@ class SmartRouterComponent(Component):
             yes, no = evidence["options"][0]["id"], evidence["options"][1]["id"]
             probabilities = {yes: result.probability_true, no: round(1 - result.probability_true, 12)}
             evidence["route_probabilities"] = probabilities
-        top_probability = max(probabilities.values())
-        winners = [option_id for option_id, p in probabilities.items() if p == top_probability]
-        if len(winners) != 1:
-            evidence["reason"] = "tied_top_probability"
+        # The provider adapter validated the result for this request, so every outcome has a probability.
+        acceptance = accept_top_outcome(cast("Mapping[str, float]", probabilities), thresholds)
+        if acceptance.top_outcome is None:
+            evidence["reason"] = acceptance.reason
             return ""
-        winner = winners[0]
         # The top route the threshold is checked against; activated_branch says where the message went.
-        evidence.update(top_outcome=winner, applied_threshold=thresholds[winner])
-        if top_probability < thresholds[winner]:
-            evidence["reason"] = "below_minimum_probability"
+        evidence.update(top_outcome=acceptance.top_outcome, applied_threshold=acceptance.applied_threshold)
+        if acceptance.winner is None:
+            evidence["reason"] = acceptance.reason
             return ""
-        evidence.update(reason="accepted", activated_branch=winner)
-        return labels[winner]
+        evidence.update(reason="accepted", activated_branch=acceptance.winner)
+        return labels[acceptance.winner]
 
     def _build_artifact(self, result):
         artifact = super()._build_artifact(result)

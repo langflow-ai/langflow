@@ -3,6 +3,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
+from lfx.base.models.decisions.policy import validate_probability
 from lfx.base.models.decisions.schema import DecisionConfigurationError, DecisionEvaluationError, DecisionResult
 from lfx.components.llm_operations.llm_conditional_router import SmartRouterComponent, assign_route_ids
 from lfx.custom.utils import update_rebuilt_node
@@ -265,7 +266,7 @@ class TestSmartRouterComponent(ComponentTestBaseWithoutClient):
         component = SmartRouterComponent()
         component.set(minimum_probability=value)
         with pytest.raises(DecisionConfigurationError):
-            component._validate_probability(component.minimum_probability)
+            validate_probability(component.minimum_probability)
 
     @pytest.mark.parametrize("value", [False, True])
     def test_decision_threshold_rejects_boolean(self, value):
@@ -461,12 +462,12 @@ class TestSmartRouterComponent(ComponentTestBaseWithoutClient):
 
     @pytest.mark.parametrize(("value", "expected"), [("0.8", 0.8), (" 0.75 ", 0.75), (0.5, 0.5), (1, 1.0)])
     def test_thresholds_typed_into_the_routes_table_are_numbers(self, value, expected):
-        assert SmartRouterComponent._validate_probability(value) == expected
+        assert validate_probability(value) == expected
 
     @pytest.mark.parametrize("value", ["high", "", "1.5", "nan", None, True])
     def test_invalid_thresholds_fail_clearly(self, value):
         with pytest.raises(DecisionConfigurationError, match="from 0 to 1"):
-            SmartRouterComponent._validate_probability(value)
+            validate_probability(value)
 
     def test_unknown_routing_mode_fails_instead_of_running_as_language_model(self):
         router = SmartRouterComponent()
@@ -782,7 +783,7 @@ class TestSmartRouterComponent(ComponentTestBaseWithoutClient):
         with pytest.raises(
             DecisionConfigurationError, match=r"Enter a Minimum Probability from 0 to 1, such as 0\.7\."
         ):
-            SmartRouterComponent._validate_probability(None)
+            validate_probability(None)
 
     def test_language_model_mode_hides_the_route_threshold_column(self):
         router = SmartRouterComponent()
