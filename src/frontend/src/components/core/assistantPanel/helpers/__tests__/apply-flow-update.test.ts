@@ -45,6 +45,61 @@ beforeEach(() => {
 
 describe("applyFlowUpdate — boundary validation", () => {
   describe("configure", () => {
+    it("refreshes prompt handles without resetting existing values", () => {
+      const text = { name: "text", input_types: ["Message"], value: "" };
+      applyFlowUpdate(
+        asEvent({
+          action: "configure",
+          component_id: "prompt",
+          params: { template: "{text} {keep}" },
+          prompt_inputs: { text, keep: { ...text, name: "keep" } },
+        }),
+        asInternals(noopUpdateNodeInternals),
+      );
+      const update = setNodes.mock.calls[0][0];
+      const [updated] = update([
+        {
+          id: "prompt",
+          data: {
+            type: "Prompt Template",
+            node: {
+              custom_fields: { template: ["old", "keep"] },
+              template: {
+                template: { value: "{old} {keep}" },
+                old: { value: "" },
+                keep: { value: "saved" },
+              },
+            },
+          },
+        },
+      ]);
+      const node = updated.data.node;
+      expect(node.template.text).toEqual(text);
+      expect(node.template.keep.value).toBe("saved");
+      expect(node.template.old).toBeUndefined();
+      expect(node.custom_fields.template).toEqual(["text", "keep"]);
+      expect(noopUpdateNodeInternals).toHaveBeenCalledWith("prompt");
+    });
+
+    it("rejects a prompt field whose name does not match its handle", () => {
+      const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        applyFlowUpdate(
+          asEvent({
+            action: "configure",
+            component_id: "prompt",
+            params: { template: "{text}" },
+            prompt_inputs: { text: { name: "other" } },
+          }),
+          asInternals(noopUpdateNodeInternals),
+        );
+        expect(setNodes).not.toHaveBeenCalled();
+        expect(noopUpdateNodeInternals).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
     it("updates router labels and order without changing edge handles", () => {
       const previousOutputs = [
         { name: "category_1_result", display_name: "Billing" },

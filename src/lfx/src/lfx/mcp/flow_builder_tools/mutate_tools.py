@@ -485,6 +485,24 @@ class ConfigureComponent(Component):
         Output(name="result", display_name="Result", method="configure_component"),
     ]
 
+    def _configure_live(self, flow: dict, params: dict) -> None:
+        fb_configure(flow, self.component_id, params)
+        _fill_missing_model_names(flow, self.component_id, params)
+        _mirror_model_value_into_options(flow, self.component_id, params)
+        node = _find_node(flow, self.component_id)
+        data = node["data"] if node else {}
+        inner = data.get("node", {})
+        extra = {}
+        if data.get("type") == "SmartRouter" and "outputs" in inner:
+            extra["outputs"] = inner["outputs"]
+        if data.get("type") in {"Prompt Template", "Prompt"} and (
+            "template" in params or "use_double_brackets" in params
+        ):
+            # Only send handle definitions. Values already on the canvas stay there.
+            names = (inner.get("custom_fields") or {}).get("template", [])
+            extra["prompt_inputs"] = {name: {**inner["template"][name], "value": ""} for name in names}
+        _emit("configure", component_id=self.component_id, params=params, **extra)
+
     def configure_component(self) -> Data:
         emit_tool_start("configure_component", component_id=self.component_id)
         flow = _ensure_working_flow()
@@ -526,20 +544,7 @@ class ConfigureComponent(Component):
                 remaining = {k: v for k, v in params.items() if k not in proposed}
                 if remaining:
                     try:
-                        fb_configure(flow, self.component_id, remaining)
-                        _fill_missing_model_names(flow, self.component_id, remaining)
-                        _mirror_model_value_into_options(flow, self.component_id, remaining)
-                        node = _find_node(flow, self.component_id)
-                        _emit(
-                            "configure",
-                            component_id=self.component_id,
-                            params=remaining,
-                            **(
-                                {"outputs": node["data"]["node"]["outputs"]}
-                                if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
-                                else {}
-                            ),
-                        )
+                        self._configure_live(flow, remaining)
                     except (ValueError, KeyError) as e:
                         logger.warning("configure_component (non-text remainder) failed: %s", e)
                         return Data(data={"error": str(e)})
@@ -553,24 +558,7 @@ class ConfigureComponent(Component):
                     )
 
         try:
-            # fb_configure normalizes the model spec (JSON/YAML/dict/list) in place;
-            # the fill + mirror steps below then read the canonical list[dict].
-            fb_configure(flow, self.component_id, params)
-            # Provider-only selections get the catalog default name, then mirror
-            # into `options` so the dropdown matches instead of its own fallback.
-            _fill_missing_model_names(flow, self.component_id, params)
-            _mirror_model_value_into_options(flow, self.component_id, params)
-            node = _find_node(flow, self.component_id)
-            _emit(
-                "configure",
-                component_id=self.component_id,
-                params=params,
-                **(
-                    {"outputs": node["data"]["node"]["outputs"]}
-                    if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
-                    else {}
-                ),
-            )
+            self._configure_live(flow, params)
             summary = ", ".join(f"{k}={v!r}" for k, v in params.items())
             return Data(data={"text": f"Set {summary} on {self.component_id}", "configured": list(params.keys())})
         except (ValueError, KeyError) as e:

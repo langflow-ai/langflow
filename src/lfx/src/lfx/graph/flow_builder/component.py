@@ -413,6 +413,39 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
+def _prompt_inputs(flow: dict, node: dict, params: dict) -> dict | None:
+    """Prepare prompt handles without mutating the node before validation succeeds."""
+    if node["data"].get("type") not in {"Prompt Template", "Prompt"} or not (
+        "template" in params or "use_double_brackets" in params
+    ):
+        return None
+
+    from lfx.base.prompts.api_utils import process_prompt_template
+
+    inner = node["data"]["node"]
+    template = inner["template"]
+    text = params.get("template", template.get("template", {}).get("value"))
+    if not isinstance(text, str):
+        return None
+    double = params.get("use_double_brackets", template.get("use_double_brackets", {}).get("value"))
+    inputs = {}
+    process_prompt_template(
+        template=text, name="template", custom_fields={}, frontend_node_template=inputs, is_mustache=double is True
+    )
+    previous = set((inner.get("custom_fields") or {}).get("template", []))
+    for name in inputs.keys() - previous:
+        if name in template:
+            msg = f"Prompt variable '{name}' conflicts with an existing field."
+            raise ValueError(msg)
+    removed = previous - inputs.keys()
+    for edge in flow["data"].get("edges", []):
+        handle = (edge.get("data") or {}).get("targetHandle") or {}
+        if edge.get("target") == node["data"]["id"] and handle.get("fieldName") in removed:
+            msg = f"Disconnect '{handle['fieldName']}' before removing it from the prompt."
+            raise ValueError(msg)
+    return inputs
+
+
 def configure_component(
     flow: dict,
     component_id: str,
@@ -443,6 +476,14 @@ def configure_component(
         raise ValueError(msg)
 
     template = node["data"].get("node", {}).get("template", {})
+    prompt_inputs = _prompt_inputs(flow, node, params)
+    if prompt_inputs is not None:
+        previous = (node["data"]["node"].get("custom_fields") or {}).get("template", [])
+        template = {**prompt_inputs, **template}
+        for name in previous:
+            if name not in prompt_inputs:
+                template.pop(name, None)
+
     normalized_params: dict[str, Any] = {}
     for key, raw_value in params.items():
         if key not in template:
@@ -521,6 +562,10 @@ def configure_component(
             ] + [output for output in outputs if output["name"] not in saved_ids]
 
     # Validate every parameter before changing either the flow or caller's params.
+    if prompt_inputs is not None:
+        inner = node["data"]["node"]
+        inner["template"] = template
+        inner["custom_fields"] = {**(inner.get("custom_fields") or {}), "template": list(prompt_inputs)}
     params.update(normalized_params)
     for key, options in resolved_options.items():
         template[key]["options"] = options

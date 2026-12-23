@@ -130,6 +130,20 @@ export function applyFlowUpdate(
     case "configure": {
       const compId = event.component_id as string;
       const params = event.params as Record<string, unknown>;
+      const inputs = event.prompt_inputs;
+      if (
+        inputs !== undefined &&
+        (!isPlainObject(inputs) ||
+          !Object.entries(inputs).every(
+            ([key, field]) =>
+              isPlainObject(field) &&
+              field.name === key &&
+              !key.startsWith("_"),
+          ))
+      ) {
+        warnDrop("configure", "invalid prompt inputs");
+        break;
+      }
       if (compId && params) {
         const setNodes = useFlowStore.getState().setNodes;
         setNodes((prev) =>
@@ -138,13 +152,43 @@ export function applyFlowUpdate(
             if (node.id !== compId) return n;
             const data = node.data as Record<string, unknown>;
             const innerNode = (data?.node ?? {}) as Record<string, unknown>;
-            const tpl = (innerNode?.template ?? {}) as Record<string, unknown>;
+            const tpl = { ...(innerNode.template as Record<string, unknown>) };
+            const promptInputs =
+              data.type === "Prompt Template" || data.type === "Prompt"
+                ? inputs
+                : undefined;
+            const custom = innerNode.custom_fields as
+              | Record<string, unknown>
+              | undefined;
+            if (promptInputs) {
+              const old = Array.isArray(custom?.template)
+                ? custom.template
+                : [];
+              for (const key of old) {
+                if (
+                  typeof key === "string" &&
+                  !Object.hasOwn(promptInputs, key)
+                )
+                  delete tpl[key];
+              }
+              for (const [key, field] of Object.entries(promptInputs)) {
+                if (!Object.hasOwn(tpl, key)) tpl[key] = field;
+              }
+            }
             return {
               ...node,
               data: {
                 ...data,
                 node: {
                   ...innerNode,
+                  ...(promptInputs
+                    ? {
+                        custom_fields: {
+                          ...custom,
+                          template: Object.keys(promptInputs),
+                        },
+                      }
+                    : {}),
                   ...(Array.isArray(event.outputs)
                     ? { outputs: event.outputs }
                     : {}),
@@ -165,7 +209,7 @@ export function applyFlowUpdate(
             } as never;
           }),
         );
-        if (Array.isArray(event.outputs)) updateNodeInternals(compId);
+        if (inputs || Array.isArray(event.outputs)) updateNodeInternals(compId);
       }
       break;
     }
