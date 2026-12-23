@@ -89,7 +89,8 @@ IMPORTANT rules:
 - "can you build a flow" = build_flow (requesting flow creation)
 - "change the model to X" = build_flow (editing a component setting)
 - "set the temperature" = build_flow (editing a component setting)
-- "what does this flow do" / "which model does my flow use" / "describe my canvas" = question (read-only inspection of the current flow, NOT modifying or executing it)
+- "what does this flow do" / "which model does my flow use" / "describe my canvas" = question
+  (read-only inspection of the current flow, NOT modifying or executing it)
 - "run the flow" / "rode o flow" / "execute o flow" / "test the flow" / "run it and
   tell me the result" = run_flow (EXECUTING the existing flow, never build_flow)
 - A request to RUN/EXECUTE/TEST the flow is run_flow even if it also asks for the
