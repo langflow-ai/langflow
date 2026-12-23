@@ -32,6 +32,18 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
+@pytest.fixture(autouse=True)
+def _isolated_component_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own component cache.
+
+    Several tests here publish a fake registry and mark it ready. On the process-wide singleton
+    that would outlive the test, and later tests in the run would resolve components against it.
+    """
+    from lfx.interface import components as components_module
+
+    monkeypatch.setattr(components_module, "component_cache", components_module.ComponentCache())
+
+
 class _FakeSettings:
     components_path: list[str]
 
