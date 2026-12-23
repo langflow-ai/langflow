@@ -4084,6 +4084,47 @@ class TestMCPStructuredToolToolCallId:
         assert handler.outputs[0].artifact is raw
         assert result.name == "get_image"
 
+    @pytest.mark.asyncio
+    async def test_resource_link_uri_survives_tool_message(self):
+        """A real SDK ResourceLink (AnyUrl uri) must not break conversion.
+
+        model_dump() in Python mode leaves uri as AnyUrl, so json.dumps
+        raised TypeError after the tool had already run — exactly the
+        failure the retry middleware would then re-run. The URI must
+        survive in the ToolMessage and the client must be called once.
+        """
+        from langchain_core.messages import ToolMessage
+        from mcp.types import CallToolResult, ResourceLink
+
+        raw = CallToolResult(
+            content=[
+                ResourceLink(
+                    type="resource_link",
+                    uri="file:///tmp/report.csv",
+                    name="report",
+                    mimeType="text/csv",
+                )
+            ],
+            isError=False,
+        )
+        mock_tool = MagicMock()
+        mock_tool.name = "get_report"
+        mock_tool.description = "Returns a report link"
+        mock_tool.inputSchema = {"type": "object", "properties": {}, "required": []}
+        mock_tool.outputSchema = None
+
+        mock_client = AsyncMock(spec=MCPStdioClient)
+        mock_client.connect_to_server = AsyncMock(return_value=[mock_tool])
+        mock_client.run_tool = AsyncMock(return_value=raw)
+        mock_client._connected = True
+
+        _, tools, _ = await update_tools("test-server", {"command": "uvx"}, mcp_stdio_client=mock_client)
+        result = await tools[0].arun({}, tool_call_id="call-link-001")
+
+        assert isinstance(result, ToolMessage)
+        assert "file:///tmp/report.csv" in str(result.content)
+        assert mock_client.run_tool.await_count == 1
+
 
 @pytest.mark.usefixtures("trust_mock_mcp_server")
 class TestStreamableHttpTransportPolicy:
