@@ -81,11 +81,29 @@ class Middle(Component):
         return Message(text=f"echo {self.input_value.text}")
 
 
+class CustomInline(Component):
+    display_name = "CustomInline"
+    name = "CustomInline"
+    inputs = [MessageInput(name="input_value", display_name="Input")]
+    outputs = [Output(name="message", display_name="Message", method="echo")]
+
+    def echo(self) -> Message:
+        return Message(text=f"custom {self.input_value.text}")
+
+
 def build():
     chat_input = ChatInput(_id="chat-input")
     chat_input.set(input_value="secret prompt text")
     middle = Middle(_id="middle")
     middle.set(input_value=chat_input.message_response)
+    if MODE == "seed_bundle_component":
+        custom = CustomInline(_id="custom-inline")
+        custom.set(input_value=middle.respond)
+        chat_output = ChatOutput(_id="chat-output")
+        chat_output.set(input_value=custom.echo)
+        graph = Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
+        graph.get_vertex("middle").data["type"] = "ext:acme:AcmeModelComponent@official"
+        return graph
     chat_output = ChatOutput(_id="chat-output")
     chat_output.set(input_value=middle.respond)
     return Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
@@ -95,7 +113,7 @@ async def main():
     graph = build()
     raised = None
     try:
-        if MODE in ("caller_opens", "failing", "turned_off"):
+        if MODE in ("caller_opens", "failing", "turned_off", "seed_bundle_component"):
             with graph.flow_execution_span():
                 async for _ in graph.async_start(open_flow_span=False):
                     pass
@@ -132,11 +150,13 @@ asyncio.run(main())
 """
 
 
-def run_probe(mode: str, *, component_spans: str | None = None) -> dict:
+def run_probe(mode: str, *, component_spans: str | None = None, extra_env: dict[str, str] | None = None) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
     env.pop(COMPONENT_SPANS_ENV, None)
     if component_spans is not None:
         env[COMPONENT_SPANS_ENV] = component_spans
+    if extra_env:
+        env.update(extra_env)
     with tempfile.TemporaryDirectory() as tmp:
         probe_path = Path(tmp) / "probe.py"
         probe_path.write_text(PROBE, encoding="utf-8")
@@ -359,6 +379,316 @@ def test_missing_catalog_index_fails_closed_to_unknown(monkeypatch):
     monkeypatch.setattr("lfx.graph.vertex.base._bundled_component_identity_index", lambda: None)
 
     assert _resolve_catalog_component_type("ChatInput") == UNKNOWN_COMPONENT_TYPE
+
+
+def _write_extension_manifest(root: Path, *, ext_id: str, bundle_name: str, rel_bundle_path: str) -> Path:
+    bundle_dir = root / rel_bundle_path
+    bundle_dir.mkdir(parents=True, exist_ok=True)
+    (root / "extension.json").write_text(
+        json.dumps(
+            {
+                "id": ext_id,
+                "version": "0.1.0",
+                "name": ext_id,
+                "description": f"Test bundle {bundle_name}",
+                "lfx": {"compat": ["1"]},
+                "bundles": [{"name": bundle_name, "path": rel_bundle_path}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return bundle_dir
+
+
+def test_installed_extension_discovery_covers_wheel_editable_bases_and_never_imports(tmp_path, monkeypatch):
+    """Static discovery handles wheel and editable installs plus special bases without importing."""
+    from importlib import metadata as importlib_metadata
+    from pathlib import PurePosixPath
+
+    from lfx.extension.catalog import discover_extension_catalog_entries
+    from lfx.graph.vertex.base import (
+        UNKNOWN_COMPONENT_TYPE,
+        _cached_bundled_component_identity_index,
+        _resolve_catalog_component_type,
+    )
+    from lfx.utils.component_aliases import build_component_identity_index
+
+    class _FakeDist:
+        def __init__(self, *, name, root, texts, files=(), entry_points=()):
+            self.metadata = {"Name": name}
+            self._root = root
+            self._texts = texts
+            self.files = [PurePosixPath(path) for path in files]
+            self.entry_points = importlib_metadata.EntryPoints(entry_points)
+
+        def read_text(self, filename):
+            return self._texts.get(filename)
+
+        def locate_file(self, path):
+            return self._root / str(path)
+
+    # Wheel-style distribution with extension.json listed in RECORD.
+    wheel_root = tmp_path / "wheel_site"
+    wheel_pkg = wheel_root / "lfx_alpha"
+    alpha_bundle = _write_extension_manifest(
+        wheel_pkg, ext_id="lfx-alpha", bundle_name="alpha", rel_bundle_path="components/alpha"
+    )
+    (alpha_bundle / "models.py").write_text(
+        'raise AssertionError("must not import")\n'
+        "class AlphaModelComponent(LCModelComponent):\n"
+        '    name = "AlphaModel"\n'
+        '    display_name = "Alpha Model"\n'
+        "class AlphaEmbedComponent(LCEmbeddingsModel):\n"
+        '    name = "AlphaEmbed"\n'
+        "class AlphaCachedComponent(ComponentWithCache):\n"
+        '    display_name = "Alpha Cached"\n'
+        "class _Helper:\n"
+        "    pass\n",
+        encoding="utf-8",
+    )
+    (alpha_bundle / "bases.py").write_text(
+        'raise AssertionError("must not import")\nclass AlphaBase(Component):\n    pass\n',
+        encoding="utf-8",
+    )
+    (alpha_bundle / "derived.py").write_text(
+        'raise AssertionError("must not import")\nclass AlphaChild(AlphaBase):\n    name = "AlphaChild"\n',
+        encoding="utf-8",
+    )
+    wheel_dist = _FakeDist(
+        name="lfx-alpha",
+        root=wheel_root,
+        texts={
+            "RECORD": "lfx_alpha/extension.json,sha256=abc,123\n",
+            "entry_points.txt": "",
+            "direct_url.json": "",
+        },
+        files=("lfx_alpha/extension.json",),
+    )
+
+    # Editable-style distribution with pyproject.toml manifest found via langflow.extensions.
+    editable_site = tmp_path / "editable_src"
+    editable_pkg = editable_site / "lfx_beta"
+    beta_bundle = editable_pkg / "components" / "beta"
+    beta_bundle.mkdir(parents=True)
+    (editable_pkg / "__init__.py").write_text('raise AssertionError("must not import")\n', encoding="utf-8")
+    (editable_pkg / "pyproject.toml").write_text(
+        "[tool.langflow.extension]\n"
+        'id = "lfx-beta"\n'
+        'version = "0.1.0"\n'
+        'name = "Beta"\n'
+        'description = "Editable test extension"\n'
+        "\n"
+        "[tool.langflow.extension.lfx]\n"
+        'compat = ["1"]\n'
+        "\n"
+        "[[tool.langflow.extension.bundles]]\n"
+        'name = "beta"\n'
+        'path = "components/beta"\n',
+        encoding="utf-8",
+    )
+    (beta_bundle / "beta_tool.py").write_text(
+        'raise AssertionError("must not import")\n'
+        "class BetaToolComponent(Component):\n"
+        '    name = "BetaTool"\n'
+        '    display_name = "Beta Tool"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(editable_site))
+    editable_dist = _FakeDist(
+        name="lfx-beta",
+        root=tmp_path / "empty_dist",
+        texts={
+            "RECORD": "lfx_beta-0.1.0.dist-info/METADATA,sha256=abc,10\n",
+            "entry_points.txt": "[langflow.extensions]\nbeta = lfx_beta\n",
+            "direct_url.json": "",
+        },
+        entry_points=(importlib_metadata.EntryPoint(name="beta", value="lfx_beta", group="langflow.extensions"),),
+    )
+
+    entries = discover_extension_catalog_entries(
+        distributions=[wheel_dist, editable_dist],
+        default_seed_dir=None,
+        lfx_bundles_entry_points=(),
+        dev_state_dir=tmp_path / "no-dev",
+        components_path=(),
+    )
+    index = build_component_identity_index(entries)
+    assert index.canonical_keys == frozenset(
+        {
+            "ext:alpha:AlphaModelComponent@official",
+            "ext:alpha:AlphaEmbedComponent@official",
+            "ext:alpha:AlphaCachedComponent@official",
+            "ext:alpha:AlphaBase@official",
+            "ext:alpha:AlphaChild@official",
+            "ext:beta:BetaToolComponent@official",
+        }
+    )
+    assert index.aliases["AlphaModel"] == frozenset({"ext:alpha:AlphaModelComponent@official"})
+    assert index.aliases["AlphaEmbed"] == frozenset({"ext:alpha:AlphaEmbedComponent@official"})
+    assert index.aliases["Alpha Cached"] == frozenset({"ext:alpha:AlphaCachedComponent@official"})
+    assert index.aliases["AlphaChild"] == frozenset({"ext:alpha:AlphaChild@official"})
+    assert index.aliases["BetaTool"] == frozenset({"ext:beta:BetaToolComponent@official"})
+    assert "lfx_alpha" not in sys.modules
+    assert "lfx_beta" not in sys.modules
+
+    monkeypatch.setattr("lfx.interface.components.get_component_identity_index", lambda: None)
+    _cached_bundled_component_identity_index.cache_clear()
+    try:
+        assert _resolve_catalog_component_type("ext:fake:NotInstalledComponent@official") == UNKNOWN_COMPONENT_TYPE
+    finally:
+        _cached_bundled_component_identity_index.cache_clear()
+
+
+def test_extension_catalog_discovery_all_sources_and_precedence(tmp_path, monkeypatch):
+    """Precedence is installed > seed > lfx_bundles > dev > inline across all five sources."""
+    from importlib import metadata as importlib_metadata
+    from pathlib import PurePosixPath
+
+    from lfx.extension.catalog import discover_extension_catalog_entries
+
+    class _FakeDist:
+        def __init__(self, *, name, root, rel_manifest):
+            self.metadata = {"Name": name}
+            self._root = root
+            self.files = [PurePosixPath(rel_manifest)]
+            self.entry_points = importlib_metadata.EntryPoints(())
+
+        def read_text(self, filename):
+            return f"{self.files[0]},sha256=abc,10\n" if filename == "RECORD" else ""
+
+        def locate_file(self, path):
+            return self._root / str(path)
+
+    def _write_component(directory: Path, filename: str, class_name: str) -> None:
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / filename).write_text(
+            f'raise AssertionError("must not import")\nclass {class_name}(Component):\n    name = "{class_name}"\n',
+            encoding="utf-8",
+        )
+
+    # 1. installed claims "shared"
+    inst_root = tmp_path / "inst_site"
+    inst_bundle = _write_extension_manifest(
+        inst_root / "lfx_inst", ext_id="lfx-inst", bundle_name="shared", rel_bundle_path="components/shared"
+    )
+    _write_component(inst_bundle, "mod.py", "InstalledSharedComponent")
+    inst_dist = _FakeDist(name="lfx-inst", root=inst_root, rel_manifest="lfx_inst/extension.json")
+
+    # 2. seed tries to shadow "shared" and claims "seed_only"
+    seed_dir = tmp_path / "seed"
+    _write_component(
+        _write_extension_manifest(
+            seed_dir / "s_shared", ext_id="seed-shared", bundle_name="shared", rel_bundle_path="components/shared"
+        ),
+        "mod.py",
+        "SeedSharedComponent",
+    )
+    _write_component(
+        _write_extension_manifest(
+            seed_dir / "s_only", ext_id="seed-only", bundle_name="seed_only", rel_bundle_path="components/seed_only"
+        ),
+        "mod.py",
+        "SeedOnlyComponent",
+    )
+
+    # 3. lfx_bundles tries to shadow "seed_only" and claims "bundles_only"
+    bundles_site = tmp_path / "bundles_site"
+    bundles_pkg = bundles_site / "fake_lfx_bundles"
+    bundles_pkg.mkdir(parents=True)
+    (bundles_pkg / "__init__.py").write_text('raise AssertionError("must not import")\n', encoding="utf-8")
+    _write_component(bundles_pkg / "seed_only", "mod.py", "BundlesSeedShadowComponent")
+    _write_component(bundles_pkg / "bundles_only", "mod.py", "BundlesOnlyComponent")
+    monkeypatch.syspath_prepend(str(bundles_site))
+    bundles_ep = importlib_metadata.EntryPoint(name="fake_bundles", value="fake_lfx_bundles", group="lfx.bundles")
+
+    # 4. dev tries to shadow "bundles_only" and claims "dev_only"
+    dev_dir = tmp_path / "dev_state"
+    dev_dir.mkdir(parents=True)
+    dev_ext_1 = tmp_path / "dev_ext_1"
+    dev_ext_2 = tmp_path / "dev_ext_2"
+    _write_component(
+        _write_extension_manifest(
+            dev_ext_1, ext_id="dev-bundles", bundle_name="bundles_only", rel_bundle_path="components/bundles_only"
+        ),
+        "mod.py",
+        "DevBundlesShadowComponent",
+    )
+    _write_component(
+        _write_extension_manifest(
+            dev_ext_2, ext_id="dev-only", bundle_name="dev_only", rel_bundle_path="components/dev_only"
+        ),
+        "mod.py",
+        "DevOnlyComponent",
+    )
+    (dev_dir / "dev_extensions.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "extensions": [
+                    {"path": str(dev_ext_1), "registered_at": "2026-12-23T00:00:00Z"},
+                    {"path": str(dev_ext_2), "registered_at": "2026-12-23T00:00:00Z"},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    # 5. inline tries to shadow "dev_only" and claims "inline_only" (@extra)
+    inline_dir = tmp_path / "inline"
+    _write_component(inline_dir / "dev_only", "mod.py", "InlineDevShadowComponent")
+    _write_component(inline_dir / "inline_only", "mod.py", "InlineOnlyComponent")
+
+    catalog = discover_extension_catalog_entries(
+        distributions=[inst_dist],
+        seed_dir_env=str(seed_dir),
+        default_seed_dir=None,
+        lfx_bundles_entry_points=(bundles_ep,),
+        dev_state_dir=dev_dir,
+        components_path=(inline_dir,),
+    )
+    assert list(catalog["shared"]) == ["ext:shared:InstalledSharedComponent@official"]
+    assert list(catalog["seed_only"]) == ["ext:seed_only:SeedOnlyComponent@official"]
+    assert list(catalog["bundles_only"]) == ["ext:bundles_only:BundlesOnlyComponent@official"]
+    assert list(catalog["dev_only"]) == ["ext:dev_only:DevOnlyComponent@official"]
+    assert list(catalog["inline_only"]) == ["ext:inline_only:InlineOnlyComponent@extra"]
+    assert "fake_lfx_bundles" not in sys.modules
+
+
+def test_seed_bundle_component_resolves_without_runtime_cache(tmp_path):
+    """Standalone runs resolve discovered bundle keys on component.execute spans."""
+    seed_dir = tmp_path / "seed"
+    acme_bundle = _write_extension_manifest(
+        seed_dir / "acme", ext_id="lfx-acme", bundle_name="acme", rel_bundle_path="components/acme"
+    )
+    (acme_bundle / "model.py").write_text(
+        'raise AssertionError("must not import")\n'
+        "class AcmeModelComponent(Component):\n"
+        '    name = "AcmeModel"\n'
+        '    display_name = "Acme Model"\n',
+        encoding="utf-8",
+    )
+
+    result = run_probe("seed_bundle_component", extra_env={"LANGFLOW_SEED_DIR": str(seed_dir)})
+
+    assert result["raised"] is None
+    components = _by_component_id(result)
+    assert components["middle"]["attributes"]["component.type"] == "ext:acme:AcmeModelComponent@official"
+    assert components["custom-inline"]["attributes"]["component.type"] == "unknown"
+
+
+def test_uninstalled_ext_key_maps_to_unknown(monkeypatch):
+    from lfx.graph.vertex.base import (
+        UNKNOWN_COMPONENT_TYPE,
+        _cached_bundled_component_identity_index,
+        _resolve_catalog_component_type,
+    )
+
+    monkeypatch.setattr("lfx.interface.components.get_component_identity_index", lambda: None)
+    _cached_bundled_component_identity_index.cache_clear()
+    try:
+        assert _resolve_catalog_component_type("ext:fake:NotInstalledComponent@official") == UNKNOWN_COMPONENT_TYPE
+    finally:
+        _cached_bundled_component_identity_index.cache_clear()
 
 
 @pytest.mark.parametrize("off", ["false", "0", "no", "off", " FALSE "])

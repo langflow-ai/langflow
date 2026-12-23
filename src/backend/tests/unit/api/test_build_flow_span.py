@@ -258,3 +258,26 @@ async def test_an_unknown_client_is_dropped_rather_than_recorded(
     spans = _flow_spans(span_exporter)
     assert len(spans) == 1
     assert "client" not in spans[0].attributes
+
+
+def test_fallback_catalog_resolves_installed_openai_bundle_components(monkeypatch):
+    """Standalone lfx run and serve resolve installed bundle keys without a warm cache."""
+    from lfx.graph.vertex.base import (
+        UNKNOWN_COMPONENT_TYPE,
+        _cached_bundled_component_identity_index,
+        _resolve_catalog_component_type,
+    )
+
+    monkeypatch.setattr("lfx.interface.components.get_component_identity_index", lambda: None)
+    _cached_bundled_component_identity_index.cache_clear()
+    try:
+        assert _resolve_catalog_component_type("ext:openai:OpenAIModelComponent@official") == (
+            "ext:openai:OpenAIModelComponent@official"
+        )
+        assert _resolve_catalog_component_type("ext:openai:OpenAIEmbeddingsComponent@official") == (
+            "ext:openai:OpenAIEmbeddingsComponent@official"
+        )
+        assert _resolve_catalog_component_type("OpenAIModel") == "ext:openai:OpenAIModelComponent@official"
+        assert _resolve_catalog_component_type("ext:openai:NotARealOpenAIComponent@official") == UNKNOWN_COMPONENT_TYPE
+    finally:
+        _cached_bundled_component_identity_index.cache_clear()

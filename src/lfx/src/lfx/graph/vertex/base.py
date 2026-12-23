@@ -4,6 +4,7 @@ import asyncio
 import contextlib
 import functools
 import inspect
+import os
 import traceback
 import types
 from collections.abc import AsyncIterator, Callable, Generator, Iterator, Mapping
@@ -54,28 +55,50 @@ COMPONENT_EXECUTION_SPAN_NAME = "component.execute"
 UNKNOWN_COMPONENT_TYPE = "unknown"
 
 
-@functools.lru_cache(maxsize=1)
-def _bundled_component_identity_index() -> ComponentIdentityIndex | None:
-    """Build an identity index from the shipped core component index.
-
-    Used when the runtime component cache is not ready, such as in standalone
-    ``lfx`` runs. Returning ``None`` lets the caller fall back to ``unknown``
-    instead of breaking component execution.
-    """
+@functools.lru_cache(maxsize=4)
+def _cached_bundled_component_identity_index(env_key: tuple[str | None, ...]) -> ComponentIdentityIndex | None:
+    """Cache the fallback catalog identity index keyed by discovery env vars."""
+    del env_key
     try:
-        from lfx.interface.components import _read_component_index
+        from lfx.interface.components import _merge_component_sources, _read_component_index
         from lfx.utils.component_aliases import build_component_identity_index
 
-        blob = _read_component_index(None)
-        if not blob or not blob.get("entries"):
-            return None
         core: dict[str, Any] = {}
-        for category, components in blob["entries"]:
-            if isinstance(category, str) and isinstance(components, Mapping):
-                core.setdefault(category, {}).update(components)
-        return build_component_identity_index(core) if core else None
+        blob = _read_component_index(None)
+        if blob and blob.get("entries"):
+            for category, components in blob["entries"]:
+                if isinstance(category, str) and isinstance(components, Mapping):
+                    core.setdefault(category, {}).update(components)
+
+        extensions: dict[str, Any] = {}
+        try:
+            from lfx.extension.catalog import discover_extension_catalog_entries
+
+            extensions = discover_extension_catalog_entries()
+        except Exception:  # noqa: BLE001 - core catalog still works if bundle discovery fails
+            extensions = {}
+
+        merged = _merge_component_sources(core, None, extensions) if (core or extensions) else {}
+        return build_component_identity_index(merged) if merged else None
     except Exception:  # noqa: BLE001
         return None
+
+
+def _bundled_component_identity_index() -> ComponentIdentityIndex | None:
+    """Build an identity index from the core index plus discovered extensions.
+
+    Used when the runtime component cache is not ready, such as in standalone
+    ``lfx`` runs. Extensions are discovered through manifests and AST parsing
+    without importing bundle modules. Returning ``None`` lets the caller fall
+    back to ``unknown`` instead of breaking component execution.
+    """
+    env_key = (
+        os.environ.get("LANGFLOW_SEED_DIR"),
+        os.environ.get("LANGFLOW_COMPONENTS_PATH"),
+        os.environ.get("LANGFLOW_DEV_EXTENSIONS_DIR"),
+        os.environ.get("LANGFLOW_CONFIG_DIR"),
+    )
+    return _cached_bundled_component_identity_index(env_key)
 
 
 def _resolve_catalog_component_type(raw_type: str) -> str:
