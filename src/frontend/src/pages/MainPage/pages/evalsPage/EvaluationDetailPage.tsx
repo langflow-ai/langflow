@@ -139,7 +139,7 @@ export default function EvaluationDetailPage() {
     );
   }
 
-  // The runs list stops polling once it fails, so a spinner would never end: say it could not load.
+  // After a failed request the next one is a while away, or never comes. Say so instead of showing a spinner.
   if (runsFailed && !runsPage) {
     return (
       <EvalsPageShell
