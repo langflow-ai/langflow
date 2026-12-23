@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
+from langchain_core.documents import Document
 from langflow.api.utils import knowledge_base_service
 from langflow.api.utils.kb_helpers import KBIngestionHelper
 from langflow.services.data_subjects.end_user_memory import _erase_from_store
@@ -71,8 +72,11 @@ class _Cluster:
     async def find_one(self, _query, _projection=None, **_options):
         return next(iter(self.chunks.values()), None)
 
-    async def delete_many(self, _query):
-        self.chunks.clear()
+    async def delete_many(self, query):
+        def matches(chunk) -> bool:
+            return all(chunk["metadata"].get(k.removeprefix("metadata.")) == v["$eq"] for k, v in query.items())
+
+        self.chunks = {i: chunk for i, chunk in self.chunks.items() if not matches(chunk)}
 
     async def count_documents(self, _query):
         return len(self.chunks)
@@ -146,10 +150,10 @@ async def _request_erase(uid, admin):
         return request.id
 
 
-async def _upload(kb_id, count: int = 3, backend=None) -> None:
+async def _upload(kb_id, count: int = 3, backend=None, job_id: str = "j") -> None:
     """One batch through the guarded backend, as every upload path writes it."""
     backend = backend or await backend_for_record(await knowledge_base_service.get_by_id(kb_id))
-    docs = [IngestedDocument(f"text {i}", {"job_id": "j"}, [0.1] * 8, id=f"c{i}") for i in range(count)]
+    docs = [IngestedDocument(f"text {i}", {"job_id": job_id}, [0.1] * 8, id=f"c{i}") for i in range(count)]
     await backend.add_embedded_documents(docs)
 
 
@@ -157,15 +161,15 @@ async def _chunks_on_record(kb_id) -> int:
     return (await knowledge_base_service.get_by_id(kb_id)).chunks
 
 
-@pytest.mark.parametrize(("memory", "held"), [(False, "ready"), (True, "deleting")])
-async def test_an_account_erase_stays_open_until_the_data_is_reachable(cluster, memory, held):
+@pytest.mark.parametrize("memory", [False, True])
+async def test_an_account_erase_stays_open_until_the_data_is_reachable(cluster, memory):
     uid = await create_user(f"moved-{uuid4().hex[:6]}")
     admin = await create_user(f"moved-admin-{uuid4().hex[:6]}", superuser=True)
     kb_id, *_ = await _seed(uid, memory=memory)
     request_id = await _request_erase(uid, admin)
 
     assert await run_request(request_id) == ERASING
-    assert await _state(kb_id) == held  # the row still says where the chunks are
+    assert await _state(kb_id) == "deleting"  # the row still says where the chunks are
     async with session_scope() as session:
         assert await session.get(User, uid) is not None
         request = await session.get(DataSubjectRequest, request_id)
@@ -178,6 +182,32 @@ async def test_an_account_erase_stays_open_until_the_data_is_reachable(cluster, 
     assert await run_request(request_id) == DONE
     assert cluster.dropped == 1
     assert await _state(kb_id) is None
+
+
+@pytest.mark.usefixtures("cluster")
+async def test_an_ordinary_delete_cannot_finish_an_open_account_erase(client, logged_in_headers_super_user):
+    """It would remove the row that tells the erase that chunks are left, and the erase would report done."""
+    uid = await create_user(f"moved-{uuid4().hex[:6]}")
+    admin = await create_user(f"moved-admin-{uuid4().hex[:6]}", superuser=True)
+    kb_id, *_ = await _seed(uid)
+    request_id = await _request_erase(uid, admin)
+
+    for _ in range(2):  # before the erase first tries, and while it waits
+        with pytest.raises(runtime.StorageUnavailableError, match="being erased"):
+            await knowledge_base_service.delete_record(kb_id)
+        assert await _state(kb_id) is not None
+        await run_request(request_id)
+
+    # If the old cluster is gone for good, an admin says so, and the erase can finish.
+    url = f"api/v1/knowledge-base-storage/pending-cleanup/{kb_id}/retry"
+    body = {"expected_generation": 1, "data_is_gone": True}
+    confirmed = await client.post(url, headers=logged_in_headers_super_user, json=body)
+    assert confirmed.status_code == 200, confirmed.text
+    async with session_scope() as session:
+        request = await session.get(DataSubjectRequest, request_id)
+        request.error = {**request.error, "retry_at": "2000-01-01T00:00:00+00:00"}
+        session.add(request)
+    assert await run_request(request_id) == DONE
 
 
 @pytest.mark.parametrize("path", ["kb", "bulk", "memory", "flow", "flows", "project"])
@@ -226,7 +256,7 @@ async def test_an_admin_retry_needs_a_confirmation(
 @pytest.mark.parametrize("where", [{"end_user_id": "u1"}, {"session_id": "s1"}, {"job_id": "j1"}])
 async def test_a_partial_delete_fails(cluster, active_user, where):
     kb_id, *_ = await _seed(active_user.id)
-    cluster.chunks["c0"] = {}
+    cluster.chunks["c0"] = {"metadata": where}
     backend = await backend_for_record(await knowledge_base_service.get_by_id(kb_id))
     with pytest.raises(BackendConfigurationError, match="MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME"):
         await backend.delete_by(where)
@@ -309,7 +339,7 @@ async def test_an_erase_sees_a_first_upload_that_never_finished(cluster, cut_off
 
     cluster.has_data = False  # MONGODB_ATLAS_URI now points to another cluster
     assert await run_request(await _request_erase(uid, admin)) == ERASING
-    assert await _state(kb_id) == "ready"
+    assert await _state(kb_id) == "deleting"
 
 
 async def test_an_erase_of_a_kb_that_was_never_used_finishes(cluster):
@@ -336,8 +366,12 @@ async def test_an_upload_that_creates_nothing_leaves_the_count_at_zero(cluster, 
 
 async def test_a_rolled_back_first_upload_clears_the_count(cluster, active_user):
     kb_id, name, *_ = await _seed(active_user.id, chunks=0)
-    await _upload(kb_id)
+    job_id = uuid4()
+    await _upload(kb_id, job_id=str(job_id))
     await KBIngestionHelper.cleanup_chroma_chunks_by_job(uuid4(), None, name, user_id=active_user.id)
+    assert len(cluster.chunks) == 3  # another job's rollback leaves them, and the count
+    assert await _chunks_on_record(kb_id) == 3
+    await KBIngestionHelper.cleanup_chroma_chunks_by_job(job_id, None, name, user_id=active_user.id)
     assert cluster.chunks == {}
     assert await _chunks_on_record(kb_id) == 0
 
@@ -378,9 +412,10 @@ async def test_a_partial_delete_uses_the_count_on_record_now(cluster, active_use
 
 async def test_an_upload_still_counts_after_another_one_was_rolled_back(cluster, active_user):
     kb_id, name, *_ = await _seed(active_user.id, chunks=0)
-    await _upload(kb_id)
+    job_id = uuid4()
+    await _upload(kb_id, job_id=str(job_id))
     second = await backend_for_record(await knowledge_base_service.get_by_id(kb_id))  # remembers a count
-    await KBIngestionHelper.cleanup_chroma_chunks_by_job(uuid4(), None, name, user_id=active_user.id)
+    await KBIngestionHelper.cleanup_chroma_chunks_by_job(job_id, None, name, user_id=active_user.id)
     assert await _chunks_on_record(kb_id) == 0
     await _upload(kb_id, backend=second)
     assert cluster.chunks
@@ -398,6 +433,30 @@ async def test_a_stats_refresh_on_another_cluster_keeps_the_count(cluster, activ
     kb_id, *_ = await _seed(active_user.id)
     await knowledge_base_service.update_stats(kb_id, chunks=0)
     assert await _chunks_on_record(kb_id) == 12
+
+
+async def test_an_upload_that_started_on_an_empty_kb_sees_chunks_added_meanwhile(cluster, active_user):
+    """Its connection moved while it was embedding, so writing would start a second copy elsewhere."""
+    kb_id, *_ = await _seed(active_user.id, chunks=0)
+    seen = []
+
+    class Embeddings:
+        async def aembed_documents(self, texts):
+            await _upload(kb_id)
+            return [[0.1] * 8 for _ in texts]
+
+    record = await knowledge_base_service.get_by_id(kb_id)
+    backend = await backend_for_record(record, embedding_function=Embeddings())
+    write = backend._target.add_embedded_documents
+
+    async def spy(docs):
+        seen.append(backend._target.recorded_chunks)
+        return await write(docs)
+
+    backend._target.add_embedded_documents = spy
+    await backend.add_documents([Document(id="late", page_content="late", metadata={"job_id": "k"})])
+    assert seen == [1]
+    assert "late" in cluster.chunks
 
 
 async def test_a_merge_counts_before_it_moves_chunks(cluster, active_user):

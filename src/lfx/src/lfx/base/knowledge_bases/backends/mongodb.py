@@ -1864,6 +1864,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         if isinstance(source, MongoAtlasBackend) and source._settings.uri == self._settings.uri:  # noqa: SLF001
             if source.store_location == self.store_location:
                 return await self.count()  # copying a KB onto itself changes nothing
+            await source._ensure_data_is_here()  # noqa: SLF001 - iter_documents does this for the other path
             source_collection = source._collection()  # noqa: SLF001 - same class
             await self._merger().merge_from(source_collection)
             return await source_collection.count_documents({})

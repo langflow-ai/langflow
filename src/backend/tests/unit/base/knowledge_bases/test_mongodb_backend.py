@@ -1425,6 +1425,23 @@ async def test_a_lost_index_is_rebuilt_only_for_the_stored_vectors(monkeypatch: 
     assert created == ([] if refused else [8])
 
 
+async def test_a_copy_from_a_moved_kb_is_refused(monkeypatch: pytest.MonkeyPatch):
+    """Its chunks are elsewhere, so copying nothing must not look like a finished copy."""
+    from lfx.base.knowledge_bases.backends.base import MissingDataError
+
+    class NoCollections:
+        async def list_collection_names(self, **_):
+            return []
+
+    monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+    source, target = (make_backend("mongodb://db.example.com") for _ in range(2))
+    target.kb_name = "another"
+    source.recorded_chunks = 3
+    monkeypatch.setattr(source, "_database", NoCollections)
+    with pytest.raises(MissingDataError):
+        await target.copy_from(source)
+
+
 async def _search_indexes(backend: MongoAtlasBackend) -> list[dict]:
     return [i async for i in await backend._collection().list_search_indexes()]
 

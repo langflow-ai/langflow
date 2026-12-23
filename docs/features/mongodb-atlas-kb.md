@@ -7,8 +7,8 @@ Atlas through `pymongo`'s `AsyncMongoClient` directly and does not build a
 LangChain vector store.
 
 This note records how the backend works, the decisions behind it, and its limits.
-The UI provider card is not part of this change, so the API is the way to create
-an Atlas knowledge base until it ships.
+The UI provider card is not part of this change. Until it ships, a server that has
+another default provider needs the API to create an Atlas knowledge base.
 
 ## Code layout
 
