@@ -28,10 +28,11 @@ For more information, see the [Lusor documentation](https://docs.lusor.ai/api-re
 
 ## Lusor Scrape
 
-This component opens an `app://` screen or HTTPS URL on a real phone and extracts structured data.
+This component opens an `app://` screen or HTTPS URL on a real phone and extracts structured data, or recovers an existing scrape task by `task_id` (`GET /v1/scrape/{task_id}`) when **Operation** is `status`.
 
 It outputs a [`Data`](/data-types#json) object containing the Lusor task response.
 When the response includes Markdown content in `data.markdown`, the component sets `text` to that Markdown.
+If polling times out or encounters a transient status failure, rerun the component with **Operation** set to `status` and the returned `task_id` instead of submitting a duplicate scrape.
 
 ### Lusor Scrape parameters
 
@@ -40,34 +41,39 @@ When the response includes Markdown content in `data.markdown`, the component se
 | Name | Type | Description |
 |------|------|-------------|
 | Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
-| URL or App Address (`url`) | String | Input parameter. Target `app://` screen address (for example `app://settings/general/about`) or HTTPS URL. |
+| Operation (`operation`) | String | Input parameter. One of `scrape` or `status`. Default: `scrape`. |
+| Task ID (`task_id`) | String | Input parameter. Existing scrape task ID required when **Operation** is `status`. |
+| URL or App Address (`url`) | String | Input parameter. Target `app://` screen address (for example `app://settings/general/about`) or HTTPS URL. Required when **Operation** is `scrape`. |
 | App (`app`) | String | Input parameter. Optional app name, package ID, or bundle ID. |
 | Formats (JSON) (`formats_json`) | String | Input parameter. Optional JSON array of formats such as `["markdown"]` or `[{"type":"json","schema":{}}]`. |
 | Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid` or `screen`). Default: `hybrid`. |
 | Device ID (`device`) | String | Input parameter. Target phone ID. Optional when the workspace has one phone. |
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
-| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task reaches a terminal status. Default: `true`. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task reaches a terminal status (`scrape` or `status`). Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
 
 ## Lusor Search
 
-This component searches TikTok, Instagram, or YouTube inside the real mobile app and extracts video captions, transcripts, and metadata.
+This component searches TikTok, Instagram, or YouTube inside the real mobile app and extracts video captions, transcripts, and metadata, or recovers an existing search task by `task_id` (`GET /v1/search/{task_id}`) when **Operation** is `status`.
 
 It outputs a [`Data`](/data-types#json) object containing the search task response.
+If polling times out or encounters a transient status failure, rerun the component with **Operation** set to `status` and the returned `task_id` instead of submitting a duplicate search.
 
 ### Lusor Search parameters
 
 | Name | Type | Description |
 |------|------|-------------|
 | Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
-| Search Query (`query`) | String | Input parameter. Query to search inside the mobile video app. |
-| App (`app`) | String | Input parameter. Target mobile app (`tiktok`, `instagram`, or `youtube`). Default: `tiktok`. |
+| Operation (`operation`) | String | Input parameter. One of `search` or `status`. Default: `search`. |
+| Task ID (`task_id`) | String | Input parameter. Existing search task ID required when **Operation** is `status`. |
+| Search Query (`query`) | String | Input parameter. Query to search inside the mobile video app. Required when **Operation** is `search`. |
+| App (`app`) | String | Input parameter. Target mobile app (`tiktok`, `instagram`, or `youtube`) when **Operation** is `search`. Default: `tiktok`. |
 | Video Limit (`limit`) | Integer | Input parameter. Maximum number of videos to return. Default: `3`. |
 | Format (`format_json`) | String | Input parameter. Optional format string or JSON object. |
 | Read Mode (`read_mode`) | String | Input parameter. Device reading mode (`hybrid` or `screen`). Default: `hybrid`. |
 | Device ID (`device`) | String | Input parameter. Target phone ID. |
 | Workspace ID (`workspace_id`) | String | Input parameter. Optional workspace ID override. |
-| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task finishes. Default: `true`. |
+| Wait for Completion (`wait`) | Boolean | Input parameter. Poll until the task finishes (`search` or `status`). Default: `true`. |
 | Timeout (seconds) (`timeout_seconds`) | Integer | Input parameter. Maximum time to wait for completion. Default: `180`. |
 
 ## Lusor Interact

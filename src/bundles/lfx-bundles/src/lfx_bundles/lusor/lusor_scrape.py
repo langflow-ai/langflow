@@ -22,10 +22,13 @@ from lfx_bundles.lusor.lusor_common import (
 
 
 class LusorScrapeComponent(Component):
-    """Open an ``app://`` screen or HTTPS URL on a real phone and extract data."""
+    """Open an ``app://`` screen or HTTPS URL on a real phone, or check scrape status by task ID."""
 
     display_name = "Lusor Scrape"
-    description = "Open an app:// screen or HTTPS URL on a real iPhone or Android phone and extract structured data."
+    description = (
+        "Open an app:// screen or HTTPS URL on a real iPhone or Android phone and extract structured data, "
+        "or check an existing scrape task by task ID."
+    )
     documentation = DOCUMENTATION_URL
     icon = "Lusor"
     name = "LusorScrape"
@@ -37,17 +40,37 @@ class LusorScrapeComponent(Component):
             info=API_KEY_INFO,
             required=True,
         ),
+        DropdownInput(
+            name="operation",
+            display_name="Operation",
+            options=["scrape", "status"],
+            value="scrape",
+            advanced=True,
+            tool_mode=True,
+        ),
+        MessageTextInput(
+            name="task_id",
+            display_name="Task ID",
+            value="",
+            info="Existing scrape task ID when Operation is status.",
+            advanced=True,
+            tool_mode=True,
+        ),
         MessageTextInput(
             name="url",
             display_name="URL or App Address",
-            info="Target app:// screen address (for example app://settings/general/about) or HTTPS URL.",
-            required=True,
+            info=(
+                "Target app:// screen address (for example app://settings/general/about) or HTTPS URL. "
+                "Required when Operation is scrape."
+            ),
+            required=False,
             tool_mode=True,
         ),
         StrInput(
             name="app",
             display_name="App",
             info="Optional app name, package ID, or bundle ID.",
+            required=False,
             advanced=True,
             tool_mode=True,
         ),
@@ -97,38 +120,53 @@ class LusorScrapeComponent(Component):
     ]
 
     def run_scrape(self) -> Data:
-        """Run a Lusor scrape task and return the response as a ``Data`` object."""
-        try:
-            url = str(self.url or "").strip()
-            if not url:
-                msg = "Enter a URL or app:// screen address to scrape."
-                raise ValueError(msg)
-            payload: dict[str, Any] = {"url": url}
-            if self.app:
-                payload["app"] = str(self.app).strip()
-            formats = parse_optional_json(self.formats_json, "formats_json")
-            if formats is not None:
-                payload["formats"] = formats
-            if self.read_mode:
-                payload["read"] = str(self.read_mode)
-            if self.device:
-                payload["device"] = str(self.device).strip()
-            workspace_id = str(self.workspace_id).strip() if self.workspace_id else None
-            if workspace_id:
-                payload["workspaceId"] = workspace_id
+        """Run a Lusor scrape task or check status by task_id and return the response as a ``Data`` object."""
+        operation = str(self.operation or "scrape").strip().lower()
+        workspace_id = str(self.workspace_id).strip() if self.workspace_id else None
 
+        try:
+            timeout = float(self.timeout_seconds if self.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS)
             with LusorRestClient(
                 api_key=self.api_key,
                 base_url=None,
             ) as client:
-                result = client.scrape(
-                    payload,
-                    wait=bool(self.wait),
-                    timeout_seconds=float(
-                        self.timeout_seconds if self.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS
-                    ),
-                    workspace_id=workspace_id,
-                )
+                if operation == "status":
+                    task_id = str(self.task_id or "").strip()
+                    if not task_id:
+                        msg = "task_id is required for scrape status."
+                        raise ValueError(msg)
+                    result = client.scrape_status(
+                        task_id,
+                        wait=bool(self.wait),
+                        timeout_seconds=timeout,
+                        workspace_id=workspace_id,
+                    )
+                elif operation == "scrape":
+                    url = str(self.url or "").strip()
+                    if not url:
+                        msg = "Enter a URL or app:// screen address to scrape."
+                        raise ValueError(msg)
+                    payload: dict[str, Any] = {"url": url}
+                    if self.app:
+                        payload["app"] = str(self.app).strip()
+                    formats = parse_optional_json(self.formats_json, "formats_json")
+                    if formats is not None:
+                        payload["formats"] = formats
+                    if self.read_mode:
+                        payload["read"] = str(self.read_mode)
+                    if self.device:
+                        payload["device"] = str(self.device).strip()
+                    if workspace_id:
+                        payload["workspaceId"] = workspace_id
+                    result = client.scrape(
+                        payload,
+                        wait=bool(self.wait),
+                        timeout_seconds=timeout,
+                        workspace_id=workspace_id,
+                    )
+                else:
+                    msg = f"Unsupported scrape operation {operation!r}."
+                    raise ValueError(msg)
         except (LusorClientError, ValueError, TypeError) as exc:
             logger.error(str(exc))
             self.status = str(exc)
