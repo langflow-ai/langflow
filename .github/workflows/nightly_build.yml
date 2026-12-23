@@ -337,10 +337,14 @@ jobs:
       nightly_tag: langflowai/langflow:${{ needs.create-nightly-tag.outputs.release_tag }}
     secrets: inherit
 
+  # Temporarily disabled: the webhook in LANGFLOW_ENG_SLACK_WEBHOOK_URL returns 404 (no_service),
+  # which failed this job and marked otherwise good nightlies as failed.
+  # To turn it back on, update that secret and restore this condition:
+  #   if: ${{ github.repository == 'langflow-ai/langflow' && !inputs.skip_slack && always() }}
   slack-notification:
     name: Send Slack Notification
     needs: [validate-inputs, create-nightly-tag, frontend-tests-linux, frontend-tests-windows, backend-unit-tests, stress-tests, release-nightly-build, db-migration-validation]
-    if: ${{ github.repository == 'langflow-ai/langflow' && !inputs.skip_slack && always() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Send failure notification to Slack

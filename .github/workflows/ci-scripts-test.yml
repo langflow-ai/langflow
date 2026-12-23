@@ -18,6 +18,7 @@ on:
       - ".github/workflows/sqlite-runtime.yml"
       - ".github/workflows/cross-bundle-test.yml"
       - ".github/workflows/release_bundles.yml"
+      - ".github/workflows/release_nightly.yml"
       - ".github/workflows/ci-scripts-test.yml"
       - ".github/workflows/conventional-labels.yml"
       - ".github/workflows/conventional-labels-on-validation.yml"
