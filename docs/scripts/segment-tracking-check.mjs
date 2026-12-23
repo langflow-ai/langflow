@@ -15,6 +15,7 @@ const LEGACY_USER_ID = "IBMid-ANONYMOUS";
 const START_PATH = "/get-started-installation";
 const NEXT_PATH = "/get-started-quickstart";
 const SUPPORT_PATH = "/contributing-github-issues";
+const FRAME_DELAY_MS = 100;
 
 const PRODUCT = {
   productTitle: "Langflow",
@@ -70,6 +71,20 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     userAgent:
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
   });
+  // Hold every animation frame back, as a busy page does. The docs write the new
+  // title in a frame, so a page view sent before it carries the previous title.
+  await context.addInitScript((delay) => {
+    const requestFrame = window.requestAnimationFrame.bind(window);
+    const scheduled = new Set();
+    let lastId = 0;
+    window.requestAnimationFrame = (callback) => {
+      const id = ++lastId;
+      scheduled.add(id);
+      setTimeout(() => requestFrame((time) => scheduled.delete(id) && callback(time)), delay);
+      return id;
+    };
+    window.cancelAnimationFrame = (id) => scheduled.delete(id);
+  }, FRAME_DELAY_MS);
   const page = await context.newPage();
   const sent = [];
   // Segment retries a failed request with the same messageId.
@@ -143,6 +158,11 @@ async function runScenario(browser, { name, returningVisitor = false }) {
   scenarioCheck(support?.event === "UI Interaction", "support link sends a UI Interaction");
   const supportPage = await waitForEvent((e) => e.type === "page" && e.properties?.path === SUPPORT_PATH);
   scenarioCheck(Boolean(supportPage), "support link opens the page it points to");
+  await page.waitForFunction((previous) => document.title !== previous, title);
+  scenarioCheck(
+    supportPage?.properties?.title === (await page.title()),
+    "support page view carries the title of the page it opens"
+  );
 
   for (const [label, event] of [["header link", social], ["page feedback", feedback], ["support link", support]]) {
     scenarioCheck(
