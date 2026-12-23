@@ -2776,6 +2776,109 @@ describe("useFlowStore", () => {
     });
   });
 
+  describe("buildFlow — approval-gated tool inside nested groups", () => {
+    const rows = (on: boolean) => [
+      { name: "fetch_content", approval_actions: on ? ["approve"] : [] },
+    ];
+    const field = (on: boolean, proxy?: { id: string; field: string }) => ({
+      type: "table",
+      show: true,
+      advanced: true,
+      value: rows(on),
+      ...(proxy ? { proxy } : {}),
+    });
+    const group = (
+      id: string,
+      child: AllNodeType,
+      template: Record<string, unknown>,
+    ) =>
+      ({
+        id,
+        type: "genericNode",
+        position: { x: 0, y: 0 },
+        data: {
+          id,
+          type: "GroupNode",
+          node: { template, flow: { data: { nodes: [child], edges: [] } } },
+        },
+      }) as unknown as AllNodeType;
+    // Same shape the backend flattens: {field}_{child_id} with a proxy to the child.
+    const twiceGrouped = (
+      leafOn: boolean,
+      innerOn: boolean,
+      outerOn: boolean,
+    ) => {
+      const leaf = {
+        ...mockNode,
+        id: "url",
+        data: {
+          id: "url",
+          type: "URLComponent",
+          node: { template: { tools_metadata: field(leafOn) } },
+        },
+      } as unknown as AllNodeType;
+      const inner = group("inner", leaf, {
+        tools_metadata_url: field(innerOn, {
+          id: "url",
+          field: "tools_metadata",
+        }),
+      });
+      return group("outer", inner, {
+        tools_metadata_url_inner: field(outerOn, {
+          id: "inner",
+          field: "tools_metadata_url",
+        }),
+      });
+    };
+    let runFlowHITL: jest.Mock;
+    let runFlowAGUI: jest.Mock;
+
+    beforeAll(() => {
+      const bridge = jest.requireMock(
+        "@/controllers/API/agui/run-flow-bridge",
+      ) as { runFlowAGUI: jest.Mock; runFlowHITL: jest.Mock };
+      runFlowHITL = bridge.runFlowHITL;
+      runFlowAGUI = bridge.runFlowAGUI;
+      const flowsManager = jest.requireMock("../flowsManagerStore") as {
+        default: {
+          __setCurrentFlow: (flow: { id: string; name: string }) => void;
+        };
+      };
+      flowsManager.default.__setCurrentFlow({ id: "flow-abc", name: "Tools" });
+    });
+
+    const build = async (node: AllNodeType) => {
+      runFlowHITL.mockReset();
+      runFlowAGUI.mockReset();
+      act(() => {
+        useFlowStore.setState({
+          nodes: [node],
+          edges: [],
+          buildInfo: null,
+          flowBuildStatus: {},
+          isBuilding: false,
+          componentsToUpdate: [],
+          playgroundPage: false,
+        });
+      });
+      await useFlowStore.getState().buildFlow({ session: "s1" });
+    };
+
+    it("runs in the background when the outer group turns approval on", async () => {
+      await build(twiceGrouped(false, false, true));
+
+      expect(runFlowHITL).toHaveBeenCalled();
+      expect(runFlowAGUI).not.toHaveBeenCalled();
+    });
+
+    it("does not pause when the outer group turns approval off over stale inner copies", async () => {
+      await build(twiceGrouped(true, true, false));
+
+      expect(runFlowAGUI).toHaveBeenCalled();
+      expect(runFlowHITL).not.toHaveBeenCalled();
+    });
+  });
+
   describe("setNode broken-edge warning", () => {
     const sourceHandle = scapedJSONStringfy({
       id: "hitl",
