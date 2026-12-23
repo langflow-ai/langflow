@@ -38,10 +38,12 @@ class DenyAllModelProviderPolicyService(BaseModelProviderPolicyService):
 
 
 @pytest.fixture
-def service_manager():
+def service_manager(tmp_path, monkeypatch):
     """Create a fresh ServiceManager for each test."""
     import asyncio
 
+    # The default folder belongs to the Langflow that this machine really uses.
+    monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(tmp_path))
     manager = ServiceManager()
     manager.register_service_class(ServiceType.SESSION_SERVICE, MockSessionService, override=True)
     yield manager
