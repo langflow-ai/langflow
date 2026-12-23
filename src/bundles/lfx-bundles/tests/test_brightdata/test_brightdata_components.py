@@ -76,8 +76,16 @@ def _make(component_class: type[Component], **values) -> Any:
     return component
 
 
+@contextlib.contextmanager
 def _mock_api(*responses):
-    return patch("httpx.Client.request", side_effect=list(responses))
+    """Serve the responses in order to both httpx clients, and record every request in one mock."""
+    with patch("httpx.Client.request", side_effect=list(responses)) as request:
+
+        async def async_request(_client, *args, **kwargs):
+            return request(*args, **kwargs)
+
+        with patch("httpx.AsyncClient.request", async_request):
+            yield request
 
 
 @pytest.fixture(autouse=True)
@@ -432,33 +440,34 @@ class TestRunScraper:
         assert result.data["records"] == [{"title": "Mug"}]
 
     @pytest.mark.parametrize(
-        ("wait_seconds", "expected_timeouts"),
-        [(5, []), (6, [1.0]), (20, [15.0]), (90, [60.0, 20.0])],
+        ("wait_seconds", "expected_limits"),
+        [(5, []), (6, [1.0]), (20, [15.0]), (90, [85.0])],
     )
     def test_slow_status_checks_do_not_outlast_the_wait(
-        self, monkeypatch, wait_seconds: int, expected_timeouts: list[float]
+        self, monkeypatch, wait_seconds: int, expected_limits: list[float]
     ) -> None:
         clock = SimpleNamespace(now=0.0)
         clock.monotonic = lambda: clock.now
         clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
-        timeouts = []
+        limits = []
 
-        def slow_get_run(_api_key, _snapshot_id, timeout):
-            timeouts.append(timeout)
-            clock.now += timeout
+        def slow_get_run(_api_key, _snapshot_id, seconds):
+            limits.append(seconds)
+            clock.now += seconds
             msg = "Bright Data did not answer."
             raise BrightDataAPIError(msg)
 
         monkeypatch.setattr(brightdata_scraper_api, "time", clock)
-        monkeypatch.setattr(brightdata_scraper_api, "get_run", slow_get_run)
+        monkeypatch.setattr(brightdata_scraper_api, "get_run_within", slow_get_run)
         run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", wait_seconds)
         assert run["status"] == "running"
         assert run["snapshot_id"] == "sd_1"
-        assert timeouts == expected_timeouts
+        assert limits == expected_limits
         assert clock.now == wait_seconds
 
-    def test_slow_chunked_response_does_not_outlast_the_wait(self, monkeypatch) -> None:
+    def test_slow_chunked_response_is_cancelled_at_the_limit(self, monkeypatch) -> None:
         stop = threading.Event()
+        disconnected = threading.Event()
 
         class SlowHandler(BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.1"
@@ -468,12 +477,14 @@ class TestRunScraper:
                 self.send_header("Transfer-Encoding", "chunked")
                 self.end_headers()
                 # Each chunk arrives well within the timeout, but the whole response takes 5 seconds.
-                with contextlib.suppress(OSError):
+                try:
                     for chunk in [b"["] + [b" "] * 48 + [b"]"]:
                         self.wfile.write(b"1\r\n" + chunk + b"\r\n")
                         if stop.wait(0.1):
                             return
                     self.wfile.write(b"0\r\n\r\n")
+                except OSError:
+                    disconnected.set()
 
             def log_message(self, *_args) -> None:
                 pass
@@ -487,6 +498,8 @@ class TestRunScraper:
             started = time.monotonic()
             run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", 1)
             elapsed = time.monotonic() - started
+            # The request must end with the wait, not continue in the background.
+            assert disconnected.wait(2)
         finally:
             stop.set()
             server.shutdown()

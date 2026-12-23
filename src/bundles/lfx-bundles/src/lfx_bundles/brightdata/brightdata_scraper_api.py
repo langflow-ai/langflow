@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
-from concurrent import futures
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from urllib.parse import quote, urlsplit
 
@@ -14,6 +15,7 @@ from lfx.schema.data import Data
 from lfx_bundles.brightdata.brightdata_common import (
     DOCUMENTATION_URL,
     BrightDataAPIError,
+    brightdata_get,
     brightdata_request,
     json_body,
     text_value,
@@ -213,15 +215,11 @@ def _result(snapshot_id: str, status: str, rows: list[dict[str, Any]]) -> dict[s
     }
 
 
-def get_run(api_key: Any, snapshot_id: str, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
-    """Return the state of a run, with its records once it is ready."""
-    response = brightdata_request(
-        "GET",
-        f"/datasets/v3/snapshot/{quote(snapshot_id, safe='')}",
-        api_key=api_key,
-        timeout=timeout,
-        params={"format": "json"},
-    )
+def _snapshot_request(snapshot_id: str) -> tuple[str, dict[str, Any]]:
+    return f"/datasets/v3/snapshot/{quote(snapshot_id, safe='')}", {"format": "json"}
+
+
+def _read_run(snapshot_id: str, response: httpx.Response) -> dict[str, Any]:
     if response.status_code == 202:  # noqa: PLR2004
         return _result(snapshot_id, "running", [])
     body = json_body(response)
@@ -236,20 +234,31 @@ def get_run(api_key: Any, snapshot_id: str, timeout: float = REQUEST_TIMEOUT_SEC
     return _result(snapshot_id, "ready", [row for row in rows if isinstance(row, dict)])
 
 
-def _get_run_within(api_key: Any, snapshot_id: str, seconds: float) -> dict[str, Any]:
+def get_run(api_key: Any, snapshot_id: str) -> dict[str, Any]:
+    """Return the state of a run, with its records once it is ready."""
+    path, params = _snapshot_request(snapshot_id)
+    return _read_run(snapshot_id, brightdata_request("GET", path, api_key=api_key, params=params))
+
+
+def get_run_within(api_key: Any, snapshot_id: str, seconds: float) -> dict[str, Any]:
     """Return the state of a run, or a running state when the whole answer takes longer than ``seconds``.
 
-    The httpx timeout applies to each read, so a response that arrives slowly can outlast it. The
-    request runs in a thread to limit the total time. A request that is given up ends on its own.
+    An httpx timeout applies to each read, so a response that arrives slowly can outlast it. This
+    cancels the request at the limit, which also closes its connection.
     """
-    pool = futures.ThreadPoolExecutor(max_workers=1)
+    path, params = _snapshot_request(snapshot_id)
+
+    async def fetch() -> httpx.Response:
+        timeout = min(seconds, REQUEST_TIMEOUT_SECONDS)
+        return await asyncio.wait_for(brightdata_get(path, api_key=api_key, timeout=timeout, params=params), seconds)
+
     try:
-        request = pool.submit(get_run, api_key, snapshot_id, timeout=min(seconds, REQUEST_TIMEOUT_SECONDS))
-        return request.result(timeout=seconds)
-    except futures.TimeoutError:
+        # The caller's thread may already run an event loop, so the request gets a thread of its own.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            response = pool.submit(asyncio.run, fetch()).result()
+    except asyncio.TimeoutError:
         return _result(snapshot_id, "running", [])
-    finally:
-        pool.shutdown(wait=False)
+    return _read_run(snapshot_id, response)
 
 
 def wait_for_run(api_key: Any, snapshot_id: str, wait_seconds: float) -> dict[str, Any]:
@@ -261,7 +270,7 @@ def wait_for_run(api_key: Any, snapshot_id: str, wait_seconds: float) -> dict[st
         if remaining <= 0:
             break
         try:
-            run = _get_run_within(api_key, snapshot_id, remaining)
+            run = get_run_within(api_key, snapshot_id, remaining)
         except BrightDataAPIError as exc:
             if exc.is_temporary:
                 continue

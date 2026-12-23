@@ -9,10 +9,14 @@ sent without the key.
 from __future__ import annotations
 
 import time
-from typing import Any
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 import httpx
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 API_BASE_URL = "https://api.brightdata.com"
 DOCUMENTATION_URL = "https://docs.brightdata.com"
@@ -108,6 +112,37 @@ def _error_message(response: httpx.Response, api_key: str) -> str:
     return f"{label}: {detail}" if detail else label
 
 
+def _auth_headers(key: str) -> dict[str, str]:
+    """Return the request headers, or raise when the key is missing or malformed."""
+    if not key:
+        msg = f"Enter a Bright Data API key. Create one at {API_KEYS_URL}"
+        raise BrightDataAPIError(msg, 401)
+    # httpx echoes a header value it cannot encode, which would put the key in the error text.
+    if not key.isascii() or not key.isprintable() or " " in key:
+        msg = "The Bright Data API key contains characters that are not allowed. Copy it again."
+        raise BrightDataAPIError(msg, 401)
+    return {"Authorization": f"Bearer {key}", "User-Agent": _USER_AGENT}
+
+
+@contextmanager
+def _transport_errors(key: str, timeout: float) -> Generator[None, None, None]:
+    """Raise httpx transport errors as ``BrightDataAPIError``."""
+    try:
+        yield
+    except httpx.TimeoutException as exc:
+        msg = f"Bright Data did not answer within {timeout:g} seconds."
+        raise BrightDataAPIError(msg) from exc
+    except httpx.RequestError as exc:
+        msg = f"Could not reach the Bright Data API: {type(exc).__name__}: {_redact(str(exc), key)}"
+        raise BrightDataAPIError(msg) from exc
+
+
+def _require_success(response: httpx.Response, key: str) -> httpx.Response:
+    if not response.is_success:
+        raise BrightDataAPIError(_error_message(response, key), response.status_code)
+    return response
+
+
 def brightdata_request(
     method: str,
     path: str,
@@ -123,26 +158,24 @@ def brightdata_request(
         BrightDataAPIError: On a missing or malformed key, a transport error, or a non-2xx status.
     """
     key = secret_value(api_key)
-    if not key:
-        msg = f"Enter a Bright Data API key. Create one at {API_KEYS_URL}"
-        raise BrightDataAPIError(msg, 401)
-    # httpx echoes a header value it cannot encode, which would put the key in the error text.
-    if not key.isascii() or not key.isprintable() or " " in key:
-        msg = "The Bright Data API key contains characters that are not allowed. Copy it again."
-        raise BrightDataAPIError(msg, 401)
-    headers = {"Authorization": f"Bearer {key}", "User-Agent": _USER_AGENT}
-    try:
-        with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-            response = client.request(method, f"{API_BASE_URL}{path}", params=params, json=json, headers=headers)
-    except httpx.TimeoutException as exc:
-        msg = f"Bright Data did not answer within {timeout:g} seconds."
-        raise BrightDataAPIError(msg) from exc
-    except httpx.RequestError as exc:
-        msg = f"Could not reach the Bright Data API: {type(exc).__name__}: {_redact(str(exc), key)}"
-        raise BrightDataAPIError(msg) from exc
-    if not response.is_success:
-        raise BrightDataAPIError(_error_message(response, key), response.status_code)
-    return response
+    headers = _auth_headers(key)
+    with _transport_errors(key, timeout), httpx.Client(timeout=timeout, follow_redirects=False) as client:
+        response = client.request(method, f"{API_BASE_URL}{path}", params=params, json=json, headers=headers)
+    return _require_success(response, key)
+
+
+async def brightdata_get(path: str, *, api_key: Any, timeout: float, params: dict[str, Any]) -> httpx.Response:
+    """Send a GET request like ``brightdata_request``, but one that can be cancelled.
+
+    Raises:
+        BrightDataAPIError: On a missing or malformed key, a transport error, or a non-2xx status.
+    """
+    key = secret_value(api_key)
+    headers = _auth_headers(key)
+    with _transport_errors(key, timeout):
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=False) as client:
+            response = await client.request("GET", f"{API_BASE_URL}{path}", params=params, headers=headers)
+    return _require_success(response, key)
 
 
 def json_body(response: httpx.Response) -> Any:
