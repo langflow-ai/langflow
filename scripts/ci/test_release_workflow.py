@@ -3,11 +3,19 @@
 from __future__ import annotations
 
 import ast
+import http.client
+import io
+import json
 import os
 import re
 import shlex
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.request
+import zipfile
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -443,3 +451,94 @@ def test_sqlite_runtime_workflow_references_existing_tests() -> None:
     workflow = (WORKFLOWS_DIR / "sqlite-runtime.yml").read_text(encoding="utf-8")
     for path in re.findall(r"(?:src|scripts)/[\w/]+test_[\w]+\.py", workflow):
         assert (WORKFLOWS_DIR.parents[1] / path).is_file(), path
+
+
+def _nightly_bundle_plan_script() -> str:
+    """Return the Python that decides which bundle wheels the nightly uploads."""
+    nightly = yaml.safe_load(NIGHTLY_WORKFLOW_PATH.read_text(encoding="utf-8"))
+    run = next(
+        step["run"]
+        for step in nightly["jobs"]["publish-nightly-bundles"]["steps"]
+        if step["name"] == "Publish bundle dependencies to PyPI"
+    )
+    match = re.search(r"<<'PY'\n(.*?)\nPY\n", run, re.DOTALL)
+    assert match is not None
+    return match.group(1)
+
+
+def _run_nightly_bundle_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, responses: list[object]) -> list[str]:
+    """Run the plan for one lfx-demo 1.1.0 wheel, answering each PyPI lookup from responses."""
+    wheel = tmp_path / "lfx_demo-1.1.0-py3-none-any.whl"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("lfx_demo-1.1.0.dist-info/METADATA", "Metadata-Version: 2.4\nName: lfx-demo\nVersion: 1.1.0\n")
+    (tmp_path / "pyproject.toml").write_text('[project]\ndependencies = ["lfx-demo>=1.0"]\n', encoding="utf-8")
+
+    lookups: list[str] = []
+
+    def fake_urlopen(url: str, timeout: float) -> io.BytesIO:
+        assert timeout
+        lookups.append(url)
+        response = responses[len(lookups) - 1]
+        if isinstance(response, Exception):
+            raise response
+        return io.BytesIO(json.dumps(response).encode())
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["-", wheel.name])
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    exec(compile(_nightly_bundle_plan_script(), "publish-plan", "exec"), {"__name__": "__main__"})  # noqa: S102
+    return lookups
+
+
+def _pypi_http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://pypi.org/pypi/lfx-demo/json", code, "error", Message(), None)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        urllib.error.URLError(TimeoutError("_ssl.c:1015: The handshake operation timed out")),
+        TimeoutError("The read operation timed out"),
+        ConnectionResetError("Connection reset by peer"),
+        http.client.IncompleteRead(b""),
+        _pypi_http_error(429),
+        _pypi_http_error(503),
+    ],
+    ids=["handshake-timeout", "read-timeout", "reset", "truncated", "http-429", "http-503"],
+)
+@pytest.mark.parametrize(("published", "expected"), [("1.0.0", True), ("1.1.0", False)])
+def test_nightly_bundle_plan_retries_transient_pypi_errors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    error: Exception,
+    published: str,
+    expected: bool,  # noqa: FBT001
+) -> None:
+    lookups = _run_nightly_bundle_plan(tmp_path, monkeypatch, [error, error, {"releases": {published: []}}])
+
+    assert len(lookups) == 3
+    assert capsys.readouterr().out.split() == (["lfx_demo-1.1.0-py3-none-any.whl"] if expected else [])
+
+
+def test_nightly_bundle_plan_fails_when_pypi_stays_unreachable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = urllib.error.URLError(TimeoutError("The handshake operation timed out"))
+
+    with pytest.raises(urllib.error.URLError):
+        _run_nightly_bundle_plan(tmp_path, monkeypatch, [error] * 5)
+
+    assert capsys.readouterr().out == ""
+
+
+def test_nightly_bundle_plan_does_not_retry_definitive_pypi_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    lookups = _run_nightly_bundle_plan(tmp_path, monkeypatch, [_pypi_http_error(404)])
+    assert len(lookups) == 1
+    assert capsys.readouterr().out.split() == ["lfx_demo-1.1.0-py3-none-any.whl"]
+
+    with pytest.raises(urllib.error.HTTPError):
+        _run_nightly_bundle_plan(tmp_path, monkeypatch, [_pypi_http_error(403)])
