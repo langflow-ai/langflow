@@ -147,6 +147,12 @@ async def _revalidate_actor(job: Job) -> None:
     """
     if job.type not in {JobType.WORKFLOW, JobType.EVALUATION} or job.user_id is None:
         return
+    if not get_settings_service().auth_settings.AUTHZ_ENABLED:
+        # With RBAC enforcement disabled, ensure_flow_permission allows by
+        # design and there is no share to downgrade; revalidating would only
+        # add a user-existence/active check that synthetic actors (e.g. A2A
+        # public-access jobs) do not satisfy.
+        return
     from langflow.services.authorization.actions import FlowAction
     from langflow.services.authorization.guards import ensure_flow_permission
 
