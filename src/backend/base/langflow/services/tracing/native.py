@@ -205,8 +205,10 @@ class NativeTracer(BaseTracer):
         output_data: dict[str, Any] = {}
         if outputs:
             output_data.update(outputs)
-        if error:
-            output_data["error"] = str(error)
+        # Some exceptions have no message, and a span without an error text counts as a success.
+        error_text = (str(error) or type(error).__name__) if error else None
+        if error_text:
+            output_data["error"] = error_text
         if logs:
             output_data["logs"] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
 
@@ -230,7 +232,7 @@ class NativeTracer(BaseTracer):
                 start_time=start_time,
                 end_time=end_time,
                 latency_ms=latency_ms,
-                error=str(error) if error else None,
+                error=error_text,
                 attributes=attributes,
                 span_source="component",
             )

@@ -122,9 +122,12 @@ class NativeCallbackHandler(BaseCallbackHandler):
         """
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
+        # Some exceptions have no message, and a span without an error text counts as a success. A CancelledError
+        # isn't an Exception and keeps its empty text: a run that someone stopped didn't fail.
+        fallback = type(error).__name__ if isinstance(error, Exception) else ""
         self.tracer.end_langchain_span(
             span_id=span_id,
-            error=None if self._is_graph_interrupt(error) else str(error),
+            error=None if self._is_graph_interrupt(error) else str(error) or fallback,
             latency_ms=latency_ms,
         )
         self._cleanup_run(run_id)
