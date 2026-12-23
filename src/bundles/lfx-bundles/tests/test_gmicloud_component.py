@@ -2,9 +2,13 @@
 
 import os
 from copy import deepcopy
+from pathlib import Path
 
 import httpx
+import lfx_bundles.gmicloud as bundle
 import pytest
+from lfx.extension.loader._detection import collect_component_classes
+from lfx.extension.loader._discovery import import_bundle_module, iter_bundle_python_files
 from lfx_bundles.gmicloud.gmicloud import (
     GMI_CLOUD_API_BASE,
     GMI_CLOUD_MODELS,
@@ -37,6 +41,17 @@ def build_config() -> dict:
 
 def mock_get(monkeypatch, client: httpx.Client) -> None:
     monkeypatch.setattr(f"{MODULE}.httpx.get", client.get)
+
+
+def test_component_is_exported_and_discoverable():
+    assert bundle.__all__ == ["GMICloudModelComponent"]
+    assert bundle.GMICloudModelComponent is GMICloudModelComponent
+    discovered = set()
+    for path in iter_bundle_python_files(Path(bundle.__file__).parent):
+        module, error, _cause = import_bundle_module(f"lfx_bundles.gmicloud.{path.stem}", path)
+        assert error is None
+        discovered.update(item.__name__ for item in collect_component_classes(module))
+    assert discovered == {"GMICloudModelComponent"}
 
 
 def test_offers_open_weight_defaults_before_a_key_is_set():
