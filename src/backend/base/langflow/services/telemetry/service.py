@@ -7,6 +7,7 @@ import platform
 import traceback
 import uuid
 from datetime import datetime, timezone
+from time import monotonic
 from typing import TYPE_CHECKING
 
 import httpx
@@ -83,7 +84,7 @@ class TelemetryService(Service):
         self.client: httpx.AsyncClient | None = None
         self.running = False
         self._stopping = False
-        self._start_time = datetime.now(timezone.utc)
+        self._start_time = monotonic()
 
         self.ot = OpenTelemetry(prometheus_enabled=settings_service.settings.prometheus_enabled)
         self.architecture: str | None = None
@@ -183,7 +184,8 @@ class TelemetryService(Service):
         await self._queue_event((self.send_telemetry_data, payload, "deployment_run"))
 
     async def log_package_shutdown(self) -> None:
-        payload = ShutdownPayload(time_running=(datetime.now(timezone.utc) - self._start_time).seconds)
+        elapsed = monotonic() - self._start_time
+        payload = ShutdownPayload(time_running=int(elapsed))
         await self._queue_event((self.send_telemetry_data, payload, "shutdown"))
 
     async def _queue_event(self, payload) -> None:
@@ -287,7 +289,7 @@ class TelemetryService(Service):
             return
         try:
             self.running = True
-            self._start_time = datetime.now(timezone.utc)
+            self._start_time = monotonic()
             self.client = httpx.AsyncClient(timeout=10.0)
             self.worker_task = asyncio.create_task(self.telemetry_worker())
             self.log_package_version_task = asyncio.create_task(self.log_package_version())
