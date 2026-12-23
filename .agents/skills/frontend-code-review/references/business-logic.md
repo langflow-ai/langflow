@@ -163,7 +163,7 @@ Category: Business Logic
 Node fields have different visibility rules depending on where they are rendered. Understanding these rules is critical when modifying field display logic:
 
 - **Canvas view**: Shows non-advanced, non-hidden fields. Controlled by `isCanvasVisible()` in `src/frontend/src/CustomNodes/helpers/parameter-filtering.ts`.
-- **Inspection panel**: Shows only advanced fields. Controlled by `shouldRenderInspectionPanelField()` in the same file.
+- **Inspection panel**: Lists manageable parameters (regardless of `advanced`). Controlled by `isManageableParameter()` in the same file.
 - **`showNode` flag**: Defaults to `true`. When set to `false`, fields receive the `hidden` CSS class rather than being removed from the DOM.
 
 When adding new fields or modifying visibility logic, ensure both canvas and inspection panel rendering paths are considered.
@@ -177,15 +177,15 @@ if (!field.advanced) {
 }
 
 // Right -- check the appropriate visibility function for the context
-import { isCanvasVisible, shouldRenderInspectionPanelField } from "@/CustomNodes/helpers/parameter-filtering";
+import { isCanvasVisible, isManageableParameter } from "@/CustomNodes/helpers/parameter-filtering";
 
 // In canvas context
-if (isCanvasVisible(field)) {
+if (isCanvasVisible(field, isToolMode)) {
   return <FieldComponent />;
 }
 
 // In inspection panel context
-if (shouldRenderInspectionPanelField(field)) {
+if (isManageableParameter(fieldName, field, isToolMode)) {
   return <FieldComponent />;
 }
 ```
