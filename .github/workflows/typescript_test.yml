@@ -566,7 +566,7 @@ jobs:
         shell: bash
         env:
           EXPECTED_REPORTS: ${{ needs.determine-test-suite.outputs.shard_count }}
-          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ runner.temp }}/playwright-report.json
+          PLAYWRIGHT_JSON_OUTPUT_NAME: ${{ github.workspace }}/playwright-report.json
         working-directory: ./src/frontend
         run: |
           set -euo pipefail
@@ -643,6 +643,14 @@ jobs:
           fi
           exit "$checker_status"
 
+      - name: Summarize merged Playwright results
+        if: ${{ !cancelled() && steps.validate.outputs.report_json == 'true' }}
+        continue-on-error: true
+        uses: Mattbusel/throng/actions/test-summary@5fc62f88f474d9072680c1f35a4ecf9566f3611a
+        with:
+          report: playwright-report.json
+          token: ""
+
       - name: Upload merged HTML report
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
@@ -659,7 +667,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: json-report-${{ runner.os }}-attempt-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/playwright-report.json
+          path: ${{ github.workspace }}/playwright-report.json
           if-no-files-found: error
           retention-days: 30
 
