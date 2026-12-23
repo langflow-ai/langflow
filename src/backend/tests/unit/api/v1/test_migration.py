@@ -504,6 +504,20 @@ async def test_remote_knowledge_bases_list_their_variable_names_and_never_a_valu
     assert "atlas-pass-7f3a" not in json.dumps(migration)
 
 
+async def test_mongodb_atlas_is_listed_before_its_first_knowledge_base(
+    client, logged_in_headers_super_user, monkeypatch
+):
+    """With no other store set up, the new instance would refuse to start in production without it."""
+    monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+    migration = await _migration(client, logged_in_headers_super_user)
+
+    assert migration["instance"]["knowledge_bases"]["environment_variables"] == [
+        "MONGODB_ATLAS_DB_NAME",
+        "MONGODB_ATLAS_URI",
+    ]
+
+
 async def test_files_stored_here_keep_the_copy_step(client, logged_in_headers_super_user, active_super_user):
     await _add_file_without_bytes(active_super_user.id)
 

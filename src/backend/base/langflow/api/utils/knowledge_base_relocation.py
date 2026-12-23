@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from contextlib import contextmanager, suppress
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -28,7 +28,7 @@ from lfx.base.knowledge_bases.backends import BackendType, create_backend, get_b
 from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
 from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasSimilarity
 from lfx.log.logger import logger
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlmodel import select, update
 
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
@@ -37,7 +37,7 @@ from langflow.services.deps import session_scope
 from langflow.services.knowledge_base_storage.runtime import StorageUnavailableError, operation, unfenced_backend
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncGenerator, Callable, Iterator
     from uuid import UUID
 
     from lfx.base.knowledge_bases.backends import BaseVectorStoreBackend
@@ -371,14 +371,15 @@ async def _drop_partial_target(
     try:
         if await _row_since_read(record) == "deleted":
             # A store is named after its owner and KB, so a KB created meanwhile under the same name uses this one.
-            if await _name_was_reused(record, BackendType(target.backend_type)):
-                result.warnings.append(
-                    f"left the copied target in place: a new knowledge base named {record.name!r} uses it now, "
-                    "and it may hold some of the deleted one's chunks"
-                )
-                return
-            # No row is left to point at the store, and a later KB of the same name would inherit it.
-            await target.delete_collection()
+            async with _holding_the_name(record):
+                if await _name_was_reused(record, BackendType(target.backend_type)):
+                    result.warnings.append(
+                        f"left the copied target in place: a new knowledge base named {record.name!r} uses it now, "
+                        "and it may hold some of the deleted one's chunks"
+                    )
+                    return
+                # No row is left to point at the store, and a later KB of the same name would inherit it.
+                await target.delete_collection()
             return
         async with operation(record):
             await target.delete_collection()
@@ -602,6 +603,23 @@ async def _row_since_read(record: KnowledgeBaseRecord) -> Literal["deleted", "ch
     # The columns the repoint needs unchanged.
     routing = ("user_id", "name", "backend_type", "backend_config", "storage_generation", "storage_state")
     return "changed" if any(getattr(row, column) != getattr(record, column) for column in routing) else None
+
+
+@asynccontextmanager
+async def _holding_the_name(record: KnowledgeBaseRecord) -> AsyncGenerator[None]:
+    """Make a create with ``record``'s owner and name wait until this ends.
+
+    The row added here is never committed. The unique constraint on owner and name makes the
+    other create wait for it, and rolling it back lets that create go on.
+    """
+    async with session_scope() as session:
+        session.add(KnowledgeBaseRecord(user_id=record.user_id, name=record.name))
+        with suppress(IntegrityError):  # a row already has the name, so no other create can take it
+            await session.flush()
+        try:
+            yield
+        finally:
+            await session.rollback()
 
 
 async def _name_was_reused(record: KnowledgeBaseRecord, backend_type: BackendType) -> bool:

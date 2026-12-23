@@ -9,6 +9,7 @@ list in the plan.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import math
 import os
@@ -251,6 +252,37 @@ class TestOverlappingRuns:
             return
         assert store["chunks"]["new"] == "the new KB's chunk"
         assert any("a new knowledge base named" in warning for warning in result.warnings)
+
+    async def test_a_new_kb_with_the_same_name_waits_for_the_cleanup(self, active_user, monkeypatch):
+        """Created between the cleanup's check and its drop, it would lose the chunks it had written."""
+        from pymongo.errors import AutoReconnect
+
+        record, _ = await _seed_sqlite_kb(active_user.id, 4)
+        created: list[asyncio.Task] = []
+        finished_first: list[bool] = []
+
+        class Target(_SharedTarget):
+            async def delete_collection(self) -> None:
+                create = knowledge_base_service.create_record(
+                    user_id=active_user.id, name=record.name, model_selection=MODEL, backend_type="mongodb"
+                )
+                created.append(asyncio.create_task(create))
+                done, _ = await asyncio.wait(created, timeout=1)
+                finished_first.append(bool(done))
+                await super().delete_collection()
+
+        async def someone_deletes_it():
+            await knowledge_base_service.delete_record(record.id)
+            msg = "connection reset by peer"
+            raise AutoReconnect(msg)
+
+        store: dict = {}
+        result = await self._run(monkeypatch, record, Target(store, after_batch=someone_deletes_it))
+
+        assert result.warnings == []
+        assert "chunks" not in store
+        assert finished_first == [False]
+        assert (await created[0]).name == record.name  # it only had to wait
 
 
 # ---- live: Atlas Local ----------------------------------------------------------
