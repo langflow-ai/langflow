@@ -9,7 +9,7 @@ import McpIcon from '@site/static/logos/mcp-icon.svg';
 import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 
-This guide demonstrates how to [use Langflow as an MCP client](./mcp-client.mdx) by using the [**MCP Tools** component](/mcp-tools) to connect [Claude-Mem](https://github.com/thedotmack/claude-mem) (`claude-mem@17.18.1`) in an agent flow.
+This guide demonstrates how to [use Langflow as an MCP client](./mcp-client.mdx) by using the [**MCP Tools** Component](/mcp-tools) to connect [Claude-Mem](https://github.com/thedotmack/claude-mem) (`claude-mem@17.18.1`) in an agent Flow.
 
 Claude-Mem provides local-first persistent memory over MCP, storing session observations and project decisions locally in SQLite with FTS5 hybrid search. When launched locally over `stdio`, it requires no cloud account or static API key.
 
@@ -19,17 +19,17 @@ Claude-Mem also offers a hosted Streamable HTTP endpoint at `https://cmem.ai/api
 
 ## Prerequisites
 
-1. Install an LTS release of [Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm) so `npx` is available on your Langflow host.
+1. Install an LTS release of [Node.js](https://docs.npmjs.com/downloading-and-installing-node-js-and-npm) (20.19+ or 22.12+) so `npx` is available on your Langflow host, and install [Bun](https://bun.sh) for the Claude-Mem background worker (`search`, `timeline`, `get_observations`, and `save_memory` rely on the Bun-powered worker). For Docker deployments, install both Node.js and Bun inside the Langflow container image.
 
 <PartialMcpNodeTip />
 
-2. Have a language model API key ready for the **Agent** component (for example, an OpenAI or Anthropic API key).
+2. Have a language model API key ready for the **Agent** Component (for example, an OpenAI or Anthropic API key).
 
 ## Register and connect the Claude-Mem MCP server
 
-1. Create a flow based on the **Simple Agent** template, or open an existing agent flow.
+1. Create a Flow based on the **Simple Agent** template, or open an existing agent Flow.
 
-2. If you started from **Simple Agent**, remove any default tools you don't need from the flow.
+2. If you started from **Simple Agent**, remove any default tools you don't need from the Flow.
 
 3. Register the Claude-Mem MCP server from the <McpIcon /> **MCP** sidebar (click <Icon name="Plus" aria-hidden="true" /> **Add MCP Server**) or from **Settings** > **MCP Servers** using either **JSON** or **STDIO** mode:
 
@@ -65,11 +65,11 @@ Claude-Mem also offers a hosted Streamable HTTP endpoint at `https://cmem.ai/api
 </TabItem>
 </Tabs>
 
-4. From the <McpIcon /> **MCP** sidebar, drag the **claude-mem** server onto the canvas to add an **MCP Tools** component configured for Claude-Mem.
+4. From the <McpIcon /> **MCP** sidebar, drag the **claude-mem** server onto the canvas to add an **MCP Tools** Component configured for Claude-Mem.
 
-5. In the component's header menu, enable **Tool Mode** so the component exposes a **Toolset** port, and then connect **Toolset** to the **Agent** component's **Tools** port.
+5. In the Component's header menu, enable **Tool Mode** so the Component exposes a **Toolset** port, and then connect **Toolset** to the **Agent** Component's **Tools** port.
 
-6. Configure your **Agent** component's **Model Provider**, **Model Name**, and **API Key** fields.
+6. Configure your **Agent** Component's **Model Provider**, **Model Name**, and **API Key** fields.
 
 ## Test the connection in the Playground
 
@@ -78,11 +78,11 @@ Claude-Mem also offers a hosted Streamable HTTP endpoint at `https://cmem.ai/api
    - `Save a memory that we switched our session store to SQLite WAL mode.`
    - `Search past observations for our session store decision.`
 
-The **Agent** component invokes the Claude-Mem MCP tools over `stdio` and returns results from your local memory store.
+The **Agent** Component invokes the Claude-Mem MCP tools over `stdio` and returns results from your local memory store.
 
 ## See also
 
 - [Use Langflow as an MCP client](./mcp-client.mdx)
-- [MCP Tools component](/mcp-tools)
+- [MCP Tools Component](/mcp-tools)
 - [Use Langflow as an MCP server](/mcp-server)
 - [Connect an Astra DB MCP server to Langflow](./mcp-component-astra.mdx)
