@@ -1,6 +1,7 @@
 import ntpath
 import os
 import re
+import shutil
 import stat
 import tempfile
 from contextlib import ExitStack, asynccontextmanager
@@ -369,7 +370,7 @@ class GitLoaderComponent(Component):
             yield temp_dir
         finally:
             if temp_dir:
-                await anyio.Path(temp_dir).rmdir()
+                await anyio.to_thread.run_sync(lambda: shutil.rmtree(temp_dir, ignore_errors=True))
 
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None) -> dict:
         # Hide fields by default
