@@ -65,9 +65,9 @@ class SegmentTransport:
     def start(self) -> None:
         if self.running or not self.enabled:
             return
+        self.client = httpx.AsyncClient(timeout=10.0)
         self.running = True
         self.stopping = False
-        self.client = httpx.AsyncClient(timeout=10.0)
         self.worker_task = asyncio.create_task(self._worker())
 
     async def enqueue(

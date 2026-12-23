@@ -178,6 +178,25 @@ def test_restart_on_another_event_loop_sends_again(tmp_path, captured_requests) 
 
 
 @pytest.mark.asyncio
+async def test_stop_does_not_wait_when_the_client_could_not_be_built(tmp_path, monkeypatch) -> None:
+    def client_without_socks_support(**_kwargs):
+        msg = "Using SOCKS proxy, but the 'socksio' package is not installed."
+        raise ImportError(msg)
+
+    monkeypatch.setattr(
+        "lfx.services.telemetry.transport.httpx", SimpleNamespace(AsyncClient=client_without_socks_support)
+    )
+    transport = _transport(tmp_path)
+
+    with pytest.raises(ImportError):
+        transport.start()
+    await transport.enqueue(_payload(), "exception")
+    await asyncio.wait_for(transport.stop(), timeout=1)
+
+    assert not transport.running
+
+
+@pytest.mark.asyncio
 async def test_worker_hands_queued_events_to_the_caller(tmp_path, captured_requests) -> None:
     delivered = []
 
