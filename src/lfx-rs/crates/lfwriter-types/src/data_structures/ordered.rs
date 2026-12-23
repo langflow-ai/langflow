@@ -33,9 +33,9 @@ use crate::types::FlowString;
 /// Deleted `Entry`s stay in `data`
 /// until they outnumber non-deleted `Entry`s.
 #[derive(Debug, Clone)]
-pub struct OrderedMap<V, K = FlowString> {
+pub struct OrderedMap<K, V> {
     /// The map's actual data
-    data: Vec<Entry<V, K>>,
+    data: Vec<Entry<K, V>>,
     /// Stores values
     /// by finding where the hashed
     /// key points to and finding the
@@ -49,7 +49,7 @@ pub struct OrderedMap<V, K = FlowString> {
     state: State,
 }
 #[derive(Debug, Clone)]
-struct Entry<V, K> {
+struct Entry<K, V> {
     /// The hash of the key.
     /// Used to rebuild the table
     /// after clearing garbage in
@@ -65,19 +65,19 @@ struct Entry<V, K> {
 }
 
 /// The hash of the entry at position `i`.
-fn hash_at<V, K>(data: &[Entry<V, K>]) -> impl Fn(&usize) -> u64 {
+fn hash_at<K, V>(data: &[Entry<K, V>]) -> impl Fn(&usize) -> u64 {
     move |&i| data[i].hash
 }
 
 /// Whether the entry at position `i` has `key`.
-fn has_key<'a, V, K: Borrow<Q>, Q: Eq + ?Sized>(
-    data: &'a [Entry<V, K>],
+fn has_key<'a, K: Borrow<Q>, V, Q: Eq + ?Sized>(
+    data: &'a [Entry<K, V>],
     key: &'a Q,
 ) -> impl Fn(&usize) -> bool {
     move |&i| data[i].key.borrow() == key
 }
 
-impl<V, K> OrderedMap<V, K> {
+impl<K, V> OrderedMap<K, V> {
     pub(super) fn new() -> Self {
         Self {
             data: Vec::new(),
@@ -226,7 +226,7 @@ impl<V, K> OrderedMap<V, K> {
     }
 }
 
-impl<V> FromIterator<(FlowString, V)> for OrderedMap<V> {
+impl<V> FromIterator<(FlowString, V)> for OrderedMap<FlowString, V> {
     fn from_iter<I: IntoIterator<Item = (FlowString, V)>>(entries: I) -> Self {
         let mut positions = Self::new();
         for (key, value) in entries {

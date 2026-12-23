@@ -147,8 +147,8 @@ impl KVArray {
 /// This is cheap for keys as they are
 /// [`FlowString`]s, which clone the
 /// raw string when it is small
-/// enough to be stored on the stack.
-/// Otherwise, heap-allocated strings
+/// enough to be stored inline.
+/// OTOH, long strings
 /// are owned by [`triomphe::Arc`],
 /// so a clone just creates a pointer
 /// to the same allocation and bumps

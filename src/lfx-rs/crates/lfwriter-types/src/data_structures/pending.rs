@@ -27,9 +27,9 @@ const PENDING_MAP_MAX_CAPACITY: usize = 256;
 #[derive(Debug)]
 pub struct PendingMap<V, C = Infallible> {
     /// original base values
-    base: OrderedMap<V>,
+    base: OrderedMap<FlowString, V>,
     /// pending writes, one per key
-    pending: OrderedMap<Write<V, C>>,
+    pending: OrderedMap<FlowString, Write<V, C>>,
 }
 
 /// A pending write to a key.
@@ -46,8 +46,8 @@ enum Write<V, C> {
     Delete,
 }
 
-impl<V, C> From<OrderedMap<V>> for PendingMap<V, C> {
-    fn from(base: OrderedMap<V>) -> Self {
+impl<V, C> From<OrderedMap<FlowString, V>> for PendingMap<V, C> {
+    fn from(base: OrderedMap<FlowString, V>) -> Self {
         Self {
             base,
             pending: OrderedMap::new(),
@@ -64,14 +64,14 @@ impl<V, C> Default for PendingMap<V, C> {
 impl<V, C> PendingMap<V, C> {
     /// The base map before this batch.
     #[must_use]
-    pub fn base(&self) -> &OrderedMap<V> {
+    pub fn base(&self) -> &OrderedMap<FlowString, V> {
         &self.base
     }
 
     /// Take the base map after committing
     /// or dropping the pending writes.
     #[must_use]
-    pub fn into_base(self) -> OrderedMap<V> {
+    pub fn into_base(self) -> OrderedMap<FlowString, V> {
         debug_assert!(self.pending.is_empty());
         self.base
     }

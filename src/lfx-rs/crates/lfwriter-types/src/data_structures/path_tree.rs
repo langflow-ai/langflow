@@ -1,15 +1,16 @@
-//! A tree whose paths are sequences of keys.
-//! Each node keeps its children in insertion order.
-//! The child type decides which children can have children of their own.
+//! A tree meant to
+//! represent paths
+//! in a JSON.
 
 use std::hash::Hash;
 
 use super::ordered::OrderedMap;
-
-/// The children of one path in a tree.
+/// A node whose
+/// only data
+/// is its children
 #[derive(Debug, Clone)]
 pub struct Node<K, N> {
-    children: OrderedMap<N, K>,
+    children: OrderedMap<K, N>,
 }
 
 impl<K, N> Default for Node<K, N> {
@@ -27,7 +28,7 @@ impl<K, N> Node<K, N> {
         self.children.is_empty()
     }
 
-    /// Visit the immediate children in insertion order.
+    /// Visit this node's children in insertion order)
     pub fn iter_children(&self) -> impl Iterator<Item = (&K, &N)> {
         self.children.iter()
     }
@@ -44,7 +45,7 @@ impl<K: Eq + Hash, N> Node<K, N> {
         self.children.get(key)
     }
 
-    /// Get the child at `key` to change it.
+    /// Get mutable reference child at `key`.
     pub fn child_mut(&mut self, key: &K) -> Option<&mut N> {
         self.children.get_mut(key)
     }

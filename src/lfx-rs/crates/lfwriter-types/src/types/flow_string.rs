@@ -22,7 +22,8 @@ const QUOTE_COUNT: usize = 4;
 
 /// Uses [`compact_str`] to store
 /// strings with length <= 24 bytes
-/// on the stack.
+/// on the stack or whichever
+/// object contains it.
 /// Stores larger strings
 /// in a heap allocated
 /// string slice.
