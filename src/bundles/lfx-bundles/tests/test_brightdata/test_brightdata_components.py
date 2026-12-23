@@ -6,6 +6,8 @@ real endpoints, headers, payloads and error handling of the client.
 
 from __future__ import annotations
 
+from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -14,7 +16,7 @@ import pytest
 from lfx.base.tools.component_tool import ComponentToolkit
 from lfx.custom.custom_component.component import Component
 from lfx_bundles.brightdata import brightdata_common, brightdata_scraper_api
-from lfx_bundles.brightdata.brightdata_common import API_BASE_URL
+from lfx_bundles.brightdata.brightdata_common import API_BASE_URL, BrightDataAPIError
 from lfx_bundles.brightdata.brightdata_find_scrapers import BrightDataFindScrapersComponent
 from lfx_bundles.brightdata.brightdata_read_page import BrightDataReadPageComponent
 from lfx_bundles.brightdata.brightdata_run_scraper import BrightDataRunScraperComponent
@@ -24,6 +26,8 @@ from lfx_bundles.brightdata.brightdata_search import BrightDataSearchComponent
 # Placeholder credential for the mocked API (not a real key).
 API_KEY = "test-brightdata-api-key-placeholder"  # pragma: allowlist secret
 PRODUCTS_ID = "gd_products1"
+# The fixture below replaces the loader, so keep the real one for its own test.
+_load_catalog = brightdata_scraper_api.load_catalog
 
 ALL_COMPONENTS = [
     BrightDataSearchComponent,
@@ -284,6 +288,7 @@ class TestReadPage:
             ({"x-brd-error-code": "dns_failed"}, "does not exist", 1),
             ({"x-brd-status-code": "404"}, "was not found (404)", 1),
             ({"x-brd-error": "Blocked by site"}, "Blocked by site", 2),
+            ({"x-brd-status-code": "500"}, "the site answered 500", 2),
         ],
     )
     def test_failed_pages_are_never_returned_as_content(self, headers: dict, expected: str, calls: int) -> None:
@@ -334,6 +339,13 @@ class TestFindScrapers:
             ],
             "sample_input": [{"url": "https://www.amazon.com/dp/1"}],
         }
+
+    def test_empty_catalog_is_an_error(self, monkeypatch) -> None:
+        monkeypatch.setattr(brightdata_scraper_api, "load_catalog", _load_catalog)
+        monkeypatch.setattr(brightdata_scraper_api, "_catalog_cache", {"scrapers": [], "loaded_at": 0.0})
+        with patch("httpx.get", return_value=_response(json_body={"scrapers": []})):
+            result = _make(BrightDataFindScrapersComponent, query="amazon").find_scrapers()
+        assert "came back empty" in result.data["error"]
 
     def test_no_match_suggests_reading_the_page(self) -> None:
         result = _make(BrightDataFindScrapersComponent, query="nothing-like-this").find_scrapers()
@@ -415,6 +427,26 @@ class TestRunScraper:
             result = _make(BrightDataRunScraperComponent, scraper=PRODUCTS_ID, scraper_inputs=URL_INPUTS).run_scraper()
         assert result.data["records"] == [{"title": "Mug"}]
 
+    def test_slow_status_checks_do_not_outlast_the_wait(self, monkeypatch) -> None:
+        clock = SimpleNamespace(now=0.0)
+        clock.monotonic = lambda: clock.now
+        clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
+        timeouts = []
+
+        def slow_get_run(_api_key, _snapshot_id, timeout):
+            timeouts.append(timeout)
+            clock.now += timeout
+            msg = "Bright Data did not answer."
+            raise BrightDataAPIError(msg)
+
+        monkeypatch.setattr(brightdata_scraper_api, "time", clock)
+        monkeypatch.setattr(brightdata_scraper_api, "get_run", slow_get_run)
+        run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", 20)
+        assert run["status"] == "running"
+        assert run["snapshot_id"] == "sd_1"
+        assert timeouts == [15.0]
+        assert clock.now == 20.0
+
     def test_permanent_error_while_waiting_names_the_run(self) -> None:
         responses = (
             _response(json_body=DETAILS),
@@ -457,6 +489,18 @@ class TestRunScraperOptions:
             assert "mine.example" in config["scraper_inputs"]["value"]
             config = await component.update_build_config(config, "discover_by_keyword", "method")
         assert '"keyword": "mug"' in config["scraper_inputs"]["value"]
+
+    async def test_new_scraper_field_updates_the_help_and_keeps_the_inputs(self) -> None:
+        component = _make(BrightDataRunScraperComponent)
+        changed = deepcopy(DETAILS)
+        changed["scrapers"]["collect_by_url"]["input_schema"].append({"name": "new_field", "type": "text"})
+        with _mock_api(_response(json_body=DETAILS), _response(json_body=changed)):
+            config = await component.update_build_config(self._config(api_key=API_KEY), PRODUCTS_ID, "scraper")
+            config["scraper"]["value"] = PRODUCTS_ID
+            config["scraper_inputs"]["value"] = '[{"url": "https://mine.example"}]'
+            config = await component.update_build_config(config, PRODUCTS_ID, "scraper")
+        assert "mine.example" in config["scraper_inputs"]["value"]
+        assert "new_field" in config["scraper_inputs"]["info"]
 
     async def test_failed_lookup_keeps_the_form(self) -> None:
         component = _make(BrightDataRunScraperComponent)

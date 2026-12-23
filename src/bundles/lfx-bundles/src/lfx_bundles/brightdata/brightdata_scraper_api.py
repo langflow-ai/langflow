@@ -20,6 +20,7 @@ from lfx_bundles.brightdata.brightdata_common import (
 
 CATALOG_URL = f"{DOCUMENTATION_URL}/scrapers.json"
 POLL_INTERVAL_SECONDS = 5.0
+REQUEST_TIMEOUT_SECONDS = 60.0
 
 _CATALOG_TTL_SECONDS = 60 * 60
 _DISCOVER_PREFIX = "discover_by_"
@@ -68,6 +69,11 @@ def load_catalog() -> list[dict[str, Any]]:
             return cached
         msg = f"The Bright Data scraper catalog could not be loaded ({type(exc).__name__}). Try again."
         raise BrightDataAPIError(msg) from exc
+    if not scrapers:
+        if cached:
+            return cached
+        msg = "The Bright Data scraper catalog came back empty. Try again."
+        raise BrightDataAPIError(msg)
     _catalog_cache.update(scrapers=scrapers, loaded_at=time.monotonic())
     return scrapers
 
@@ -206,10 +212,14 @@ def _result(snapshot_id: str, status: str, rows: list[dict[str, Any]]) -> dict[s
     }
 
 
-def get_run(api_key: Any, snapshot_id: str) -> dict[str, Any]:
+def get_run(api_key: Any, snapshot_id: str, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
     """Return the state of a run, with its records once it is ready."""
     response = brightdata_request(
-        "GET", f"/datasets/v3/snapshot/{quote(snapshot_id, safe='')}", api_key=api_key, params={"format": "json"}
+        "GET",
+        f"/datasets/v3/snapshot/{quote(snapshot_id, safe='')}",
+        api_key=api_key,
+        timeout=timeout,
+        params={"format": "json"},
     )
     if response.status_code == 202:  # noqa: PLR2004
         return _result(snapshot_id, "running", [])
@@ -230,8 +240,10 @@ def wait_for_run(api_key: Any, snapshot_id: str, wait_seconds: float) -> dict[st
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() + POLL_INTERVAL_SECONDS <= deadline:
         time.sleep(POLL_INTERVAL_SECONDS)
+        # A slow answer must not outlast the wait. The last check still gets one interval to answer.
+        remaining = max(deadline - time.monotonic(), POLL_INTERVAL_SECONDS)
         try:
-            run = get_run(api_key, snapshot_id)
+            run = get_run(api_key, snapshot_id, timeout=min(remaining, REQUEST_TIMEOUT_SECONDS))
         except BrightDataAPIError as exc:
             if exc.is_temporary:
                 continue

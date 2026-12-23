@@ -30,6 +30,7 @@ HTML = "HTML"
 
 _TIMEOUT_SECONDS = 120.0
 _NOT_FOUND_STATUSES = {"404", "410"}
+_FIRST_ERROR_STATUS = 400
 
 
 def _failure_reason(response: httpx.Response, url: str) -> str:
@@ -46,7 +47,8 @@ def _failure_reason(response: httpx.Response, url: str) -> str:
     if site_status in _NOT_FOUND_STATUSES:
         return f"{url} was not found ({site_status}). Check the URL."
     content = response.text.strip()
-    if not content or (message and content == message):
+    site_failed = site_status.isdecimal() and int(site_status) >= _FIRST_ERROR_STATUS
+    if site_failed or not content or (message and content == message):
         reason = message or (f"the site answered {site_status}" if site_status else "the page came back empty")
         return f"{url} could not be loaded: {reason.rstrip('.')}."
     return ""

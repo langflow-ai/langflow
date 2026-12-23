@@ -199,13 +199,14 @@ class BrightDataRunScraperComponent(Component):
         fields = ", ".join(
             f"{field['name']} (required)" if field["required"] else str(field["name"]) for field in spec["input_fields"]
         )
-        info = f"{_INPUTS_INFO} Fields of {scraper_id} {method}: {fields or 'none'}."
-        inputs = build_config["scraper_inputs"]
-        # The info names the scraper and method it was written for. When it is unchanged, the
+        # The info names the scraper and method it was written for. When they are unchanged, the
         # value may be the user's own, so a refresh must not replace it with the example.
-        if inputs.get("info") == info and inputs.get("value"):
+        described = f"Fields of {scraper_id} {method}:"
+        inputs = build_config["scraper_inputs"]
+        is_same_method = described in str(inputs.get("info") or "")
+        inputs["info"] = f"{_INPUTS_INFO} {described} {fields or 'none'}."
+        if is_same_method and inputs.get("value"):
             return
-        inputs["info"] = info
         inputs["value"] = json.dumps(spec["sample_input"], indent=2, ensure_ascii=False) if spec["sample_input"] else ""
 
     def run_scraper(self) -> Data:
