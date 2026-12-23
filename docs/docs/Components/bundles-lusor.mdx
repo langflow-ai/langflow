@@ -16,8 +16,9 @@ This page describes the components that are available in the **Lusor** bundle.
 [Lusor](https://lusor.ai) provides mobile app control and data extraction on real iPhone and Android devices.
 Its API lets agents open `app://` screens or HTTPS URLs, search inside mobile video apps, run multi-turn UI interactions, and delegate autonomous tasks on real phones.
 
-All components require a Lusor API key sent in the `X-Api-Key` header.
-Enter your key in the **Lusor API Key** field, or store it in a [global variable](/configuration-global-variables) named `LUSOR_API_KEY`.
+All components require an explicit Lusor API key sent in the `X-Api-Key` header.
+Enter your key directly in the **Lusor API Key** field, or select a Langflow [global variable](/configuration-global-variables) named `LUSOR_API_KEY`.
+Components do not read `LUSOR_API_KEY` directly from the worker process environment when the input is blank.
 
 By default, requests go to `https://api.lusor.ai`.
 Server operators can configure an alternate endpoint with the `LUSOR_API_BASE_URL` environment variable; custom base URLs must use `https://`, or `http://` strictly on loopback hosts (`localhost`, `127.0.0.1`, `::1`).
@@ -38,7 +39,7 @@ When the response includes Markdown content in `data.markdown`, the component se
 
 | Name | Type | Description |
 |------|------|-------------|
-| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
 | URL or App Address (`url`) | String | Input parameter. Target `app://` screen address (for example `app://settings/general/about`) or HTTPS URL. |
 | App (`app`) | String | Input parameter. Optional app name, package ID, or bundle ID. |
 | Formats (JSON) (`formats_json`) | String | Input parameter. Optional JSON array of formats such as `["markdown"]` or `[{"type":"json","schema":{}}]`. |
@@ -58,7 +59,7 @@ It outputs a [`Data`](/data-types#json) object containing the search task respon
 
 | Name | Type | Description |
 |------|------|-------------|
-| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
 | Search Query (`query`) | String | Input parameter. Query to search inside the mobile video app. |
 | App (`app`) | String | Input parameter. Target mobile app (`tiktok`, `instagram`, or `youtube`). Default: `tiktok`. |
 | Video Limit (`limit`) | Integer | Input parameter. Maximum number of videos to return. Default: `3`. |
@@ -86,7 +87,7 @@ Stopping an active interaction sends `POST /v1/interact/{id}/stop`.
 
 | Name | Type | Description |
 |------|------|-------------|
-| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
 | Operation (`operation`) | String | Input parameter. One of `start`, `continue`, `status`, or `stop`. Default: `start`. |
 | Task ID (`task_id`) | String | Input parameter. Required for `continue`, `status`, and `stop` operations. |
 | URL or App Address (`url`) | String | Input parameter. Optional starting `app://` address or URL. |
@@ -111,7 +112,7 @@ When the response returns string output in `data`, the component sets `text` to 
 
 | Name | Type | Description |
 |------|------|-------------|
-| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key. Falls back to `LUSOR_API_KEY`. |
+| Lusor API Key (`api_key`) | SecretString | Input parameter. Your Lusor API key, entered directly or selected from a Langflow `LUSOR_API_KEY` global variable. |
 | Operation (`operation`) | String | Input parameter. One of `run`, `status`, or `stop`. Default: `run`. |
 | Task ID (`task_id`) | String | Input parameter. Required for `status` and `stop` operations. |
 | Task Prompt (`prompt`) | String | Input parameter. Natural-language task instructions for the mobile agent. |

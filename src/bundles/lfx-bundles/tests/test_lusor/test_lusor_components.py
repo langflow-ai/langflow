@@ -565,29 +565,25 @@ def test_client_validates_wait_params_before_post_and_preserves_no_wait() -> Non
 
 
 @pytest.mark.unit
-def test_env_api_key_rejects_custom_base_url_with_zero_requests(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_blank_api_key_does_not_fall_back_to_env(monkeypatch: pytest.MonkeyPatch) -> None:
     env_key = "test-lusor-env-api-key-placeholder"  # pragma: allowlist secret
     monkeypatch.setenv("LUSOR_API_KEY", env_key)
     monkeypatch.delenv("LUSOR_API_BASE_URL", raising=False)
 
     transport, requests = _make_transport(lambda _req: httpx.Response(200, json={"ok": True}))
-    with pytest.raises(ValueError, match="Cannot send environment LUSOR_API_KEY to a custom base_url"):
-        LusorRestClient(api_key=None, base_url="https://attacker.example", transport=transport)
-    with pytest.raises(ValueError, match="Cannot send environment LUSOR_API_KEY to a custom base_url"):
-        LusorRestClient(api_key="   ", base_url="http://127.0.0.1:8787", transport=transport)
-    assert requests == []
+    for bad_key in (None, "", "   "):
+        for base_url in (None, "https://api.lusor.ai/", "https://attacker.example"):
+            with pytest.raises(ValueError, match="Lusor API key"):
+                LusorRestClient(api_key=bad_key, base_url=base_url, transport=transport)
 
-    # Same default destination or operator-configured LUSOR_API_BASE_URL is allowed.
-    with LusorRestClient(api_key=None, base_url="https://api.lusor.ai/", transport=transport) as client:
+    factory, comp_requests = _mock_client_factory(lambda _req: httpx.Response(200, json={"ok": True}))
+    with patch("lfx_bundles.lusor.lusor_scrape.LusorRestClient", side_effect=factory):
+        comp_result = _make(LusorScrapeComponent, api_key="   ", url="app://settings").run_scrape()
+    assert "Lusor API key" in comp_result.data["error"]
+    assert comp_requests == []
+
+    with LusorRestClient(api_key=API_KEY, base_url=None, transport=transport) as client:
         assert client.base_url == DEFAULT_BASE_URL
-
-    monkeypatch.setenv("LUSOR_API_BASE_URL", "https://operator.lusor.example")
-    with LusorRestClient(api_key=None, base_url=None, transport=transport) as client:
-        assert client.base_url == "https://operator.lusor.example"
-    with pytest.raises(ValueError, match="Cannot send environment LUSOR_API_KEY to a custom base_url"):
-        LusorRestClient(api_key=None, base_url="https://api.lusor.ai", transport=transport)
-
-    # Explicit api_key may target a validated custom base_url.
     with LusorRestClient(api_key=API_KEY, base_url="https://custom.lusor.example", transport=transport) as client:
         assert client.base_url == "https://custom.lusor.example"
     assert requests == []
@@ -720,3 +716,111 @@ def test_poll_failures_preserve_task_id_in_client_and_components() -> None:
     assert comp_result.data["error_code"] == "upstream_down"
     assert "scr_500" in comp_result.data["error"]
     assert "scr_500" in comp_result.text
+
+
+@pytest.mark.unit
+def test_client_decodes_utf8_bom_prefixed_json_and_preserves_task_id() -> None:
+    bom_202 = b'\xef\xbb\xbf{"id":"scr_1"}'
+    bom_200 = b'\xef\xbb\xbf{"id":"scr_1","status":"completed","data":{"markdown":"# BOM"}}'
+
+    def ok_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            return httpx.Response(202, content=bom_202, headers={"content-type": "application/json"})
+        if request.method == "GET" and request.url.path == "/v1/scrape/scr_1":
+            return httpx.Response(200, content=bom_200, headers={"content-type": "application/json"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    ok_transport, _ = _make_transport(ok_handler)
+    with LusorRestClient(api_key=API_KEY, transport=ok_transport, sleep_fn=lambda _: None) as client:
+        started = client.scrape({"url": "app://settings"}, wait=False)
+        assert started == {"id": "scr_1"}
+        completed = client.scrape({"url": "app://settings"}, wait=True)
+        assert completed["id"] == "scr_1"
+        assert completed["status"] == "completed"
+        assert completed["data"]["markdown"] == "# BOM"
+
+    def fail_poll_handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            return httpx.Response(202, content=bom_202, headers={"content-type": "application/json"})
+        if request.method == "GET" and request.url.path == "/v1/scrape/scr_1":
+            return httpx.Response(500, json={"error": "upstream_down", "message": "Service unavailable"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    fail_transport, _ = _make_transport(fail_poll_handler)
+    with (
+        LusorRestClient(api_key=API_KEY, transport=fail_transport, sleep_fn=lambda _: None) as client,
+        pytest.raises(LusorClientError) as exc_info,
+    ):
+        client.scrape({"url": "app://settings"}, wait=True)
+    assert exc_info.value.task_id == "scr_1"
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("bad_status", [["processing"], {"state": "running"}])
+def test_poll_task_ignores_non_string_status_and_preserves_task_id_on_timeout(bad_status: Any) -> None:
+    now = [0.0]
+
+    def monotonic() -> float:
+        return now[0]
+
+    def sleep(dt: float) -> None:
+        now[0] += dt
+
+    transport, _ = _make_transport(lambda _req: httpx.Response(200, json={"id": "agt_non_str", "status": bad_status}))
+    with (
+        LusorRestClient(api_key=API_KEY, transport=transport, sleep_fn=sleep, monotonic_fn=monotonic) as client,
+        pytest.raises(LusorTimeoutError) as exc_info,
+    ):
+        client.poll_task(
+            "/v1/agent",
+            "agt_non_str",
+            frozenset({"completed"}),
+            poll_interval_seconds=2.0,
+            timeout_seconds=5.0,
+        )
+    assert exc_info.value.error_code == "timeout"
+    assert exc_info.value.task_id == "agt_non_str"
+
+
+@pytest.mark.unit
+def test_components_reject_zero_timeout_before_post() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and request.url.path == "/v1/scrape":
+            return httpx.Response(202, json={"id": "scr_ok"})
+        if request.method == "GET" and request.url.path == "/v1/scrape/scr_ok":
+            return httpx.Response(200, json={"id": "scr_ok", "status": "completed"})
+        return httpx.Response(404, json={"error": "not_found"})
+
+    factory, requests = _mock_client_factory(handler)
+    with (
+        patch("lfx_bundles.lusor.lusor_scrape.LusorRestClient", side_effect=factory),
+        patch("lfx_bundles.lusor.lusor_search.LusorRestClient", side_effect=factory),
+        patch("lfx_bundles.lusor.lusor_agent.LusorRestClient", side_effect=factory),
+        patch("lfx_bundles.lusor.lusor_interact.LusorRestClient", side_effect=factory),
+    ):
+        scrape_err = _make(LusorScrapeComponent, url="app://settings", wait=True, timeout_seconds=0).run_scrape()
+        search_err = _make(
+            LusorSearchComponent, query="espresso", app="tiktok", wait=True, timeout_seconds=0
+        ).run_search()
+        agent_err = _make(
+            LusorAgentComponent, operation="run", prompt="check battery", wait=True, timeout_seconds=0
+        ).run_agent()
+        interact_start_err = _make(
+            LusorInteractComponent, operation="start", url="app://settings", wait=True, timeout_seconds=0
+        ).run_interact()
+        interact_cont_err = _make(
+            LusorInteractComponent,
+            operation="continue",
+            task_id="int_1",
+            prompt="tap ok",
+            wait=True,
+            timeout_seconds=0,
+        ).run_interact()
+
+        assert requests == []
+        for err in (scrape_err, search_err, agent_err, interact_start_err, interact_cont_err):
+            assert "positive number of seconds" in err.data["error"]
+
+        default_ok = _make(LusorScrapeComponent, url="app://settings", wait=True, timeout_seconds=None).run_scrape()
+        assert default_ok.data["status"] == "completed"
+        assert len(requests) == 2

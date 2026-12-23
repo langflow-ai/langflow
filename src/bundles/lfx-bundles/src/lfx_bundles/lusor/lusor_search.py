@@ -137,7 +137,9 @@ class LusorSearchComponent(Component):
                 result = client.search(
                     payload,
                     wait=bool(self.wait),
-                    timeout_seconds=float(self.timeout_seconds or DEFAULT_TIMEOUT_SECONDS),
+                    timeout_seconds=float(
+                        self.timeout_seconds if self.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS
+                    ),
                     workspace_id=workspace_id,
                 )
         except (LusorClientError, ValueError, TypeError) as exc:

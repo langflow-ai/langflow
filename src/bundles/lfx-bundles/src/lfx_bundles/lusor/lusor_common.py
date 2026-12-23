@@ -26,7 +26,8 @@ if TYPE_CHECKING:
 DEFAULT_BASE_URL = "https://api.lusor.ai"
 DOCUMENTATION_URL = "https://docs.lusor.ai/api-reference/introduction"
 API_KEY_INFO = (
-    "Your Lusor API key sent in the X-Api-Key header. Falls back to LUSOR_API_KEY."  # pragma: allowlist secret
+    "Your Lusor API key sent in the X-Api-Key header. "
+    "Provide it directly or select a Langflow LUSOR_API_KEY Global Variable."  # pragma: allowlist secret
 )
 
 DEFAULT_POLL_INTERVAL_SECONDS = 2.0
@@ -154,22 +155,15 @@ def validate_base_url(base_url: str | None) -> str:
 
 
 def validate_api_key(api_key: Any) -> str:
-    """Validate a Lusor API key without echoing its value."""
+    """Validate an explicit Lusor API key without echoing its value."""
     if api_key is None:
-        msg = "Lusor API key is required. Set api_key or LUSOR_API_KEY."
+        msg = "Lusor API key is required. Provide api_key directly or via a Langflow LUSOR_API_KEY Global Variable."
         raise ValueError(msg)
     trimmed = secret_value(api_key)
     if not trimmed or _CONTROL_OR_SPACE_RE.search(trimmed):
         msg = "Lusor API key must be a non-empty token with no whitespace or control characters."
         raise ValueError(msg)
     return trimmed
-
-
-def resolve_api_key(api_key: Any) -> str:
-    """Resolve the API key from the provided value or the ``LUSOR_API_KEY`` environment variable."""
-    raw = secret_value(api_key)
-    value = raw if raw else os.environ.get("LUSOR_API_KEY")
-    return validate_api_key(value)
 
 
 def resolve_base_url(base_url: str | None) -> str:
@@ -376,17 +370,8 @@ class LusorRestClient:
         sleep_fn: Callable[[float], None] = time.sleep,
         monotonic_fn: Callable[[], float] = time.monotonic,
     ) -> None:
-        raw_key = secret_value(api_key)
-        used_env_api_key = not raw_key
-        self._api_key = validate_api_key(raw_key if raw_key else os.environ.get("LUSOR_API_KEY"))
-        explicit_base_url = base_url is not None and (not isinstance(base_url, str) or base_url.strip() != "")
+        self._api_key = validate_api_key(api_key)
         self.base_url = resolve_base_url(base_url)
-        if used_env_api_key and explicit_base_url and self.base_url != resolve_base_url(None):
-            msg = (
-                "Cannot send environment LUSOR_API_KEY to a custom base_url. "
-                "Provide api_key explicitly or configure LUSOR_API_BASE_URL."
-            )
-            raise ValueError(msg)
         self._request_timeout = validate_positive_seconds("request_timeout", request_timeout)
         self._sleep = sleep_fn
         self._monotonic = monotonic_fn
@@ -513,7 +498,7 @@ class LusorRestClient:
         payload: Any = None
         if raw_bytes:
             try:
-                payload = json.loads(raw_bytes.decode(encoding, errors="replace"))
+                payload = json.loads(raw_bytes)
             except ValueError:
                 payload = None
 
@@ -608,7 +593,7 @@ class LusorRestClient:
             status = result.get("status")
             if isinstance(status, str) and status:
                 last_status = status
-            if status in terminal_statuses:
+            if isinstance(status, str) and status in terminal_statuses:
                 result.setdefault("id", safe_id)
                 return result
             self._sleep(min(interval, remaining))

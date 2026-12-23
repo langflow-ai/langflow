@@ -144,10 +144,10 @@ class LusorInteractComponent(Component):
     def run_interact(self) -> Data:
         """Execute a Lusor interact operation and return the response as a ``Data`` object."""
         operation = str(self.operation or "start").strip().lower()
-        timeout = float(self.timeout_seconds or DEFAULT_TIMEOUT_SECONDS)
         workspace_id = str(self.workspace_id).strip() if self.workspace_id else None
 
         try:
+            timeout = float(self.timeout_seconds if self.timeout_seconds is not None else DEFAULT_TIMEOUT_SECONDS)
             with LusorRestClient(
                 api_key=self.api_key,
                 base_url=None,
