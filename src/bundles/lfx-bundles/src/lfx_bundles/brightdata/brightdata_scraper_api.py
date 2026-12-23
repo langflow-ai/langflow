@@ -240,8 +240,10 @@ def wait_for_run(api_key: Any, snapshot_id: str, wait_seconds: float) -> dict[st
     deadline = time.monotonic() + wait_seconds
     while time.monotonic() + POLL_INTERVAL_SECONDS <= deadline:
         time.sleep(POLL_INTERVAL_SECONDS)
-        # A slow answer must not outlast the wait. The last check still gets one interval to answer.
-        remaining = max(deadline - time.monotonic(), POLL_INTERVAL_SECONDS)
+        # A slow answer must not outlast the wait.
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
             run = get_run(api_key, snapshot_id, timeout=min(remaining, REQUEST_TIMEOUT_SECONDS))
         except BrightDataAPIError as exc:

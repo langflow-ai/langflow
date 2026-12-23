@@ -427,7 +427,13 @@ class TestRunScraper:
             result = _make(BrightDataRunScraperComponent, scraper=PRODUCTS_ID, scraper_inputs=URL_INPUTS).run_scraper()
         assert result.data["records"] == [{"title": "Mug"}]
 
-    def test_slow_status_checks_do_not_outlast_the_wait(self, monkeypatch) -> None:
+    @pytest.mark.parametrize(
+        ("wait_seconds", "expected_timeouts"),
+        [(5, []), (6, [1.0]), (20, [15.0]), (90, [60.0, 20.0])],
+    )
+    def test_slow_status_checks_do_not_outlast_the_wait(
+        self, monkeypatch, wait_seconds: int, expected_timeouts: list[float]
+    ) -> None:
         clock = SimpleNamespace(now=0.0)
         clock.monotonic = lambda: clock.now
         clock.sleep = lambda seconds: setattr(clock, "now", clock.now + seconds)
@@ -441,11 +447,11 @@ class TestRunScraper:
 
         monkeypatch.setattr(brightdata_scraper_api, "time", clock)
         monkeypatch.setattr(brightdata_scraper_api, "get_run", slow_get_run)
-        run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", 20)
+        run = brightdata_scraper_api.wait_for_run(API_KEY, "sd_1", wait_seconds)
         assert run["status"] == "running"
         assert run["snapshot_id"] == "sd_1"
-        assert timeouts == [15.0]
-        assert clock.now == 20.0
+        assert timeouts == expected_timeouts
+        assert clock.now == wait_seconds
 
     def test_permanent_error_while_waiting_names_the_run(self) -> None:
         responses = (
