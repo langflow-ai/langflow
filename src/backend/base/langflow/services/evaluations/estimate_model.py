@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from langflow.services.evaluations.model_overrides import active_model
 from langflow.services.evaluations.pricing import model_identity, prices_per_million
 from langflow.services.evaluations.scorers.llm_judge import (
     DEFAULT_RUBRIC,
@@ -92,9 +93,7 @@ def flow_llm_nodes(flow_data: dict[str, Any]) -> list[LlmNode]:
     found: list[LlmNode] = []
     for node in nodes:
         data = (node.get("data") or {}) if isinstance(node, dict) else {}
-        template = (data.get("node") or {}).get("template") or {}
-        model_field = template.get("model")
-        model = model_identity(model_field.get("value")) if isinstance(model_field, dict) else None
+        model = active_model((data.get("node") or {}).get("template") or {})
         if model is None:
             continue
         found.append(LlmNode(model=model, prompt_chars=shared_prompt, agent=data.get("type") in AGENT_TYPES))
