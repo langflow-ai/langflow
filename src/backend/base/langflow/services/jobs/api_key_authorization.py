@@ -167,15 +167,18 @@ async def _revalidate_actor(job: Job) -> None:
         if user is None or not user.is_active:
             raise JobAuthorizationError
         user_snapshot = UserRead.model_validate(user, from_attributes=True)
-        flow_kwargs = {
-            "flow_id": flow.id,
-            "flow_user_id": flow.user_id,
-            "workspace_id": flow.workspace_id,
-            "folder_id": flow.folder_id,
-        }
+        flow_id, flow_user_id = flow.id, flow.user_id
+        workspace_id, folder_id = flow.workspace_id, flow.folder_id
     # Release the read transaction before enforcement can open its own policy
     # or durable audit session, including on single-connection deployments.
-    await ensure_flow_permission(user_snapshot, FlowAction.EXECUTE, **flow_kwargs)
+    await ensure_flow_permission(
+        user_snapshot,
+        FlowAction.EXECUTE,
+        flow_id=flow_id,
+        flow_user_id=flow_user_id,
+        workspace_id=workspace_id,
+        folder_id=folder_id,
+    )
 
 
 async def _revalidate_job(job: Job) -> AuthCredentialContext | None:
