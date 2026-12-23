@@ -270,6 +270,7 @@ async def run_flow(
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
     request_variables: Mapping[str, str] | None = None,  # noqa: ARG001
+    *,
     end_user_id: str | None = None,
     persist_messages: bool | None = None,
 ) -> list[RunOutputs]:
