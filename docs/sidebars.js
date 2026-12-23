@@ -349,6 +349,11 @@ module.exports = {
               id: "Deployment/deployment-render",
               label: "Render"
             },
+            {
+              type: "doc",
+              id: "Deployment/deployment-weeny-cloud",
+              label: "Weeny Cloud"
+            },
           ]
         },
         {
