@@ -334,9 +334,13 @@ class NativeTracer(BaseTracer):
             end_time = datetime.now(tz=timezone.utc)
             total_latency_ms = int((end_time - self._start_time).total_seconds() * 1000)
 
-            # Propagate any child span error to the trace so the UI can filter by status.
-            has_span_errors = any(span.get("status") == SpanStatus.ERROR for span in self.completed_spans)
-            trace_status = SpanStatus.ERROR if (error or has_span_errors) else SpanStatus.OK
+            # Only a failed component fails the run. A step that failed inside a component that finished, such as a
+            # tool call the agent recovered from, keeps the error on its own span.
+            component_failed = any(
+                span.get("status") == SpanStatus.ERROR and span.get("span_source") == "component"
+                for span in self.completed_spans
+            )
+            trace_status = SpanStatus.ERROR if (error or component_failed) else SpanStatus.OK
 
             # Only sum LangChain spans (component spans already aggregate their children's
             # tokens); OTel derives total from input+output as there is no standard total_tokens key.

@@ -431,11 +431,16 @@ class TestFlushToDatabase:
         assert mock_session.merge.call_count >= 1
 
     @pytest.mark.asyncio
-    async def test_flush_error_status_when_span_has_error(self):
+    @pytest.mark.parametrize(("error", "status"), [(ValueError("boom"), SpanStatus.ERROR), (None, SpanStatus.OK)])
+    async def test_flush_status_follows_the_components_not_their_steps(self, error, status):
         flow_id = str(uuid4())
         tracer = _make_tracer(flow_id=flow_id)
         tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {})
-        tracer.end_trace("comp-1", "Comp", error=ValueError("boom"))
+        run_id = uuid4()
+        callback = tracer.get_langchain_callback()
+        callback.on_tool_start({"name": "read"}, "", run_id=run_id)
+        callback.on_tool_error(ValueError("refused"), run_id=run_id)
+        tracer.end_trace("comp-1", "Comp", error=error)
 
         captured_traces = []
 
@@ -456,7 +461,7 @@ class TestFlushToDatabase:
 
         trace_obj = next((o for o in captured_traces if isinstance(o, TraceTable)), None)
         assert trace_obj is not None
-        assert trace_obj.status == SpanStatus.ERROR
+        assert trace_obj.status == status
 
     @pytest.mark.asyncio
     async def test_flush_calculates_total_tokens_from_spans(self):

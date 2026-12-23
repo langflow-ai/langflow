@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from langchain_classic.callbacks.base import BaseCallbackHandler
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import ToolException
 from lfx.base.models.llm_callback_utils import detect_provider_from_model, extract_llm_model_name
 
 if TYPE_CHECKING:
@@ -343,6 +345,10 @@ class NativeCallbackHandler(BaseCallbackHandler):
         **kwargs: Any,  # noqa: ARG002
     ) -> None:
         """Called when tool ends running."""
+        if isinstance(output, ToolMessage) and output.status == "error":
+            # LangChain caught the error and returned it as the result, so it doesn't call on_tool_error.
+            self.on_tool_error(ToolException(output.text or "Tool returned an error"), run_id=run_id)
+            return
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
 
