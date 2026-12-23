@@ -698,6 +698,9 @@ class TestConcurrentFirstUpload:
             return next(seen)
 
         class Coll:
+            async def find_one(self, *_):
+                return None
+
             async def create_indexes(self, _models):
                 return []
 
@@ -1287,6 +1290,62 @@ class TestSearch:
 
 
 # ---- PR 6: lifecycle: delete, count, size, teardown ------------------------
+
+
+@pytest.mark.parametrize(("matches_at", "searches"), [(5, [20]), (21, [20, 10_000]), (None, [20, 10_000])])
+async def test_a_match_outside_the_first_candidates_is_found(matches_at, searches):
+    """A filter on a key the index doesn't hold runs after the search, so it can drop every candidate."""
+    limits: list[int] = []
+
+    class Rows:
+        def __init__(self, rows):
+            self.rows = rows
+
+        async def to_list(self):
+            return self.rows
+
+    class Collection:
+        async def aggregate(self, pipeline):
+            limits.append(pipeline[0]["$vectorSearch"]["limit"])
+            found = matches_at is not None and matches_at <= limits[-1]
+            return Rows([{"_id": "c", "text": "match", "score": 0.5}] if found else [])
+
+    results = await mongodb.MongoAtlasVectorSearcher(Collection()).search(
+        [1.0], 1, {"file_name": "nature.txt"}, with_scores=True
+    )
+    assert [doc.id for doc, _ in results] == ([] if matches_at is None else ["c"])
+    assert limits == searches
+
+
+@pytest.mark.parametrize(("stored", "refused"), [(None, False), (8, False), (16, True)])
+async def test_a_lost_index_is_rebuilt_only_for_the_stored_vectors(monkeypatch: pytest.MonkeyPatch, stored, refused):
+    """The index was deleted in Atlas, the chunks are still there, and the embedding model may have changed."""
+    from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+    created: list[int] = []
+
+    class Collection:
+        async def find_one(self, *_):
+            return stored and {"_id": "c", "embedding": [0.0] * stored}
+
+    class Indexes:
+        async def vector_field(self, **_):
+            return None
+
+        async def create(self, dimension, _similarity):
+            created.append(dimension)
+            return {"numDimensions": dimension}
+
+    monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+    backend = make_backend("mongodb://db.example.com")
+    monkeypatch.setattr(backend, "_collection", Collection)
+    monkeypatch.setattr(backend, "_indexes", Indexes)
+    if refused:
+        with pytest.raises(BackendConfigurationError, match="built with 16-dimension embeddings"):
+            await backend.ensure_index(8)
+    else:
+        await backend.ensure_index(8)
+    assert created == ([] if refused else [8])
 
 
 async def _search_indexes(backend: MongoAtlasBackend) -> list[dict]:
