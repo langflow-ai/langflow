@@ -169,4 +169,17 @@ class TestCurrentFlowQuestionsIntent:
         )
         question_examples = {inp.lower(): intent for inp, intent in blocks}
         assert question_examples.get("what does this flow do?") == "question"
-        assert question_examples.get("which model does the language model on my canvas use?") == "question"
+        assert question_examples.get("describe the components on my canvas") == "question"
+
+    def test_diagnostic_run_question_is_not_rescued_as_run_flow(self):
+        from langflow.agentic.services.helpers.intent_classification import _finalize
+
+        diagnostic = _finalize(
+            "Why does my flow fail when I run the flow?",
+            "question",
+            "Why does my flow fail when I run the flow?",
+        )
+        assert diagnostic.intent == "question"
+
+        explicit_run = _finalize("Run the flow", "question", "Run the flow")
+        assert explicit_run.intent == "run_flow"

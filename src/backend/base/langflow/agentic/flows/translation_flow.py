@@ -62,14 +62,14 @@ Intent Classification:
   Examples: "create a markdown file with the docs of my flow", "save this as report.md",
   "write the flow documentation to FLOW_DOCS.md", "read the contents of NOTES.md",
   "edit README.md and add a usage section", "save the summary as summary.txt".
-- "question": User is ASKING A QUESTION about Langflow or about THEIR CURRENT FLOW \
-(what it does, which model/settings are configured, how components are connected, describing \
+- "question": User is ASKING A QUESTION about Langflow or about THEIR CURRENT FLOW STRUCTURE \
+(what it does, which components exist, how components are connected, describing \
 or diagnosing the canvas without modifying it), seeking help with Langflow, wants \
 information about Langflow features/components/flows, OR is just being conversational \
 (a greeting, a thank-you, an acknowledgement, a goodbye — in ANY language).
   Examples: "How do I create a component?", "What is a component?", "Can you explain flows?", \
 "How to connect two components?", "what does this flow do?", "what's in my flow?", \
-"which model does the Language Model on my canvas use?", "describe the components on my canvas", \
+"describe the components on my canvas", "how are my components connected?", \
 "diagnose my flow", "thanks!", "thank you so much", "obrigado", "merci", \
 "gracias", "danke", "ありがとう", "谢谢", "hi", "hello", "oi", "bom dia", "ok", "got it", "bye"
 - "off_topic": The request is NOT about Langflow AND is not a social pleasantry. It is a \
@@ -89,8 +89,8 @@ IMPORTANT rules:
 - "can you build a flow" = build_flow (requesting flow creation)
 - "change the model to X" = build_flow (editing a component setting)
 - "set the temperature" = build_flow (editing a component setting)
-- "what does this flow do" / "which model does my flow use" / "describe my canvas" = question
-  (read-only inspection of the current flow, NOT modifying or executing it)
+- "what does this flow do" / "describe the components on my canvas" / "diagnose my flow" = question
+  (read-only inspection of the current flow structure, NOT modifying or executing it)
 - "run the flow" / "rode o flow" / "execute o flow" / "test the flow" / "run it and
   tell me the result" = run_flow (EXECUTING the existing flow, never build_flow)
 - A request to RUN/EXECUTE/TEST the flow is run_flow even if it also asks for the
@@ -199,8 +199,8 @@ Output: {{"translation": "set the temperature to 0.5", "intent": "build_flow"}}
 Input: "what does this flow do?"
 Output: {{"translation": "what does this flow do?", "intent": "question"}}
 
-Input: "which model does the Language Model on my canvas use?"
-Output: {{"translation": "which model does the Language Model on my canvas use?", "intent": "question"}}
+Input: "describe the components on my canvas"
+Output: {{"translation": "describe the components on my canvas", "intent": "question"}}
 
 Input: "can you use dataframe output instead?"
 Output: {{"translation": "can you use dataframe output instead?", "intent": "generate_component"}}

@@ -1490,7 +1490,12 @@ async def execute_flow_with_validation_streaming(
                         else "I couldn't apply that change to the canvas. Please rephrase the request or try again."
                     )
                     if response_text and response_text.strip():
-                        no_action_message = f"{response_text.strip()}\n\n{no_action_message}"
+                        explanation = response_text.strip()
+                        outcome = check_content(explanation)
+                        if outcome.is_safe:
+                            no_action_message = f"{explanation}\n\n{no_action_message}"
+                        else:
+                            logger.warning(f"Output guardrail blocked the explanation: {outcome.violation}")
                     yield format_error_event(no_action_message)
                     return
                 yield format_progress_event(
