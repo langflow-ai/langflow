@@ -1,14 +1,24 @@
 import copy
+from types import SimpleNamespace
 
 import pytest
 from langflow.services.evaluations.errors import EvalsValidationError
 from langflow.services.evaluations.flow_checks import check_flow
-from langflow.services.evaluations.model_overrides import apply_model_overrides, model_fields, require_models
+from langflow.services.evaluations.model_overrides import (
+    active_model,
+    apply_model_overrides,
+    is_inactive,
+    model_fields,
+    require_models,
+)
 from langflow.services.evaluations.schemas import ModelOverride
+from lfx.components.llm_operations.llm_conditional_router import SmartRouterComponent
+from lfx.graph.vertex.param_handler import ParameterHandler
 from pydantic import ValidationError
 
 GPT = [{"name": "gpt-4o", "provider": "OpenAI", "metadata": {}}]
 MINI = [{"name": "gpt-4o-mini", "provider": "OpenAI", "metadata": {}}]
+JEV = [{"name": "jev-latest", "provider": "TypeSafe", "metadata": {}}]
 
 
 def _node(node_id: str, template: dict, display_name: str = "Agent") -> dict:
@@ -144,3 +154,81 @@ class TestModelOverrideSchema:
             ModelOverride(node_id="Agent-1", field="model", value=[])
         with pytest.raises(ValidationError):
             ModelOverride(node_id="Agent-1", field="model", value=GPT + MINI)
+
+
+def _router_template(mode: str) -> dict:
+    """A real Smart Router's fields in ``mode``, with a model left in both pickers as after a mode change."""
+    router = SmartRouterComponent()
+    template = router.to_frontend_node()["data"]["node"]["template"]
+    template["routing_mode"]["value"] = mode
+    router._show_fields(template, mode, "routing_mode")
+    template["model"]["value"] = copy.deepcopy(GPT)
+    template["decision_model"]["value"] = copy.deepcopy(JEV)
+    return template
+
+
+def _router_flow(mode: str) -> dict:
+    return {"nodes": [_node("SmartRouter-1", _router_template(mode), "Smart Router")], "edges": []}
+
+
+class TestPickersTheRunUses:
+    @pytest.mark.parametrize(
+        ("mode", "expected"),
+        [("Decision Model", ("decision_model", "decision", JEV)), ("Language Model", ("model", "language", GPT))],
+    )
+    def test_should_list_only_the_picker_of_the_routers_mode(self, mode, expected):
+        fields = model_fields(_router_flow(mode))
+
+        assert [(f.field, f.model_type, f.value) for f in fields] == [expected]
+
+    @pytest.mark.parametrize("mode", ["Decision Model", "Language Model"])
+    def test_should_skip_exactly_the_pickers_the_engine_drops(self, mode):
+        template = _router_template(mode)
+        template["hidden_required"] = {"type": "model", "show": False, "required": True, "value": GPT}
+        template["hidden_kept"] = {"type": "model", "show": False, "override_skip": True, "value": GPT}
+        handler = ParameterHandler(SimpleNamespace(data={"node": {"template": template}}), storage_service=None)
+        pickers = {name: field for name, field in handler.template_dict.items() if field.get("type") == "model"}
+
+        inactive = {name for name, field in pickers.items() if is_inactive(field)}
+        dropped = {name for name, field in pickers.items() if handler.should_skip_field(name, field, {})}
+
+        # A hidden required picker is still listed, to be safe; every picker skipped as inactive is one the run drops.
+        assert inactive == dropped - {"hidden_required"}
+        assert inactive == {"model" if mode == "Decision Model" else "decision_model"}
+
+    def test_should_keep_listing_a_hidden_picker_that_is_still_required(self):
+        flow = {
+            "nodes": [_node("Agent-1", {"model": {"type": "model", "show": False, "required": True, "value": GPT}})],
+            "edges": [],
+        }
+
+        assert [f.field for f in model_fields(flow)] == ["model"]
+
+    def test_should_refuse_an_override_for_a_picker_the_run_does_not_use(self):
+        with pytest.raises(EvalsValidationError, match="not in this flow version"):
+            apply_model_overrides(
+                _router_flow("Decision Model"), [ModelOverride(node_id="SmartRouter-1", field="model", value=MINI)]
+            )
+
+    def test_should_swap_the_picker_of_the_routers_mode(self):
+        patched = apply_model_overrides(
+            _router_flow("Decision Model"),
+            [ModelOverride(node_id="SmartRouter-1", field="decision_model", value=MINI)],
+        )
+
+        assert patched["nodes"][0]["data"]["node"]["template"]["decision_model"]["value"] == MINI
+
+
+class TestActiveModel:
+    @pytest.mark.parametrize(("mode", "expected"), [("Decision Model", JEV[0]), ("Language Model", GPT[0])])
+    def test_should_be_the_picker_of_the_routers_mode(self, mode, expected):
+        assert active_model(_router_template(mode)) == expected
+
+    def test_should_be_the_model_picker_of_a_single_picker_component(self):
+        assert active_model({"model": {"type": "model", "value": GPT}}) == GPT[0]
+
+    def test_should_be_none_without_a_model_picker(self):
+        assert active_model({"embedding_model": {"type": "model", "value": GPT}}) is None
+
+    def test_should_be_none_when_the_model_picker_is_hidden_and_nothing_replaces_it(self):
+        assert active_model({"model": {"type": "model", "show": False, "value": GPT}}) is None
