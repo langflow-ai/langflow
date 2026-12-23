@@ -30,6 +30,17 @@ ATLAS_URI = os.getenv("LANGFLOW_TEST_MONGODB_ATLAS_URI", "")
 needs_atlas = pytest.mark.skipif(not ATLAS_URI, reason="set LANGFLOW_TEST_MONGODB_ATLAS_URI to an Atlas Local URI")
 
 
+class _FakeSettingsReader(mongodb.MongoAtlasSettingsReader):
+    """Answers setting lookups from a test function instead of Langflow variables or the env."""
+
+    def __init__(self, backend: MongoAtlasBackend, fake) -> None:
+        super().__init__(backend)
+        self._fake = fake
+
+    async def lookup(self, field: str, default_name: str) -> tuple[str | None, str]:
+        return await self._fake(field, default_name)
+
+
 def make_backend(
     uri: str | None,
     *,
@@ -39,24 +50,22 @@ def make_backend(
     user_id=None,
     **config,
 ) -> MongoAtlasBackend:
-    """A backend that finds ``uri`` and ``db_name`` without a variable service.
+    """A backend that finds ``uri`` and ``db_name`` without a variable service or the env.
 
-    ``source="environment"`` puts the URI in the server env (the operator's setting); ``"variable"``
-    makes it the user's own Langflow variable. The env is a per-test copy (see ``_strict_ssrf``).
+    ``source`` says who set the URI: ``"environment"`` is the operator, ``"variable"`` the user.
+    Each backend gets its own answers, so two backends in one test can sit on two clusters.
+    ``MongoAtlasSettingsReader.lookup`` itself is tested in ``TestSecretLookup``.
     """
     backend = MongoAtlasBackend(kb_name, backend_config=config, user_id=user_id or uuid4())
-    uri_variable = config.get("uri_variable") or mongodb.DEFAULT_URI_VARIABLE
-    if uri and source == "environment":
-        os.environ[uri_variable] = uri
-    if db_name:
-        os.environ[mongodb.DEFAULT_DB_NAME_VARIABLE] = db_name
 
-    async def fake_lookup(name: str):
-        if name == uri_variable and uri and source == "variable":
-            return uri, "variable"
+    async def fake_lookup(field: str, _default: str):
+        if field == "uri_variable" and uri:
+            return uri, source
+        if field == "db_name_variable" and db_name:
+            return db_name, "environment"
         return None, "missing"
 
-    backend.resolve_secret_with_source = fake_lookup  # type: ignore[method-assign]
+    backend._settings_reader = lambda: _FakeSettingsReader(backend, fake_lookup)  # type: ignore[method-assign]
     return backend
 
 
@@ -514,14 +523,6 @@ class TestRegistry:
         assert isinstance(backend, MongoAtlasBackend)
         assert BackendType.MONGODB in registered_backends()
 
-    def test_users_still_cannot_create_one(self):
-        # Registering is not the on switch: the API's allow list still rejects it (PR 8 flips it).
-        from langflow.schema.knowledge_base import CreateKnowledgeBaseRequest
-        from pydantic import ValidationError
-
-        with pytest.raises(ValidationError, match="opensearch"):
-            CreateKnowledgeBaseRequest(name="kb", embedding_provider="p", embedding_model="m", backend_type="mongodb")
-
 
 class TestPreflightProbe:
     async def test_no_row_when_uri_unset(self, monkeypatch: pytest.MonkeyPatch):
@@ -585,16 +586,92 @@ class TestPreflightProbe:
         assert "ServerSelectionTimeoutError" in logged[0]
         assert "pw-sentinel-99" not in logged[0]
 
-    async def test_mongodb_alone_does_not_satisfy_the_gate(self, monkeypatch: pytest.MonkeyPatch):
-        # MongoDB is never the default for new KBs, so a prod boot still needs pgVector or OpenSearch.
+    @pytest.mark.parametrize("status", ["ok", "fail"])
+    async def test_mongodb_alone_decides_the_gate(self, monkeypatch: pytest.MonkeyPatch, status: str):
+        # Atlas is then the default for new KBs, so a prod boot needs it reachable and nothing else.
         from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
 
         monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
         monkeypatch.delenv("OPENSEARCH_URL", raising=False)
         monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        async def probe():
+            return CheckResult(status, "MongoDB Atlas probe", "Check Network Access.")
+
+        monkeypatch.setattr(preflight, "probe_mongodb", probe)
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == status
+
+    async def test_broken_default_beside_healthy_mongodb_fails(self, monkeypatch: pytest.MonkeyPatch):
+        # OpenSearch stays the default, so a healthy Atlas can't hide that new KBs would fail.
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.delenv("PGVECTOR_CONNECTION_STRING", raising=False)
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        async def healthy():
+            return CheckResult("ok", "MongoDB Atlas reachable")
+
+        async def broken():
+            return CheckResult("fail", "could not reach OpenSearch", "Verify OPENSEARCH_URL.")
+
+        monkeypatch.setattr(preflight, "probe_opensearch", broken)
+        monkeypatch.setattr(preflight, "probe_mongodb", healthy)
         result = await preflight.probe_vector_backend(None)
         assert result.status == "fail"
-        assert "no vector backend configured" in result.detail
+        assert "default vector backend OpenSearch is unreachable" in result.detail
+        assert "unset OPENSEARCH_URL so MongoDB Atlas becomes the default" in result.remediation
+
+    @pytest.mark.parametrize(
+        ("opensearch", "advice"),
+        [
+            ("ok", "unset PGVECTOR_CONNECTION_STRING so OpenSearch becomes the default"),
+            ("fail", "unset PGVECTOR_CONNECTION_STRING and OPENSEARCH_URL so MongoDB Atlas becomes the default"),
+        ],
+    )
+    async def test_advice_names_the_store_that_would_really_be_next(
+        self, monkeypatch: pytest.MonkeyPatch, opensearch: str, advice: str
+    ):
+        from langflow.cli import preflight
+        from langflow.cli.preflight import CheckResult
+
+        monkeypatch.setenv("PGVECTOR_CONNECTION_STRING", "postgresql://db.example.com/v")
+        monkeypatch.setenv("OPENSEARCH_URL", "https://opensearch.internal:9200")
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+        def probe(status: str):
+            async def run(*_args):
+                return CheckResult(status, "probe")
+
+            return run
+
+        monkeypatch.setattr(preflight, "probe_pgvector", probe("fail"))
+        monkeypatch.setattr(preflight, "probe_opensearch", probe(opensearch))
+        monkeypatch.setattr(preflight, "probe_mongodb", probe("ok"))
+        result = await preflight.probe_vector_backend(None)
+        assert result.status == "fail"
+        assert advice in result.remediation
+
+    @pytest.mark.parametrize(
+        ("others", "expected"),
+        [
+            ({}, "mongodb"),
+            ({"OPENSEARCH_URL": "https://os.example.com"}, "opensearch"),
+            ({"PGVECTOR_CONNECTION_STRING": "postgresql://db.example.com/v"}, "postgres"),
+        ],
+    )
+    def test_default_only_when_no_other_shared_store(self, monkeypatch: pytest.MonkeyPatch, others, expected):
+        from lfx.base.knowledge_bases.backends.postgres import resolve_default_kb_backend
+
+        for name in ("OPENSEARCH_URL", "PGVECTOR_CONNECTION_STRING"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in others.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        assert resolve_default_kb_backend() == expected
 
     async def test_broken_mongodb_beside_healthy_default_warns(self, monkeypatch: pytest.MonkeyPatch):
         from langflow.cli import preflight
@@ -1651,6 +1728,408 @@ class TestStreaming:
         assert [b async for b in backend.iter_documents()] == []
         assert [b async for b in backend.iter_job_documents("j", batch_size=10)] == []
         assert await backend.count_job("j") == 0
+
+
+# ---- PR 9: deploy staging and $merge ----------------------------------------
+
+
+def _embedded(ids, *, text: str = "v1", width: int = 8):
+    from lfx.base.knowledge_bases.backends import IngestedDocument
+
+    return [
+        IngestedDocument(
+            id=f"c{i}", content=f"{text} {i}", metadata={"job_id": "job-1"}, embedding=[(i + 1) / 10] * width
+        )
+        for i in ids
+    ]
+
+
+async def _texts(backend: MongoAtlasBackend) -> dict[str, str]:
+    """Every chunk in the store, id to text; a missing collection reads as empty."""
+    found: dict[str, str] = {}
+    async for batch in backend.iter_documents(batch_size=50, include_embeddings=False):
+        found.update({doc.id: doc.content for doc in batch})
+    return found
+
+
+@pytest.fixture
+def staged_pair(atlas_backend):
+    """A live KB and one deploy's staging copy of it, both on Atlas Local."""
+
+    def _make(token: str = "op-1") -> tuple[MongoAtlasBackend, MongoAtlasBackend]:  # noqa: S107 - a deploy id, not a secret
+        live = atlas_backend()
+        staged = live.staging(token)
+        # The staging copy is a fresh instance; give it the same test-only variable lookup.
+        staged._settings_reader = live._settings_reader  # type: ignore[method-assign]
+        return live, staged
+
+    return _make
+
+
+async def _collections(backend: MongoAtlasBackend) -> set[str]:
+    await backend.ensure_ready()
+    return set(await backend._get_client()[backend._settings.db_name].list_collection_names())
+
+
+class TestStaging:
+    def test_staging_collection_is_never_the_live_one(self):
+        live = make_backend("mongodb://localhost", collection_name="ops-managed")
+        staged = live.staging("op-1")
+        # An operator override names the live collection; staging must not follow it there.
+        assert staged.collection_name != live.collection_name
+        assert staged.collection_name != "ops-managed"
+        assert isinstance(staged, MongoAtlasBackend)
+
+    async def test_staged_chunks_stay_hidden_until_the_merge(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(3)))  # last deploy: c0..c2 at v1
+        await staged.add_embedded_documents(_embedded(range(2, 6), text="v2"))  # c2 changed, c3..c5 new
+
+        assert await _texts(live) == {f"c{i}": f"v1 {i}" for i in range(3)}  # flows see nothing staged
+
+        assert await live.merge_staging("op-1") == 4
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"} | {f"c{i}": f"v2 {i}" for i in range(2, 6)}
+        assert staged.collection_name not in await _collections(live)  # staging dropped
+        assert await live.merge_staging("op-1") == 0  # a retry after success changes nothing
+
+    async def test_staging_collection_gets_no_search_index(self, staged_pair):
+        _live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(3)))
+        assert await _search_indexes(staged) == []  # an index there would only spend the tier's quota
+
+    async def test_sliced_merge_moves_at_most_limit_per_call(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))
+        await staged.add_embedded_documents(_embedded(range(1, 6), text="v2"))
+
+        moved, left = [], []
+        while (step := await live.merge_staging("op-1", limit=2)) > 0:
+            moved.append(step)
+            left.append(await staged.count())
+
+        assert moved == [2, 2, 1]
+        assert left == [3, 1, 0]
+        assert await _texts(live) == {"c0": "v1 0"} | {f"c{i}": f"v2 {i}" for i in range(1, 6)}
+        assert staged.collection_name not in await _collections(live)
+
+    async def test_a_multiple_of_the_slice_leaves_no_staging_collection(self, staged_pair):
+        live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(4)))
+        assert await live.merge_staging("op-1", limit=2) == 2
+        assert await live.merge_staging("op-1", limit=2) == 2
+        assert staged.collection_name not in await _collections(live)
+
+    async def test_first_deploy_merge_builds_a_searchable_live_kb(self, staged_pair, embeddings):
+        live, staged = staged_pair()
+        live.embedding_function = embeddings
+        from dataclasses import replace
+
+        docs = [replace(d, embedding=list(map(float, embeddings.embed_query(d.content)))) for d in _embedded(range(3))]
+        await staged.add_embedded_documents(docs)
+
+        assert await live.merge_staging("op-1") == 3
+        assert [i["name"] for i in await _search_indexes(live)] == [mongodb.INDEX_NAME]
+        await _wait_searchable(live, 3)
+        hits = await live.similarity_search("v1 1", k=1)
+        assert hits[0][0].page_content == "v1 1"
+
+    async def test_cancel_drops_staging_and_leaves_live_alone(self, staged_pair):
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))
+        await staged.add_embedded_documents(_embedded(range(5), text="v2"))
+        await staged.delete_collection()  # what a cancelled deploy does
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await live.merge_staging("op-1") == 0
+
+    async def test_staged_dimension_mismatch_leaves_live_unchanged(self, staged_pair):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))  # live index is 8 wide
+        await staged.add_embedded_documents(_embedded(range(2, 4), width=4))  # someone swapped the model
+        with pytest.raises(BackendConfigurationError):
+            await live.merge_staging("op-1")
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await staged.count() == 2  # staging kept, so the deploy can be fixed or cancelled
+
+    @pytest.mark.parametrize("limit", [None, 10])
+    async def test_mixed_dimensions_in_staging_leave_live_unchanged(self, staged_pair, limit):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        live, staged = staged_pair()
+        await live.add_embedded_documents(_embedded(range(2)))  # live index is 8 wide
+        await staged.add_embedded_documents(_embedded(range(2, 4), text="v2"))  # the first staged chunk fits
+        await staged.add_embedded_documents(_embedded(range(4, 6), text="v2", width=4))
+        with pytest.raises(BackendConfigurationError, match="mix 8-dimension and 4-dimension"):
+            await live.merge_staging("op-1", limit=limit)
+        assert await _texts(live) == {"c0": "v1 0", "c1": "v1 1"}
+        assert await staged.count() == 4
+
+    async def test_a_cut_between_merge_and_delete_is_safe_to_rerun(self, staged_pair, monkeypatch):
+        from pymongo.asynchronous.collection import AsyncCollection
+
+        live, staged = staged_pair()
+        await staged.add_embedded_documents(_embedded(range(3)))
+        real_delete = AsyncCollection.delete_many
+
+        async def crash(*_args, **_kwargs):
+            msg = "worker killed"
+            raise RuntimeError(msg)
+
+        monkeypatch.setattr(AsyncCollection, "delete_many", crash)
+        with pytest.raises(RuntimeError, match="worker killed"):
+            await live.merge_staging("op-1", limit=2)
+        monkeypatch.setattr(AsyncCollection, "delete_many", real_delete)
+
+        # c0, c1 now sit in both; the rerun re-upserts them, so nothing is lost or doubled.
+        while await live.merge_staging("op-1", limit=2):
+            pass
+        assert await _texts(live) == {f"c{i}": f"v1 {i}" for i in range(3)}
+
+    @pytest.mark.parametrize("limit", [0, -1])
+    async def test_a_slice_below_one_is_refused(self, limit):
+        live = make_backend("mongodb://localhost")
+        with pytest.raises(ValueError, match="at least 1"):
+            await live.merge_staging("op-1", limit=limit)
+
+
+class _FakeCollection:
+    """Answers just the queries a merge makes, so the width check runs without Atlas."""
+
+    def __init__(self, widths: dict[str, int]):
+        self.docs = [{"_id": i, "embedding": [0.1] * width} for i, width in sorted(widths.items())]
+        self.merged: list[list[dict]] = []
+
+    async def find_one(self, query, _projection=None, **_options):
+        ids = query.get("_id", {}).get("$in")
+        size = query.get("embedding", {}).get("$not", {}).get("$size")
+        for doc in self.docs:
+            if (ids is None or doc["_id"] in ids) and (size is None or len(doc["embedding"]) != size):
+                return doc
+        return None
+
+    async def aggregate(self, pipeline):
+        self.merged.append(pipeline)
+
+        class Cursor:
+            async def to_list(self):
+                return []
+
+        return Cursor()
+
+
+@pytest.mark.parametrize(
+    ("widths", "match", "refused"),
+    [
+        ({"c0": 8, "c1": 8}, None, False),
+        ({"c0": 8, "c1": 4}, None, True),
+        ({"c0": 8, "c1": 0}, None, True),
+        ({"c0": 8, "c1": 4}, {"_id": {"$in": ["c0", "c1"]}}, True),
+        ({"c0": 8, "c1": 4}, {"_id": {"$in": ["c0"]}}, False),  # c1 is refused when its own slice comes
+    ],
+)
+async def test_a_merge_refuses_chunks_of_mixed_dimensions(widths, match, refused):
+    from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+    indexed: list[int] = []
+
+    async def ensure_index(dimension: int) -> None:
+        indexed.append(dimension)
+
+    source = _FakeCollection(widths)
+    merger = mongodb.MongoAtlasMerger("db", "live", ensure_index)
+    if refused:
+        with pytest.raises(BackendConfigurationError, match="mix 8-dimension"):
+            await merger.merge_from(source, match)
+        assert (source.merged, indexed) == ([], [])  # nothing went live, and no index was built for it
+    else:
+        assert await merger.merge_from(source, match) is True
+        assert (len(source.merged), indexed) == (1, [8])
+
+
+async def test_merge_gets_its_own_longer_time_limit():
+    # A big $merge answers only when done; under the 2-minute reply limit it would be cut off.
+    seen: list[float | None] = []
+
+    class Cursor:
+        async def to_list(self):
+            from pymongo import _csot  # where pymongo.timeout() keeps the current limit
+
+            seen.append(_csot.get_timeout())
+            return []
+
+    class Source:
+        async def aggregate(self, _pipeline):
+            return Cursor()
+
+    await mongodb.MongoAtlasMerger.run(Source(), [{"$merge": {}}])
+    assert seen == [mongodb.MERGE_TIMEOUT_S]
+    assert mongodb.MERGE_TIMEOUT_S * 1000 > mongodb.SOCKET_TIMEOUT_MS
+
+
+# ---- PR 10: copy between KBs, on the same or another cluster ----------------
+
+# A second Atlas Local container stands in for "another cluster":
+#   docker run -d -p 27018:27017 -e MONGODB_INITDB_ROOT_USERNAME=lf \
+#     -e MONGODB_INITDB_ROOT_PASSWORD=<pick one> mongodb/mongodb-atlas-local
+#   export LANGFLOW_TEST_MONGODB_ATLAS_URI_2='mongodb://lf:<pass>@localhost:27018/?directConnection=true'
+ATLAS_URI_2 = os.getenv("LANGFLOW_TEST_MONGODB_ATLAS_URI_2", "")
+
+
+@pytest.fixture
+async def other_cluster():
+    """Build backends on the second Atlas Local container, in a database dropped afterwards."""
+    if not (ATLAS_URI and ATLAS_URI_2):
+        pytest.skip("set LANGFLOW_TEST_MONGODB_ATLAS_URI and LANGFLOW_TEST_MONGODB_ATLAS_URI_2")
+    db_name = f"lf_test_{uuid4().hex[:12]}"
+    made: list[MongoAtlasBackend] = []
+
+    def _make(**kwargs) -> MongoAtlasBackend:
+        backend = make_backend(ATLAS_URI_2, db_name=db_name, **kwargs)
+        made.append(backend)
+        return backend
+
+    yield _make
+    cleanup = make_backend(ATLAS_URI_2, db_name=db_name)
+    await cleanup.ensure_ready()
+    await cleanup._get_client().drop_database(db_name)
+    for backend in [*made, cleanup]:
+        await backend.teardown()
+
+
+async def _seed(backend: MongoAtlasBackend, n: int, *, width: int = 4, text: str = "chunk") -> None:
+    """Put ``n`` chunks straight into a KB's collection, with no embedding model."""
+    await backend.ensure_ready()
+    rows = [
+        {
+            "_id": f"c{i:05d}",
+            "text": f"{text} {i}",
+            "embedding": [0.1, 0.2, 0.3, float(i)][:width] + [0.0] * (width - 4),
+            "metadata": {"job_id": f"j{i % 3}"},
+        }
+        for i in range(n)
+    ]
+    for start in range(0, n, 5000):
+        await backend._collection().insert_many(rows[start : start + 5000])
+
+
+def _spy_writes(monkeypatch, backend: MongoAtlasBackend, *, fail_on: int | None = None) -> list[int]:
+    """Record the size of every batch ``copy_from`` writes; optionally fail the ``fail_on``-th one."""
+    sizes: list[int] = []
+    real = backend.add_embedded_documents
+
+    async def spy(docs):
+        if fail_on is not None and len(sizes) + 1 == fail_on:
+            msg = "network dropped mid-copy"
+            raise ConnectionError(msg)
+        sizes.append(len(docs))
+        await real(docs)
+
+    monkeypatch.setattr(backend, "add_embedded_documents", spy)
+    return sizes
+
+
+class TestCopy:
+    async def test_copy_between_two_clusters_matches_counts_and_streams(
+        self, atlas_backend, other_cluster, monkeypatch
+    ):
+        import tracemalloc
+
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 10_000)
+        sizes = _spy_writes(monkeypatch, target)
+
+        tracemalloc.start()
+        try:
+            copied = await target.copy_from(source, batch_size=1000)
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert copied == await target.count() == await source.count() == 10_000
+        assert sizes == [1000] * 10  # the app path: one batch in memory at a time
+        # Measured on Atlas Local: about 11 MB when all 10,000 chunks sit in one batch, about 2 MB at 1,000.
+        assert peak < 5 * 1024 * 1024, f"peak {peak / 1e6:.1f} MB"
+        assert [i["name"] for i in await _search_indexes(target)] == [mongodb.INDEX_NAME]  # searchable target
+
+    async def test_a_copy_that_fails_halfway_reruns_without_duplicates(self, atlas_backend, other_cluster, monkeypatch):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 2500)
+        _spy_writes(monkeypatch, target, fail_on=3)
+        with pytest.raises(ConnectionError):
+            await target.copy_from(source, batch_size=500)
+        assert await target.count() == 1000  # two batches landed before the cut
+        monkeypatch.undo()
+
+        assert await target.copy_from(source, batch_size=500) == 2500
+        assert await target.count() == 2500  # keyed by chunk id: the rerun overwrote, never doubled
+
+    async def test_a_failed_copy_closes_the_source_cursor(
+        self, atlas_backend, other_cluster, monkeypatch, closed_cursors
+    ):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 300)
+        _spy_writes(monkeypatch, target, fail_on=1)
+        with pytest.raises(ConnectionError):
+            await target.copy_from(source, batch_size=100)
+        assert closed_cursors, "the source's read cursor was left open on the server"
+        assert not closed_cursors[-1].alive
+
+    async def test_same_cluster_uses_merge_inside_atlas(self, atlas_backend, monkeypatch):
+        source, target = atlas_backend(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(source, 1200)
+        sizes = _spy_writes(monkeypatch, target)
+
+        assert await target.copy_from(source) == 1200
+        assert sizes == []  # nothing went through Langflow
+        assert await target.count() == 1200
+        assert [i["name"] for i in await _search_indexes(target)] == [mongodb.INDEX_NAME]
+
+    async def test_same_cluster_other_database_uses_merge(self, atlas_backend, monkeypatch):
+        source = atlas_backend(kb_name="kb")
+        target = make_backend(ATLAS_URI, db_name=f"lf_test_{uuid4().hex[:12]}", kb_name="kb", user_id=source.user_id)
+        try:
+            await _seed(source, 50)
+            sizes = _spy_writes(monkeypatch, target)
+            assert await target.copy_from(source) == 50
+            assert sizes == []
+            assert await target.count() == 50
+        finally:
+            await target._get_client().drop_database(target._settings.db_name)
+            await target.teardown()
+
+    async def test_same_host_but_another_connection_string_takes_the_app_path(self, atlas_backend, monkeypatch):
+        # Other credentials may not read the source database, so only an identical URI may $merge.
+        source = atlas_backend(kb_name="src")
+        target = atlas_backend(ATLAS_URI + "&appName=other", kb_name="dst")
+        await _seed(source, 30)
+        sizes = _spy_writes(monkeypatch, target)
+        assert await target.copy_from(source, batch_size=10) == 30
+        assert sizes == [10, 10, 10]
+
+    async def test_copy_onto_itself_changes_nothing(self, atlas_backend):
+        backend = atlas_backend()
+        await _seed(backend, 20)
+        twin = atlas_backend(user_id=backend.user_id)  # another object naming the same collection
+        assert await twin.copy_from(backend) == 20
+        assert await backend.count() == 20
+
+    async def test_merge_with_another_vector_width_leaves_target_unchanged(self, atlas_backend):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        source, target = atlas_backend(kb_name="src"), atlas_backend(kb_name="dst")
+        await _seed(target, 5, width=8)
+        await target.ensure_index(8)
+        await _seed(source, 5, width=4, text="other")
+        with pytest.raises(BackendConfigurationError):
+            await target.copy_from(source)
+        assert await target.count() == 5
+        assert {d.content async for b in target.iter_documents() for d in b} == {f"chunk {i}" for i in range(5)}
+
+    async def test_copy_from_an_empty_kb_copies_nothing(self, atlas_backend, other_cluster):
+        source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
+        assert await target.copy_from(source) == 0
+        assert await target.read_only_count() is None  # no empty collection created on the target
 
 
 def test_old_class_name_still_imports():
