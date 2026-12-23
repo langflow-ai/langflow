@@ -21,7 +21,7 @@ Create one in the [ScrapingRabbit dashboard](https://scrapingrabbit.com/dashboar
 To use a [global variable](/configuration-global-variables) instead, create one named `SCRAPINGRABBIT_API_KEY` and reference it in the **ScrapingRabbit API Key** field.
 
 Langflow only sends requests to `api.scrapingrabbit.com`.
-Each successful request uses ScrapingRabbit credits.
+Each successful request uses ScrapingRabbit credits, except the credit balance request (`/account/credits`), which is free.
 Failed requests are free.
 When a request fails, the output has an `error` field with the message from the API.
 

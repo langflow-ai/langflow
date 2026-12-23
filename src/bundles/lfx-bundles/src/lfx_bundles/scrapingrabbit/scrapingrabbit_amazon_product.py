@@ -56,13 +56,14 @@ class ScrapingRabbitAmazonProductComponent(Component):
         """Return the product as one ``Data``; the title is the ``text``."""
         try:
             url = require_text(self.url, "Product URL", "https://www.amazon.com/dp/0735211299")
-            data = await request_object(self, "/amazon/products", {"url": url})
+            # This endpoint wraps the product in a second data object.
+            product = (await request_object(self, "/amazon/products", {"url": url})).get("data")
+            if not isinstance(product, dict):
+                msg = "ScrapingRabbit returned an answer without a product."
+                raise ScrapingRabbitAPIError(msg)
         except ScrapingRabbitAPIError as exc:
             return await error_data(self, exc)
 
-        # This endpoint wraps the product in a second data object.
-        if isinstance(data.get("data"), dict):
-            data = data["data"]
-        result = Data(data={**data, "text": str(data.get("title") or "")})
+        result = Data(data={**product, "text": str(product.get("title") or "")})
         self.status = result
         return result

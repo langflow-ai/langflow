@@ -65,11 +65,14 @@ class ScrapingRabbitYouTubeTranscriptComponent(Component):
             url = require_text(self.url, "Video URL", "https://www.youtube.com/watch?v=dQw4w9WgXcQ")
             language = str(self.language or "").strip()
             data = await request_object(self, "/youtube/transcript", {"url": url, "language": language})
+            segments = data.get("transcript")
+            if not isinstance(segments, list):
+                msg = "ScrapingRabbit returned an answer without a list of transcript segments."
+                raise ScrapingRabbitAPIError(msg)
         except ScrapingRabbitAPIError as exc:
             return await error_data(self, exc)
 
-        segments = data.get("transcript")
-        lines = [str(segment.get("text") or "") for segment in segments or [] if isinstance(segment, dict)]
+        lines = [str(segment.get("text") or "") for segment in segments if isinstance(segment, dict)]
         result = Data(data={**data, "text": " ".join(lines)})
         self.status = result
         return result

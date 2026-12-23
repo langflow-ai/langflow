@@ -71,9 +71,9 @@ class ScrapingRabbitGoogleMapsComponent(Component):
         self._page_key = None
 
     async def _fetch_page(self) -> dict[str, Any]:
-        """Fetch the page once per run; both outputs read the same answer.
+        """Fetch the page once per run; both outputs read the same answer or the same failure.
 
-        The answer is kept only for the run and the inputs it was fetched with, so a
+        The outcome is kept only for the run and the inputs it was fetched with, so a
         new run, or another query or page, sends a new request.
         """
         query = require_text(self.query, "Search Query", "coffee in austin tx")
@@ -82,15 +82,22 @@ class ScrapingRabbitGoogleMapsComponent(Component):
             msg = f"Page must be between 1 and {MAX_PAGE}; got {page}."
             raise ScrapingRabbitAPIError(msg)
         key = (query, page)
-        if getattr(self, "_page_key", None) == key:
-            return self._page
-        data = await request_object(self, "/google/maps", {"query": query, "page": page})
-        if not isinstance(data.get("local_results"), list):
-            msg = "ScrapingRabbit returned an answer without a list of businesses."
-            raise ScrapingRabbitAPIError(msg)
-        self._page = data
-        self._page_key = key
-        return data
+        if getattr(self, "_page_key", None) != key:
+            data: dict[str, Any] = {}
+            error = ""
+            try:
+                data = await request_object(self, "/google/maps", {"query": query, "page": page})
+            except ScrapingRabbitAPIError as exc:
+                error = str(exc)
+            else:
+                if not isinstance(data.get("local_results"), list):
+                    error = "ScrapingRabbit returned an answer without a list of businesses."
+            self._page = data
+            self._page_error = error
+            self._page_key = key
+        if self._page_error:
+            raise ScrapingRabbitAPIError(self._page_error)
+        return self._page
 
     async def search_businesses(self) -> DataFrame:
         """Return one row per business, with the business name as ``text``."""

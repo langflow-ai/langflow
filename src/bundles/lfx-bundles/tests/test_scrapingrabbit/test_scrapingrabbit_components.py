@@ -138,6 +138,20 @@ class TestTranscript:
         assert result.data["transcript"] == TRANSCRIPT["transcript"]
         assert result.data["language"] == "en"
 
+    async def test_empty_transcript_is_not_an_error(self) -> None:
+        with patch("httpx.AsyncClient.get", return_value=_ok({**TRANSCRIPT, "transcript": []})):
+            result = await _transcript().get_transcript()
+
+        assert result.text == ""
+        assert "error" not in result.data
+
+    @pytest.mark.parametrize("answer", [{"transcript": 1}, {"transcript": "text"}, {"transcript": None}, {}])
+    async def test_transcript_that_is_not_a_list_is_an_error(self, answer: dict[str, Any]) -> None:
+        with patch("httpx.AsyncClient.get", return_value=_ok(answer)):
+            result = await _transcript().get_transcript()
+
+        assert result.data["error"] == "ScrapingRabbit returned an answer without a list of transcript segments."
+
     async def test_language_is_sent(self) -> None:
         with patch("httpx.AsyncClient.get", return_value=_ok(TRANSCRIPT)) as get:
             await _transcript(language=" pt-BR ").get_transcript()
@@ -244,6 +258,42 @@ class TestGoogleMaps:
         assert info.data["page"] == 1
         assert info.data["has_more"] is True
 
+    @pytest.mark.parametrize("failure", [_refused(504, "UPSTREAM_TIMEOUT", "Too slow."), _ok({"page": 1})])
+    async def test_both_outputs_share_a_failure_until_the_next_run(self, failure: httpx.Response) -> None:
+        with patch("httpx.AsyncClient.get", side_effect=[failure, _ok(MAPS_PAGE)]) as get:
+            component = _maps()
+            table = await component.search_businesses()
+            info = await component.get_page_info()
+            assert get.call_count == 1
+            assert info.data["error"] == table["error"][0]
+
+            component._pre_run_setup()
+            table = await component.search_businesses()
+            info = await component.get_page_info()
+
+        assert get.call_count == 2
+        assert list(table["title"]) == ["Epoch Coffee", "Houndstooth Coffee"]
+        assert info.data["has_more"] is True
+
+    async def test_a_failure_is_not_kept_for_other_inputs(self) -> None:
+        failure = _refused(504, "UPSTREAM_TIMEOUT", "Too slow.")
+        with patch("httpx.AsyncClient.get", side_effect=[failure, _ok(MAPS_PAGE)]) as get:
+            component = _maps()
+            await component.search_businesses()
+            component.set(page=2)
+            info = await component.get_page_info()
+
+        assert get.call_count == 2
+        assert "error" not in info.data
+
+    async def test_a_failed_tool_call_does_not_stop_the_next_one(self) -> None:
+        failure = _refused(504, "UPSTREAM_TIMEOUT", "Too slow.")
+        with patch("httpx.AsyncClient.get", side_effect=[failure, _ok(MAPS_PAGE)]) as get:
+            for tool in await _maps().to_toolkit():
+                await tool.ainvoke({"query": "coffee in austin tx", "page": 1})
+
+        assert get.call_count == 2
+
     async def test_each_tool_call_sends_its_own_request(self) -> None:
         with patch("httpx.AsyncClient.get", return_value=_ok(MAPS_PAGE)) as get:
             tools = await _maps().to_toolkit()
@@ -326,6 +376,13 @@ class TestAmazonProduct:
         assert _sent(get) == ("/amazon/products", {"url": PRODUCT_URL})
         assert result.text == "Atomic Habits"
         assert result.data["price"] == "$18.35"
+
+    @pytest.mark.parametrize("product", [None, [], "Atomic Habits"])
+    async def test_product_that_is_not_an_object_is_an_error(self, product: Any) -> None:
+        with patch("httpx.AsyncClient.get", return_value=_ok({"success": True, "data": product})):
+            result = await _product().get_product()
+
+        assert result.data["error"] == "ScrapingRabbit returned an answer without a product."
 
     async def test_empty_url_makes_no_request(self) -> None:
         with patch("httpx.AsyncClient.get") as get:
