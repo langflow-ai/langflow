@@ -49,35 +49,40 @@ class TestForwardedPrefixMiddleware:
 
     async def _captured_downstream_root_path(self, *, configured_root_path, headers=None):
         from langflow.main import create_app, get_settings_service
-        from starlette.requests import Request
-        from starlette.responses import PlainTextResponse
+        from langflow.middleware import ForwardedPrefixMiddleware
 
         settings = get_settings_service().settings
         original_root_path = settings.root_path
         try:
             settings.root_path = configured_root_path
             app = create_app()
-            middleware = next(
-                middleware.kwargs["dispatch"]
-                for middleware in app.user_middleware
-                if middleware.kwargs.get("dispatch", lambda: None).__name__ == "forwarded_prefix_middleware"
+            forwarded_middleware = next(
+                middleware for middleware in app.user_middleware if middleware.cls is ForwardedPrefixMiddleware
             )
-            request = Request(
-                {
-                    "type": "http",
-                    "method": "GET",
-                    "path": "/api/v1/mcp/sse",
-                    "root_path": configured_root_path,
-                    "query_string": b"",
-                    "headers": [(key.lower().encode(), value.encode()) for key, value in (headers or {}).items()],
-                }
-            )
+            captured_root_path = None
 
-            async def next_app(request):
-                return PlainTextResponse(request.scope.get("root_path", ""))
+            async def next_app(scope, _receive, _send):
+                nonlocal captured_root_path
+                captured_root_path = scope.get("root_path", "")
 
-            response = await middleware(request, next_app)
-            return response.body.decode()
+            middleware = forwarded_middleware.cls(next_app, *forwarded_middleware.args, **forwarded_middleware.kwargs)
+            scope = {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/v1/mcp/sse",
+                "root_path": configured_root_path,
+                "query_string": b"",
+                "headers": [(key.lower().encode(), value.encode()) for key, value in (headers or {}).items()],
+            }
+
+            async def dummy_receive():
+                return {"type": "http.request"}
+
+            async def dummy_send(_message):
+                pass
+
+            await middleware(scope, dummy_receive, dummy_send)
+            return captured_root_path
         finally:
             settings.root_path = original_root_path
 
