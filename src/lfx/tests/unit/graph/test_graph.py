@@ -16,7 +16,7 @@ from lfx.graph.graph.utils import (
     update_template,
 )
 from lfx.graph.vertex.base import Vertex
-from lfx.interface.components import component_cache
+from lfx.interface.components import ComponentCache, component_cache
 from lfx.services.catalog_policy import CatalogPolicySnapshot
 from lfx.utils.flow_validation import CatalogPolicyValidationError, CustomComponentValidationError
 
@@ -194,6 +194,20 @@ def test_from_payload_blocks_custom_components_when_disabled(monkeypatch):
         Graph.from_payload(_blocked_custom_flow())
 
 
+@pytest.fixture
+def loaded_registry_without_duckduckgo(monkeypatch):
+    """A loaded component registry that does not know the DuckDuckGo bundle.
+
+    Catalog policy refuses to decide until a registry is loaded. Leaving the bundle out means only
+    the extension migration can connect the legacy name to the blocked canonical key.
+    """
+    cache = ComponentCache()
+    cache.all_types_dict = {"input_output": {"ChatInput": {"display_name": "Chat Input", "template": {}}}}
+    cache.all_types_ready = True
+    monkeypatch.setattr("lfx.interface.components.component_cache", cache)
+
+
+@pytest.mark.usefixtures("loaded_registry_without_duckduckgo")
 @pytest.mark.parametrize(
     "blocked_key",
     [
@@ -238,6 +252,7 @@ def test_from_payload_checks_catalog_policy_before_and_after_extension_migration
     assert service.snapshot_calls == 1
 
 
+@pytest.mark.usefixtures("loaded_registry_without_duckduckgo")
 def test_from_payload_checks_canonical_policy_for_nested_legacy_component(monkeypatch):
     canonical_key = "ext:duckduckgo:DuckDuckGoSearchComponent@official"
     service = SimpleNamespace(
