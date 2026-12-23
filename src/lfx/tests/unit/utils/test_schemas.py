@@ -35,3 +35,18 @@ def test_chat_output_response_rejects_other_invalid_session_id_types(invalid_ses
     """Other non-string/non-UUID session_id types should fail validation."""
     with pytest.raises(ValidationError, match="must be a UUID, string, or None"):
         ChatOutputResponse(message="hello", session_id=invalid_session_id, type="text")
+
+
+def test_chat_output_response_accepts_list_message_from_ai_sender():
+    message = [{"type": "text", "text": "line 1\nline 2"}]
+    response = ChatOutputResponse(message=message, type="message")
+    assert response.message == message
+
+
+def test_chat_output_response_from_message_with_list_content():
+    from langchain_core.messages import AIMessage
+
+    content = [{"type": "text", "text": "hello"}]
+    response = ChatOutputResponse.from_message(AIMessage(content=content))
+    assert response.message == content
+    assert response.type == "message"

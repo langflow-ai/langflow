@@ -193,7 +193,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message)
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Hello from message", sender="Machine", sender_name="AI")
+        mock_init.assert_called_once_with(
+            message="Hello from message", sender="Machine", sender_name="AI", type="message"
+        )
 
     @patch.object(ChatOutputResponse, "__init__")
     def test_from_message_with_custom_sender(self, mock_init):
@@ -205,7 +207,7 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message, sender="Human", sender_name="User")
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Custom message", sender="Human", sender_name="User")
+        mock_init.assert_called_once_with(message="Custom message", sender="Human", sender_name="User", type="message")
 
     def test_validate_message_ai_sender_newline_formatting(self):
         """Test message validation for AI sender with newline formatting."""
@@ -246,15 +248,25 @@ class TestChatOutputResponse:
 
     def test_message_validation_with_list_message(self):
         """Test message validation when message is a list."""
-        message_list = ["Hello", "World"]
+        message_list = ["Hello", {"type": "text", "text": "line 1\nline 2"}]
         response = ChatOutputResponse(
             message=message_list,
-            sender="Human",  # Use non-AI sender to avoid validation error
-            type="text",
+            sender="Machine",
+            type="message",
         )
 
-        # List messages should not be processed for newlines when sender is not AI
+        # Multimodal list content is left as is; newline formatting is for strings.
         assert response.message == message_list
+
+    def test_from_message_with_list_content(self):
+        """from_message should build a response from multimodal content."""
+        from langchain_core.messages import AIMessage
+
+        content = [{"type": "text", "text": "hello"}]
+        response = ChatOutputResponse.from_message(AIMessage(content=content))
+
+        assert response.message == content
+        assert response.type == "message"
 
 
 class TestDataOutputResponse:
