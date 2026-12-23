@@ -70,7 +70,9 @@ If a check fails or the provider declines to answer, the evaluation is incomplet
 
 A configuration or permission problem with the decision model stops the flow with an error in either method. Examples include an invalid key, a model that an administrator turned off, or a model provider that isn't allowed.
 
-**Result Data** adds `model_evaluator` and `decision_evaluation`. `decision_evaluation` lists each category's status, probability of violation, and any error. When the component sends at least one request, it also writes `decision_evaluation` to its logs as **Guardrails decision evidence**, so a run that stopped with an error still shows what was asked. If the heuristic or the rules decide the result first, or the text is over the 12,000-character limit, the component sends no request and writes no log. Check **Result Data** instead.
+**Result Data** adds `model_evaluator` and `decision_evaluation`. `decision_evaluation` lists each category's status, probability of violation, and any error. When the component sends at least one request, it also writes `decision_evaluation` to its logs as **Guardrails decision evidence**. If the heuristic or the rules decide the result first, or the text is over the 12,000-character limit, the component sends no request and writes no log. Check **Result Data** instead.
+
+A run that stops with an error has no **Result Data**, and its **Logs** tab is empty. To see what was asked, open the run in [Traces](../Develop/traces.mdx), and then select the **Guardrails** span. The span's output includes the **Guardrails decision evidence** log.
 
 ## Create custom guardrails
 
