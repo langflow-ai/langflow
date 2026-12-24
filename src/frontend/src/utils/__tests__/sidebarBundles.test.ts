@@ -115,6 +115,18 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies Bright Data as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "Bright Data",
+          icon: "Brightdata",
+          name: "brightdata",
+        }),
+      ]),
+    );
+  });
+
   it("classifies Olostep as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([
