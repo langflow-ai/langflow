@@ -15,6 +15,10 @@ dependencies = [
     # Previously satisfied only transitively via docling-slim; declared here so the
     # xlsx path survives torch/docling becoming opt-in.
     "openpyxl>=3.1.5,<4.0.0",
+    # tabulate is the pandas engine for DataFrame.to_markdown (dataframe_to_markdown,
+    # Table.to_message, safe_convert). Previously satisfied only transitively via
+    # langflow-base; declared here so a standalone ``pip install lfx`` can render tables.
+    "tabulate>=0.9.0,<1.0.0",
     # CVE-2026-133276 family is fixed from pydantic 2.14.2 onward.
     "pydantic>=2.14.2,<2.15",
     # Pillow 13 dropped Python 3.10 support.

@@ -5,6 +5,7 @@ import { ParameterRenderComponent } from "@/components/core/parameterRenderCompo
 import type { NodeInfoType } from "@/components/core/parameterRenderComponent/types";
 import { useIsFlowReadOnly } from "@/contexts/permissionsContext";
 import useFlowStore from "@/stores/flowStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { APIClassType, InputFieldType } from "@/types/api";
 import type { targetHandleType } from "@/types/flow";
 import { scapedJSONStringfy } from "@/utils/reactflowUtils";
@@ -50,7 +51,14 @@ export function CustomParameterComponent({
   const { t } = useTranslation();
   const edges = useFlowStore((state) => state.edges);
   const currentFlowId = useFlowStore((state) => state.currentFlow?.id);
-  const isReadOnly = useIsFlowReadOnly(currentFlowId);
+  const isLocked = useFlowStore((state) => state.currentFlow?.locked);
+  const isPreviewActive = useVersionPreviewStore(
+    (state) => state.previewLabel !== null,
+  );
+  const isPermissionReadOnly = useIsFlowReadOnly(currentFlowId);
+  const isReadOnly = Boolean(
+    isPermissionReadOnly || isLocked || isPreviewActive,
+  );
 
   const disabled =
     edges.some(
