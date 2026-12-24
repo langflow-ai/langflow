@@ -14,3 +14,7 @@ User-facing pages live in `docs/docs/` and `docs/versioned_docs/`, with navigati
 Never use a `/next` path in a link, redirect, or published URL. Link to another page with a relative file path, such as `./upgrade-check.mdx`. Use a root slug only for a page that also exists on the default version. Add a redirect only when its destination exists on the default version.
 
 Released model docs are generated at version cut and committed under `docs/static/llms.txt` and `docs/static/llms/<version>/`. Leave those files unchanged.
+
+## Verification
+
+After code changes, run `make lint` and `make unit_tests` (backend). Use `make format_backend` and `make format_frontend` to format before opening a PR.
