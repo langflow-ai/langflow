@@ -5,6 +5,7 @@ server template run, so every node in a shipped flow has to be a built-in compon
 """
 
 import json
+from importlib import import_module
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -46,6 +47,26 @@ def test_a_shipped_flow_has_no_edited_nodes(flow_path: Path) -> None:
     flow_data = json.loads(flow_path.read_text(encoding="utf-8"))["data"]
     edited = [node["id"] for node in flow_data["nodes"] if node.get("data", {}).get("node", {}).get("edited")]
     assert edited == []
+
+
+@pytest.mark.parametrize("flow_path", _SHIPPED_FLOWS, ids=lambda path: path.name)
+def test_every_shipped_flow_node_embeds_the_current_component_source(flow_path: Path) -> None:
+    # The component index can lag the source in a PR, so compare against the module file itself.
+    flow_data = json.loads(flow_path.read_text(encoding="utf-8"))["data"]
+    stale = []
+    for node in flow_data["nodes"]:
+        node_info = node.get("data", {}).get("node", {})
+        module_name = node_info.get("metadata", {}).get("module", "").rpartition(".")[0]
+        if not module_name:
+            continue
+        source = Path(import_module(module_name).__file__).read_text(encoding="utf-8")
+        if node_info["template"]["code"]["value"] != source:
+            stale.append(node["id"])
+
+    assert stale == [], (
+        f"{flow_path.name} embeds outdated component code in {stale}; "
+        "regenerate it with `LFX_DEV=1 uv run python scripts/ci/update_starter_projects.py`"
+    )
 
 
 def test_the_assistant_keyword_search_node_runs_the_built_in_component_code() -> None:
