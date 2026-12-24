@@ -81,7 +81,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "milvus": ["langchain-milvus~=0.3.2"],
     "mongodb": [
         "pymongo>=4.18.3,<5.0.0; python_version < '3.11'",
-        "pymongo>=4.20.2,<5.0.0; python_version >= '3.11'",
+        "pymongo>=4.20.3,<5.0.0; python_version >= '3.11'",
         "langchain-mongodb>=0.11.0",
     ],
     "pgvector": ["pgvector>=0.4.2", _LC_COMMUNITY],

@@ -164,9 +164,12 @@
     "zustand": "^4.5.2"
   },
   "scripts": {
+    "postinstall": "node scripts/apply-jsonpath-plus-patch.mjs",
+    "prebuild": "node scripts/apply-jsonpath-plus-patch.mjs",
     "dev:docker": "vite --host 0.0.0.0",
     "start": "vite",
     "build": "vite build",
+    "pretest": "node --test scripts/test-jsonpath-plus-patch.mjs",
     "test": "jest",
     "test:coverage": "jest --coverage",
     "test:watch": "jest --watch",
@@ -185,6 +188,7 @@
     "check-format": "npx @biomejs/biome check",
     "check:i18n": "node scripts/check-i18n.mjs",
     "test:i18n-checker": "node --test scripts/check-i18n.test.mjs",
+    "test:jsonpath-plus": "node --test scripts/test-jsonpath-plus-patch.mjs",
     "type-check": "tsc --noEmit --pretty --project tsconfig.json && vite",
     "storybook": "storybook dev -p 6006",
     "storybook:network": "storybook dev -p 6006 --host 0.0.0.0",
