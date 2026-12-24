@@ -140,6 +140,8 @@ export const usePostTemplateValue: useMutationFunctionType<
     if (!capturedScopeIsCurrent()) return undefined;
 
     const newTemplate = response.data;
+    // The backend echoes the request template; the hint must not be saved.
+    delete newTemplate.template?._frontend_node_previous_model;
     newTemplate.last_updated = lastUpdated;
     const newNode = getNode(nodeId)?.data?.node as APIClassType | undefined;
 

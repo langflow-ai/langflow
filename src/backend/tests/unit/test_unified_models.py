@@ -1102,6 +1102,105 @@ def test_handle_model_input_update_openai_keeps_api_key_visible():
     assert result["api_key"]["load_from_db"] is False
 
 
+@pytest.mark.parametrize(
+    ("previous_key", "previous_load_from_db"),
+    [
+        ("sk-typed-for-openai", False),  # pragma: allowlist secret
+        ("OPENAI_API_KEY", True),
+    ],
+)
+def test_handle_model_input_update_clears_api_key_when_user_switches_provider(previous_key, previous_load_from_db):
+    """LE-3740: a key set for one provider must not follow the model to another provider.
+
+    The frontend writes the new selection into the template before the request
+    leaves, so the provider the user switched away from only arrives in the
+    request-only ``_frontend_node_previous_model`` hint.
+    """
+    component = _make_mock_component()
+    gemini = [{"name": "gemini-2.5-flash", "provider": "Google Generative AI", "metadata": {}}]
+    gpt = [{"name": "gpt-4o", "provider": "OpenAI", "metadata": {}}]
+    build_config = {
+        "model": _make_model_field(value=gemini),
+        "api_key": {
+            "show": True,
+            "advanced": False,
+            "required": False,
+            "value": previous_key,
+            "load_from_db": previous_load_from_db,
+            "_input_type": "SecretStrInput",
+        },
+        "_frontend_node_previous_model": {"value": gpt},
+    }
+
+    result = handle_model_input_update(
+        component,
+        build_config,
+        field_value=gemini,
+        field_name="model",
+        get_options_func=lambda user_id=None: [*gemini, *gpt],  # noqa: ARG005
+    )
+
+    assert result["model"]["value"] == gemini
+    assert result["api_key"]["value"] == "", "the previous provider's key must not be sent to the new provider"
+    assert result["api_key"]["load_from_db"] is False
+
+
+def test_handle_model_input_update_keeps_api_key_when_model_stays_on_same_provider():
+    """Switching between two models of one provider keeps the key the user entered."""
+    component = _make_mock_component()
+    gpt_mini = [{"name": "gpt-4o-mini", "provider": "OpenAI", "metadata": {}}]
+    gpt = [{"name": "gpt-4o", "provider": "OpenAI", "metadata": {}}]
+    build_config = {
+        "model": _make_model_field(value=gpt_mini),
+        "api_key": {
+            "show": True,
+            "required": False,
+            "value": "sk-typed-for-openai",  # pragma: allowlist secret
+            "load_from_db": False,
+            "_input_type": "SecretStrInput",
+        },
+        "_frontend_node_previous_model": {"value": gpt},
+    }
+
+    result = handle_model_input_update(
+        component,
+        build_config,
+        field_value=gpt_mini,
+        field_name="model",
+        get_options_func=lambda user_id=None: [*gpt_mini, *gpt],  # noqa: ARG005
+    )
+
+    assert result["api_key"]["value"] == "sk-typed-for-openai"  # pragma: allowlist secret
+
+
+def test_handle_model_input_update_keeps_api_key_when_provider_alias_names_same_provider():
+    """A flow saved under a provider's alias still holds that provider's key."""
+    component = _make_mock_component()
+    saved = [{"name": "ibm/granite-3-8b-instruct", "provider": "IBM watsonx.ai", "metadata": {}}]
+    picked = [{"name": "ibm/granite-3-2b-instruct", "provider": "IBM WatsonX", "metadata": {}}]
+    build_config = {
+        "model": _make_model_field(value=picked),
+        "api_key": {
+            "show": True,
+            "required": False,
+            "value": "typed-for-watsonx",  # pragma: allowlist secret
+            "load_from_db": False,
+            "_input_type": "SecretStrInput",
+        },
+        "_frontend_node_previous_model": {"value": saved},
+    }
+
+    result = handle_model_input_update(
+        component,
+        build_config,
+        field_value=picked,
+        field_name="model",
+        get_options_func=lambda user_id=None: [*saved, *picked],  # noqa: ARG005
+    )
+
+    assert result["api_key"]["value"] == "typed-for-watsonx"  # pragma: allowlist secret
+
+
 def test_handle_model_input_update_preserves_edited_field_when_initial_provider_is_selected():
     """Auto-selecting the initial provider must not clear the provider field being edited."""
     component = _make_mock_component()

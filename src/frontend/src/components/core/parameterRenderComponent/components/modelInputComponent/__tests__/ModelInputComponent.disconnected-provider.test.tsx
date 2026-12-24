@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BaseInputProps } from "@/components/core/parameterRenderComponent/types";
 import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
@@ -290,7 +290,7 @@ describe("ModelInputComponent — provider disconnected after a model was saved"
     ).not.toBeInTheDocument();
   });
 
-  it("should_switch_to_a_valid_model_when_another_provider_gets_connected", async () => {
+  it("should_keep_the_saved_model_and_ask_for_its_provider_when_another_provider_is_connected", async () => {
     mockConnectedOpenAiAndDisconnectedAnthropic();
 
     const handleOnNewValue = jest.fn();
@@ -301,10 +301,12 @@ describe("ModelInputComponent — provider disconnected after a model was saved"
       />,
     );
 
-    await waitFor(() => {
-      expect(handleOnNewValue).toHaveBeenCalled();
-    });
-    expect(handleOnNewValue.mock.calls[0][0].value[0].name).toBe("gpt-5.6-sol");
+    // LE-3741: swapping it would send the next run to a provider the user never chose.
+    expect(
+      await screen.findByTestId(`${baseProps.id}-configure`),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("combobox")).toHaveTextContent("claude-opus-5");
+    expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 
   it("should_drop_the_configure_wrench_once_the_valid_model_is_applied", () => {
