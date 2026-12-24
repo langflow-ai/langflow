@@ -123,7 +123,6 @@ module.exports = {
         "Agents/mcp-client",
         "Agents/mcp-server",
         "Agents/langflow-mcp-client",
-        "Agents/mcp-component-astra",
       ],
     },
     {
