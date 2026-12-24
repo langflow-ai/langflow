@@ -1,0 +1,52 @@
+.root {
+  margin: 0 0 var(--ifm-leading);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+}
+
+.actions :global(.button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.download {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.875rem;
+}
+
+.icon {
+  flex-shrink: 0;
+}
+
+.external {
+  margin-left: 0.25rem;
+  vertical-align: baseline;
+}
+
+.status:empty {
+  display: none;
+}
+
+.status {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--ifm-color-emphasis-300);
+  border-radius: var(--ifm-global-radius);
+  font-size: 0.875rem;
+}
+
+.status p {
+  margin: 0;
+}
+
+.status p + p {
+  margin-top: 0.35rem;
+}
