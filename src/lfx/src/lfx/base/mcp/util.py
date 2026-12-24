@@ -9,7 +9,7 @@ import shlex
 import shutil
 import sys
 import unicodedata
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from types import UnionType
@@ -21,7 +21,7 @@ import httpx
 from anyio import ClosedResourceError
 from httpx import codes as httpx_codes
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import ArgsSchema, StructuredTool
+from langchain_core.tools import ArgsSchema, StructuredTool, ToolException
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
 from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification, PaginatedRequestParams
@@ -719,6 +719,21 @@ def _raise_if_tool_result_is_error(tool_name: str, result: Any) -> None:
     ).strip()
     msg = f"MCP tool '{tool_name}' failed: {error_text or 'no error detail provided'}"
     raise ValueError(msg)
+
+
+@contextlib.contextmanager
+def _failure_goes_to_the_model(tool_call_id: str | None) -> Generator[None, None, None]:
+    """Turn a failed model tool call into a handled error, so the Agent does not run the tool again.
+
+    The Agent's ToolRetryMiddleware repeats a tool that raises, and a failed call may already have sent
+    or deleted something. A caller that is not a model has no tool call ID and still gets the exception.
+    """
+    try:
+        yield
+    except ValueError as e:
+        if not tool_call_id:
+            raise
+        raise ToolException(str(e)) from e
 
 
 def create_tool_coroutine(tool_name: str, arg_schema: type[BaseModel], client) -> Callable[..., Awaitable]:
@@ -3258,7 +3273,8 @@ async def update_tools(
                     else:
                         parsed_input = tool_input or {}
 
-                    converted_input = self._convert_parameters(parsed_input)
+                    with _failure_goes_to_the_model(tool_call_id):
+                        converted_input = self._convert_parameters(parsed_input)
                     tool_args, tool_kwargs = super()._to_args_and_kwargs(converted_input, tool_call_id)
                     if tool_call_id is not None:
                         tool_kwargs[self._tool_call_id_key] = tool_call_id
@@ -3267,7 +3283,8 @@ async def update_tools(
                 def _run(self, *args: Any, config: RunnableConfig, run_manager=None, **kwargs: Any) -> tuple[Any, Any]:
                     """Return converted content plus the raw MCP result as artifact."""
                     tool_call_id = kwargs.pop(self._tool_call_id_key, None)
-                    raw = super()._run(*args, config=config, run_manager=run_manager, **kwargs)
+                    with _failure_goes_to_the_model(tool_call_id):
+                        raw = super()._run(*args, config=config, run_manager=run_manager, **kwargs)
                     content = _convert_mcp_result(raw) if tool_call_id and hasattr(raw, "content") else raw
                     return content, raw
 
@@ -3276,7 +3293,8 @@ async def update_tools(
                 ) -> tuple[Any, Any]:
                     """Return converted content plus the raw MCP result as artifact."""
                     tool_call_id = kwargs.pop(self._tool_call_id_key, None)
-                    raw = await super()._arun(*args, config=config, run_manager=run_manager, **kwargs)
+                    with _failure_goes_to_the_model(tool_call_id):
+                        raw = await super()._arun(*args, config=config, run_manager=run_manager, **kwargs)
                     content = _convert_mcp_result(raw) if tool_call_id and hasattr(raw, "content") else raw
                     return content, raw
 
@@ -3335,6 +3353,7 @@ async def update_tools(
                     "output_schema": getattr(tool, "outputSchema", None),
                 },
                 response_format="content_and_artifact",
+                handle_tool_error=True,
             )
 
             tool_list.append(tool_obj)
