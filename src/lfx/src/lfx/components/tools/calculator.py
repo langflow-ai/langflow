@@ -1,14 +1,23 @@
 import ast
 import operator
+from typing import TYPE_CHECKING
 
 from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
 
 from lfx.base.langchain_utilities.model import LCToolComponent
+from lfx.components.utilities.calculator_core import (
+    ensure_result_within_budget,
+    format_number,
+    pow_within_budget,
+)
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
 from lfx.schema.data import Data
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class CalculatorToolComponent(LCToolComponent):
@@ -46,14 +55,16 @@ class CalculatorToolComponent(LCToolComponent):
     def _eval_expr(self, node):
         # ast.Num was removed in Python 3.14; ast.Constant covers numeric literals since 3.8.
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
+            return ensure_result_within_budget(node.value)
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
-            return self.operators[type(node.op)](left_val, right_val)
+            if isinstance(node.op, ast.Pow):
+                return pow_within_budget(left_val, right_val)
+            return ensure_result_within_budget(self.operators[type(node.op)](left_val, right_val))
         if isinstance(node, ast.UnaryOp):
             operand_val = self._eval_expr(node.operand)
-            return self.operators[type(node.op)](operand_val)
+            return ensure_result_within_budget(self.operators[type(node.op)](operand_val))
         if isinstance(node, ast.Call):
             msg = (
                 "Function calls like sqrt(), sin(), cos() etc. are not supported. "
@@ -75,8 +86,8 @@ class CalculatorToolComponent(LCToolComponent):
             tree = ast.parse(expression, mode="eval")
             result = self._eval_expr(tree.body)
 
-            # Format the result to a reasonable number of decimal places
-            formatted_result = f"{result:.6f}".rstrip("0").rstrip(".")
+            # Format the result without dropping significant digits
+            formatted_result = format_number(result)
 
             self.status = formatted_result
             return [Data(data={"result": formatted_result})]
@@ -97,7 +108,7 @@ class CalculatorToolComponent(LCToolComponent):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.operators = {
+        self.operators: dict[type[ast.operator | ast.unaryop], Callable] = {
             ast.Add: operator.add,
             ast.Sub: operator.sub,
             ast.Mult: operator.mul,
