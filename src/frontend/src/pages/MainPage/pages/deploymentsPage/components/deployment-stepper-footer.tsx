@@ -43,7 +43,7 @@ export default function DeploymentStepperFooter({
       {isDeployed ? (
         <div />
       ) : (
-        <Button variant="ghost" onClick={onCancel}>
+        <Button variant="ghost" onClick={onCancel} disabled={isDeploying}>
           {t("deployments.cancel")}
         </Button>
       )}

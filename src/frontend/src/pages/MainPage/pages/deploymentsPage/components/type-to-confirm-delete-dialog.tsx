@@ -16,6 +16,8 @@ interface TypeToConfirmDeleteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   deploymentName: string;
+  /** Where the deployment runs. Defaults to watsonx Orchestrate. */
+  providerName?: string;
   onConfirm: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
@@ -23,6 +25,7 @@ export default function TypeToConfirmDeleteDialog({
   open,
   onOpenChange,
   deploymentName,
+  providerName,
   onConfirm,
 }: TypeToConfirmDeleteDialogProps) {
   const { t } = useTranslation();
@@ -52,7 +55,14 @@ export default function TypeToConfirmDeleteDialog({
         </DialogHeader>
         <div className="flex flex-col gap-3 pb-3 text-sm">
           <p>
-            {t("deployments.deleteDeploymentConfirm", { name: deploymentName })}
+            {providerName
+              ? t("deployments.deleteDeploymentConfirmOn", {
+                  name: deploymentName,
+                  provider: providerName,
+                })
+              : t("deployments.deleteDeploymentConfirm", {
+                  name: deploymentName,
+                })}
           </p>
           <label htmlFor="confirm-delete-input" className="text-sm">
             {t("deployments.typeNameToConfirm")}{" "}

@@ -49,13 +49,13 @@ async def test_run_completion_is_recorded_before_tracking_consent(telemetry_serv
     from langflow.services.telemetry.run_event_store import pop_all
 
     pop_all()
-    telemetry_service.do_not_track = do_not_track
+    telemetry_service.transport.do_not_track = do_not_track
     payload = RunPayload(run_seconds=1, run_success=True)
     await telemetry_service.log_package_run(payload)
     events = pop_all()
     assert len(events) == 1
     assert events[0].run_completed_at is not None
-    assert telemetry_service.telemetry_queue.empty() is do_not_track
+    assert telemetry_service.transport.queue.empty() is do_not_track
 
 
 @pytest.mark.asyncio
@@ -67,8 +67,7 @@ async def test_log_package_deployment(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment"
     assert user_id is None
@@ -88,14 +87,14 @@ async def test_queue_captures_request_user_id(telemetry_service):
     finally:
         reset_current_telemetry_user(token)
 
-    _func, _queued_payload, _path, user_id = telemetry_service.telemetry_queue.get_nowait()
+    _queued_payload, _path, user_id = telemetry_service.transport.queue.get_nowait()
     assert user_id == get_installation_user_id(UUID(int=1), telemetry_service.anonymous_id)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("do_not_track", [False, True])
 async def test_integration_action_uses_telemetry_queue(telemetry_service, do_not_track):
-    telemetry_service.do_not_track = do_not_track
+    telemetry_service.transport.do_not_track = do_not_track
     payload = IntegrationActionPayload(
         provider="google",
         capability="drive.read",
@@ -106,14 +105,13 @@ async def test_integration_action_uses_telemetry_queue(telemetry_service, do_not
     )
     await telemetry_service.log_integration_action(payload)
     if do_not_track:
-        assert telemetry_service.telemetry_queue.empty()
+        assert telemetry_service.transport.queue.empty()
     else:
-        send, queued, path, user_id = telemetry_service.telemetry_queue.get_nowait()
-        assert send == telemetry_service.send_telemetry_data
+        queued, path, user_id = telemetry_service.transport.queue.get_nowait()
         assert queued == payload
         assert path == "integration_action"
         assert user_id is None
-        telemetry_service.telemetry_queue.task_done()
+        telemetry_service.transport.queue.task_done()
 
 
 @pytest.mark.asyncio
@@ -125,8 +123,7 @@ async def test_log_package_deployment_provider(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment_provider(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment_provider"
     assert user_id is None
@@ -141,8 +138,7 @@ async def test_log_package_deployment_run(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment_run(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment_run"
     assert user_id is None
@@ -150,7 +146,7 @@ async def test_log_package_deployment_run(telemetry_service):
 
 @pytest.mark.asyncio
 async def test_log_package_deployment_do_not_track(telemetry_service):
-    telemetry_service.do_not_track = True
+    telemetry_service.transport.do_not_track = True
     payload = DeploymentPayload(
         deployment_action="deployment.create",
         deployment_provider="test_provider",
@@ -160,12 +156,12 @@ async def test_log_package_deployment_do_not_track(telemetry_service):
     await telemetry_service.log_package_deployment(payload)
     await telemetry_service.log_package_deployment_provider(payload)
     await telemetry_service.log_package_deployment_run(payload)
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
 
 
 @pytest.mark.asyncio
 async def test_log_package_deployment_without_segment_key(telemetry_service):
-    telemetry_service.segment_write_key = None
+    telemetry_service.transport.write_key = None
     payload = DeploymentPayload(
         deployment_action="deployment.create",
         deployment_provider="test_provider",
@@ -175,15 +171,14 @@ async def test_log_package_deployment_without_segment_key(telemetry_service):
 
     await telemetry_service.log_package_deployment(payload)
 
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
 
 
 @pytest.mark.asyncio
 async def test_log_package_shutdown_uses_telemetry_queue(telemetry_service):
     await telemetry_service.log_package_shutdown()
 
-    send, payload, path, user_id = telemetry_service.telemetry_queue.get_nowait()
-    assert send == telemetry_service.send_telemetry_data
+    payload, path, user_id = telemetry_service.transport.queue.get_nowait()
     assert isinstance(payload, ShutdownPayload)
     assert path == "shutdown"
     assert user_id is None
