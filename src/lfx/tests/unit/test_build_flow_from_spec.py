@@ -70,6 +70,25 @@ config:
         template = chat_input["data"]["node"]["template"]
         assert template["input_value"]["value"] == "Hello world"
 
+    def test_prompt_template_variable_can_be_connected(self):
+        spec = """\
+name: Prompt Vars
+
+nodes:
+  A: ChatInput
+  P: Prompt Template
+
+edges:
+  A.message -> P.who
+
+config:
+  P.template: "Say hi to {who}"
+"""
+        result = build_flow_from_spec(spec)
+        assert "flow" in result, f"Expected flow, got: {result}"
+        prompt_node = next(n for n in result["flow"]["data"]["nodes"] if n["data"]["type"] == "Prompt Template")
+        assert "who" in prompt_node["data"]["node"]["template"]
+
     def test_unknown_component_type(self):
         spec = """\
 name: Bad Flow

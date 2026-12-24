@@ -14,7 +14,7 @@ import uuid
 import jsonpatch
 
 from lfx.custom import Component
-from lfx.graph.flow_builder.component import validate_router_mode_update
+from lfx.graph.flow_builder.component import add_prompt_template_vars, validate_router_mode_update
 from lfx.io import MessageTextInput, Output
 from lfx.schema import Data
 from lfx.services.model_provider_policy import ModelProviderPolicyError
@@ -196,6 +196,8 @@ class ProposeFieldEdit(Component):
         # assistant never claims a pending-approval step that cannot happen (#13641).
         if should_apply_edits_live():
             template[self.field_name]["value"] = self.new_value
+            if self.field_name == "template":
+                add_prompt_template_vars(node)
             return Data(data={"text": f'Set {self.field_name} = "{preview}" on {component_type}'})
 
         text = f'Proposed: set {self.field_name} = "{preview}" on {component_type} (pending user approval)'

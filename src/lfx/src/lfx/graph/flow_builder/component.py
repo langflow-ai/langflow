@@ -12,6 +12,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import re
 import secrets
 import string
 from numbers import Real
@@ -37,6 +38,73 @@ def _generate_id(component_type: str) -> str:
     """Generate a component ID like 'ChatInput-a1B2c'."""
     suffix = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(5))
     return f"{component_type}-{suffix}"
+
+
+# Canvas type names of the prompt components whose template holds {variables}.
+_PROMPT_COMPONENT_TYPES = {"Prompt Template", "Prompt"}
+_TEMPLATE_VAR_RE = re.compile(r"\{(\w+)\}")
+
+
+def _template_var_field(var_name: str) -> dict:
+    """Field the canvas needs to draw an input handle for one prompt variable."""
+    return {
+        "_input_type": "MessageInput",
+        "advanced": False,
+        "display_name": var_name,
+        "dynamic": False,
+        "info": "",
+        "input_types": ["Message"],
+        "list": False,
+        "load_from_db": False,
+        "name": var_name,
+        "placeholder": "",
+        "required": False,
+        "show": True,
+        "title_case": False,
+        "tool_mode": False,
+        "trace_as_metadata": True,
+        "type": "str",
+        "value": "",
+    }
+
+
+def add_prompt_template_vars(node: dict) -> bool:
+    """Create input fields for the ``{variables}`` in a prompt component's template.
+
+    A prompt variable only gets an input handle once the node's template has a
+    field with that name, so writing the template text alone leaves the
+    assistant unable to connect anything to the variable. Mirrors
+    ``lfx.mcp.server._create_prompt_template_vars`` for the in-process flow
+    builder. Returns True when a field or the tracked variable list changed.
+    """
+    node_data = node.get("data", {})
+    if node_data.get("type") not in _PROMPT_COMPONENT_TYPES:
+        return False
+    node_config = node_data.get("node", {})
+    template = node_config.get("template", {})
+    template_field = template.get("template") if isinstance(template, dict) else None
+    if not isinstance(template_field, dict):
+        return False
+    template_value = template_field.get("value")
+    if not isinstance(template_value, str) or not template_value:
+        return False
+
+    variables = _TEMPLATE_VAR_RE.findall(template_value)
+    changed = False
+    for var_name in variables:
+        if var_name in template:
+            continue  # already exists
+        template[var_name] = _template_var_field(var_name)
+        changed = True
+
+    custom_fields = node_config.get("custom_fields")
+    if not isinstance(custom_fields, dict):
+        custom_fields = {}
+        node_config["custom_fields"] = custom_fields
+    if custom_fields.get("template") != variables:
+        custom_fields["template"] = variables
+        changed = True
+    return changed
 
 
 def _normalize_outputs(node_data: dict) -> None:
@@ -534,6 +602,9 @@ def configure_component(
             template[key]["load_from_db"] = False
     if router_outputs is not None:
         node["data"]["node"]["outputs"] = router_outputs
+
+    if "template" in normalized_params:
+        add_prompt_template_vars(node)
 
 
 def get_component(flow: dict, component_id: str) -> dict:

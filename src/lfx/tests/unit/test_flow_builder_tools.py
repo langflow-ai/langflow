@@ -726,6 +726,106 @@ class TestConfigureComponentModelField:
         assert "options" not in agent_node["data"]["node"]["template"]["system_prompt"]
 
 
+class TestConfigurePromptTemplateVars:
+    """Configuring a prompt's template text must create a field per variable.
+
+    Regression: the canvas only draws a handle for a template entry that exists.
+    The tool used to set `template.value` and stop, so the variable had no field
+    to connect to and the flow could not be wired.
+    """
+
+    def _add_prompt(self):
+        from lfx.mcp.flow_builder_tools import AddComponent
+
+        prompt = AddComponent()
+        prompt.set(component_type="Prompt Template")
+        return prompt.add_component().data["id"]
+
+    def _prompt_node(self, prompt_id):
+        from lfx.mcp.flow_builder_tools import _ensure_working_flow
+
+        flow = _ensure_working_flow()
+        return next(n for n in flow["data"]["nodes"] if n["data"]["id"] == prompt_id)
+
+    def test_configure_creates_a_field_per_variable(self):
+        from lfx.mcp.flow_builder_tools import ConfigureComponent
+
+        reset_working_flow()
+        prompt_id = self._add_prompt()
+        drain_flow_events()
+
+        cfg = ConfigureComponent()
+        cfg.set(component_id=prompt_id, params='{"template": "Translate {text} into {language}"}')
+        result = cfg.configure_component()
+        assert "error" not in result.data, result.data
+
+        template = self._prompt_node(prompt_id)["data"]["node"]["template"]
+        assert template["template"]["value"] == "Translate {text} into {language}"
+        for var_name in ("text", "language"):
+            assert var_name in template, f"missing field for variable {var_name!r}"
+            assert template[var_name]["type"] == "str"
+            assert template[var_name]["value"] == ""
+            assert template[var_name]["input_types"] == ["Message"]
+        custom_fields = self._prompt_node(prompt_id)["data"]["node"]["custom_fields"]
+        assert custom_fields["template"] == ["text", "language"]
+
+    def test_connect_to_the_new_variable_succeeds(self):
+        from lfx.mcp.flow_builder_tools import AddComponent, ConfigureComponent, ConnectComponents
+
+        reset_working_flow()
+        prompt_id = self._add_prompt()
+        chat_in = AddComponent()
+        chat_in.set(component_type="ChatInput")
+        input_id = chat_in.add_component().data["id"]
+        drain_flow_events()
+
+        cfg = ConfigureComponent()
+        cfg.set(component_id=prompt_id, params='{"template": "Summarise: {text}"}')
+        assert "error" not in cfg.configure_component().data
+
+        conn = ConnectComponents()
+        conn.set(source_id=input_id, source_output="message", target_id=prompt_id, target_input="text")
+        result = conn.connect_components()
+        assert "error" not in result.data, result.data
+        assert "Connected" in result.data["text"]
+
+    def test_propose_field_edit_live_apply_creates_variable_fields(self):
+        from lfx.mcp.flow_builder_tools import ProposeFieldEdit, set_apply_edits_live
+
+        reset_working_flow()
+        prompt_id = self._add_prompt()
+        drain_flow_events()
+
+        set_apply_edits_live(enabled=True)
+        try:
+            edit = ProposeFieldEdit()
+            edit.set(component_id=prompt_id, field_name="template", new_value="Hi {name}")
+            result = edit.propose_field_edit()
+        finally:
+            set_apply_edits_live(enabled=False)
+        assert "error" not in result.data, result.data
+
+        template = self._prompt_node(prompt_id)["data"]["node"]["template"]
+        assert "name" in template
+        assert template["name"]["type"] == "str"
+
+    def test_non_prompt_component_does_not_gain_fields(self):
+        from lfx.mcp.flow_builder_tools import AddComponent, ConfigureComponent
+
+        reset_working_flow()
+        agent = AddComponent()
+        agent.set(component_type="Agent")
+        agent_id = agent.add_component().data["id"]
+        drain_flow_events()
+
+        cfg = ConfigureComponent()
+        cfg.set(component_id=agent_id, params='{"system_prompt": "Ask {question} first"}')
+        assert "error" not in cfg.configure_component().data
+
+        template = self._prompt_node(agent_id)["data"]["node"]["template"]
+        assert "question" not in template
+
+
 def _make_agent_node_for_model_test():
     """Reset the working flow and add a fresh Agent node ready for configure."""
     from lfx.mcp.flow_builder_tools import (
