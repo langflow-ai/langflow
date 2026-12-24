@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import UnionType
-from typing import Annotated, Any, TypedDict, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, TypedDict, Union, get_args, get_origin
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
@@ -452,6 +452,14 @@ def _resolve_expected_type(annotation: Any) -> type | None:
         if non_none:
             ann = non_none[0]
             origin = get_origin(ann)
+    if origin is Literal:
+        non_none_args = [a for a in get_args(ann) if a is not None]
+        arg_types = {type(a) for a in non_none_args}
+        if len(arg_types) == 1:
+            single_type = next(iter(arg_types))
+            if single_type in (int, float, bool, str):
+                return single_type
+        return None
     if origin is list or ann is list:
         return list
     if origin is dict or ann is dict:
@@ -462,11 +470,13 @@ def _resolve_expected_type(annotation: Any) -> type | None:
 
 
 def _annotation_accepts_none(annotation: Any) -> bool:
-    """Check if annotation accepts None (e.g. Union[X, None], X | None)."""
+    """Check if annotation accepts None (e.g. Union[X, None], X | None, Literal[..., None])."""
     origin = get_origin(annotation)
     if origin is UnionType or origin is Union:
         args = get_args(annotation)
         return type(None) in args
+    if origin is Literal:
+        return any(a is None or a is type(None) for a in get_args(annotation))
     return False
 
 
@@ -581,7 +591,9 @@ def _normalize_arguments_for_mcp(
             if not (model_field.is_required() or field_name in arguments):
                 continue
             expected = _resolve_expected_type(model_field.annotation)
-            if expected in (list, dict, str) and model_field.is_required():
+            if get_origin(model_field.annotation) is Literal and _annotation_accepts_none(model_field.annotation):
+                result[field_name] = None
+            elif expected in (list, dict, str) and model_field.is_required():
                 result[field_name] = [] if expected is list else ({} if expected is dict else "")
             elif expected in (list, dict, str) and _annotation_accepts_none(model_field.annotation):
                 result[field_name] = None

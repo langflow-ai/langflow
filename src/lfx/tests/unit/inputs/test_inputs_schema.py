@@ -1,11 +1,12 @@
 from collections.abc import Sequence as SequenceABC
 from types import NoneType
-from typing import Union
+from typing import Literal, Union
 
 import pytest
 from lfx.inputs.inputs import (
     BoolInput,
     DictInput,
+    DropdownInput,
     FloatInput,
     InputTypes,
     IntInput,
@@ -14,7 +15,7 @@ from lfx.inputs.inputs import (
     NestedDictInput,
     instantiate_input,
 )
-from lfx.io.schema import schema_to_langflow_inputs
+from lfx.io.schema import _resolve_input_type, schema_to_langflow_inputs
 from lfx.schema.data import Data
 from lfx.schema.json_schema import create_input_schema_from_json_schema
 from lfx.template import Input, Output
@@ -404,3 +405,39 @@ def test_schema_to_langflow_inputs_invalid_type():
     # Test that attempting to convert an unsupported type raises TypeError
     with pytest.raises(TypeError, match="Unsupported field type:"):
         schema_to_langflow_inputs(InvalidSchema)
+
+
+def test_schema_to_langflow_inputs_handles_enum_types_and_privacy():
+    schema = {
+        "type": "object",
+        "properties": {
+            "mode": {"type": "string", "enum": ["fast", "accurate"]},
+            "opt_mode": {"anyOf": [{"type": "string", "enum": ["a", "b"]}, {"type": "null"}]},
+            "retries": {"type": "integer", "enum": [1, 2, 3]},
+            "flag": {"type": "boolean", "enum": [True, False]},
+            "mixed": {"enum": ["a", 1]},
+        },
+        "required": ["mode", "retries", "flag", "mixed"],
+    }
+    model = create_input_schema_from_json_schema(schema)
+    inputs = {inp.name: inp for inp in schema_to_langflow_inputs(model)}
+
+    assert isinstance(inputs["mode"], DropdownInput)
+    assert inputs["mode"].options == ["fast", "accurate"]
+    assert inputs["mode"].track_in_telemetry is False
+
+    assert isinstance(inputs["opt_mode"], DropdownInput)
+    assert inputs["opt_mode"].options == ["a", "b"]
+    assert inputs["opt_mode"].track_in_telemetry is False
+
+    assert isinstance(inputs["retries"], IntInput)
+    assert isinstance(inputs["flag"], BoolInput)
+    assert isinstance(inputs["mixed"], MessageTextInput)
+
+
+def test_resolve_input_type_unwraps_typing_union_literal():
+    # Python 3.11 produces typing.Union for Literal[...] | None rather than types.UnionType.
+    lf_cls, is_list, options = _resolve_input_type(Union[Literal["a", "b"], None], required=False)  # noqa: UP007
+    assert lf_cls is DropdownInput
+    assert is_list is False
+    assert options == ["a", "b"]

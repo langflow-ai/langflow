@@ -450,10 +450,9 @@ class TestCreateInputSchemaFromJsonSchema:
         [
             {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
             {"anyOf": [{"enum": ["open", "closed"]}, {"type": "null"}]},
-            {"type": ["string", "null"], "enum": ["open", "closed"]},
             {"type": ["string", "null"], "enum": ["open", "closed", None]},
         ],
-        ids=["anyOf-typed-null", "anyOf-untyped-null", "type-list-null", "type-list-null-in-enum"],
+        ids=["anyOf-typed-null", "anyOf-untyped-null", "type-list-null-in-enum"],
     )
     def test_nullable_enum_accepts_none_and_validates(self, status_schema):
         """A required nullable enum must accept None and allowed values, and reject others."""
@@ -471,6 +470,109 @@ class TestCreateInputSchemaFromJsonSchema:
         assert model.model_validate({"status": "open"}).status == "open"
         with pytest.raises(ValidationError):
             model.model_validate({"status": "invalid"})
+
+    def test_type_list_null_with_enum_excluding_null_rejects_none(self):
+        """When type allows null but enum excludes null, both constraints apply and None must fail."""
+        schema = {
+            "type": "object",
+            "properties": {"status": {"type": ["string", "null"], "enum": ["open", "closed"]}},
+            "required": ["status"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"status": "open"}).status == "open"
+        with pytest.raises(ValidationError):
+            model.model_validate({"status": None})
+        with pytest.raises(ValidationError):
+            model.model_validate({"status": "invalid"})
+
+    def test_anyof_multiple_enum_branches_preserved(self):
+        """Multiple enum branches in anyOf must all remain valid instead of keeping only the first."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "anyOf": [
+                        {"type": "string", "enum": ["a"]},
+                        {"type": "string", "enum": ["b"]},
+                    ]
+                }
+            },
+            "required": ["choice"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"choice": "a"}).choice == "a"
+        assert model.model_validate({"choice": "b"}).choice == "b"
+        with pytest.raises(ValidationError):
+            model.model_validate({"choice": "c"})
+
+    def test_anyof_non_literal_branches_keep_first_non_null_type(self):
+        """Non-Literal anyOf branches must keep the existing behavior of returning the first non-null type."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "integer"},
+                    ]
+                }
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["value"].annotation is str
+
+    def test_enum_intersected_with_declared_type(self):
+        """Enum values that conflict with the declared JSON Schema type must be excluded."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": ["a", None]},
+                "code": {"type": "integer", "enum": [1, "a"]},
+                "mixed": {"enum": ["a", 1, None]},
+            },
+            "required": ["name", "code", "mixed"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"name": "a", "code": 1, "mixed": None}).mixed is None
+        assert model.model_validate({"name": "a", "code": 1, "mixed": "a"}).mixed == "a"
+        assert model.model_validate({"name": "a", "code": 1, "mixed": 1}).mixed == 1
+        with pytest.raises(ValidationError):
+            model.model_validate({"name": None, "code": 1, "mixed": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"name": "a", "code": "a", "mixed": "a"})
+
+    def test_sibling_enum_with_ref_and_anyof(self):
+        """Sibling enum constraints alongside $ref or anyOf must be preserved and intersected."""
+        schema = {
+            "type": "object",
+            "$defs": {
+                "PlainStr": {"type": "string"},
+                "EnumStr": {"type": "string", "enum": ["a", "b"]},
+            },
+            "properties": {
+                "narrowed_plain": {"$ref": "#/$defs/PlainStr", "enum": ["a"]},
+                "narrowed_enum": {"$ref": "#/$defs/EnumStr", "enum": ["b", "c"]},
+                "anyof_enum": {"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["a"]},
+            },
+            "required": ["narrowed_plain", "narrowed_enum", "anyof_enum"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        valid = model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": "a"})
+        assert valid.narrowed_plain == "a"
+        assert valid.narrowed_enum == "b"
+        assert valid.anyof_enum == "a"
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "b", "narrowed_enum": "b", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "a", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "c", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": None})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": "b"})
 
     def test_array_items_enum_and_ref_enum(self):
         """Enums in array items and $defs/$ref targets (including nullable) must be preserved."""
