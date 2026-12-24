@@ -10501,7 +10501,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-bundles"
-version = "1.4.7"
+version = "1.4.8"
 source = { editable = "src/bundles/lfx-bundles" }
 dependencies = [
     { name = "lfx" },
@@ -11561,7 +11561,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-openai"
-version = "0.3.0"
+version = "0.4.0"
 source = { editable = "src/bundles/openai" }
 dependencies = [
     { name = "langchain-openai" },
