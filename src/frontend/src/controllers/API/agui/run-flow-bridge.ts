@@ -211,6 +211,7 @@ export function applyStateDelta(
   nodeIds: Set<string>,
   runningNodeIds?: Set<string>,
   originalBuildStatuses?: Map<string, FlowBuildStatusEntry | undefined>,
+  streamedLogs?: Map<string, VertexDataTypeAPI["logs"]>,
 ): void {
   const flowStore = useFlowStore.getState();
   for (const op of ops) {
@@ -270,6 +271,15 @@ export function applyStateDelta(
     // Only the final per-vertex emission carries the result data; running
     // states have ``output: null`` and contribute no flow-pool entry.
     if (value.output) {
+      // The backend attaches logs to an output only after that output finishes,
+      // so a failed node's result has none. Keep the ones streamed during this
+      // build, or the new entry would hide them.
+      const buildLogs = streamedLogs?.get(nodeId);
+      streamedLogs?.delete(nodeId);
+      const data =
+        value.status === "error" && buildLogs
+          ? { ...value.output, logs: { ...buildLogs, ...value.output.logs } }
+          : value.output;
       const entry: VertexBuildTypeAPI = {
         id: nodeId,
         inactivated_vertices: null,
@@ -277,7 +287,7 @@ export function applyStateDelta(
         top_level_vertices: [],
         run_id: runId,
         valid: value.status === "success",
-        data: value.output,
+        data,
         timestamp: new Date().toISOString(),
         params: null,
         messages: [] as ChatOutputType[] | ChatInputType[],
@@ -335,6 +345,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
     string,
     FlowBuildStatusEntry | undefined
   >();
+  const streamedLogs = new Map<string, VertexDataTypeAPI["logs"]>();
   // Server derives run_id from session_id/flow_id and announces it via
   // RUN_STARTED. Until that arrives we have no id to stamp on flow-pool
   // entries, so we fall back to an empty string (matches the legacy
@@ -402,11 +413,13 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
       );
       return;
     }
-    useFlowStore.getState().appendLogToFlowPool(component_id, output, {
-      name,
-      message,
-      type: logType,
-    } as LogsLogType);
+    const log = { name, message, type: logType } as LogsLogType;
+    const buildLogs = streamedLogs.get(component_id) ?? {};
+    streamedLogs.set(component_id, {
+      ...buildLogs,
+      [output]: [...(buildLogs[output] ?? []), log],
+    });
+    useFlowStore.getState().appendLogToFlowPool(component_id, output, log);
   };
 
   const markRunningNodesFailed = () => {
@@ -466,6 +479,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
         touchedNodeIds,
         runningNodeIds,
         originalBuildStatuses,
+        streamedLogs,
       ),
     handleCustomEvent: (eventType, data) =>
       handleRunMessageEvent(eventType, data, opts),
