@@ -37,17 +37,22 @@ const GPT = [{ name: "gpt-4o", provider: "OpenAI", metadata: {} }];
 const GEMINI = [
   { name: "gemini-2.5-flash", provider: "Google Generative AI", metadata: {} },
 ];
+const GEMINI_PRO = [
+  { name: "gemini-2.5-pro", provider: "Google Generative AI", metadata: {} },
+];
 
-const agentNode = (): APIClassType =>
+const OPENAI_KEY = "sk-openai"; // pragma: allowlist secret
+
+const agentNode = (model: unknown = GPT, apiKey = OPENAI_KEY): APIClassType =>
   ({
     template: {
       model: {
         type: "model",
         _input_type: "ModelInput",
         real_time_refresh: true,
-        value: GPT,
+        value: model,
       },
-      api_key: { _input_type: "SecretStrInput", value: "sk-openai" },
+      api_key: { _input_type: "SecretStrInput", value: apiKey },
       system_prompt: {
         type: "str",
         _input_type: "MultilineInput",
@@ -56,6 +61,35 @@ const agentNode = (): APIClassType =>
       },
     },
   }) as unknown as APIClassType;
+
+// Each edit re-renders the hook with the node the store now holds, as the canvas does.
+const editModelTwice = async (
+  first: unknown,
+  second: unknown,
+  { answerFirst = false } = {},
+) => {
+  const { result, rerender } = renderHook(
+    ({ node }) =>
+      useHandleOnNewValue({ node, nodeId: "agent-1", name: "model" }),
+    { initialProps: { node: agentNode() } },
+  );
+  await act(async () => {
+    await result.current.handleOnNewValue({ value: first });
+    jest.runAllTimers();
+  });
+  const answered = agentNode(first, answerFirst ? "" : OPENAI_KEY);
+  if (answerFirst) {
+    const setNodeClass = mockMutateTemplate.mock.calls[0][3];
+    act(() => setNodeClass(answered));
+  }
+  rerender({ node: answered });
+  await act(async () => {
+    await result.current.handleOnNewValue({ value: second });
+    jest.runAllTimers();
+  });
+  const secondRequest = mockMutateTemplate.mock.calls[1][2] as APIClassType;
+  return secondRequest.template._frontend_node_previous_model;
+};
 
 const changeField = async (name: string, value: unknown) => {
   const { result } = renderHook(() =>
@@ -103,5 +137,23 @@ describe("useHandleOnNewValue for a model switch (LE-3740)", () => {
 
     const requestNode = mockMutateTemplate.mock.calls[0][2] as APIClassType;
     expect(requestNode.template._frontend_node_previous_model).toBeUndefined();
+  });
+
+  it("keeps the model that owns the key while an earlier switch is unanswered", async () => {
+    const previous = await editModelTwice(GEMINI, GEMINI_PRO);
+
+    expect(previous).toEqual({ value: GPT });
+  });
+
+  it("sends the original model when edits return to it before an answer", async () => {
+    const previous = await editModelTwice(GEMINI, GPT);
+
+    expect(previous).toEqual({ value: GPT });
+  });
+
+  it("sends the answered model once the backend has applied a switch", async () => {
+    const previous = await editModelTwice(GEMINI, GPT, { answerFirst: true });
+
+    expect(previous).toEqual({ value: GEMINI });
   });
 });

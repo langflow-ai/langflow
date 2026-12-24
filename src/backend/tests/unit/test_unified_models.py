@@ -1173,6 +1173,34 @@ def test_handle_model_input_update_keeps_api_key_when_model_stays_on_same_provid
     assert result["api_key"]["value"] == "sk-typed-for-openai"  # pragma: allowlist secret
 
 
+def test_handle_model_input_update_keeps_api_key_when_provider_alias_names_same_provider():
+    """A flow saved under a provider's alias still holds that provider's key."""
+    component = _make_mock_component()
+    saved = [{"name": "ibm/granite-3-8b-instruct", "provider": "IBM watsonx.ai", "metadata": {}}]
+    picked = [{"name": "ibm/granite-3-2b-instruct", "provider": "IBM WatsonX", "metadata": {}}]
+    build_config = {
+        "model": _make_model_field(value=picked),
+        "api_key": {
+            "show": True,
+            "required": False,
+            "value": "typed-for-watsonx",  # pragma: allowlist secret
+            "load_from_db": False,
+            "_input_type": "SecretStrInput",
+        },
+        "_frontend_node_previous_model": {"value": saved},
+    }
+
+    result = handle_model_input_update(
+        component,
+        build_config,
+        field_value=picked,
+        field_name="model",
+        get_options_func=lambda user_id=None: [*saved, *picked],  # noqa: ARG005
+    )
+
+    assert result["api_key"]["value"] == "typed-for-watsonx"  # pragma: allowlist secret
+
+
 def test_handle_model_input_update_preserves_edited_field_when_initial_provider_is_selected():
     """Auto-selecting the initial provider must not clear the provider field being edited."""
     component = _make_mock_component()

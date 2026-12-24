@@ -62,16 +62,14 @@ const withPreviousMcpServer = (
 // provider the user switched away from (LE-3740). Request-only.
 const withPreviousModel = (
   requestNode: APIClassType,
-  previousNode: APIClassType,
-  name: string,
+  previousModel: { value: unknown } | null,
 ): APIClassType => {
-  const previousField = previousNode.template?.[name];
-  if (previousField?.type !== "model") return requestNode;
+  if (!previousModel) return requestNode;
   return {
     ...requestNode,
     template: {
       ...requestNode.template,
-      _frontend_node_previous_model: { value: previousField.value ?? null },
+      _frontend_node_previous_model: previousModel,
     },
   } as unknown as APIClassType;
 };
@@ -133,6 +131,9 @@ const useHandleOnNewValue = ({
 
   // biome-ignore lint/suspicious/noExplicitAny: legacy
   const debouncedMutateRef = useRef<any>(null);
+  // The model whose credentials the node still holds: edits the backend has not
+  // answered yet did not clear them, so the first of those edits names it.
+  const credentialModelRef = useRef<{ value: unknown } | null>(null);
 
   const handleOnNewValue: handleOnNewValueType = useCallback(
     async (changes, options?) => {
@@ -190,11 +191,17 @@ const useHandleOnNewValue = ({
       const shouldUpdate = parameter.real_time_refresh;
 
       const setNodeClass = (newNodeClass: APIClassType) => {
+        credentialModelRef.current = null;
         options?.setNodeClass?.(newNodeClass);
         updateNodeState(newNodeClass);
       };
 
       if (shouldUpdate && changes.value !== undefined) {
+        if (parameter.type === "model") {
+          credentialModelRef.current ??= {
+            value: node.template?.[name]?.value ?? null,
+          };
+        }
         if (!debouncedMutateRef.current) {
           debouncedMutateRef.current = debounce(
             async (
@@ -220,8 +227,7 @@ const useHandleOnNewValue = ({
           changes.value,
           withPreviousModel(
             withPreviousMcpServer(newNode, node, name),
-            node,
-            name,
+            parameter.type === "model" ? credentialModelRef.current : null,
           ),
           setNodeClass,
           postTemplateValue,

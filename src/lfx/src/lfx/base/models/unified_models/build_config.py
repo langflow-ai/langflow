@@ -11,7 +11,7 @@ from lfx.log.logger import logger
 from lfx.services.deps import get_variable_service, session_scope
 from lfx.utils.async_helpers import run_until_complete
 
-from .provider_queries import _get_all_provider_specific_field_names
+from .provider_queries import _canonical_provider_name, _get_all_provider_specific_field_names
 
 # TTL for the per-user model-options cache inside update_model_options_in_build_config.
 # Short enough to pick up global-variable changes quickly.
@@ -635,7 +635,12 @@ def handle_model_input_update(
     # Step 3 shows and configures the fields for the selected provider while
     # preserving every explicit raw value or global-variable assignment.
     # LE-3740: a credential set for the previous provider must not reach the new one.
-    user_switched_provider = previous_provider is not None and previous_provider != _selected_provider()
+    selected_provider = _selected_provider()
+    # Aliases name one provider, and a flow saved under an alias still holds its credential.
+    user_switched_provider = previous_provider is not None and (
+        selected_provider is None
+        or _canonical_provider_name(previous_provider) != _canonical_provider_name(selected_provider)
+    )
     for field in provider_mapped_fields:
         if field in build_config:
             field_config = build_config[field]
