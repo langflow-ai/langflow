@@ -164,6 +164,7 @@ class AnySearchSearchComponent(Component):
                         sub_domain_config["value"] = ""
                 else:
                     sub_domain_config["options"] = []
+                    sub_domain_config["value"] = ""
                 build_config["sub_domain"] = sub_domain_config
             except Exception as exc:  # noqa: BLE001 - surface refresh failures without breaking the canvas
                 domain_config = build_config.get("domain") or {}

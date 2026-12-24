@@ -301,6 +301,16 @@ class TestAnySearchSearch:
         assert updated["domain"]["options"] == ["finance"]
         assert updated["sub_domain"]["options"] == ["finance.fundamental"]
 
+    async def test_clearing_domain_clears_stale_sub_domain_value(self) -> None:
+        component = AnySearchSearchComponent()
+        build_config = {
+            "domain": {"options": ["finance"], "value": ""},
+            "sub_domain": {"options": ["finance.fundamental"], "value": "finance.fundamental"},
+        }
+        updated = await component.update_build_config(build_config, "", "domain")
+        assert updated["domain"]["options"] == ["finance"]
+        assert updated["sub_domain"]["options"] == []
+        assert updated["sub_domain"]["value"] == ""
 
 @pytest.mark.unit
 class TestAnySearchDirectory:
