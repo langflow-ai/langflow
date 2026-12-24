@@ -23,6 +23,34 @@ from lfx.schema.message import Message
 MARKDOWN_DELIMITER_CELL = re.compile(r":?-+:?")
 
 
+def _split_table_row(line: str, separator: str) -> list[str]:
+    """Split a table row on unescaped separators and turn each escaped separator into cell text."""
+    if not separator:
+        return line.split(separator)  # keeps the "empty separator" ValueError the parser raised before
+    cleaned_line = line.strip(separator)
+    # The strip also ate the separator of a trailing escape with no closing separator; put it back.
+    trimmed_tail = line[len(line.rstrip(separator)) :]
+    if cleaned_line.endswith("\\") and trimmed_tail.startswith(separator):
+        cleaned_line += separator
+    # Scan left to right so each backslash escapes only the separator right after it.
+    escaped = "\\" + separator
+    pattern = re.compile(f"{re.escape(escaped)}|{re.escape(separator)}")
+    cells, start = [], 0
+    for match in pattern.finditer(cleaned_line):
+        if match.group() == separator:
+            cells.append(cleaned_line[start : match.start()])
+            start = match.end()
+    cells.append(cleaned_line[start:])
+    parsed = []
+    for cell in cells:
+        # Strip only the raw cell edges, so an escaped whitespace separator there stays as text.
+        parts = cell.split(escaped)
+        parts[0] = parts[0].lstrip()
+        parts[-1] = parts[-1].rstrip()
+        parsed.append(separator.join(parts))
+    return parsed
+
+
 class TextOperations(Component):
     display_name = "Text Operations"
     description = "Perform various text processing operations including text-to-DataFrame conversion."
@@ -363,8 +391,7 @@ class TextOperations(Component):
         """Parse table lines into rows of cells."""
         rows = []
         for index, line in enumerate(lines):
-            cleaned_line = line.strip(separator)
-            cells = [cell.strip() for cell in cleaned_line.split(separator)]
+            cells = _split_table_row(line, separator)
             # Skip the markdown delimiter row under the header instead of reading it as data.
             if has_header and index == 1 and all(MARKDOWN_DELIMITER_CELL.fullmatch(cell) for cell in cells):
                 continue
