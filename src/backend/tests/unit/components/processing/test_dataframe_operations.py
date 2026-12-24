@@ -226,10 +226,12 @@ class TestFilterOperations:
         ("cells", "value", "greater", "less"),
         [
             (["10", "9", "5", "TBD"], "6", ["10", "9"], ["5"]),
+            (["9007199254740993", "0.5", "TBD"], "9007199254740992", ["9007199254740993"], ["0.5"]),
             (["2023-12-31", "2024-05-01", "TBD"], "2024", ["2024-05-01"], ["2023-12-31"]),
+            (["5", "1000-1500", "TBD"], "6", [], ["5"]),
             (["Ann", "Mike", "Zed"], "M", ["Mike", "Zed"], ["Ann"]),
         ],
-        ids=["text-numbers", "iso-dates-by-year", "text-filter"],
+        ids=["text-numbers", "big-integer-next-to-fraction", "iso-dates-by-year", "number-range", "text-filter"],
     )
     def test_should_order_number_cells_as_numbers_when_the_column_is_not_numeric(
         self, component, cells, value, greater, less
