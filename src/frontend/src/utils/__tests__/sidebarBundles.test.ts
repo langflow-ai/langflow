@@ -199,3 +199,11 @@ it("classifies Atomic Mail as a sidebar bundle", () => {
     icon: "Mail",
   });
 });
+
+it("classifies AnySearch as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "AnySearch",
+    name: "anysearch",
+    icon: "Search",
+  });
+});

@@ -560,6 +560,7 @@ module.exports = {
             "Components/bundles-aiml",
             "Components/bundles-amazon",
             "Components/bundles-anthropic",
+            "Components/bundles-anysearch",
             "Components/bundles-apify",
             "Components/bundles-arxiv",
             "Components/bundles-assemblyai",
