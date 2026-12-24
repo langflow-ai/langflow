@@ -1,10 +1,17 @@
 import ast
-import operator
+from decimal import localcontext
 
 from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
 
 from lfx.base.langchain_utilities.model import LCToolComponent
+from lfx.components.utilities.calculator_core import (
+    CALCULATOR_CONTEXT,
+    OUT_OF_RANGE_MESSAGE,
+    CalculatorComponent,
+    format_result,
+    to_decimal,
+)
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
@@ -46,7 +53,7 @@ class CalculatorToolComponent(LCToolComponent):
     def _eval_expr(self, node):
         # ast.Num was removed in Python 3.14; ast.Constant covers numeric literals since 3.8.
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
+            return to_decimal(node.value)
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
@@ -73,10 +80,8 @@ class CalculatorToolComponent(LCToolComponent):
         try:
             # Parse the expression and evaluate the safe arithmetic AST.
             tree = ast.parse(expression, mode="eval")
-            result = self._eval_expr(tree.body)
-
-            # Format the result to a reasonable number of decimal places
-            formatted_result = f"{result:.6f}".rstrip("0").rstrip(".")
+            with localcontext(CALCULATOR_CONTEXT):
+                formatted_result = format_result(self._eval_expr(tree.body))
 
             self.status = formatted_result
             return [Data(data={"result": formatted_result})]
@@ -89,6 +94,10 @@ class CalculatorToolComponent(LCToolComponent):
             error_message = "Error: Division by zero"
             self.status = error_message
             return [Data(data={"error": error_message, "input": expression})]
+        except ArithmeticError:
+            error_message = f"Error: {OUT_OF_RANGE_MESSAGE}"
+            self.status = error_message
+            return [Data(data={"error": error_message, "input": expression})]
         except Exception as e:  # noqa: BLE001
             logger.debug("Error evaluating expression", exc_info=True)
             error_message = f"Error: {e}"
@@ -97,10 +106,4 @@ class CalculatorToolComponent(LCToolComponent):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.operators = {
-            ast.Add: operator.add,
-            ast.Sub: operator.sub,
-            ast.Mult: operator.mul,
-            ast.Div: operator.truediv,
-            ast.Pow: operator.pow,
-        }
+        self.operators = CalculatorComponent.OPERATORS
