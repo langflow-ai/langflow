@@ -336,3 +336,88 @@ class TestTwelveLabsUploadScopes:
                 embeddings.embed_video(str(own_video))
 
         assert client.return_value.embed.task.create.call_args.kwargs["video_file"].name == str(own_video)
+
+
+def embedding_task(status, *segments, error_message=None):
+    return SimpleNamespace(
+        id="task-id",
+        status=status,
+        video_embedding=SimpleNamespace(
+            segments=[SimpleNamespace(embedding_scope=scope, embeddings_float=vector) for scope, vector in segments],
+            error_message=error_message,
+        ),
+    )
+
+
+@pytest.fixture
+def video(tmp_path, monkeypatch):
+    monkeypatch.setattr(file_path_security, "is_local_file_access_restricted", lambda: False)
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"video")
+    return str(path)
+
+
+@pytest.mark.unit
+class TestTwelveLabsEmbeddings:
+    @pytest.mark.parametrize("status", ["failed", "error"])
+    def test_failed_video_task_raises_instead_of_polling_on(self, video, status):
+        with (
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client,
+            patch("lfx_bundles.twelvelabs.video_embeddings.time.sleep", side_effect=AssertionError("polled on")),
+        ):
+            tasks = client.return_value.embed.task
+            tasks.create.return_value.id = "task-id"
+            tasks.retrieve.return_value = embedding_task(status, error_message="unsupported codec")
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(RuntimeError, match="task-id failed: unsupported codec"):
+                embeddings.embed_query(video)
+
+    def test_video_task_that_never_ends_times_out(self, video):
+        with (
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client,
+            patch("lfx_bundles.twelvelabs.video_embeddings.time.sleep") as sleep,
+        ):
+            sleep.side_effect = [None] * 240 + [AssertionError("polled past the limit")]
+            client.return_value.embed.task.create.return_value.id = "task-id"
+            client.return_value.embed.task.retrieve.return_value = embedding_task("processing")
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(TimeoutError, match="task-id did not finish within 1200 seconds"):
+                embeddings.embed_query(video)
+
+    @pytest.mark.parametrize(
+        ("segments", "expected"),
+        [
+            ([("clip", [1, 2]), ("clip", [3, 4]), ("video", [5, 6])], [5.0, 6.0]),
+            ([("clip", [1, 2]), ("clip", [3, 4])], [1.0, 2.0]),
+        ],
+        ids=["video", "clips-only"],
+    )
+    def test_video_vector_falls_back_to_the_first_clip(self, video, segments, expected):
+        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
+            client.return_value.embed.task.retrieve.return_value = embedding_task("ready", *segments)
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            assert embeddings.embed_query(video) == expected
+            assert embeddings.embed_documents([video]) == [expected]
+
+    def test_video_without_embeddings_raises(self, video):
+        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
+            client.return_value.embed.task.retrieve.return_value = embedding_task("ready")
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(ValueError, match="No embeddings were generated"):
+                embeddings.embed_query(video)
+            with pytest.raises(ValueError, match="No embeddings were generated"):
+                embeddings.embed_documents([video])
+
+    @pytest.mark.parametrize(("inputs", "expected"), [({"request_timeout": 30}, 30), ({}, None)])
+    def test_request_timeout_reaches_every_request(self, video, inputs, expected):
+        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
+            tasks = client.return_value.embed.task
+            tasks.retrieve.return_value = embedding_task("ready", ("video", [1.0]))
+            TwelveLabsVideoEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query(video)
+
+        assert tasks.create.call_args.kwargs.get("timeout") == expected
+        assert tasks.retrieve.call_args.kwargs.get("timeout") == expected
