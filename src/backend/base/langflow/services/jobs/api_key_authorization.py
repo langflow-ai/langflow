@@ -136,16 +136,63 @@ def preserve_api_key_job_authorization(existing: dict | None, patch: dict, *, re
     return result
 
 
+async def _revalidate_actor(job: Job) -> None:
+    """Recheck the submitting user's flow EXECUTE permission at job start.
+
+    Jobs admitted under a session (or an unrestricted environment key) carry
+    no API-key provenance, so without this check a share downgraded from
+    EXECUTE to READ while the job sat queued would still run. The job row's
+    ``user_id`` is the submitting user, so re-enforcing EXECUTE for that user
+    mirrors the submission-time check in the workflow route.
+    """
+    if job.type not in {JobType.WORKFLOW, JobType.EVALUATION} or job.user_id is None:
+        return
+    if not get_settings_service().auth_settings.AUTHZ_ENABLED:
+        # With RBAC enforcement disabled, ensure_flow_permission allows by
+        # design and there is no share to downgrade; revalidating would only
+        # add a user-existence/active check that synthetic actors (e.g. A2A
+        # public-access jobs) do not satisfy.
+        return
+    from langflow.services.authorization.actions import FlowAction
+    from langflow.services.authorization.guards import ensure_flow_permission
+
+    async with session_scope() as session:
+        flow = await session.get(Flow, job.flow_id)
+        if flow is None:
+            # Legacy/synthetic rows may reference a flow that no longer
+            # exists; execution surfaces that as before instead of an
+            # authorization failure.
+            return
+        user = await session.get(User, job.user_id)
+        if user is None or not user.is_active:
+            raise JobAuthorizationError
+        user_snapshot = UserRead.model_validate(user, from_attributes=True)
+        flow_id, flow_user_id = flow.id, flow.user_id
+        workspace_id, folder_id = flow.workspace_id, flow.folder_id
+    # Release the read transaction before enforcement can open its own policy
+    # or durable audit session, including on single-connection deployments.
+    await ensure_flow_permission(
+        user_snapshot,
+        FlowAction.EXECUTE,
+        flow_id=flow_id,
+        flow_user_id=flow_user_id,
+        workspace_id=workspace_id,
+        folder_id=folder_id,
+    )
+
+
 async def _revalidate_job(job: Job) -> AuthCredentialContext | None:
     from langflow.services.authorization.actions import FlowAction, KnowledgeBaseAction
     from langflow.services.authorization.guards import ensure_flow_permission, ensure_knowledge_base_permission
 
     metadata = job.job_metadata
     if metadata is None:
+        await _revalidate_actor(job)
         return None
     if not isinstance(metadata, dict):
         raise JobAuthorizationError
     if API_KEY_AUTHORIZATION_METADATA not in metadata:
+        await _revalidate_actor(job)
         return None
     origin = ApiKeyJobAuthorization.model_validate(metadata[API_KEY_AUTHORIZATION_METADATA])
     async with session_scope() as session:
