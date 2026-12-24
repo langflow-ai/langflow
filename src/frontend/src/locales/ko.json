@@ -4226,5 +4226,20 @@
   "settings.upgrade.applyNeedsPreview": "먼저 Flow를 선택하고 미리 보세요.",
   "settings.upgrade.applyNothingReady": "미리 본 Flow 중 자동으로 업데이트할 수 있는 항목이 없습니다.",
   "settings.upgrade.applyNeedsConfirmation": "업데이트를 검토했고 최신 백업이 있음을 확인하세요.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Flow 가져오기",
+  "importFlow.loading": "Flow를 불러오는 중…",
+  "importFlow.name": "이름",
+  "importFlow.source": "출처",
+  "importFlow.components": "Component",
+  "importFlow.warning": "Flow는 이 컴퓨터에서 코드를 실행할 수 있습니다. 신뢰할 수 있는 출처의 Flow만 가져오세요.",
+  "importFlow.confirm": "Flow 가져오기",
+  "importFlow.cancel": "취소",
+  "importFlow.goToFlows": "Flow로 이동",
+  "importFlow.error.missing": "이 링크에는 가져올 Flow가 없습니다.",
+  "importFlow.error.malformed": "이 링크의 Flow 주소가 올바른 URL이 아닙니다.",
+  "importFlow.error.untrusted": "Langflow는 docs.langflow.org와 langflow.org의 Flow만 링크로 가져옵니다. Flow를 다운로드한 뒤 파일을 가져오세요.",
+  "importFlow.error.unreachable": "Flow를 다운로드하지 못했습니다. 연결을 확인한 뒤 다시 시도하세요.",
+  "importFlow.error.tooLarge": "Flow 파일이 너무 커서 링크로 가져올 수 없습니다.",
+  "importFlow.error.invalid": "이 주소의 파일은 Langflow Flow가 아닙니다."
 }

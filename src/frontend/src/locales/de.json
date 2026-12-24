@@ -4227,5 +4227,20 @@
   "settings.upgrade.applyNeedsPreview": "Wählen Sie Flows aus und zeigen Sie zuerst eine Vorschau an.",
   "settings.upgrade.applyNothingReady": "Keiner der geprüften Flows kann automatisch aktualisiert werden.",
   "settings.upgrade.applyNeedsConfirmation": "Bestätigen Sie, dass Sie die Aktualisierungen geprüft haben und eine aktuelle Sicherung besitzen.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Ablauf importieren",
+  "importFlow.loading": "Ablauf wird geladen…",
+  "importFlow.name": "Name",
+  "importFlow.source": "Quelle",
+  "importFlow.components": "Komponenten",
+  "importFlow.warning": "Ein Ablauf kann auf diesem Rechner Code ausführen. Importieren Sie nur Abläufe aus einer Quelle, der Sie vertrauen.",
+  "importFlow.confirm": "Ablauf importieren",
+  "importFlow.cancel": "Abbrechen",
+  "importFlow.goToFlows": "Zu den Abläufen",
+  "importFlow.error.missing": "Dieser Link enthält keinen Ablauf zum Importieren.",
+  "importFlow.error.malformed": "Die Adresse des Ablaufs in diesem Link ist keine gültige URL.",
+  "importFlow.error.untrusted": "Langflow importiert Abläufe per Link nur von docs.langflow.org und langflow.org. Laden Sie den Ablauf herunter und importieren Sie die Datei.",
+  "importFlow.error.unreachable": "Langflow konnte den Ablauf nicht herunterladen. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
+  "importFlow.error.tooLarge": "Die Datei des Ablaufs ist zu groß, um per Link importiert zu werden.",
+  "importFlow.error.invalid": "Die Datei unter dieser Adresse ist kein Langflow-Ablauf."
 }

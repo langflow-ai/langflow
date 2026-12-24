@@ -4227,5 +4227,20 @@
   "settings.upgrade.applyNeedsPreview": "Primeiro selecione fluxos e visualize-os.",
   "settings.upgrade.applyNothingReady": "Nenhum dos fluxos visualizados pode ser atualizado automaticamente.",
   "settings.upgrade.applyNeedsConfirmation": "Confirme que revisou as atualizações e tem um backup atual.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "importFlow.title": "Importar fluxo",
+  "importFlow.loading": "Carregando o fluxo…",
+  "importFlow.name": "Nome",
+  "importFlow.source": "Origem",
+  "importFlow.components": "Componentes",
+  "importFlow.warning": "Um fluxo pode executar código nesta máquina. Importe apenas fluxos de uma origem em que você confia.",
+  "importFlow.confirm": "Importar fluxo",
+  "importFlow.cancel": "Cancelar",
+  "importFlow.goToFlows": "Ir para os fluxos",
+  "importFlow.error.missing": "Este link não tem nenhum fluxo para importar.",
+  "importFlow.error.malformed": "O endereço do fluxo neste link não é uma URL válida.",
+  "importFlow.error.untrusted": "O Langflow importa fluxos por link apenas de docs.langflow.org e langflow.org. Baixe o fluxo e importe o arquivo.",
+  "importFlow.error.unreachable": "O Langflow não conseguiu baixar o fluxo. Verifique sua conexão e tente novamente.",
+  "importFlow.error.tooLarge": "O arquivo do fluxo é grande demais para ser importado por link.",
+  "importFlow.error.invalid": "O arquivo neste endereço não é um fluxo do Langflow."
 }
