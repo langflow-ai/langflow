@@ -1448,8 +1448,12 @@ class OperationsComponent(Component):
 
     def _convert_numeric_columns(self, df: pd.DataFrame) -> None:
         for col in df.columns:
+            values = df[col]
+            # Keep columns with zero-padded numbers (IDs, zip codes) as text so leading zeros survive
+            if isinstance(values, pd.Series) and values.str.match(r"[+-]?0\d", na=False).any():
+                continue
             with contextlib.suppress(ValueError, TypeError):
-                df[col] = pd.to_numeric(df[col])
+                df[col] = pd.to_numeric(values)
 
     def _case_conversion(self, text: str) -> str:
         case_type = getattr(self, "case_type", "lowercase")

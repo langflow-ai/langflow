@@ -531,6 +531,26 @@ class TestTextOperationsToDataFrame:
         assert result.empty
         assert list(result.columns) == ["Name", "Age"]
 
+    def test_dataframe_keeps_leading_zeros(self):
+        """Zero-padded values such as postcodes and IDs stay text; other numbers still convert."""
+        component = TextOperations(table_separator=",", has_header=True)
+        component.log = lambda _: None
+
+        result = component._text_to_dataframe("zip,code,qty,price\n00501,42,0,0.5\n10001,007,10,2.5")
+
+        assert result["zip"].tolist() == ["00501", "10001"]
+        assert result["code"].tolist() == ["42", "007"]
+        assert result["qty"].tolist() == [0, 10]
+        assert result["price"].tolist() == [0.5, 2.5]
+
+    def test_dataframe_keeps_duplicate_headers_as_text(self):
+        component = TextOperations(table_separator=",", has_header=True)
+        component.log = lambda _: None
+
+        result = component._text_to_dataframe("id,id\n007,8")
+
+        assert result.to_numpy().tolist() == [["007", "8"]]
+
 
 class TestTextOperationsUpdateBuildConfig:
     def test_update_build_config_word_count(self):
