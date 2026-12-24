@@ -113,14 +113,9 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
             for dep in root_pkg["dev-dependencies"]["dev"]
             if dep["name"] == "locust" and ("marker" not in dep or Marker(dep["marker"]).evaluate(environment))
         ]
-        if python == "3.15":
-            # Locust (gevent/zope stack) is intentionally excluded from the Python 3.15 dev environment.
-            assert not active_locust_reqs
-            assert not active_locust_edges
-        else:
-            assert len(active_locust_reqs) == 1
-            assert len(active_locust_edges) == 1
-            assert Version(packages["locust"]) >= Version("2.47.0")
+        assert len(active_locust_reqs) == 1
+        assert len(active_locust_edges) == 1
+        assert Version(packages["locust"]) >= Version("2.47.0")
 
 
 def test_opentelemetry_lock_updates_the_whole_official_release_set() -> None:

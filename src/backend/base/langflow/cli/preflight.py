@@ -8,7 +8,7 @@ infrastructure checks in the CLI parent process *before* any worker is spawned:
   backend) abort the boot when they fail — the process exits non-zero and no
   worker starts, so a misconfigured production deployment never comes up "half
   working". The vector-backend check is satisfied by *any* reachable backend
-  (pgVector or OpenSearch): each backend configured via the environment is
+  (pgVector, OpenSearch or MongoDB Atlas): each backend configured via the environment is
   actively probed, and the check fails only when nothing is configured or every
   configured backend is unreachable.
 - **Degraded** checks (telemetry, cache, shared queue) surface reduced
@@ -38,10 +38,16 @@ import contextlib
 import os
 import platform
 from dataclasses import dataclass
+from itertools import takewhile
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import click
+from lfx.base.knowledge_bases.backends.mongodb import (
+    MongoAtlasErrors,
+    read_mongodb_uri_from_env,
+    validate_mongodb_uri,
+)
 from lfx.base.knowledge_bases.backends.opensearch import read_opensearch_url_from_env, validate_opensearch_url
 from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError
@@ -466,12 +472,52 @@ async def probe_opensearch() -> CheckResult | None:
     return CheckResult("ok", "OpenSearch reachable")
 
 
+async def probe_mongodb() -> CheckResult | None:
+    """Ping the MongoDB Atlas cluster in ``MONGODB_ATLAS_URI``, or return ``None`` when it is unset.
+
+    Like ``probe_opensearch``, only the env var is read (no variable service this early in
+    boot), the runtime's destination gates run first, and the client is closed before return.
+    """
+    uri = read_mongodb_uri_from_env()
+    if not uri:
+        return None
+
+    async def _validate_and_ping() -> None:
+        await asyncio.to_thread(validate_mongodb_uri, uri, "MONGODB_ATLAS_URI", "environment")
+        try:
+            from pymongo import AsyncMongoClient
+        except ImportError as exc:
+            msg = "pymongo"
+            raise _OptionalDependencyMissingError(msg) from exc
+        client = AsyncMongoClient(uri, serverSelectionTimeoutMS=_PROBE_CONNECT_TIMEOUT * 1000)
+        try:
+            await client.admin.command("ping")
+        finally:
+            await client.close()
+
+    try:
+        await asyncio.wait_for(_validate_and_ping(), timeout=_PROBE_TIMEOUT)
+    except _OptionalDependencyMissingError:
+        return CheckResult(
+            "fail",
+            "MONGODB_ATLAS_URI is set but pymongo is not installed",
+            "Install the 'mongodb' extra (pymongo), or unset MONGODB_ATLAS_URI.",
+        )
+    except Exception as exc:  # noqa: BLE001 — every config, network or auth error is a failed check
+        # The message below sends the operator to the server log, so the raw error goes there.
+        # pymongo errors name hosts and codes, never the password.
+        await logger.awarning("MongoDB Atlas preflight failed: %s: %s", type(exc).__name__, exc)
+        # MongoAtlasErrors.explain never echoes the URI, so the password can't reach the boot log.
+        return CheckResult("fail", "could not reach MongoDB Atlas", MongoAtlasErrors.explain(exc))
+    return CheckResult("ok", "MongoDB Atlas reachable")
+
+
 async def probe_vector_backend(settings_service: SettingsService) -> CheckResult:
     """Require at least one *reachable* vector-store backend in prod.
 
     pgVector is Langflow's default production vector store, but a deployment that
-    provisions OpenSearch instead should boot without a pgVector connection
-    string (new KBs then default to OpenSearch — see ``resolve_default_kb_backend``).
+    provisions OpenSearch or MongoDB Atlas instead should boot without a pgVector connection
+    string (new KBs then default to that store — see ``resolve_default_kb_backend``).
     Every backend configured via the server environment is actively probed
     (throwaway client, torn down before returning), and the verdict is:
 
@@ -480,7 +526,7 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     - **All configured backends unreachable** → ``fail``.
     - **The default backend unreachable** → ``fail`` even when a sibling is
       healthy: the default is picked from env presence alone (pgVector when
-      ``PGVECTOR_CONNECTION_STRING`` is set, else OpenSearch), so every KB/MB
+      ``PGVECTOR_CONNECTION_STRING`` is set, else OpenSearch, else MongoDB Atlas), so every KB/MB
       created without an explicit backend would target the broken one.
     - **Default reachable** → ``ok``, or ``warn`` when a non-default configured
       backend failed its probe (the operator still sees the broken sibling).
@@ -501,13 +547,17 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     opensearch_result = await probe_opensearch()
     if opensearch_result is not None:
         results.append(("OpenSearch", opensearch_result))
+    mongodb_result = await probe_mongodb()
+    if mongodb_result is not None:
+        results.append(("MongoDB Atlas", mongodb_result))
 
     if not results:
         return CheckResult(
             "fail",
             "no vector backend configured",
             "Configure at least one vector backend before booting in prod: set "
-            "PGVECTOR_CONNECTION_STRING (pgVector, the default) or OPENSEARCH_URL (OpenSearch).",
+            "PGVECTOR_CONNECTION_STRING (pgVector, the default), OPENSEARCH_URL (OpenSearch) or "
+            "MONGODB_ATLAS_URI (MongoDB Atlas).",
         )
 
     healthy = [name for name, result in results if result.status == "ok"]
@@ -521,15 +571,26 @@ async def probe_vector_backend(settings_service: SettingsService) -> CheckResult
     # New KBs/MBs with no explicit backend resolve to the *default* backend from
     # env presence alone. If that one is down, every default create fails even
     # though a sibling is healthy, so the boot must not report success.
-    default_name = "pgVector" if resolve_default_kb_backend() == BackendType.POSTGRES.value else "OpenSearch"
+    default_name = {
+        BackendType.POSTGRES.value: "pgVector",
+        BackendType.OPENSEARCH.value: "OpenSearch",
+        BackendType.MONGODB.value: "MongoDB Atlas",
+    }[resolve_default_kb_backend()]
     default_result = dict(results)[default_name]
     if default_result.status != "ok":
+        # ``results`` is in the order the default is picked, so every store before the first
+        # reachable one has to go before that one becomes the default.
+        env_vars = {
+            "pgVector": "PGVECTOR_CONNECTION_STRING",
+            "OpenSearch": _OPENSEARCH_ENV_VAR,
+            "MongoDB Atlas": "MONGODB_ATLAS_URI",
+        }
+        ahead = [env_vars[name] for name, _ in takewhile(lambda item: item[0] != healthy[0], results)]
         return CheckResult(
             "fail",
             f"default vector backend {default_name} is unreachable ({default_result.detail}); "
             f"{', '.join(healthy)} is reachable but new knowledge bases and memory bases default to {default_name}",
-            f"{default_result.remediation} Or unset PGVECTOR_CONNECTION_STRING so {', '.join(healthy)} becomes "
-            "the default.",
+            f"{default_result.remediation} Or unset {' and '.join(ahead)} so {healthy[0]} becomes the default.",
         )
 
     if unhealthy:
