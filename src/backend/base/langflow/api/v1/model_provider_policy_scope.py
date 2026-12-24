@@ -6,6 +6,7 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, Query, status
+from sqlmodel import col
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.services.authorization import (
@@ -49,9 +50,9 @@ async def resolve_provider_policy_attributes(
         flow = await authorized_or_owner_scoped(
             session,
             Flow,
-            id_column=Flow.id,
+            id_column=col(Flow.id),
             resource_id=flow_id,
-            owner_column=Flow.user_id,
+            owner_column=col(Flow.user_id),
             owner_id=current_user.id,
         )
         if flow is None:
@@ -83,9 +84,9 @@ async def resolve_provider_policy_attributes(
         project = await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=project_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=current_user.id,
         )
         if project is None:

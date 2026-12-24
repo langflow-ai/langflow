@@ -199,6 +199,19 @@ const ModelTrigger = ({
               >
                 {t("model.switchedOff")}
               </span>
+            ) : !disabled && selectedModel?.metadata?.deprecated === true ? (
+              <span
+                data-testid={`${id}-deprecated`}
+                title={t("model.deprecatedTitle")}
+                aria-label={t("model.deprecatedTitle")}
+                className="inline-flex shrink-0 items-center gap-1 text-[11px] text-accent-amber-foreground"
+              >
+                <ForwardedIconComponent
+                  name="TriangleAlert"
+                  className="h-3.5 w-3.5"
+                />
+                {t("model.deprecated")}
+              </span>
             ) : null}
           </span>
           <ForwardedIconComponent

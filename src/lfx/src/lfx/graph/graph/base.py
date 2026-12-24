@@ -60,12 +60,26 @@ try:
     from opentelemetry import trace as otel_trace
     from opentelemetry.context import Context as OtelContext
 except ImportError:
-    # lfx does not depend on opentelemetry. Under langflow it is installed and the application
-    # span is emitted; under bare lfx this stays None and the span code path is a no-op.
+    # lfx does not depend on opentelemetry directly, though opentelemetry-api can still be
+    # installed without opentelemetry-sdk (e.g., via FastAPI >= 0.142). So otel_trace is not None
+    # does not imply tracing is configured; see _has_configured_tracer_provider().
     otel_trace = None
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+
+def _has_configured_tracer_provider() -> bool:
+    """Return True when a real OpenTelemetry TracerProvider has been installed.
+
+    ``opentelemetry-api`` may be installed without ``opentelemetry-sdk`` (FastAPI >= 0.142
+    pulls in the API package), leaving the default ``ProxyTracerProvider`` in place where
+    every span is non-recording even after the caller opens ``flow_execution_span()``.
+    """
+    if otel_trace is None:
+        return False
+    provider = otel_trace.get_tracer_provider()
+    return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
 
 class FlowSpanScope:
@@ -97,6 +111,8 @@ INPUT_TYPE_COMPONENT_TYPES = {
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Generator, Iterable
     from typing import Any
+
+    from opentelemetry.trace import Span
 
     from lfx.custom.custom_component.component import Component
     from lfx.events.event_manager import EventManager
@@ -211,6 +227,10 @@ class Graph:
         # anonymous serving-plane runs (ephemeral); bound per component execution
         # in get_instance_results so astore_message can skip the DB write.
         self.persist_messages: bool = True
+        # The caller's error policy, set by the API per run: True for the flow's owner,
+        # False for any other caller, who must not get raw component errors or server
+        # tracebacks. None when nothing sets it, as in lfx serve.
+        self.expose_error_details: bool | None = None
         self._start_time = datetime.now(timezone.utc)
         self.inactivated_vertices: set = set()
         # Branch stops are transient and must be released by the vertex that
@@ -251,6 +271,8 @@ class Graph:
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
+        # The open flow.execute span, while one is open. See flow_execution_span.
+        self._flow_span: Span | None = None
         self._is_subgraph = False
         self.checkpointing_enabled = False
         self.pause_requested = False
@@ -528,7 +550,13 @@ class Graph:
             with self.flow_execution_span(make_current=False):
                 yield
             return
-        if otel_trace is not None and not otel_trace.get_current_span().is_recording():
+        if (
+            otel_trace is not None
+            and not self._is_subgraph
+            and _has_configured_tracer_provider()
+            # A sampled-out span still has a valid context.
+            and not otel_trace.get_current_span().get_span_context().is_valid
+        ):
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
                 "so this run will not be recorded. The caller should open "
@@ -1089,6 +1117,11 @@ class Graph:
             )
         else:
             span = tracer.start_span(FLOW_EXECUTION_SPAN_NAME)
+        # Held on the graph so each component.execute span can name this one as its parent even
+        # when it is not current, which is the async-generator path above. Restored rather than
+        # cleared, because a caller and async_start can each open one around the same run.
+        previous_flow_span = self._flow_span
+        self._flow_span = span
         status = "ok"
         try:
             with contextlib.ExitStack() as stack:
@@ -1127,6 +1160,7 @@ class Graph:
             span.set_attribute("error.type", error_type)
             raise
         finally:
+            self._flow_span = previous_flow_span
             if self.flow_id:
                 span.set_attribute("flow_id", str(self.flow_id))
             if self._run_id:
@@ -1944,6 +1978,8 @@ class Graph:
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
+        # The caller's error policy is per run, so __getstate__ omits it too.
+        state.setdefault("expose_error_details", None)
         run_manager = state["run_manager"]
         if isinstance(run_manager, RunnableVerticesManager):
             state["run_manager"] = run_manager
@@ -1952,6 +1988,8 @@ class Graph:
         self.__dict__.update(state)
         self.__dict__.setdefault("_snapshots", [])
         self.__dict__.setdefault("_call_order", [])
+        # Never part of the saved state: a span belongs to the run that opened it.
+        self.__dict__.setdefault("_flow_span", None)
         self.vertex_map = {vertex.id: vertex for vertex in self.vertices}
         # Tracing service will be lazily initialized via property when needed
         self.set_run_id(self._run_id)
@@ -3536,6 +3574,9 @@ class Graph:
         # A subgraph extends the parent's run, so it inherits the ephemeral
         # (no-persist) decision too.
         subgraph.persist_messages = self.persist_messages
+        # A loop iteration streams its events to the parent's caller, so it follows the
+        # caller's error policy too.
+        subgraph.expose_error_details = self.expose_error_details
         # Sub-flows and loop iterations run under the same end user as the parent, so
         # the identity carrier propagates down (memory scopes to the same end user).
         subgraph.end_user_id = self.end_user_id
