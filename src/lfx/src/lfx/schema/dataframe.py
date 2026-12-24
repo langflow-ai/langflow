@@ -17,15 +17,14 @@ if TYPE_CHECKING:
 
 
 def dataframe_to_records(df: pd.DataFrame) -> list[dict]:
-    """Convert DataFrame rows to dicts while preserving None for missing string cells across pandas 2 and 3."""
-    target: pd.DataFrame = df
-    string_cols = [idx for idx, dtype in enumerate(target.dtypes) if isinstance(dtype, pd.StringDtype)]
-    if string_cols:
-        target = pd.DataFrame(df, copy=True)
-        for idx in string_cols:
-            col = target.iloc[:, idx]
-            if col.isna().any():
-                target.isetitem(idx, col.astype(object).where(col.notna(), None))
+    """Convert rows to records, representing missing cells as None rather than NaN or NaT."""
+    # Replace whole columns on a shallow copy so the input retains its values and dtypes.
+    target = df.copy(deep=False)
+    for idx, (_, column) in enumerate(df.items()):
+        missing = column.isna()
+        if missing.any():
+            # Without object dtype, pandas converts None back to the column's missing sentinel.
+            target.isetitem(idx, column.astype(object).mask(missing, None))
     return target.to_dict(orient="records")
 
 
@@ -122,7 +121,7 @@ class Table(pandas_DataFrame):
         self._update_inplace(new_df)
 
     def _to_records(self) -> list[dict]:
-        """Convert rows to dictionaries while preserving None for missing string cells across pandas 2 and 3."""
+        """Convert rows to dictionaries with None for missing cells."""
         return dataframe_to_records(self)
 
     # Update property accessors
