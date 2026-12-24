@@ -74,6 +74,10 @@ const withPreviousModel = (
   } as unknown as APIClassType;
 };
 
+// Credential edits per node. A key the user enters belongs to the model the node
+// shows, so it ends the model edits that still named the previous key's owner.
+const credentialEdits = new Map<string, number>();
+
 const useHandleOnNewValue = ({
   node,
   nodeId,
@@ -133,7 +137,10 @@ const useHandleOnNewValue = ({
   const debouncedMutateRef = useRef<any>(null);
   // The model whose credentials the node still holds: edits the backend has not
   // answered yet did not clear them, so the first of those edits names it.
-  const credentialModelRef = useRef<{ value: unknown } | null>(null);
+  const credentialModelRef = useRef<{
+    value: unknown;
+    credentialEdits: number;
+  } | null>(null);
 
   const handleOnNewValue: handleOnNewValueType = useCallback(
     async (changes, options?) => {
@@ -164,6 +171,10 @@ const useHandleOnNewValue = ({
       );
 
       if (!options?.skipSnapshot) takeSnapshot();
+
+      if (parameter._input_type === "SecretStrInput" || parameter.password) {
+        credentialEdits.set(nodeId, (credentialEdits.get(nodeId) ?? 0) + 1);
+      }
 
       Object.entries(changes).forEach(([key, value]) => {
         if (value !== undefined) parameter[key] = value;
@@ -198,9 +209,13 @@ const useHandleOnNewValue = ({
 
       if (shouldUpdate && changes.value !== undefined) {
         if (parameter.type === "model") {
-          credentialModelRef.current ??= {
-            value: node.template?.[name]?.value ?? null,
-          };
+          const edits = credentialEdits.get(nodeId) ?? 0;
+          if (credentialModelRef.current?.credentialEdits !== edits) {
+            credentialModelRef.current = {
+              value: node.template?.[name]?.value ?? null,
+              credentialEdits: edits,
+            };
+          }
         }
         if (!debouncedMutateRef.current) {
           debouncedMutateRef.current = debounce(
@@ -227,7 +242,9 @@ const useHandleOnNewValue = ({
           changes.value,
           withPreviousModel(
             withPreviousMcpServer(newNode, node, name),
-            parameter.type === "model" ? credentialModelRef.current : null,
+            parameter.type === "model" && credentialModelRef.current
+              ? { value: credentialModelRef.current.value }
+              : null,
           ),
           setNodeClass,
           postTemplateValue,

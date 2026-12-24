@@ -91,6 +91,40 @@ const editModelTwice = async (
   return secondRequest.template._frontend_node_previous_model;
 };
 
+// The first model request fails, so its switch never clears the OpenAI key.
+const editAfterFailedSwitch = async (field: string, value: unknown) => {
+  const model = renderHook(
+    ({ node }) =>
+      useHandleOnNewValue({ node, nodeId: "agent-1", name: "model" }),
+    { initialProps: { node: agentNode() } },
+  );
+  await act(async () => {
+    await model.result.current.handleOnNewValue({ value: GEMINI });
+    jest.runAllTimers();
+  });
+  const other = renderHook(() =>
+    useHandleOnNewValue({
+      node: agentNode(GEMINI),
+      nodeId: "agent-1",
+      name: field,
+    }),
+  );
+  await act(async () => {
+    await other.result.current.handleOnNewValue({ value });
+    jest.runAllTimers();
+  });
+  model.rerender({ node: agentNode(GEMINI) });
+  await act(async () => {
+    await model.result.current.handleOnNewValue({ value: GEMINI_PRO });
+    jest.runAllTimers();
+  });
+  const modelRequests = mockMutateTemplate.mock.calls.filter(
+    (call) => (call[2] as APIClassType).template._frontend_node_previous_model,
+  );
+  return (modelRequests.at(-1)![2] as APIClassType).template
+    ._frontend_node_previous_model;
+};
+
 const changeField = async (name: string, value: unknown) => {
   const { result } = renderHook(() =>
     useHandleOnNewValue({ node: agentNode(), nodeId: "agent-1", name }),
@@ -155,5 +189,17 @@ describe("useHandleOnNewValue for a model switch (LE-3740)", () => {
     const previous = await editModelTwice(GEMINI, GPT, { answerFirst: true });
 
     expect(previous).toEqual({ value: GEMINI });
+  });
+
+  it("sends the current model once the user enters a key for it", async () => {
+    const previous = await editAfterFailedSwitch("api_key", "google-key");
+
+    expect(previous).toEqual({ value: GEMINI });
+  });
+
+  it("keeps the key owner when a field that is not a credential changes", async () => {
+    const previous = await editAfterFailedSwitch("system_prompt", "be verbose");
+
+    expect(previous).toEqual({ value: GPT });
   });
 });
