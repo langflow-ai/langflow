@@ -393,6 +393,8 @@ export const lazyIconsMapping = {
     import("@/icons/Newsapi").then((mod) => ({ default: mod.NewsapiIcon })),
   NextPlaid: () =>
     import("@/icons/NextPlaid").then((mod) => ({ default: mod.NextPlaidIcon })),
+  Nodecode: () =>
+    import("@/icons/Nodecode").then((mod) => ({ default: mod.NodecodeIcon })),
   NotDiamond: () =>
     import("@/icons/NotDiamond").then((mod) => ({
       default: mod.NotDiamondIcon,
