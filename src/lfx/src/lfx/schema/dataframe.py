@@ -16,6 +16,20 @@ if TYPE_CHECKING:
     from lfx.schema.message import Message
 
 
+def dataframe_to_markdown(df: pd.DataFrame) -> str:
+    """Render a DataFrame as a Markdown table without re-parsing text columns as numbers."""
+    text_columns = [
+        idx
+        for idx in range(df.shape[1])
+        if not pd.api.types.is_numeric_dtype(df.iloc[:, idx].dtype)
+        and any(isinstance(value, str) for value in df.iloc[:, idx])
+    ]
+    # Keep integer cells exact in mixed numeric tables and render missing cells as empty rather than nan.
+    object_df = df.astype(object)
+    object_df = object_df.where(object_df.notna(), None)
+    return object_df.to_markdown(index=False, disable_numparse=text_columns or False) or ""
+
+
 class Table(pandas_DataFrame):
     """A pandas DataFrame subclass specialized for handling collections of JSON objects.
 
@@ -263,7 +277,7 @@ class Table(pandas_DataFrame):
         processed_df = processed_df.replace(r"\|", r"\\|", regex=True)
         processed_df = processed_df.map(lambda x: str(x).replace("\n", "<br/>") if isinstance(x, str) else x)
         # Convert to markdown and wrap in a Message
-        return Message(text=processed_df.to_markdown(index=False))
+        return Message(data={"text": dataframe_to_markdown(processed_df)})
 
 
 # DataFrame class is maintained for backwards compatibility - it is now an alias to Table

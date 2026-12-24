@@ -16,7 +16,8 @@ the OpenAI HTTP API shape can be configured through it — for example:
 | Self-hosted vLLM / TGI / LM Studio | `http://localhost:8000/v1` |
 
 The provider reuses the `ChatOpenAI` / `OpenAIEmbeddings` classes and discovers
-the served models live from the endpoint's `/v1/models` route — the same model
+the served models live from the endpoint's `/models` route (defaulting to
+`/v1/models` when no version segment is configured) — the same model
 is therefore offered in both the **Language Model** and **Embedding Model**
 contexts.
 
@@ -34,7 +35,8 @@ variables:
 - `OPENAI_COMPATIBLE_BASE_URL` — base URL of the endpoint, e.g.
   `https://openrouter.ai/api` or `http://localhost:8000` (required). The bundle's
   provider manifest declares `base_url_suffix: /v1`, so Langflow appends `/v1`
-  when it is missing and preserves endpoints that already include it.
+  when no version segment is present and preserves explicit versions such as
+  `/v1` or `/v2`.
 - `OPENAI_COMPATIBLE_API_KEY` — bearer token, if the endpoint enforces one
   (optional; local servers without auth do not need it).
 

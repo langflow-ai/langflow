@@ -15031,12 +15031,6 @@
         "startColumn": 46,
         "endColumn": 66,
         "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 28,
-        "endColumn": 39,
-        "lineCount": 1
       }
     ],
     "src/bundles/lfx-bundles/src/lfx_bundles/git/gitextractor.py": [

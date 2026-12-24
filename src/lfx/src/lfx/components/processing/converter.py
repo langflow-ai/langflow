@@ -134,8 +134,17 @@ def _parse_csv_to_data(text: str) -> JSON:
 
     import pandas as pd
 
+    # Keep columns with zero-padded numbers (IDs, zip codes) as text so leading zeros survive.
+    raw_df = pd.read_csv(StringIO(text), dtype=str)
+    index_offset = 0 if isinstance(raw_df.index, pd.RangeIndex) else raw_df.index.nlevels
+    text_columns: dict[Any, Any] = {
+        index_offset + position: str
+        for position, (_, values) in enumerate(raw_df.items())
+        if values.astype("string").str.match(r"\s*[+-]?0\d", na=False).any()
+    }
+
     # Parse CSV to DataFrame, then convert to list of dicts
-    parsed_df = pd.read_csv(StringIO(text))
+    parsed_df = pd.read_csv(StringIO(text), dtype=text_columns or None)
     records = parsed_df.to_dict(orient="records")
 
     return Data(data={"records": records})

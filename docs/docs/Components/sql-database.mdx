@@ -19,6 +19,34 @@ If a network database requires a local TLS certificate or key file, an administr
 
 For CQL queries, see the [**DataStax** bundle](/bundles-datastax).
 
+## Install a database driver
+
+The **SQL Database** component uses SQLAlchemy, which requires a Python driver for your database.
+If the driver isn't installed, the component fails with a `No module named` error.
+
+* **PostgreSQL**: The driver is included in the Langflow Docker image.
+For Python package installations, run `uv pip install "langflow[postgresql]"`.
+Use the URL format `postgresql://USER:PASSWORD@HOST:5432/DATABASE`.
+
+* **MySQL**: The driver isn't included.
+Run `uv pip install pymysql`, and then use the URL format `mysql+pymysql://USER:PASSWORD@HOST:3306/DATABASE`.
+
+Install the driver in the same Python environment as Langflow.
+For Langflow Desktop and other installation methods, see [Install custom dependencies](/install-custom-dependencies).
+
+For Docker deployments, add the driver to a custom image, because packages installed in a running container are lost when the container is recreated.
+For example:
+
+```dockerfile
+FROM langflowai/langflow:latest
+RUN uv pip install pymysql
+```
+
+For more information, see [Add custom code or dependencies](/deployment-docker#customize-the-langflow-docker-image).
+
+Langflow blocks connections to `localhost` and private network addresses by default.
+If your database is on one of these hosts, add the host to [`LANGFLOW_SSRF_ALLOWED_HOSTS`](/api-keys-and-authentication#ssrf-protection), such as `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost`.
+
 ## Query an SQL database with natural language prompts
 
 The following example demonstrates how to use the **SQL Database** component in a flow, and then modify the component to support natural language queries through an **Agent** component.
@@ -32,20 +60,26 @@ Instead, you only need to provide enough context for the agent to understand tha
 1. Use your own sample database or create a test database.
 
     <details>
-    <summary>Create a test SQL database</summary>
+    <summary>Create a test PostgreSQL database</summary>
 
-    1. Create a database called `test.db`:
+    1. Start a PostgreSQL database.
+    This example uses Docker:
 
         ```shell
-        sqlite3 test.db
+        docker run --name sql-database-tutorial \
+          -e POSTGRES_USER=langflow \
+          -e POSTGRES_PASSWORD=langflow \
+          -e POSTGRES_DB=test \
+          -p 5432:5432 \
+          -d postgres:16
         ```
 
-    2. Add some values to the database:
+    2. Create a `users` table and add sample rows:
 
         ```shell
-        sqlite3 test.db "
+        docker exec sql-database-tutorial psql -U langflow -d test -c "
         CREATE TABLE users (
-            id INTEGER PRIMARY KEY,
+            id SERIAL PRIMARY KEY,
             name TEXT,
             email TEXT,
             age INTEGER
@@ -58,26 +92,39 @@ Instead, you only need to provide enough context for the agent to understand tha
         "
         ```
 
-    3. Verify that the database has been created and contains your data:
+        If you already have PostgreSQL and `psql`, you can run the same SQL against your database instead.
+
+    3. Verify that the database contains your data:
 
         ```shell
-        sqlite3 test.db "SELECT * FROM users;"
+        docker exec sql-database-tutorial psql -U langflow -d test -c "SELECT * FROM users;"
         ```
 
-        The result should list the text data you entered in the previous step:
+        The result should list the rows you entered in the previous step:
 
-        ```shell
-        1|John Doe|john@example.com
-        2|Jane Smith|jane@example.com
-        3|John Doe|john@example.com
-        4|Jane Smith|jane@example.com
+        ```text
+         id |    name     |      email       | age
+        ----+-------------+------------------+-----
+          1 | John Doe    | john@example.com |  30
+          2 | Jane Smith  | jane@example.com |  25
+          3 | Bob Johnson | bob@example.com  |  35
         ```
 
     </details>
 
 2. Add an **SQL Database** component to your flow.
 
-3. In the **Database URL** field, add the connection string for your database, such as `sqlite:///test.db`.
+3. In the **Database URL** field, add the connection string for your database, such as `postgresql://langflow:langflow@localhost:5432/test`.
+
+    If you installed Langflow as a Python package, install the PostgreSQL driver first.
+    For more information, see [Install a database driver](#install-a-database-driver).
+
+    Langflow blocks connections to `localhost` by default.
+    If your database is on `localhost`, start Langflow with `LANGFLOW_SSRF_ALLOWED_HOSTS=localhost`.
+    If the URL uses `127.0.0.1`, add `127.0.0.1` to the allowlist instead.
+
+    If Langflow is running in Docker, `localhost` is the Langflow container.
+    Use the database host name from that container, such as `host.docker.internal` or a Compose service name, and add that host to `LANGFLOW_SSRF_ALLOWED_HOSTS`.
 
     At this point, you can enter an SQL query in the **SQL Query** field or use the [port](/concepts-components#component-ports) to pass a query from another component, such as a **Chat Input** component.
     If you need more space, click <Icon name="Expand" aria-hidden="true"/> **Expand** to open a full-screen text field.
@@ -114,10 +161,7 @@ Instead, you only need to provide enough context for the agent to understand tha
 
     1. **John Doe** - Email: john@example.com
     2. **Jane Smith** - Email: jane@example.com
-    3. **John Doe** - Email: john@example.com
-    4. **Jane Smith** - Email: jane@example.com
-
-    It seems there are duplicate entries for the users.
+    3. **Bob Johnson** - Email: bob@example.com
     ```
 
 ## SQL Database parameters
