@@ -17,6 +17,21 @@ from lfx.utils.secrets import secret_value_to_str
 
 DEFAULT_OPENAI_API_BASE = "https://api.openai.com/v1"
 
+# Kept in the bundle because lfx model metadata has no shutdown dates. Flagging these models
+# deprecated in lfx would instead make the Agent model picker replace saved selections.
+MODEL_SHUTDOWN_DATES = {
+    "gpt-5": "2026-12-11",
+    "gpt-5-mini": "2026-12-11",
+    "gpt-5-nano": "2026-12-11",
+    "gpt-5-2025-08-07": "2026-12-11",
+    "gpt-5-mini-2025-08-07": "2026-12-11",
+    "gpt-5-nano-2025-08-07": "2026-12-11",
+    "gpt-5-chat-latest": "2026-07-23",
+}
+MODEL_OPTIONS = [
+    name for name in OPENAI_CHAT_MODEL_OPTIONS + OPENAI_REASONING_MODEL_OPTIONS if name not in MODEL_SHUTDOWN_DATES
+]
+
 
 class OpenAIModelComponent(LCModelComponent):
     display_name = "OpenAI"
@@ -49,8 +64,8 @@ class OpenAIModelComponent(LCModelComponent):
             name="model_name",
             display_name="Model Name",
             advanced=False,
-            options=OPENAI_CHAT_MODEL_OPTIONS + OPENAI_REASONING_MODEL_OPTIONS,
-            value=OPENAI_CHAT_MODEL_OPTIONS[0],
+            options=MODEL_OPTIONS,
+            value=MODEL_OPTIONS[0],
             combobox=True,
             real_time_refresh=True,
         ),
@@ -175,6 +190,8 @@ class OpenAIModelComponent(LCModelComponent):
         if isinstance(e, NotFoundError):
             body = getattr(e, "body", None) or {}
             if isinstance(body, dict) and body.get("code") == "model_not_found":
+                if warning := self._get_model_migration_warning(self.model_name):
+                    return warning
                 return (
                     f"Model '{self.model_name}' is not available for this OpenAI account. "
                     "Your API tier may not have access yet — check "
@@ -187,7 +204,19 @@ class OpenAIModelComponent(LCModelComponent):
                 return message
         return None
 
+    def _get_model_migration_warning(self, model_name: str) -> str:
+        shutdown_date = MODEL_SHUTDOWN_DATES.get(model_name)
+        if not shutdown_date:
+            return ""
+        return (
+            f"Migration required: {model_name} has an OpenAI API shutdown date of {shutdown_date}. "
+            "Select and test a supported replacement. The saved model has not been changed. "
+            "See https://developers.openai.com/api/docs/deprecations."
+        )
+
     def update_build_config(self, build_config: dict, field_value: Any, field_name: str | None = None) -> dict:
+        if field_name == "model_name" and "model_name" in build_config:
+            build_config["model_name"]["helper_text"] = self._get_model_migration_warning(field_value)
         if field_name in {"base_url", "model_name", "api_key"} and field_value in OPENAI_REASONING_MODEL_NAMES:
             build_config["temperature"]["show"] = False
             build_config["seed"]["show"] = False

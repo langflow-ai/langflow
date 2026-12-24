@@ -108,6 +108,7 @@ class DoclingInlineComponent(BaseFileComponent):
     # ------------------------------------------------------------------ #
     _CHILD_SCRIPT: str = textwrap.dedent(r"""
         import json, sys
+        from importlib.util import find_spec
 
         def main():
             cfg = json.loads(sys.stdin.read())
@@ -124,6 +125,18 @@ class DoclingInlineComponent(BaseFileComponent):
                 from docling.document_converter import DocumentConverter, FormatOption, PdfFormatOption
             except ImportError as e:
                 print(json.dumps({"ok": False, "error": f"Docling is not installed: {e}"}))
+                return
+
+            # Without this, each file fails quietly and the output is empty.
+            if ocr_engine == "rapidocr" and pipeline != "vlm" and find_spec("onnxruntime") is None:
+                print(json.dumps({
+                    "ok": False,
+                    "error": (
+                        "The rapidocr OCR engine needs onnxruntime, which is not installed. "
+                        "onnxruntime does not support Python 3.15 yet; choose another OCR engine "
+                        "or use Python 3.11-3.14."
+                    )
+                }))
                 return
 
             # --- build converter ------------------------------------------------
@@ -285,28 +298,38 @@ class DoclingInlineComponent(BaseFileComponent):
         # parent - which only reads *after* the child exits - waits forever.
         import tempfile
 
-        with tempfile.TemporaryFile() as stdout_file, tempfile.TemporaryFile() as stderr_file:
-            proc = subprocess.Popen(  # noqa: S603
+        with (
+            tempfile.TemporaryFile() as stdout_file,
+            tempfile.TemporaryFile() as stderr_file,
+            subprocess.Popen(  # noqa: S603
                 [sys.executable, "-u", "-c", self._CHILD_SCRIPT],
                 stdin=subprocess.PIPE,
                 stdout=stdout_file,
                 stderr=stderr_file,
-            )
-            proc.stdin.write(json.dumps(args).encode("utf-8"))
-            proc.stdin.close()
+            ) as proc,
+        ):
+            try:
+                if proc.stdin is None:
+                    msg = "Docling subprocess started without its stdin pipe."
+                    raise RuntimeError(msg)
+                proc.stdin.write(json.dumps(args).encode("utf-8"))
+                proc.stdin.close()
 
-            start = time.monotonic()
-            while proc.poll() is None:
-                elapsed = time.monotonic() - start
-                if elapsed >= docling_timeout:
-                    proc.kill()
-                    proc.wait()
-                    msg = (
-                        f"Docling processing timed out after {docling_timeout}s. Try processing fewer or smaller files."
-                    )
-                    raise TimeoutError(msg)
-                self.log(f"Docling processing in progress ({int(elapsed)}s elapsed)...")
-                time.sleep(poll_interval)
+                start = time.monotonic()
+                while proc.poll() is None:
+                    elapsed = time.monotonic() - start
+                    if elapsed >= docling_timeout:
+                        msg = (
+                            f"Docling processing timed out after {docling_timeout}s. "
+                            "Try processing fewer or smaller files."
+                        )
+                        raise TimeoutError(msg)
+                    self.log(f"Docling processing in progress ({int(elapsed)}s elapsed)...")
+                    time.sleep(poll_interval)
+            except BaseException:
+                proc.kill()
+                proc.wait()
+                raise
 
             stdout_file.seek(0)
             stderr_file.seek(0)

@@ -65,7 +65,7 @@ Check for:
 ### 3. Code Quality Review
 
 Check for:
-- Code forward compatibility with Python 3.10-3.13
+- Code forward compatibility with Python 3.11-3.14
 - Code duplication (DRY violations — extract when the *exact same business rule* is duplicated in 3+ places)
 - Functions doing too much (SRP violations — if you need "and" to describe it, split it)
 - Deep nesting / complex conditionals (prefer early returns and guard clauses)

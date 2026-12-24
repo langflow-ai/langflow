@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 
 MODEL_FIELD_TYPE = "model"
 DEFAULT_MODEL_TYPE = "language"
+PRIMARY_MODEL_FIELD = "model"
 
 
 def _connected_fields(flow_data: dict[str, Any]) -> set[tuple[str, str]]:
@@ -32,6 +33,37 @@ def is_unset(field: dict[str, Any]) -> bool:
     return model_identity(field.get("value")) is None and bool(field.get("required"))
 
 
+def is_inactive(field: dict[str, Any]) -> bool:
+    """A picker its component hid and does not require, such as the one for a Smart Router's other mode.
+
+    The run drops hidden fields when it builds a component, so this picker's model is never called.
+    """
+    return field.get("show") is False and not field.get("required") and not field.get("override_skip")
+
+
+def active_model(template: dict[str, Any]) -> dict[str, Any] | None:
+    """The model a component runs with, for pricing its token usage.
+
+    That is its ``model`` picker, unless the component hid it for another mode and shows a different
+    picker instead: a Smart Router in Decision Model mode runs its ``decision_model``.
+    """
+    field = template.get(PRIMARY_MODEL_FIELD)
+    if not isinstance(field, dict):
+        return None
+    if not is_inactive(field):
+        return model_identity(field.get("value"))
+    shown = (
+        other
+        for name, other in template.items()
+        if name != PRIMARY_MODEL_FIELD
+        and isinstance(other, dict)
+        and other.get("type") == MODEL_FIELD_TYPE
+        and not is_inactive(other)
+    )
+    replacement = next(shown, None)
+    return model_identity(replacement.get("value")) if replacement is not None else None
+
+
 def _model_field_entries(flow_data: dict[str, Any]) -> Iterable[tuple[dict[str, Any], str, dict[str, Any]]]:
     connected = _connected_fields(flow_data)
     for node in flow_data.get("nodes") or []:
@@ -42,7 +74,7 @@ def _model_field_entries(flow_data: dict[str, Any]) -> Iterable[tuple[dict[str, 
         for name, field in template.items():
             if not isinstance(field, dict) or field.get("type") != MODEL_FIELD_TYPE:
                 continue
-            if (node_id, name) in connected:
+            if (node_id, name) in connected or is_inactive(field):
                 continue
             # An empty optional picker is unused; an empty required one is listed so a run can choose its model.
             if model_identity(field.get("value")) is None and not is_unset(field):
@@ -69,7 +101,7 @@ def _component_names(entries: list[tuple[dict[str, Any], str, dict[str, Any]]]) 
 
 
 def model_fields(flow_data: dict[str, Any] | None) -> list[FlowModelField]:
-    """Every model picker that holds a model, or must and does not, in flow order."""
+    """Every model picker the run uses that holds a model, or must and does not, in flow order."""
     entries = list(_model_field_entries(flow_data or {}))
     components = _component_names(entries)
     found: list[FlowModelField] = []

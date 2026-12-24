@@ -1705,8 +1705,8 @@ def _collect_dependency_refs(payload: dict[str, Any]) -> tuple[set[str], set[str
     return mb_names, kb_names
 
 
-# Non-secret backend routing fields used by the registered Chroma Cloud and
-# OpenSearch backends. Credential values are represented only by ``*_variable``
+# Non-secret backend routing fields used by the registered Chroma Cloud,
+# OpenSearch and MongoDB Atlas backends. Credential values are represented only by ``*_variable``
 # pointers, which are handled separately below.
 _SAFE_BACKEND_ROUTING_KEYS = frozenset(
     {
@@ -1717,6 +1717,9 @@ _SAFE_BACKEND_ROUTING_KEYS = frozenset(
         "engine",
         "index_name",
         "mode",
+        # MongoDB Atlas's vector metric (cosine, euclidean, dotProduct). Its connection string is never
+        # here: the backend reads it only through uri_variable, kept above as a variable name.
+        "similarity",
         "space_type",
         "text_field",
         "use_ssl",
@@ -2108,9 +2111,9 @@ async def _prepare_project_snapshot_data(
     project = await authorized_or_owner_scoped(
         session,
         Folder,
-        id_column=Folder.id,
+        id_column=col(Folder.id),
         resource_id=project_id,
-        owner_column=Folder.user_id,
+        owner_column=col(Folder.user_id),
         owner_id=user.id,
     )
     if project is None:
