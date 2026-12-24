@@ -251,7 +251,9 @@ def test_starter_refresh_preserves_mcp_tool_inputs(node_type):
         "mcp_server": {"value": {"name": "specialist"}},
         "tool": {"value": "echo", "options": ["echo"], "show": True, "info": "Old tool help"},
         "message": {"type": "str", "input_types": ["Message"], "value": "Hello"},
+        "input": {"type": "NestedDict", "input_types": ["JSON"], "value": None},
         "run_id": {"type": "str", "value": "saved-operation"},
+        "thread_id": {"type": "str", "value": "saved-thread"},
     }
     data = {
         "nodes": [
@@ -279,12 +281,11 @@ def test_starter_refresh_preserves_mcp_tool_inputs(node_type):
         "edges": [{"source": "ChatInput-saved", "target": "MCPTools-saved", "targetHandle": "message"}],
     }
 
-    refreshed = update_projects_components_with_latest_component_versions(
-        data, {"models_and_agents": {"MCPTools": current}}
-    )
+    components = {"models_and_agents": {"MCPTools": current}}
+    refreshed = update_projects_components_with_latest_component_versions(data, components)
     node = refreshed["nodes"][0]["data"]["node"]
 
-    for name in ("mcp_server", "message", "run_id"):
+    for name in ("mcp_server", "message", "input", "run_id", "thread_id"):
         assert node["template"][name] == saved_template[name]
     assert node["template"]["tool"] == {**saved_template["tool"], "info": "Current tool help"}
     assert node["template"]["code"] == current["template"]["code"]
@@ -294,6 +295,7 @@ def test_starter_refresh_preserves_mcp_tool_inputs(node_type):
     assert node["metadata"]["module"] == current["metadata"]["module"]
     assert refreshed["edges"] == data["edges"]
     assert refreshed["edges"][0]["targetHandle"] in node["template"]
+    assert update_projects_components_with_latest_component_versions(refreshed, components) == refreshed
 
 
 def test_update_components_does_not_mutate_all_types_dict_via_code():
