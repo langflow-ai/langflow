@@ -44,7 +44,7 @@ def test_should_order_number_cells_as_numbers_when_the_column_is_not_numeric(cel
 
 
 def test_should_match_no_number_cell_when_the_filter_value_has_no_exact_number():
-    assert _matches(["10", "5", "TBD"], True, pd.Series.gt) == []
+    assert _matches(["10", "5", "TBD"], value=True, compare=pd.Series.gt) == []
 
 
 def test_should_keep_positions_when_row_labels_repeat():
