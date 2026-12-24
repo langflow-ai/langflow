@@ -9,6 +9,12 @@ from lfx.log.logger import logger
 NULLABLE_TYPE_LENGTH = 2  # Number of types in a nullable union (the type itself + null)
 
 
+def get_definition_name(ref: str) -> str:
+    """Decode the final JSON Pointer token of a local $defs reference."""
+    # RFC 6901 section 4: decode ~1 first so ~01 becomes a literal ~1, not a slash.
+    return ref.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
+
+
 def _snake_to_camel(name: str) -> str:
     """Convert snake_case to camelCase, preserving leading/trailing underscores."""
     if not name:
@@ -114,7 +120,7 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
             return {}
         visited: set[str] = set()
         while "$ref" in s:
-            ref_name = s["$ref"].split("/")[-1]
+            ref_name = get_definition_name(s["$ref"])
             if ref_name in visited:
                 logger.warning("Parsing input schema: Circular $ref detected for '%s', treating as string", ref_name)
                 return {"type": "string"}
@@ -221,7 +227,7 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
         # recursive call to falsely see itself as self-referential and fall back to
         # dict on the very first visit of a non-recursive def.
         if "$ref" in subschema:
-            refname = subschema["$ref"].split("/")[-1]
+            refname = get_definition_name(subschema["$ref"])
             if refname in model_cache:
                 return model_cache[refname]
             # Already in progress (true self-reference encountered via $ref)
