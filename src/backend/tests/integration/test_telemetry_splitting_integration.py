@@ -24,8 +24,8 @@ async def test_service_splits_large_payload(mock_settings_service):
     # Track queued events
     queued_events = []
 
-    async def mock_queue_event(event):
-        queued_events.append(event)
+    async def mock_queue_event(payload, path):
+        queued_events.append((payload, path))
 
     service._queue_event = mock_queue_event
 
@@ -35,10 +35,10 @@ async def test_service_splits_large_payload(mock_settings_service):
     # Should have queued multiple chunks
     assert len(queued_events) > 1
 
-    # Each queued event should be a tuple (func, payload, path)
-    for event in queued_events:
-        assert isinstance(event, tuple)
-        assert len(event) == 3
+    # Each queued event should be a component inputs chunk
+    for payload, path in queued_events:
+        assert isinstance(payload, ComponentInputsPayload)
+        assert path == "component_inputs"
 
 
 @pytest.mark.asyncio
@@ -59,8 +59,8 @@ async def test_service_no_split_for_small_payload(mock_settings_service):
     # Track queued events
     queued_events = []
 
-    async def mock_queue_event(event):
-        queued_events.append(event)
+    async def mock_queue_event(payload, path):
+        queued_events.append((payload, path))
 
     service._queue_event = mock_queue_event
 
