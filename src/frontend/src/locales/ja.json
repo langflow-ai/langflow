@@ -4256,5 +4256,21 @@
   "settings.upgrade.applyNeedsPreview": "先にフローを選択してプレビューしてください。",
   "settings.upgrade.applyNothingReady": "プレビューしたフローはどれも自動で更新できません。",
   "settings.upgrade.applyNeedsConfirmation": "更新を確認し、最新のバックアップがあることを確認してください。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "自動変換",
+  "autoConvert.intro": "Langflow は互換性のある型を自動的に変換します。接続にカーソルを合わせると、いつでも変換内容を確認できます。",
+  "autoConvert.gotIt": "了解",
+  "autoConvert.insert": "Type Convert コンポーネントを挿入",
+  "autoConvert.badgeAriaLabel": "{{from}} から {{to}} への自動変換",
+  "autoConvert.accepts": "{{type}} を受け付けます",
+  "autoConvert.provides": "{{type}} を出力します",
+  "autoConvert.converts": "{{from}} → {{to}} に自動変換します。",
+  "autoConvert.setting": "型を自動変換",
+  "autoConvert.settingTooltip": "新しい接続で Message、JSON、Table を相互に変換",
+  "autoConvert.describe.TableToMessage": "表形式のデータを Markdown テキストに変換します。",
+  "autoConvert.describe.JSONToMessage": "オブジェクトのテキストフィールド、またはオブジェクト全体をテキストとして使用します。",
+  "autoConvert.describe.MessageToJSON": "テキストを JSON オブジェクトに格納します。",
+  "autoConvert.describe.TableToJSON": "行をリストとして JSON オブジェクトに格納します。",
+  "autoConvert.describe.JSONToTable": "オブジェクトをテーブルの行に変換します。",
+  "autoConvert.describe.MessageToTable": "テキストを 1 行のテーブルに格納します。"
 }

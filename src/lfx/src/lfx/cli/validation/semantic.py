@@ -144,6 +144,24 @@ def _check_edge_type_compatibility(flow: dict[str, Any], result: ValidationResul
                 )
             continue
 
+        if edge.get("data", {}).get("autoConvert") is not None:
+            # The engine converts the value on this edge, so the types are meant to differ.
+            problem = _auto_convert_problem(edge, src_node)
+            if problem:
+                result.issues.append(
+                    _make_issue(
+                        level=_LEVEL_EDGE_TYPES,
+                        severity="error",
+                        node_id=tgt_id,
+                        node_name=_node_display_name(tgt_node),
+                        message=(
+                            f"Invalid automatic conversion on edge from "
+                            f"'{_node_display_name(src_node)}' -> '{_node_display_name(tgt_node)}': {problem}"
+                        ),
+                    )
+                )
+            continue
+
         src_type: str | None = output_types[0] if output_types else None
         tgt_type: str | None = tgt_handle.get("type")
 
@@ -161,6 +179,35 @@ def _check_edge_type_compatibility(flow: dict[str, Any], result: ValidationResul
                     ),
                 )
             )
+
+
+def _auto_convert_problem(edge: dict[str, Any], src_node: dict[str, Any]) -> str | None:
+    """Why an edge's ``autoConvert`` cannot run, or None. Mirrors the checks ``Edge`` makes."""
+    from lfx.graph.edge.auto_convert import AutoConvertError, auto_convert_problem, parse_auto_convert
+
+    edge_data = edge.get("data", {})
+    try:
+        auto_convert = parse_auto_convert(edge_data.get("autoConvert"))
+    except AutoConvertError as exc:
+        return f"{exc}."
+
+    src_handle: dict[str, Any] = edge_data.get("sourceHandle", {}) or {}
+    if src_handle.get("baseClasses"):
+        return "the connection uses a legacy format."
+    src_spec = src_node.get("data", {}).get("node", {})
+    src_type = src_spec.get("template", {}).get("_type")
+    if src_type is not None and src_type != "Component":
+        return f"{_node_display_name(src_node) or 'the source'} is a legacy component."
+
+    outputs = src_spec.get("outputs", []) or []
+    output = next((o for o in outputs if isinstance(o, dict) and o.get("name") == src_handle.get("name")), None)
+    problem = auto_convert_problem(
+        auto_convert,
+        output=output,
+        output_types=output.get("types") if output else src_handle.get("output_types"),
+        target_handle=edge_data.get("targetHandle", {}) or {},
+    )
+    return f"{problem}." if problem else None
 
 
 def _field_mapping_problem(edge: dict[str, Any], src_node: dict[str, Any], tgt_node: dict[str, Any]) -> str | None:

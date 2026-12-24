@@ -102,9 +102,18 @@ export type NodeDataType = {
 
 export type EdgeType = Edge<EdgeDataType, "default">;
 
+export type ConvertibleType = "Message" | "JSON" | "Table";
+
+/** Set when the engine converts the value on an edge. See `lfx.graph.edge.auto_convert`. */
+export type AutoConvertType = {
+  version: 1;
+  to: ConvertibleType;
+};
+
 export type EdgeDataType = {
   sourceHandle: sourceHandleType;
   targetHandle: targetHandleType;
+  autoConvert?: AutoConvertType;
 };
 
 // FlowStyleType is the type of the style object that is used to style the
