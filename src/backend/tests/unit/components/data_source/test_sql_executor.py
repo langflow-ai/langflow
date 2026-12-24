@@ -6,6 +6,7 @@ import pytest
 from lfx.components.data_source.sql_executor import SQL_DATABASE_ENGINE_ARGS, SQLComponent
 from lfx.schema import DataFrame, Message
 from lfx.services.cache.utils import CacheMiss
+from lfx.utils.exceptions import format_exception_message
 
 from tests.base import ComponentTestBaseWithoutClient
 
@@ -152,3 +153,48 @@ class TestSQLComponent(ComponentTestBaseWithoutClient):
         mock_from_uri.assert_called_once_with(default_kwargs["database_url"], engine_args=SQL_DATABASE_ENGINE_ARGS)
         assert component.db is created_db
         assert cache.values[default_kwargs["database_url"]] is created_db
+
+    @pytest.mark.parametrize(
+        ("database_url", "missing_module", "expected_snippets", "forbidden_snippet"),
+        [
+            (
+                "mysql://user:pass@example.com:3306/db",  # pragma: allowlist secret
+                "MySQLdb",
+                ("pip install pymysql", "mysql+pymysql://"),
+                "pip install MySQLdb",
+            ),
+            (
+                "postgresql://user:pass@example.com:5432/db",  # pragma: allowlist secret
+                "psycopg2",
+                ("pip install psycopg2-binary",),
+                "pip install psycopg2\n",
+            ),
+        ],
+    )
+    def test_maybe_create_db_missing_driver_hint(
+        self,
+        component_class: type[SQLComponent],
+        database_url: str,
+        missing_module: str,
+        expected_snippets: tuple[str, ...],
+        forbidden_snippet: str,
+    ):
+        """Missing SQLAlchemy default drivers should produce installable guidance."""
+        component = component_class(database_url=database_url, query="SELECT 1")
+        with (
+            patch(
+                "lfx.components.data_source.sql_executor.validate_connector_database_url_for_ssrf",
+            ),
+            patch(
+                "lfx.components.data_source.sql_executor.SQLDatabase.from_uri",
+                side_effect=ModuleNotFoundError(f"No module named '{missing_module}'", name=missing_module),
+            ),
+            pytest.raises(ValueError, match=f"No module named '{missing_module}'") as exc_info,
+        ):
+            component.maybe_create_db()
+
+        hint = format_exception_message(exc_info.value)
+        for snippet in expected_snippets:
+            assert snippet in hint
+        assert forbidden_snippet not in hint
+        assert not hint.endswith("pip install psycopg2")
