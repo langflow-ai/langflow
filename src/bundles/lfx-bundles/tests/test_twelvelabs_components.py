@@ -17,6 +17,7 @@ from lfx.utils.file_path_security import LocalFileAccessError
 from lfx_bundles.twelvelabs.file_access import resolve_video_file
 from lfx_bundles.twelvelabs.pegasus_index import PegasusIndexVideo
 from lfx_bundles.twelvelabs.split_video import SplitVideoComponent
+from lfx_bundles.twelvelabs.text_embeddings import TwelveLabsTextEmbeddingsComponent
 from lfx_bundles.twelvelabs.twelvelabs_pegasus import TwelveLabsPegasus
 from lfx_bundles.twelvelabs.video_embeddings import TwelveLabsVideoEmbeddingsComponent
 from lfx_bundles.twelvelabs.video_file import VideoFileComponent
@@ -359,6 +360,19 @@ def video(tmp_path, monkeypatch):
 
 @pytest.mark.unit
 class TestTwelveLabsEmbeddings:
+    def test_text_and_video_use_the_same_available_model(self, video):
+        with (
+            patch("lfx_bundles.twelvelabs.text_embeddings.TwelveLabs") as text_client,
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as video_client,
+        ):
+            tasks = video_client.return_value.embed.task
+            tasks.retrieve.return_value = embedding_task("ready", ("video", [1.0]))
+            TwelveLabsTextEmbeddingsComponent(api_key="test-key").build_embeddings().embed_query("a cat")
+            TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings().embed_query(video)
+
+        assert text_client.return_value.embed.create.call_args.kwargs["model_name"] == "marengo3.0"
+        assert tasks.create.call_args.kwargs["model_name"] == "marengo3.0"
+
     @pytest.mark.parametrize("status", ["failed", "error"])
     def test_failed_video_task_raises_instead_of_polling_on(self, video, status):
         with (
