@@ -13,11 +13,13 @@ import i18n, { loadLanguage } from "./i18n";
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach((lang) => {
-      if (i18n.hasResourceBundle(lang, "translation")) {
-        i18n.removeResourceBundle(lang, "translation");
-      }
-    });
+    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans", "zh-Hant"].forEach(
+      (lang) => {
+        if (i18n.hasResourceBundle(lang, "translation")) {
+          i18n.removeResourceBundle(lang, "translation");
+        }
+      },
+    );
   });
 
   it("does not call addResourceBundle for 'en' (already statically loaded)", async () => {
@@ -71,6 +73,40 @@ describe("Turkish locale", () => {
     ["tr-TR", "tr"],
     ["tr-CY", "tr"],
     ["trk", "en"],
+  ])(
+    "maps a stored preference of %s to %s and sets <html lang>",
+    (stored, expected) => {
+      localStorage.setItem("languagePreference", stored);
+
+      jest.isolateModules(() => {
+        const { detectedLang } = require("./i18n");
+        expect(detectedLang).toBe(expected);
+      });
+      expect(document.documentElement.lang).toBe(expected);
+    },
+  );
+});
+
+describe("Traditional Chinese locale", () => {
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+  });
+
+  it("loads the Traditional Chinese bundle with translated strings", async () => {
+    await loadLanguage("zh-Hant");
+
+    expect(i18n.hasResourceBundle("zh-Hant", "translation")).toBe(true);
+    expect(i18n.t("settings.saveButton", { lng: "zh-Hant" })).toBe("儲存");
+  });
+
+  // detectedLang is computed once at import, so each case loads a fresh module.
+  it.each([
+    ["zh-Hant", "zh-Hant"],
+    ["zh-hant", "zh-Hant"],
+    ["zh-TW", "zh-Hant"],
+    ["zh-HK", "zh-Hant"],
+    ["zh-MO", "zh-Hant"],
+    ["zh-CN", "zh-Hans"],
   ])(
     "maps a stored preference of %s to %s and sets <html lang>",
     (stored, expected) => {
