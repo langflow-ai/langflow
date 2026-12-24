@@ -241,15 +241,19 @@ def resolve_default_kb_backend() -> str:
 
     pgVector is the default whenever it is provisioned. A deployment that
     provisions only OpenSearch (``OPENSEARCH_URL``) defaults to that instead, so
-    headless and multi-replica KBs land on a shared store. With neither
-    configured the fallback is host-local SQLite (dev).
+    headless and multi-replica KBs land on a shared store. MongoDB Atlas
+    (``MONGODB_ATLAS_URI``) comes last, so it is the default only when it is the
+    one shared store. With none configured the fallback is host-local SQLite (dev).
     """
+    from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
     from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
 
     if postgres_env_configured():
         return BackendType.POSTGRES.value
     if opensearch_env_configured():
         return BackendType.OPENSEARCH.value
+    if mongodb_env_configured():
+        return BackendType.MONGODB.value
     return BackendType.SQLITE.value
 
 

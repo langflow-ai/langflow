@@ -1405,6 +1405,8 @@
   "mcp.editAuth": "Bearbeitung Auth",
   "mcp.editTools": "Bearbeitungswerkzeuge",
   "mcp.failedToInstall": "Die Installation des MCP-Servers unter {{client}} ist fehlgeschlagen",
+  "mcp.failedToUpdateAuth": "Die Authentifizierung des MCP-Servers konnte nicht aktualisiert werden",
+  "mcp.failedToUpdateTools": "Die MCP-Server-Tools konnten nicht aktualisiert werden",
   "mcp.flowsTools": "Abläufe/Tools",
   "mcp.flowsTooltip": "Die Abläufe in diesem Projekt können als aufrufbare MCP-Tools bereitgestellt werden.",
   "mcp.installDisabledWarning": "Die Ein-Klick-Installation ist deaktiviert, da der Langflow-Server nicht auf Ihrem lokalen Rechner läuft. Verwenden Sie die Registerkarte „JSON“, um Ihren Client manuell zu konfigurieren.",
