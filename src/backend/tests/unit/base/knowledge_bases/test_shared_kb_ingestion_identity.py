@@ -76,6 +76,7 @@ def _fake_backend() -> MagicMock:
     backend.ensure_ready = AsyncMock()
     backend.storage_size_bytes = AsyncMock(return_value=1234)
     backend.teardown = AsyncMock()
+    backend.missing_data_error = AsyncMock(return_value=None)
     backend.delete_collection = AsyncMock()
     return backend
 
@@ -309,6 +310,7 @@ async def test_cleanup_deletes_by_job_id_through_the_given_owner(user_two):
     backend = MagicMock()
     backend.delete_by = AsyncMock()
     backend.teardown = AsyncMock()
+    backend.missing_data_error = AsyncMock(return_value=None)
     backend.delete_collection = AsyncMock()
     with patch(
         "langflow.services.knowledge_base_storage.runtime.create_backend", return_value=backend
