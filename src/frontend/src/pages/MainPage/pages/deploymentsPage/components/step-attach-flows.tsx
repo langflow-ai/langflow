@@ -42,6 +42,7 @@ export default function StepAttachFlows() {
     removedFlowIds,
     handleRemoveAttachedFlow,
     handleUndoRemoveFlow,
+    isFlyProvider,
   } = useDeploymentStepper();
 
   const { t } = useTranslation();
@@ -349,6 +350,11 @@ export default function StepAttachFlows() {
         }
       }
       if (requestId !== latestAttachmentRequestRef.current) return;
+      if (isFlyProvider) {
+        // Fly.io serves the flow as it is; there is no connection step.
+        onSelectVersion({ flowId, flowName, versionId, versionTag });
+        return;
+      }
       // Don't commit to context yet — wait for connection step to complete.
       setPendingAttachment({
         key: attachmentKey,
@@ -380,7 +386,9 @@ export default function StepAttachFlows() {
     [
       detectEnvVars,
       initConnectionsForFlow,
+      isFlyProvider,
       isWatsonxProvider,
+      onSelectVersion,
       setErrorData,
       updateDetectedEnvVars,
     ],

@@ -23,6 +23,10 @@ export default function DeploymentInfoGrid({
 }: DeploymentInfoGridProps) {
   const { t } = useTranslation();
   const displayName = getDeploymentDisplayName(deployment);
+  const url =
+    typeof deployment?.provider_data?.url === "string"
+      ? deployment.provider_data.url
+      : "";
 
   return (
     <div className="grid grid-cols-[auto_1fr_auto_1fr] items-baseline gap-x-3 gap-y-2">
@@ -66,6 +70,23 @@ export default function DeploymentInfoGrid({
           <span className="col-span-3 min-w-0 break-words text-sm text-foreground">
             {deployment.description}
           </span>
+        </>
+      )}
+
+      {url && (
+        <>
+          <span className="text-xs text-muted-foreground">
+            {t("deployments.flyLabelUrl")}
+          </span>
+          <a
+            href={url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="col-span-3 min-w-0 break-all text-sm text-foreground hover:underline"
+            data-testid="deployment-details-url"
+          >
+            {url}
+          </a>
         </>
       )}
 
