@@ -28,7 +28,7 @@ impl<K, N> Node<K, N> {
         self.children.is_empty()
     }
 
-    /// Visit this node's children in insertion order)
+    /// Visit this node's children in insertion order.
     pub fn iter_children(&self) -> impl Iterator<Item = (&K, &N)> {
         self.children.iter()
     }
@@ -45,7 +45,7 @@ impl<K: Eq + Hash, N> Node<K, N> {
         self.children.get(key)
     }
 
-    /// Get mutable reference child at `key`.
+    /// Get a mutable reference to the child at `key`.
     pub fn child_mut(&mut self, key: &K) -> Option<&mut N> {
         self.children.get_mut(key)
     }

@@ -154,35 +154,26 @@ impl<V, C> PendingMap<V, C> {
         Ok(())
     }
 
-    /// A mutable reference to the pending
-    /// change to the base value of `key`.
+    /// The base value of `key` and a mutable
+    /// reference to its pending change.
     /// The first call creates the change
     /// with `C::default()`.
     ///
     /// Returns `None` if `key` is missing
     /// or was added, replaced or deleted
     /// in this batch.
-    pub fn change(&mut self, key: &str) -> Option<&mut C>
+    pub fn change(&mut self, key: &str) -> Option<(&V, &mut C)>
     where
         C: Default,
     {
-        match self.write_mut(key, |_| Write::Change(C::default()))? {
-            Write::Change(change) => Some(change),
+        let base = self.base.get(key)?;
+        if !self.pending.contains_key(key) {
+            self.pending.insert(key.into(), Write::Change(C::default()));
+        }
+        match self.pending.get_mut(key)? {
+            Write::Change(change) => Some((base, change)),
             _ => None,
         }
-    }
-
-    /// Only the first write needs the base value.
-    fn write_mut(
-        &mut self,
-        key: &str,
-        first: impl FnOnce(&V) -> Write<V, C>,
-    ) -> Option<&mut Write<V, C>> {
-        if !self.pending.contains_key(key) {
-            let write = first(self.base.get(key)?);
-            self.pending.insert(key.into(), write);
-        }
-        self.pending.get_mut(key)
     }
 
     /// Drop the pending write to `key`.
@@ -299,7 +290,11 @@ impl<V: Clone> PendingMap<V> {
     /// on the first write to `key`.
     /// Returns `None` if `key` is not found.
     pub fn update<R>(&mut self, key: &str, writer: impl FnOnce(&mut V) -> R) -> Option<R> {
-        match self.write_mut(key, |value| Write::Set(value.clone()))? {
+        if !self.pending.contains_key(key) {
+            let value = self.base.get(key)?.clone();
+            self.pending.insert(key.into(), Write::Set(value));
+        }
+        match self.pending.get_mut(key)? {
             Write::Add(value) | Write::Set(value) => Some(writer(value)),
             _ => None,
         }
@@ -328,8 +323,10 @@ mod tests {
         let mut map: PendingMap<u32, u32> = base(&["a", "b", "c"]).into_base().into();
         map.add("d".into(), 4).unwrap();
         map.set("b", 20).unwrap();
-        *map.change("a").unwrap() += 3;
-        *map.change("a").unwrap() += 4;
+        let (original, change) = map.change("a").unwrap();
+        assert_eq!(*original, 1);
+        *change += 3;
+        *map.change("a").unwrap().1 += 4;
         map.delete("c");
 
         assert_eq!(map.get("a"), Some((&1, Some(&7))));
@@ -359,10 +356,10 @@ mod tests {
         assert!(map.change("b").is_none());
         assert_eq!(map.add("b".into(), 3), Err(3));
 
-        *map.change("a").unwrap() = 5;
+        *map.change("a").unwrap().1 = 5;
         map.cancel("a");
         assert_eq!(map.get("a"), Some((&1, None)));
-        *map.change("a").unwrap() = 6;
+        *map.change("a").unwrap().1 = 6;
         assert_eq!(map.delete("a"), Some((Cow::Borrowed(&1), Some(6))));
         assert!(map.delete("a").is_none());
         assert!(map.change("a").is_none());
