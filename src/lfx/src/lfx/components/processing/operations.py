@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 from json_repair import repair_json
 
+from lfx.base.processing.order_filter import order_mask
 from lfx.custom import Component
 from lfx.field_typing import RangeSpec
 from lfx.inputs import DictInput, SortableListInput, TabInput
@@ -1207,17 +1208,9 @@ class OperationsComponent(Component):
         elif operator == "ends with":
             mask = column.astype(str).str.endswith(str(filter_value), na=False)
         elif operator == "greater than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column > numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) > str(filter_value)
+            mask = order_mask(column, filter_value, pd.Series.gt)
         elif operator == "less than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column < numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) < str(filter_value)
+            mask = order_mask(column, filter_value, pd.Series.lt)
         else:
             mask = column == self._comparable_filter_value(column, filter_value)
 

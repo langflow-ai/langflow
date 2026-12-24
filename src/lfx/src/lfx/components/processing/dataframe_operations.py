@@ -2,6 +2,7 @@ from typing import Any
 
 import pandas as pd
 
+from lfx.base.processing.order_filter import order_mask
 from lfx.custom.custom_component.component import Component
 from lfx.inputs import SortableListInput
 from lfx.io import BoolInput, DataFrameInput, DropdownInput, IntInput, MessageTextInput, Output, StrInput
@@ -364,21 +365,9 @@ class DataFrameOperationsComponent(Component):
         elif operator == "ends with":
             mask = column.astype(str).str.endswith(str(filter_value), na=False)
         elif operator == "greater than":
-            try:
-                # Try to convert filter_value to numeric for comparison
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column > numeric_value
-            except (ValueError, TypeError):
-                # If conversion fails, compare as strings
-                mask = column.astype(str) > str(filter_value)
+            mask = order_mask(column, filter_value, pd.Series.gt)
         elif operator == "less than":
-            try:
-                # Try to convert filter_value to numeric for comparison
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column < numeric_value
-            except (ValueError, TypeError):
-                # If conversion fails, compare as strings
-                mask = column.astype(str) < str(filter_value)
+            mask = order_mask(column, filter_value, pd.Series.lt)
         else:
             mask = column == self._comparable_filter_value(column, filter_value)  # Fallback to equals
 

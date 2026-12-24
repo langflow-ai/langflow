@@ -9,6 +9,7 @@ Values" operation.
 
 import copy
 import json
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -406,6 +407,60 @@ class TestTableOperations:
         )
         result = component.as_dataframe()
         assert result["name"].tolist() == expected_names
+
+    @pytest.mark.parametrize(
+        ("cells", "value", "greater", "less"),
+        [
+            (["10", "9", "5", "TBD"], "6", ["10", "9"], ["5"]),
+            (["TBD", "unknown"], "6", [], []),
+            ([Decimal(10), Decimal(9), Decimal(5)], "6", [Decimal(10), Decimal(9)], [Decimal(5)]),
+            (["9007199254740993", "TBD"], "9007199254740992", ["9007199254740993"], []),
+            (["9007199254740993", "0.5", "TBD"], "9007199254740992", ["9007199254740993"], ["0.5"]),
+            (["18446744073709551616", "5", "TBD"], "6", ["18446744073709551616"], ["5"]),
+            (["2023-12-31", "2024-05-01", "TBD"], "2024", ["2024-05-01"], ["2023-12-31"]),
+            (
+                ["2023-12-31 23:59:59+00:00", "2024-05-01T10:30:00", "2024-05"],
+                "2024",
+                ["2024-05-01T10:30:00", "2024-05"],
+                ["2023-12-31 23:59:59+00:00"],
+            ),
+            (["5", "1000-1500", "TBD"], "6", [], ["5"]),
+            (["Ann", "Mike", "Zed"], "M", ["Mike", "Zed"], ["Ann"]),
+        ],
+        ids=[
+            "text-numbers",
+            "no-numbers",
+            "decimals",
+            "big-integers",
+            "big-integer-next-to-fraction",
+            "over-64-bits",
+            "iso-dates-by-year",
+            "iso-date-times-by-year",
+            "number-range",
+            "text-filter",
+        ],
+    )
+    def test_should_order_number_cells_as_numbers_when_the_column_is_not_numeric(self, cells, value, greater, less):
+        for operator, expected in (("greater than", greater), ("less than", less)):
+            component = OperationsComponent(
+                df=DataFrame({"price": cells}),
+                operation=[{"name": "Filter"}],
+                column_name="price",
+                filter_operator=operator,
+                filter_value=value,
+            )
+            assert component.as_dataframe()["price"].tolist() == expected
+
+    def test_should_filter_text_numbers_when_row_labels_repeat(self):
+        """Concatenated tables keep their row labels, so labels can repeat."""
+        component = OperationsComponent(
+            df=DataFrame(pd.DataFrame({"price": ["10", "TBD", "5"]}, index=[0, 0, 1])),
+            operation=[{"name": "Filter"}],
+            column_name="price",
+            filter_operator="greater than",
+            filter_value="6",
+        )
+        assert component.as_dataframe()["price"].tolist() == ["10"]
 
     def test_filter_contains(self, sample_dataframe):
         component = OperationsComponent(
