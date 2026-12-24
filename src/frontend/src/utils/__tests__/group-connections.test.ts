@@ -110,8 +110,7 @@ function ungroup(nodes: GenericNodeType[], edges: EdgeType[], groupId: string) {
     groupId,
     node.flow!,
     node.template,
-    store.setNodes,
-    store.setEdges,
+    store.setNodesAndEdges,
     node.outputs,
   );
   const state = useFlowStore.getState();
@@ -179,6 +178,66 @@ describe("connections across a group's boundary", () => {
     expect(node.data.node.outputs).toHaveLength(2);
     expect(node.data.selected_output).toBe(edges[0].data!.sourceHandle.name);
     expect(cleanEdges(nodes, edges).edges).toHaveLength(1);
+  });
+
+  it("should keep one output and report the others when the group shows one output", () => {
+    const x = component("x");
+    const y = component("y");
+
+    const { nodes, edges, brokenEdges, node } = group(
+      [x, y],
+      [first, x, y, a, last],
+      [connect(x, last), connect(x, a), connect(y, first)],
+    );
+
+    expect(ends(edges)).toEqual([
+      [node.id, "last"],
+      [node.id, "a"],
+    ]);
+    expect(edges[0].data!.sourceHandle.name).toBe(node.data.selected_output);
+    expect(cleanEdges(nodes, edges).edges).toHaveLength(2);
+    expect(brokenEdges).toEqual([
+      {
+        source: { nodeDisplayName: "y", outputDisplayName: "message" },
+        target: { displayName: "first", field: expect.any(String) },
+      },
+    ]);
+  });
+
+  it("should keep every connection when the group shows all its outputs", () => {
+    const router = component("router", [
+      output("yes", { group_outputs: true }),
+      output("no", { group_outputs: true }),
+    ]);
+
+    const { nodes, edges, brokenEdges } = group(
+      [router, a],
+      [first, router, a, last],
+      [
+        connect(router, last, { name: "yes" }),
+        connect(router, first, { name: "no" }),
+      ],
+    );
+
+    expect(brokenEdges).toEqual([]);
+    expect(edges).toHaveLength(2);
+    expect(cleanEdges(nodes, edges).edges).toHaveLength(2);
+  });
+
+  it("should never show the canvas without the group's connections while ungrouping", () => {
+    const { nodes, edges, node } = group([a, b], [first, a, b, last], chain);
+    const edgeCounts: number[] = [];
+    const unsubscribe = useFlowStore.subscribe((state) => {
+      if (!state.nodes.some((n) => n.id === node.id)) {
+        edgeCounts.push(state.edges.length);
+      }
+    });
+
+    ungroup(nodes as GenericNodeType[], edges, node.id);
+    unsubscribe();
+
+    expect(edgeCounts.length).toBeGreaterThan(0);
+    expect([...new Set(edgeCounts)]).toEqual([3]);
   });
 
   it.each([

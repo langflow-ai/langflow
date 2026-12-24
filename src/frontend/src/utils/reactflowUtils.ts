@@ -64,6 +64,7 @@ import type {
   generateFlowType,
   updateEdgesHandleIdsType,
 } from "../types/utils/reactflowUtils";
+import type { FlowStoreType } from "../types/zustand/flow";
 import { canMigrateChatOutputInput } from "./chat-output-migration";
 import {
   cleanMcpConfig,
@@ -1611,9 +1612,14 @@ function moveEdgeToGroup(
       ({ proxy }) => proxy?.id === edge.source && proxy.name === source.name,
     );
     if (!output) return;
-    // A group with several outputs shows one of them, and only a selected output keeps its connection.
+    // Unless an output asks to show them all, as NodeOutputs decides, a group shows one output, so the
+    // first connected output is selected and a connection from another output is reported.
+    const showsEveryOutput = outputs!.some(
+      (o) => o.allows_loop || o.group_outputs || o.hidden,
+    );
+    group.data.selected_output ??= output.name;
+    if (!showsEveryOutput && group.data.selected_output !== output.name) return;
     output.selected ??= source.output_types[0];
-    group.data.selected_output = output.name;
     source.id = group.id;
     source.name = output.name;
     source.dataType = group.data.type;
@@ -2095,12 +2101,7 @@ export function expandGroupNode(
   id: string,
   flow: FlowType,
   template: APITemplateType,
-  setNodes: (
-    update: AllNodeType[] | ((oldState: AllNodeType[]) => AllNodeType[]),
-  ) => void,
-  setEdges: (
-    update: EdgeType[] | ((oldState: EdgeType[]) => EdgeType[]),
-  ) => void,
+  setNodesAndEdges: FlowStoreType["setNodesAndEdges"],
   outputs?: OutputFieldType[],
 ) {
   const idsMap = updateIds(flow!.data!);
@@ -2174,8 +2175,8 @@ export function expandGroupNode(
     ),
     ...gEdges,
   ];
-  setNodes(filteredNodes);
-  setEdges(filteredEdges);
+  // One change, so the canvas never holds the expanded components without their connections.
+  setNodesAndEdges(filteredNodes, filteredEdges);
 }
 
 export function getGroupStatus(
