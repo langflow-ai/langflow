@@ -20,7 +20,7 @@ from langflow.api.utils.mcp.config_utils import (
     validate_mcp_server_for_project,
 )
 from langflow.api.v1.mcp_projects import get_project_streamable_http_url
-from langflow.api.v2.mcp import update_server
+from langflow.api.v2.mcp import mcp_stdio_restricted_for_user, update_server
 from langflow.services.database.models.api_key.crud import create_api_key
 from langflow.services.database.models.api_key.model import ApiKeyCreate
 from langflow.services.database.models.api_key.policy import ApiKeyIssuanceDeniedError
@@ -224,7 +224,12 @@ async def reconcile_mcp_server_for_auth_update(
     if new_auth_type not in {"apikey", "none"}:
         return False
 
-    if not get_settings_service().settings.add_projects_to_mcp_servers:
+    settings = get_settings_service().settings
+    if not settings.add_projects_to_mcp_servers:
+        return False
+
+    # As in project creation, a user who may not register stdio servers can still save tools and auth.
+    if mcp_stdio_restricted_for_user(current_user, settings):
         return False
 
     return await register_mcp_servers_for_project(

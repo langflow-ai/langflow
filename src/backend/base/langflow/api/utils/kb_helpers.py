@@ -228,7 +228,7 @@ def local_chroma_rejection_reason(
     label = "SQLite" if backend_type == BackendType.SQLITE else "Chroma"
     return (
         f"Local {label} is not available in the production deployment profile, so this {resource} "
-        "cannot be created with it. Choose a shared vector store (pgVector or OpenSearch), "
+        "cannot be created with it. Choose a shared vector store (pgVector, OpenSearch or MongoDB Atlas), "
         "or run with LANGFLOW_DEPLOYMENT_PROFILE=dev for local-only storage."
     )
 
