@@ -554,6 +554,57 @@ class TestCreateInputSchemaFromJsonSchema:
         assert model.model_fields["value"].annotation is str
         assert model.model_validate({"value": "anything"}).value == "anything"
 
+    def test_anyof_merges_nested_nullable_enum_branch(self):
+        """A nested Literal[...] | None branch merges with sibling enum branches and keeps its null."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "anyOf": [
+                        {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "null"}]},
+                        {"type": "string", "enum": ["b"]},
+                    ]
+                }
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"value": "a"}).value == "a"
+        assert model.model_validate({"value": "b"}).value == "b"
+        assert model.model_validate({"value": None}).value is None
+        with pytest.raises(ValidationError):
+            model.model_validate({"value": "c"})
+
+    def test_anyof_enum_respects_outer_type(self):
+        """The property's own type next to anyOf still applies: "string" excludes a null enum value."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "strict": {"type": "string", "enum": ["a", None], "anyOf": [{"type": "string"}, {"type": "null"}]},
+                "nullable": {
+                    "type": ["string", "null"],
+                    "enum": ["a", None],
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                },
+            },
+            "required": ["strict", "nullable"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"strict": "a", "nullable": None}).nullable is None
+        with pytest.raises(ValidationError):
+            model.model_validate({"strict": None, "nullable": "a"})
+
+    def test_integer_enum_keeps_integral_float(self):
+        """JSON Schema treats 2.0 as an integer, so it must not be filtered out of an integer enum."""
+        schema = {
+            "type": "object",
+            "properties": {"n": {"type": "integer", "enum": [1, 2.0]}},
+            "required": ["n"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"n": 1}).n == 1
+        assert model.model_validate({"n": 2}).n == 2
+
     def test_anyof_null_branch_admits_none_when_enum_type_excludes_null(self):
         """A separate {"type": "null"} branch admits None even when the enum branch's type filters it out."""
         schema = {

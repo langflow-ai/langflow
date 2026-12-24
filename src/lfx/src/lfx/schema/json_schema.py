@@ -16,6 +16,9 @@ def _matches_json_type(value: Any, json_type: str) -> bool:
     if json_type == "boolean":
         return isinstance(value, bool)
     if json_type == "integer":
+        # JSON Schema treats integral floats such as 2.0 as integers.
+        if isinstance(value, float):
+            return value.is_integer()
         return isinstance(value, int) and not isinstance(value, bool)
     if json_type == "number":
         return isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -77,6 +80,18 @@ def _merge_literals(literals: list[Any]) -> Any:
             if not any(value == existing and type(value) is type(existing) for existing in values):
                 values.append(value)
     return Literal[tuple(values)]  # ty: ignore[invalid-type-form]
+
+
+def _split_optional_literal(annotation: Any) -> tuple[Any, bool] | None:
+    """Split ``Literal[...]`` or ``Literal[...] | None`` into ``(literal, accepts_none)``; ``None`` otherwise."""
+    if get_origin(annotation) is Literal:
+        return annotation, False
+    args = get_args(annotation)
+    if type(None) in args:
+        rest = [arg for arg in args if arg is not type(None)]
+        if len(rest) == 1 and get_origin(rest[0]) is Literal:
+            return rest[0], True
+    return None
 
 
 def _snake_to_camel(name: str) -> str:
@@ -226,7 +241,8 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
                     for v in branch_vals:
                         if not any(v == existing and type(v) is type(existing) for existing in allowed):
                             allowed.append(v)
-                lit = _enum_to_literal(allowed)
+                # The property's own "type" (next to anyOf) still applies, e.g. "string" excludes null.
+                lit = _enum_to_literal(allowed, s.get("type"))
                 if lit is not None:
                     return lit
 
@@ -276,9 +292,11 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
             value_branches = [
                 (sub, t) for sub, t in non_null if not (isinstance(sub, dict) and sub.get("type") == "null")
             ]
-            if value_branches and all(get_origin(t) is Literal for _, t in value_branches):
-                merged = _merge_literals([t for _, t in value_branches])
-                return merged | None if has_null else merged
+            # Nested nullable enum branches (Literal[...] | None) merge too; their None carries over.
+            split_branches = [split for _, t in value_branches if (split := _split_optional_literal(t)) is not None]
+            if value_branches and len(split_branches) == len(value_branches):
+                merged = _merge_literals([literal for literal, _ in split_branches])
+                return merged | None if has_null or any(nullable for _, nullable in split_branches) else merged
             if non_null:
                 first_sub, first_type = non_null[0]
                 if get_origin(first_type) is Literal and isinstance(first_sub, dict):

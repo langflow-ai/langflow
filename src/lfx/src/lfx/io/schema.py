@@ -126,6 +126,11 @@ def _resolve_input_type(annotation: Any, *, required: bool) -> tuple[type[InputT
     if get_origin(ann) is list:
         is_list = True
         ann = get_args(ann)[0]
+        # Unwrap nullable items (e.g. list[Literal[...] | None]) before the Literal check below.
+        if isinstance(ann, UnionType) or get_origin(ann) is Union:
+            non_none_items = [t for t in get_args(ann) if t is not type(None)]
+            if len(non_none_items) == 1:
+                ann = non_none_items[0]
 
     options: list[Any] | None = None
     if get_origin(ann) is Literal:

@@ -490,6 +490,51 @@ def _is_enum_annotation(annotation: Any) -> bool:
     return False
 
 
+def _unwrap_optional(annotation: Any) -> Any:
+    """Return ``X`` for ``X | None`` (or ``Union[X, None]``); return the annotation unchanged otherwise."""
+    if get_origin(annotation) is UnionType or get_origin(annotation) is Union:
+        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(non_none) == 1:
+            return non_none[0]
+    return annotation
+
+
+def _enum_list_item_type(annotation: Any) -> type | None:
+    """Return the primitive type of numeric/boolean enum items in ``list[Literal[...]]``, else ``None``."""
+    ann = _unwrap_optional(annotation)
+    if get_origin(ann) is not list or not get_args(ann):
+        return None
+    item = _unwrap_optional(get_args(ann)[0])
+    if get_origin(item) is not Literal:
+        return None
+    item_types = {type(arg) for arg in get_args(item) if arg is not None}
+    if len(item_types) == 1:
+        item_type = next(iter(item_types))
+        if item_type in (int, float, bool):
+            return item_type
+    return None
+
+
+def _restore_explicit_enum_nulls(
+    arguments: dict[str, Any], provided_args: dict[str, Any], validated: BaseModel
+) -> dict[str, Any]:
+    """Re-add nullable enum fields the caller explicitly set to None, which ``exclude_none`` drops.
+
+    Only fields typed as an enum that admits None are restored; other None values keep
+    being omitted as before.
+    """
+    for field_name, model_field in type(validated).model_fields.items():
+        if (
+            field_name in provided_args
+            and provided_args[field_name] is None
+            and getattr(validated, field_name) is None
+            and _is_enum_annotation(model_field.annotation)
+            and _annotation_accepts_none(model_field.annotation)
+        ):
+            arguments.update(validated.model_dump(by_alias=True, include={field_name}))
+    return arguments
+
+
 def _is_pydantic_model_type(annotation: Any) -> bool:
     """Check if annotation refers to a Pydantic BaseModel (possibly in Union with None)."""
     ann = annotation
@@ -636,7 +681,15 @@ def _normalize_arguments_for_mcp(
         if expected is str:
             result[field_name] = value
             continue
-        result[field_name] = _try_convert_value(value, expected, field_name, tool_name)
+        converted = _try_convert_value(value, expected, field_name, tool_name)
+        item_type = _enum_list_item_type(model_field.annotation) if expected is list else None
+        if item_type is not None and isinstance(converted, list):
+            # Literal items are not coerced by Pydantic, so convert "2" -> 2 before enum validation.
+            converted = [
+                item if item is None else _try_convert_value(item, item_type, field_name, tool_name)
+                for item in converted
+            ]
+        result[field_name] = converted
     # Preserve extra keys so Pydantic validation can report them
     result.update({k: v for k, v in arguments.items() if k not in schema_field_names})
     return result
@@ -768,6 +821,7 @@ def create_tool_coroutine(tool_name: str, arg_schema: type[BaseModel], client) -
         try:
             # by_alias: send the server's own property names (e.g. `_user_goal`), not sanitized field names.
             arguments = _strip_none_recursive(validated.model_dump(exclude_none=True, by_alias=True))
+            arguments = _restore_explicit_enum_nulls(arguments, provided_args, validated)
             result = await client.run_tool(tool_name, arguments=arguments)
         except Exception as e:
             await logger.aerror(f"Tool '{tool_name}' execution failed: {e}")
@@ -800,6 +854,7 @@ def create_tool_func(tool_name: str, arg_schema: type[BaseModel], client) -> Cal
 
         try:
             arguments = _strip_none_recursive(validated.model_dump(exclude_none=True, by_alias=True))
+            arguments = _restore_explicit_enum_nulls(arguments, provided_args, validated)
             result = run_until_complete(client.run_tool(tool_name, arguments=arguments))
         except Exception as e:
             logger.error(f"Tool '{tool_name}' execution failed: {e}")

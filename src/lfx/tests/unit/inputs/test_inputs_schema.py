@@ -474,6 +474,22 @@ def test_schema_to_langflow_inputs_multi_branch_enum_becomes_one_dropdown():
     assert isinstance(inputs["other"], MessageTextInput)
 
 
+def test_schema_to_langflow_inputs_list_of_nullable_enum_items():
+    schema = {
+        "type": "object",
+        "properties": {
+            "tags": {"type": "array", "items": {"anyOf": [{"type": "string", "enum": ["a", "b"]}, {"type": "null"}]}},
+        },
+        "required": ["tags"],
+    }
+    model = create_input_schema_from_json_schema(schema)
+    inputs = {inp.name: inp for inp in schema_to_langflow_inputs(model)}
+
+    assert isinstance(inputs["tags"], MessageTextInput)
+    assert inputs["tags"].is_list is True
+    assert inputs["tags"].track_in_telemetry is False
+
+
 def test_resolve_input_type_unwraps_typing_union_literal():
     # Python 3.11 produces typing.Union for Literal[...] | None rather than types.UnionType.
     lf_cls, is_list, options = _resolve_input_type(Union[Literal["a", "b"], None], required=False)  # noqa: UP007

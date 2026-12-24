@@ -80,18 +80,62 @@ class _RecordingClient:
         self.calls.append(arguments)
 
 
+async def _call(tool, use_async, **kwargs):
+    if use_async:
+        await tool(**kwargs)
+    else:
+        tool(**kwargs)
+
+
 @pytest.mark.parametrize("use_async", [True, False])
-async def test_tool_wrappers_accept_explicit_null_for_nullable_enum(use_async):
+async def test_tool_wrappers_send_explicit_null_for_nullable_enum(use_async):
     schema = create_input_schema_from_json_schema(NULLABLE_ENUM_SCHEMA)
     client = _RecordingClient()
     factory = util.create_tool_coroutine if use_async else util.create_tool_func
     tool = factory("set_status", schema, client)
 
-    if use_async:
-        await tool(status=None)
-    else:
-        tool(status=None)
+    await _call(tool, use_async, status=None)
 
-    # The call reaches the client instead of failing local validation, and None is not rewritten to "".
-    assert len(client.calls) == 1
-    assert client.calls[0].get("status") is None
+    # The explicit null reaches the server as a present key, not omitted and not rewritten to "".
+    assert client.calls == [{"status": None}]
+
+
+@pytest.mark.parametrize("use_async", [True, False])
+async def test_tool_wrappers_still_omit_unset_optional_fields(use_async):
+    schema = create_input_schema_from_json_schema(
+        {
+            "type": "object",
+            "properties": {
+                "status": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
+                "note": {"type": "string"},
+            },
+            "required": [],
+        }
+    )
+    client = _RecordingClient()
+    factory = util.create_tool_coroutine if use_async else util.create_tool_func
+    tool = factory("set_status", schema, client)
+
+    await _call(tool, use_async)
+
+    assert client.calls == [{}]
+
+
+@pytest.mark.parametrize("use_async", [True, False])
+async def test_tool_wrappers_convert_numeric_strings_in_enum_arrays(use_async):
+    schema = create_input_schema_from_json_schema(
+        {
+            "type": "object",
+            "properties": {"values": {"type": "array", "items": {"type": "integer", "enum": [1, 2]}}},
+            "required": ["values"],
+        }
+    )
+    client = _RecordingClient()
+    factory = util.create_tool_coroutine if use_async else util.create_tool_func
+    tool = factory("pick", schema, client)
+
+    await _call(tool, use_async, values='["2"]')
+    assert client.calls == [{"values": [2]}]
+
+    with pytest.raises(ValueError, match="Invalid input"):
+        await _call(tool, use_async, values='["3"]')
