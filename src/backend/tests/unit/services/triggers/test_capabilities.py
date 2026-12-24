@@ -219,6 +219,7 @@ def test_a_reader_sees_every_control_blocked_by_permission() -> None:
     assert caps.blocked_actions == {
         A.PAUSE: R.INSUFFICIENT_PERMISSION,
         A.TEST: R.INSUFFICIENT_PERMISSION,
+        A.LISTEN: R.INSUFFICIENT_PERMISSION,
         A.REPLAY: R.INSUFFICIENT_PERMISSION,
         A.DELETE: R.INSUFFICIENT_PERMISSION,
         A.ROTATE_SECRET: R.INSUFFICIENT_PERMISSION,
@@ -318,14 +319,19 @@ def test_a_removed_node_still_explains_a_blocked_resume_before_the_schedule() ->
 
 
 def test_an_active_trigger_with_no_listener_says_so_and_keeps_its_actions() -> None:
-    """The trigger is armed, so nothing is refused; it just cannot be reached yet."""
+    """The trigger is armed, so nothing that manages it is refused; it just cannot be reached yet.
+
+    Listening is the one exception: a window opened with no listener running
+    could only time out, so the start route refuses it and so does this answer.
+    """
     healthy = trigger_capabilities(_slack("active"), caller=FULL)
     unheard = trigger_capabilities(_slack("active"), caller=FULL, listener_unavailable=True)
 
     assert healthy.reason is None
     assert unheard.reason is R.LISTENER_UNAVAILABLE
-    assert unheard.allowed_actions == healthy.allowed_actions
-    assert unheard.blocked_actions == healthy.blocked_actions
+    assert A.LISTEN in healthy.allowed_actions
+    assert unheard.allowed_actions == tuple(action for action in healthy.allowed_actions if action is not A.LISTEN)
+    assert unheard.blocked_actions == {**healthy.blocked_actions, A.LISTEN: R.LISTENER_UNAVAILABLE}
 
 
 def test_no_listener_outranks_an_earlier_listening_problem() -> None:
@@ -342,3 +348,75 @@ def test_no_listener_outranks_an_earlier_listening_problem() -> None:
 def test_a_stopped_trigger_keeps_its_own_reason_whatever_the_listener_does(state, expected) -> None:
     """A listener only reads ``active`` triggers, so its absence explains nothing else."""
     assert trigger_reason(_slack(state), listener_unavailable=True) is expected
+
+
+# --------------------------------------------------------------------------- #
+# Listening for a real event
+# --------------------------------------------------------------------------- #
+
+
+@pytest.mark.parametrize("kind", ["schedule", "listener_selftest"])
+def test_kinds_without_provider_events_never_offer_listening(kind) -> None:
+    """Absent, like ``rotate_secret`` on a non-webhook: there is nothing for the UI to render."""
+    for capture_open in (False, True):
+        caps = trigger_capabilities(_row("active", kind=kind), caller=FULL, capture_open=capture_open)
+        assert A.LISTEN not in caps.allowed_actions
+        assert A.LISTEN not in caps.blocked_actions
+        assert A.STOP_LISTENING not in caps.allowed_actions
+        assert A.STOP_LISTENING not in caps.blocked_actions
+
+
+def test_an_active_webhook_offers_listen_after_test() -> None:
+    caps = trigger_capabilities(_row("active", kind="inbound_webhook"), caller=FULL)
+
+    assert caps.allowed_actions == (A.PAUSE, A.TEST, A.LISTEN, A.REPLAY, A.DELETE, A.ROTATE_SECRET)
+    assert A.STOP_LISTENING not in caps.blocked_actions
+
+
+def test_an_open_capture_swaps_listen_for_stop_listening() -> None:
+    caps = trigger_capabilities(_row("active", kind="inbound_webhook"), caller=FULL, capture_open=True)
+
+    assert A.STOP_LISTENING in caps.allowed_actions
+    assert A.LISTEN not in caps.allowed_actions
+    assert A.LISTEN not in caps.blocked_actions
+
+
+@pytest.mark.parametrize(
+    ("row", "reason"),
+    [
+        pytest.param(_slack("pending"), R.PENDING, id="pending"),
+        pytest.param(_slack("paused"), R.PAUSED, id="paused"),
+        pytest.param(_slack("paused", admin_paused_at=datetime.now(timezone.utc)), R.PAUSED_BY_ADMIN, id="admin"),
+        pytest.param(_slack("paused", last_error=NODE_REMOVED_ERROR), R.NODE_REMOVED, id="node-removed"),
+        pytest.param(_slack("needs_reconnect", last_error="token revoked"), R.NEEDS_RECONNECT, id="reconnect"),
+        pytest.param(_slack("dead"), R.DEAD, id="dead"),
+    ],
+)
+def test_a_trigger_that_is_not_on_blocks_listen_with_its_state_reason(row, reason) -> None:
+    """Observe mode only watches delivery, so a trigger that is not on has nothing to watch."""
+    caps = trigger_capabilities(row, caller=FULL)
+
+    assert caps.blocked_actions[A.LISTEN] is reason
+
+
+def test_a_state_reason_outranks_a_reader_on_listen() -> None:
+    caps = trigger_capabilities(_slack("paused"), caller=READER)
+
+    assert caps.blocked_actions[A.LISTEN] is R.PAUSED
+
+
+def test_listening_needs_flow_write_not_execute() -> None:
+    runner = TriggerCaller(can_write=False, can_execute=True, owns_connection=False)
+    editor = TriggerCaller(can_write=True, can_execute=False, owns_connection=False)
+
+    assert trigger_capabilities(_slack("active"), caller=runner).blocked_actions[A.LISTEN] is R.INSUFFICIENT_PERMISSION
+    assert A.LISTEN in trigger_capabilities(_slack("active"), caller=editor).allowed_actions
+    stop = trigger_capabilities(_slack("active"), caller=runner, capture_open=True)
+    assert stop.blocked_actions[A.STOP_LISTENING] is R.INSUFFICIENT_PERMISSION
+
+
+def test_stop_listening_stays_available_after_the_trigger_stops() -> None:
+    """Canceling only ends the window, so a paused trigger can still close one it left open."""
+    caps = trigger_capabilities(_slack("paused"), caller=FULL, capture_open=True)
+
+    assert A.STOP_LISTENING in caps.allowed_actions
