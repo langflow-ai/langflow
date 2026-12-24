@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import math
-from contextlib import asynccontextmanager, contextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -64,6 +64,10 @@ with suppress(ImportError):
     from pymongo.errors import ConnectionFailure as MongoConnectionFailure
 
     _UNREACHABLE = (*_UNREACHABLE, MongoConnectionFailure)
+
+# How often a failed move's cleanup tries to hold the knowledge base's name.
+_HOLD_NAME_ATTEMPTS = 3
+_ANY_STATE = ("ready", "migrating", "needs_attention", "detached", "deleting", "deleted")
 
 # Some stores (OpenSearch) count newly written chunks only after a refresh, so
 # the post-copy count is polled briefly before a shortfall is treated as real.
@@ -609,17 +613,41 @@ async def _row_since_read(record: KnowledgeBaseRecord) -> Literal["deleted", "ch
 async def _holding_the_name(record: KnowledgeBaseRecord) -> AsyncGenerator[None]:
     """Make a create with ``record``'s owner and name wait until this ends.
 
-    The row added here is never committed. The unique constraint on owner and name makes the
-    other create wait for it, and rolling it back lets that create go on.
+    A free name is held by a row that is never committed: the unique constraint on owner and name
+    makes the other create wait for it, and rolling it back lets that create go on. A name that a
+    row still has is held by that row's storage lock, which its removal needs.
     """
-    async with session_scope() as session:
-        session.add(KnowledgeBaseRecord(user_id=record.user_id, name=record.name))
-        with suppress(IntegrityError):  # a row already has the name, so no other create can take it
-            await session.flush()
-        try:
+    for _ in range(_HOLD_NAME_ATTEMPTS):
+        async with session_scope() as session:
+            session.add(KnowledgeBaseRecord(user_id=record.user_id, name=record.name))
+            try:
+                await session.flush()
+            except IntegrityError:
+                await session.rollback()
+            else:
+                try:
+                    yield
+                finally:
+                    await session.rollback()
+                return
+            if await session.get(User, record.user_id) is None:
+                yield  # the account is gone, so nobody can create one
+                return
+            query = select(KnowledgeBaseRecord.id).where(
+                KnowledgeBaseRecord.user_id == record.user_id, KnowledgeBaseRecord.name == record.name
+            )
+            holder = (await session.exec(query)).first()
+        if holder is None:
+            continue  # removed just now, so the name is free
+        async with AsyncExitStack() as stack:
+            try:
+                await stack.enter_async_context(operation(holder, allowed_states=_ANY_STATE))
+            except StorageUnavailableError:
+                continue
             yield
-        finally:
-            await session.rollback()
+            return
+    msg = "the knowledge base's name is still in use by another operation"
+    raise StorageUnavailableError(msg)
 
 
 async def _name_was_reused(record: KnowledgeBaseRecord, backend_type: BackendType) -> bool:

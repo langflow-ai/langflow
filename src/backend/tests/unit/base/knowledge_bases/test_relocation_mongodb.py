@@ -26,7 +26,7 @@ from langflow.api.utils.knowledge_base_relocation import (
     validate_relocation_target_config,
 )
 from langflow.services.deps import get_settings_service
-from langflow.services.knowledge_base_storage.runtime import backend_for_record
+from langflow.services.knowledge_base_storage.runtime import backend_for_record, delete_storage_for_record
 from lfx.base.knowledge_bases.backends import BackendType, IngestedDocument, create_backend
 from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasBackend
 
@@ -253,7 +253,8 @@ class TestOverlappingRuns:
         assert store["chunks"]["new"] == "the new KB's chunk"
         assert any("a new knowledge base named" in warning for warning in result.warnings)
 
-    async def test_a_new_kb_with_the_same_name_waits_for_the_cleanup(self, active_user, monkeypatch):
+    @pytest.mark.parametrize("old_row", ["gone", "still being deleted"])
+    async def test_a_new_kb_with_the_same_name_waits_for_the_cleanup(self, active_user, monkeypatch, old_row):
         """Created between the cleanup's check and its drop, it would lose the chunks it had written."""
         from pymongo.errors import AutoReconnect
 
@@ -263,16 +264,23 @@ class TestOverlappingRuns:
 
         class Target(_SharedTarget):
             async def delete_collection(self) -> None:
-                create = knowledge_base_service.create_record(
-                    user_id=active_user.id, name=record.name, model_selection=MODEL, backend_type="mongodb"
-                )
-                created.append(asyncio.create_task(create))
+                async def finish_deleting_and_create():
+                    if old_row != "gone":
+                        await knowledge_base_service.delete_record(record.id)
+                    return await knowledge_base_service.create_record(
+                        user_id=active_user.id, name=record.name, model_selection=MODEL, backend_type="mongodb"
+                    )
+
+                created.append(asyncio.create_task(finish_deleting_and_create()))
                 done, _ = await asyncio.wait(created, timeout=1)
                 finished_first.append(bool(done))
                 await super().delete_collection()
 
         async def someone_deletes_it():
-            await knowledge_base_service.delete_record(record.id)
+            if old_row == "gone":
+                await knowledge_base_service.delete_record(record.id)
+            else:
+                await delete_storage_for_record(record)
             msg = "connection reset by peer"
             raise AutoReconnect(msg)
 

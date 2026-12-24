@@ -231,3 +231,99 @@ class TestOldRows:
         response = await client.get("api/v1/knowledge_bases", headers=logged_in_headers)
         assert response.status_code == 200, response.text
         assert any(kb["backend_type"] == "mongodb" for kb in response.json())
+
+
+class TestFailedIndex:
+    """Atlas can fail an index after the upload has said it worked. No server needed: the index list is faked."""
+
+    @pytest.mark.parametrize(
+        ("index", "before", "after"),
+        [
+            ("FAILED", "ready", "failed"),
+            ("FAILED", "ingesting", "ingesting"),  # that run sets its own result when it ends
+            ("BUILDING", "ready", "ready"),
+        ],
+    )
+    async def test_a_search_marks_the_kb_as_failed(
+        self, client, logged_in_headers, active_user, monkeypatch, index, before, after
+    ):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from langflow.services.database.models.knowledge_base import KnowledgeBaseStatus
+        from langflow.services.knowledge_base_storage.runtime import backend_for_name
+        from lfx.base.knowledge_bases.backends import mongodb
+
+        async def indexes(_self):
+            return [{"name": mongodb.INDEX_NAME, "status": index, "queryable": False}]
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", indexes)
+        record = await knowledge_base_service.create_record(
+            user_id=active_user.id, name="Broken_KB", model_selection=_MODEL, backend_type="mongodb", chunks=3
+        )
+        await knowledge_base_service.update_status(record.id, status=KnowledgeBaseStatus(before))
+        backend = await backend_for_name(
+            active_user.id, "Broken_KB", embedding_function=DeterministicFakeEmbedding(size=8)
+        )
+        try:
+            with pytest.raises(RuntimeError, match=r"could not build|still indexing"):
+                await backend.similarity_search("x", k=1)
+        finally:
+            await backend.teardown()
+
+        row = await knowledge_base_service.get_by_id(record.id)
+        assert row.status == after
+        if after == "failed":
+            shown = (await client.get("api/v1/knowledge_bases", headers=logged_in_headers)).json()
+            kb = next(kb for kb in shown if kb["name"].replace(" ", "_") == "Broken_KB")
+            assert kb["status"] == "failed"
+            assert mongodb.INDEX_NAME in kb["failure_reason"]  # says which index to delete in Atlas
+
+    @pytest.mark.parametrize(
+        ("index_failure", "data_is_here", "after"),
+        [
+            (True, True, "ready"),
+            (False, True, "failed"),  # a KB that failed for another reason stays failed
+            (True, False, "failed"),  # no index because the chunks are on another cluster
+        ],
+    )
+    @pytest.mark.usefixtures("client")
+    async def test_a_search_that_works_again_clears_it(
+        self, active_user, monkeypatch, index_failure, data_is_here, after
+    ):
+        from langchain_core.embeddings import DeterministicFakeEmbedding
+        from langflow.services.database.models.knowledge_base import KnowledgeBaseStatus
+        from langflow.services.knowledge_base_storage.runtime import backend_for_name
+        from lfx.base.knowledge_bases.backends import mongodb
+        from lfx.base.knowledge_bases.backends.base import MissingDataError
+
+        async def repaired(_self):
+            return {"type": "vector", "numDimensions": 8} if data_is_here else None
+
+        async def gone(_self):
+            msg = "the chunks are elsewhere"
+            raise MissingDataError(msg)
+
+        async def found(_self, *_args, **_kwargs):
+            return []
+
+        monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+        monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+        monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "queryable_vector_field", repaired)
+        monkeypatch.setattr(mongodb.MongoAtlasVectorSearcher, "search", found)
+        monkeypatch.setattr(mongodb.MongoAtlasBackend, "_ensure_data_is_here", gone)
+        record = await knowledge_base_service.create_record(
+            user_id=active_user.id, name="Repaired_KB", model_selection=_MODEL, backend_type="mongodb", chunks=3
+        )
+        reason = mongodb.INDEX_FAILED_MESSAGE if index_failure else "the embedding provider refused"
+        await knowledge_base_service.update_status(record.id, status=KnowledgeBaseStatus.FAILED, failure_reason=reason)
+        backend = await backend_for_name(
+            active_user.id, "Repaired_KB", embedding_function=DeterministicFakeEmbedding(size=8)
+        )
+        try:
+            with contextlib.nullcontext() if data_is_here else pytest.raises(MissingDataError):
+                await backend.similarity_search("x", k=1)
+        finally:
+            await backend.teardown()
+        row = await knowledge_base_service.get_by_id(record.id)
+        assert (row.status, row.failure_reason) == (after, None if after == "ready" else reason)
