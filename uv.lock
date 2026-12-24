@@ -74,6 +74,7 @@ members = [
     "lfx-oracle",
     "lfx-paddle",
     "lfx-salesforce",
+    "lfx-pixelrouter",
     "lfx-serpingapi",
     "lfx-serply",
     "lfx-servicenow",
@@ -8944,6 +8945,7 @@ bundles = [
     { name = "lfx-firecrawl" },
     { name = "lfx-nextplaid" },
     { name = "lfx-paddle" },
+    { name = "lfx-pixelrouter" },
     { name = "lfx-serpingapi" },
     { name = "lfx-serply" },
     { name = "lfx-valkey" },
@@ -9075,6 +9077,7 @@ requires-dist = [
     { name = "lfx-oracle", editable = "src/bundles/oracle" },
     { name = "lfx-paddle", marker = "extra == 'bundles'", editable = "src/bundles/paddle" },
     { name = "lfx-salesforce", editable = "src/bundles/salesforce" },
+    { name = "lfx-pixelrouter", marker = "extra == 'bundles'", editable = "src/bundles/pixelrouter" },
     { name = "lfx-serpingapi", marker = "extra == 'bundles'", editable = "src/bundles/serpingapi" },
     { name = "lfx-serply", marker = "extra == 'bundles'", editable = "src/bundles/serply" },
     { name = "lfx-servicenow", editable = "src/bundles/servicenow" },
@@ -11631,6 +11634,17 @@ requires-dist = [
 name = "lfx-salesforce"
 version = "0.1.0"
 source = { editable = "src/bundles/salesforce" }
+dependencies = [
+    { name = "lfx" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "lfx", editable = "src/lfx" }]
+
+[[package]]
+name = "lfx-pixelrouter"
+version = "0.1.0"
+source = { editable = "src/bundles/pixelrouter" }
 dependencies = [
     { name = "lfx" },
 ]
