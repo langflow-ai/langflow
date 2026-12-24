@@ -53,6 +53,7 @@ import type {
   AllNodeType,
   EdgeType,
   FlowType,
+  GenericNodeType,
   NodeDataType,
   sourceHandleType,
   targetHandleType,
@@ -63,6 +64,7 @@ import type {
   generateFlowType,
   updateEdgesHandleIdsType,
 } from "../types/utils/reactflowUtils";
+import type { FlowStoreType } from "../types/zustand/flow";
 import { canMigrateChatOutputInput } from "./chat-output-migration";
 import {
   cleanMcpConfig,
@@ -91,6 +93,34 @@ function resolveGroupInput(node: AllNodeType, fieldName: string) {
   }
 }
 
+function generateAlertObject(sourceNode, targetNode, edge) {
+  const targetHandleObject: targetHandleType = scapeJSONParse(
+    edge.targetHandle,
+  );
+  const sourceHandleObject: sourceHandleType = scapeJSONParse(
+    edge.sourceHandle,
+  );
+  const name = sourceHandleObject.name;
+  const output = sourceNode.data.node!.outputs?.find(
+    (output) => output.name === name,
+  );
+
+  return {
+    source: {
+      nodeDisplayName: sourceNode.data.node!.display_name,
+      outputDisplayName: output?.display_name,
+    },
+    target: {
+      displayName: targetNode.data.node!.display_name,
+      field:
+        targetNode.data.node!.template[targetHandleObject.fieldName]
+          ?.display_name ??
+        targetHandleObject.fieldName ??
+        targetHandleObject.name,
+    },
+  };
+}
+
 export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
   const brokenEdges: {
     source: {
@@ -102,34 +132,6 @@ export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
       field: string;
     };
   }[] = [];
-
-  function generateAlertObject(sourceNode, targetNode, edge) {
-    const targetHandleObject: targetHandleType = scapeJSONParse(
-      edge.targetHandle,
-    );
-    const sourceHandleObject: sourceHandleType = scapeJSONParse(
-      edge.sourceHandle,
-    );
-    const name = sourceHandleObject.name;
-    const output = sourceNode.data.node!.outputs?.find(
-      (output) => output.name === name,
-    );
-
-    return {
-      source: {
-        nodeDisplayName: sourceNode.data.node!.display_name,
-        outputDisplayName: output?.display_name,
-      },
-      target: {
-        displayName: targetNode.data.node!.display_name,
-        field:
-          targetNode.data.node!.template[targetHandleObject.fieldName]
-            ?.display_name ??
-          targetHandleObject.fieldName ??
-          targetHandleObject.name,
-      },
-    };
-  }
 
   let newEdges: EdgeType[] = cloneDeep(
     edges.map((edge) => ({ ...edge, selected: false, animated: false })),
@@ -1579,47 +1581,107 @@ export function generateFlow(
   };
 }
 
-export function reconnectEdges(
-  groupNode: AllNodeType,
-  excludedEdges: EdgeType[],
+function replaceHandles(
+  edge: EdgeType,
+  source: sourceHandleType,
+  target: targetHandleType,
+): EdgeType {
+  const sourceHandle = scapedJSONStringfy(source);
+  const targetHandle = scapedJSONStringfy(target);
+  return {
+    ...edge,
+    id: getHandleId(source.id, sourceHandle, target.id, targetHandle),
+    source: source.id,
+    target: target.id,
+    sourceHandle,
+    targetHandle,
+    data: { ...edge.data, sourceHandle: source, targetHandle: target },
+  };
+}
+
+/** Returns undefined when the group has no input or output for the connection. */
+function moveEdgeToGroup(
+  edge: EdgeType,
+  group: GenericNodeType,
+): EdgeType | undefined {
+  const { flow, outputs, template } = group.data.node;
+  const source: sourceHandleType = scapeJSONParse(edge.sourceHandle!);
+  const target: targetHandleType = scapeJSONParse(edge.targetHandle!);
+  if (flow!.data!.nodes.some((node) => node.id === edge.source)) {
+    const output = outputs?.find(
+      ({ proxy }) => proxy?.id === edge.source && proxy.name === source.name,
+    );
+    if (!output) return;
+    // Unless an output asks to show them all, as NodeOutputs decides, a group shows one output, so the
+    // first connected output is selected and a connection from another output is reported.
+    const showsEveryOutput = outputs!.some(
+      (o) => o.allows_loop || o.group_outputs || o.hidden,
+    );
+    group.data.selected_output ??= output.name;
+    if (!showsEveryOutput && group.data.selected_output !== output.name) return;
+    output.selected ??= source.output_types[0];
+    source.id = group.id;
+    source.name = output.name;
+    source.dataType = group.data.type;
+  } else {
+    const field = Object.keys(template).find((key) => {
+      const proxy = template[key].proxy;
+      return proxy?.id === edge.target && proxy.field === target.fieldName;
+    });
+    if (!field) return;
+    target.id = group.id;
+    target.fieldName = field;
+    target.proxy = template[field].proxy;
+  }
+  return replaceHandles(edge, source, target);
+}
+
+/**
+ * Replaces the selected nodes with a group and moves the connections that cross the selection to it.
+ * `brokenEdges` describes the ones a group cannot expose: from an output that also feeds a selected
+ * node, into an input that a selected node also fills, or into a loop output.
+ */
+export function groupSelection(
+  selection: OnSelectionChangeParams,
+  nodes: AllNodeType[],
+  edges: EdgeType[],
+  name: string,
 ) {
-  if (groupNode.type !== "genericNode" || !groupNode.data.node!.flow) return [];
-  let newEdges = cloneDeep(excludedEdges);
-  const { nodes } = groupNode.data.node!.flow!.data!;
-  const lastNode = findLastNode(groupNode.data.node!.flow!.data!);
-  newEdges = newEdges.filter(
-    (e) => !(nodes.some((n) => n.id === e.source) && e.source !== lastNode?.id),
+  const selectedIds = new Set(selection.nodes.map((node) => node.id));
+  const cloned = cloneDeep({ nodes, edges });
+  const clonedSelection = cloneDeep(selection);
+  updateIds(cloned, clonedSelection);
+  const { newFlow, removedEdges } = generateFlow(
+    clonedSelection,
+    cloned.nodes,
+    cloned.edges,
+    name,
   );
-  newEdges.forEach((edge) => {
-    const newSourceHandle: sourceHandleType = scapeJSONParse(
-      edge.sourceHandle!,
+  const group = generateNodeFromFlow(newFlow, getNodeId);
+  const groupEdges: EdgeType[] = [];
+  const brokenEdges: ReturnType<typeof generateAlertObject>[] = [];
+  removedEdges.forEach((edge) => {
+    const moved = moveEdgeToGroup(edge, group);
+    if (moved) {
+      groupEdges.push(moved);
+      return;
+    }
+    const findNode = (id: string) => cloned.nodes.find((n) => n.id === id);
+    brokenEdges.push(
+      generateAlertObject(findNode(edge.source), findNode(edge.target), edge),
     );
-    const newTargetHandle: targetHandleType = scapeJSONParse(
-      edge.targetHandle!,
-    );
-    if (lastNode && edge.source === lastNode.id) {
-      edge.source = groupNode.id;
-      newSourceHandle.id = groupNode.id;
-      edge.sourceHandle = scapedJSONStringfy(newSourceHandle);
-    }
-    if (nodes.some((node) => node.id === edge.target)) {
-      const targetNode = nodes.find((node) => node.id === edge.target)!;
-      const proxy = { id: targetNode.id, field: newTargetHandle.fieldName };
-      newTargetHandle.id = groupNode.id;
-      newTargetHandle.proxy = proxy;
-      edge.target = groupNode.id;
-      newTargetHandle.fieldName =
-        newTargetHandle.fieldName + "_" + targetNode.id;
-      edge.targetHandle = scapedJSONStringfy(newTargetHandle);
-    }
-    if (newSourceHandle && newTargetHandle) {
-      edge.data = {
-        sourceHandle: newSourceHandle,
-        targetHandle: newTargetHandle,
-      };
-    }
   });
-  return newEdges;
+  return {
+    nodes: [...nodes.filter((node) => !selectedIds.has(node.id)), group],
+    edges: [
+      ...edges.filter(
+        (edge) =>
+          !selectedIds.has(edge.source) && !selectedIds.has(edge.target),
+      ),
+      ...groupEdges,
+    ],
+    brokenEdges,
+  };
 }
 
 export function filterFlow(
@@ -1860,13 +1922,13 @@ export function generateNodeTemplate(Flow: FlowType) {
 export function generateNodeFromFlow(
   flow: FlowType,
   getNodeId: (type: string) => string,
-): AllNodeType {
+): GenericNodeType {
   const { nodes } = flow.data!;
   const _outputNode = cloneDeep(findLastNode(flow.data!));
   const position = getMiddlePoint(nodes);
   const data = cloneDeep(flow);
   const id = getNodeId("groupComponent");
-  const newGroupNode: AllNodeType = {
+  const newGroupNode: GenericNodeType = {
     data: {
       id,
       type: "GroupNode",
@@ -1997,69 +2059,58 @@ export function reconcileStaleGenericNodeDimensions(nodes: AllNodeType[]) {
   }
 }
 
+/** The reverse of moveEdgeToGroup. `nodes` are the group's components with their restored values. */
+function moveEdgeOutOfGroup(
+  edge: EdgeType,
+  groupId: string,
+  nodes: AllNodeType[],
+  template: APITemplateType,
+  outputs?: OutputFieldType[],
+): EdgeType | undefined {
+  const source: sourceHandleType = scapeJSONParse(edge.sourceHandle!);
+  const target: targetHandleType = scapeJSONParse(edge.targetHandle!);
+  const findNode = (id?: string) =>
+    nodes.find(
+      (node): node is GenericNodeType =>
+        node.id === id && node.type === "genericNode",
+    );
+  if (edge.source === groupId) {
+    const proxy = outputs?.find((o) => o.name === source.name)?.proxy;
+    const node = findNode(proxy?.id);
+    if (!proxy || !node) return;
+    // The group's output selector can differ from the component's, which shows one output.
+    node.data.selected_output = proxy.name;
+    source.id = node.id;
+    source.name = proxy.name;
+    source.dataType = node.data.type;
+  }
+  if (edge.target === groupId) {
+    const proxy = template[target.fieldName]?.proxy;
+    const node = findNode(proxy?.id);
+    if (!proxy || !node) return;
+    target.id = node.id;
+    target.fieldName = proxy.field;
+    const nestedProxy = node.data.node.template[proxy.field]?.proxy;
+    if (nestedProxy) target.proxy = nestedProxy;
+    else delete target.proxy;
+  }
+  return replaceHandles(edge, source, target);
+}
+
 export function expandGroupNode(
   id: string,
   flow: FlowType,
   template: APITemplateType,
-  setNodes: (
-    update: AllNodeType[] | ((oldState: AllNodeType[]) => AllNodeType[]),
-  ) => void,
-  setEdges: (
-    update: EdgeType[] | ((oldState: EdgeType[]) => EdgeType[]),
-  ) => void,
+  setNodesAndEdges: FlowStoreType["setNodesAndEdges"],
   outputs?: OutputFieldType[],
 ) {
   const idsMap = updateIds(flow!.data!);
   updateProxyIdsOnTemplate(template, idsMap);
+  updateProxyIdsOnOutputs(outputs, idsMap);
   const flowEdges = useFlowStore.getState().edges;
   updateEdgesIds(flowEdges, idsMap);
   const gNodes: AllNodeType[] = cloneDeep(flow?.data?.nodes!);
   const gEdges = cloneDeep(flow!.data!.edges);
-  // //redirect edges to correct proxy node
-  // let updatedEdges: Edge[] = [];
-  // flowEdges.forEach((edge) => {
-  //   let newEdge = cloneDeep(edge);
-  //   if (newEdge.target === id) {
-  //     const targetHandle: targetHandleType = newEdge.data.targetHandle;
-  //     if (targetHandle.proxy) {
-  //       let type = targetHandle.type;
-  //       let field = targetHandle.proxy.field;
-  //       let proxyId = targetHandle.proxy.id;
-  //       let inputTypes = targetHandle.inputTypes;
-  //       let node: NodeType = gNodes.find((n) => n.id === proxyId)!;
-  //       if (node) {
-  //         newEdge.target = proxyId;
-  //         let newTargetHandle: targetHandleType = {
-  //           fieldName: field,
-  //           type,
-  //           id: proxyId,
-  //           inputTypes: inputTypes,
-  //         };
-  //         if (node.data.node?.flow) {
-  //           newTargetHandle.proxy = {
-  //             field: node.data.node.template[field].proxy?.field!,
-  //             id: node.data.node.template[field].proxy?.id!,
-  //           };
-  //         }
-  //         newEdge.data.targetHandle = newTargetHandle;
-  //         newEdge.targetHandle = scapedJSONStringfy(newTargetHandle);
-  //       }
-  //     }
-  //   }
-  //   if (newEdge.source === id) {
-  //     const lastNode = cloneDeep(findLastNode(flow!.data!));
-  //     newEdge.source = lastNode!.id;
-  //     let newSourceHandle: sourceHandleType = scapeJSONParse(
-  //       newEdge.sourceHandle!,
-  //     );
-  //     newSourceHandle.id = lastNode!.id;
-  //     newEdge.data.sourceHandle = newSourceHandle;
-  //     newEdge.sourceHandle = scapedJSONStringfy(newSourceHandle);
-  //   }
-  //   if (edge.target === id || edge.source === id) {
-  //     updatedEdges.push(newEdge);
-  //   }
-  // });
   //update template values
   Object.keys(template).forEach((key) => {
     if (template[key].proxy) {
@@ -2079,7 +2130,8 @@ export function expandGroupNode(
         if (gNodes[nodeIndex].data.node!.template[field].proxy) {
           proxy = gNodes[nodeIndex].data.node!.template[field].proxy;
         }
-        gNodes[nodeIndex].data.node!.template[field] = template[key];
+        // A copy: the proxy is removed below, and the group's connections still need it.
+        gNodes[nodeIndex].data.node!.template[field] = { ...template[key] };
         gNodes[nodeIndex].data.node!.template[field].show = show;
         gNodes[nodeIndex].data.node!.template[field].advanced = advanced;
         gNodes[nodeIndex].data.node!.template[field].display_name =
@@ -2116,11 +2168,15 @@ export function expandGroupNode(
     ...gNodes,
   ];
   const filteredEdges = [
-    ...flowEdges.filter((e) => e.target !== id && e.source !== id),
+    ...flowEdges.flatMap((edge) =>
+      edge.source === id || edge.target === id
+        ? (moveEdgeOutOfGroup(edge, id, gNodes, template, outputs) ?? [])
+        : edge,
+    ),
     ...gEdges,
   ];
-  setNodes(filteredNodes);
-  setEdges(filteredEdges);
+  // One change, so the canvas never holds the expanded components without their connections.
+  setNodesAndEdges(filteredNodes, filteredEdges);
 }
 
 export function getGroupStatus(
