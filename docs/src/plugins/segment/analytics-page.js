@@ -1,5 +1,4 @@
-import ExecutionEnvironment from '@docusaurus/ExecutionEnvironment';
-import { identifyUser, trackPage } from './analytics-helpers';
+import { identifyUser, trackPage, whenAnalyticsReady } from './analytics-helpers';
 
 /**
  * Get friendly page name from pathname
@@ -26,45 +25,38 @@ function getFriendlyPageName(pathname) {
   return formattedSegments.join(' > ');
 }
 
-// Client module for tracking page views on route changes
-export function onRouteDidUpdate({location, previousLocation}) {
-  // Only track page views in the browser and when the path actually changes
-  if (
-    ExecutionEnvironment.canUseDOM &&
-    previousLocation &&
-    location.pathname !== previousLocation.pathname &&
-    window.analytics &&
-    window.analytics.page
-  ) {
-    // Identify user before tracking page
-    identifyUser();
-
-    // Track page with friendly name
-    const pageName = getFriendlyPageName(location.pathname);
-    trackPage(pageName, {
-      path: location.pathname,
-      url: location.href,
-      search: location.search,
-      title: document.title,
-    });
+/**
+ * Run the callback once the document carries the new page's title.
+ * react-helmet-async writes it in an animation frame requested while the route
+ * renders, so a task queued from a later frame callback always runs after it.
+ * The first load needs no wait: its title comes with the HTML.
+ */
+function afterTitleUpdate(isNavigation, callback) {
+  if (isNavigation) {
+    requestAnimationFrame(() => setTimeout(callback));
+  } else {
+    callback();
   }
 }
 
-// Initial page view on load
-if (ExecutionEnvironment.canUseDOM) {
-  window.addEventListener('load', () => {
-    if (window.analytics && window.analytics.page) {
-      // Identify user on initial page load
-      identifyUser();
+// Client module for tracking page views on the first load and on route changes
+export function onRouteDidUpdate({location, previousLocation}) {
+  if (previousLocation && location.pathname === previousLocation.pathname) {
+    return;
+  }
 
-      // Track initial page view
-      const pageName = getFriendlyPageName(window.location.pathname);
-      trackPage(pageName, {
-        path: window.location.pathname,
-        url: window.location.href,
-        search: window.location.search,
-        title: document.title,
-      });
-    }
+  afterTitleUpdate(Boolean(previousLocation), () => {
+    const pageName = getFriendlyPageName(location.pathname);
+    const properties = {
+      path: location.pathname,
+      url: window.location.origin + location.pathname + location.search + location.hash,
+      search: location.search,
+      title: document.title,
+    };
+
+    whenAnalyticsReady(() => {
+      identifyUser();
+      trackPage(pageName, properties);
+    });
   });
 }
