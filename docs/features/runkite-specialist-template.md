@@ -28,17 +28,13 @@ This also happens when the echo specialist repeats a JSON-object input.
 Adjust the pattern to the returned columns or select Stringify before using
 structured results.
 
-Starter refresh previously removed MCP inputs discovered from a remote tool
-because they do not exist in the static core component template. It also
-replaced the discovered tool options with an empty dropdown. The template's
-connected message input and saved run identity then disappeared during normal
-startup. Refresh now preserves those MCP arguments and discovered options while
-still updating core fields, embedded source, metadata and field order. Outputs
-follow the existing refresh rules: this template's normal Table output is
-refreshed, while Tool Mode and existing Tool outputs keep their configuration.
-The existing `MCP` sidebar alias receives the same preservation behavior.
-This addresses current component snapshots; it does not add a migration for
-arbitrary older component `_type` changes.
+This starter depends on the [MCP refresh fix](https://github.com/langflow-ai/langflow/pull/17303).
+The static MCP component template lacks the fields and tool options discovered
+from a server. Without the fix, startup can drop the connected message input,
+the saved operation ID and the tool choices. With the fix, a regular refresh
+preserves those values for both `MCPTools` and the `MCP` alias while updating
+component source and metadata. Changes to the component's `_type` follow
+the existing migration path.
 
 The shipped template references only the MCP server name
 `runkite-specialist`. The user configures the actual URL and Authorization
@@ -97,23 +93,22 @@ production retry mechanism for side effects.
 
 ### Langflow 1.15.0 candidate
 
-Requalification on December 17, 2026 used the locked Langflow/LFX 1.15.0
-candidate at `4f92844fa344e02b46d95b1d6f3f9212826ea994`, with Runkite source
-`7ab44f24f24e64f15c13a3de45f246a03d314547`. The MCP Tools and Parser snapshots
-were refreshed from that candidate; all four component sources match its
-built-in code.
+On December 25, 2026, the starter was tested together with the MCP refresh
+fix (`2ed13ad`) on the locked Langflow/LFX candidate at `998672e`, using
+Runkite `6dee664`. The Parser snapshot was refreshed from this candidate.
+All four embedded component sources matched the built-in components.
 
-Native cookie-session authentication, JSON import, saved-flow reload,
-Credential-global resolution and remote execution passed. The two intentional
-operations produced two managed runs and two worker assignments. Retained
-replay, conflicting input, terminal errors and credential replacement preserved
-the boundaries described below. The local fixture used the documented
-`127.0.0.1` host allowlist; SSRF protection remained enabled.
+The native API test imported the starter, configured a Credential and MCP
+server, and ran the flow against a local Runkite worker. Two intentional
+operations produced two managed runs and two worker assignments. Reloading
+the flow and retrying the same operation returned the retained result without
+another assignment. Conflicting input and invalid credentials were rejected.
+A terminal error remained an error on retry. The loopback fixture used the
+documented `127.0.0.1` allowlist with SSRF protection enabled.
 
-The focused backend and starter checks passed: 60 tests, with four schema
-checks skipped for other starters without input components. The applicable
-pre-commit checks passed. This candidate qualification used backend APIs;
-the browser captures below remain from the original 1.14.0 qualification.
+With both changes applied, 60 focused tests passed. Four schema checks
+skipped unrelated starters without an input component. This run covered the
+backend API. The browser captures below are from the 1.14.0 qualification.
 
 ### Langflow 1.14.0 original qualification
 
