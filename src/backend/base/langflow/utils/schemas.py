@@ -4,6 +4,7 @@ from uuid import UUID
 
 from langchain_core.messages import BaseMessage
 from lfx.base.data.utils import IMG_FILE_TYPES, TEXT_FILE_TYPES
+from lfx.schema.artifact import ArtifactType
 from lfx.utils.constants import MESSAGE_SENDER_AI, MESSAGE_SENDER_NAME_AI
 from pydantic import BaseModel, field_validator, model_validator
 from typing_extensions import TypedDict
@@ -80,10 +81,12 @@ class ChatOutputResponse(BaseModel):
         message: BaseMessage,
         sender: str | None = MESSAGE_SENDER_AI,
         sender_name: str | None = MESSAGE_SENDER_NAME_AI,
+        artifact_type: str = ArtifactType.MESSAGE,
+        files: list | None = None,
     ):
         """Build chat output response from message."""
         content = message.content
-        return cls(message=content, sender=sender, sender_name=sender_name)
+        return cls(message=content, sender=sender, sender_name=sender_name, type=artifact_type, files=files or [])
 
     @model_validator(mode="after")
     def validate_message(self):
@@ -94,7 +97,8 @@ class ChatOutputResponse(BaseModel):
         # \n\n -> \n\n
         # \n -> \n\n
 
-        if self.sender != MESSAGE_SENDER_AI:
+        # Multimodal content is a list of parts with no markdown to normalise.
+        if self.sender != MESSAGE_SENDER_AI or not isinstance(self.message, str):
             return self
 
         # We need to make sure we don't duplicate \n

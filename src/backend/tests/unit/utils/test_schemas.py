@@ -3,8 +3,15 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
+from langchain_core.messages import AIMessage
 from langflow.utils.schemas import ChatOutputResponse, ContainsEnumMeta, DataOutputResponse, File
+from lfx.schema.artifact import ArtifactType
 from pydantic import ValidationError
+
+MULTIMODAL_CONTENT = [
+    {"type": "text", "text": "Look at\nthis"},
+    {"type": "image_url", "image_url": {"url": "https://example.com/cat.png"}},
+]
 
 
 class TestFile:
@@ -193,7 +200,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message)
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Hello from message", sender="Machine", sender_name="AI")
+        mock_init.assert_called_once_with(
+            message="Hello from message", sender="Machine", sender_name="AI", type=ArtifactType.MESSAGE, files=[]
+        )
 
     @patch.object(ChatOutputResponse, "__init__")
     def test_from_message_with_custom_sender(self, mock_init):
@@ -205,7 +214,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message, sender="Human", sender_name="User")
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Custom message", sender="Human", sender_name="User")
+        mock_init.assert_called_once_with(
+            message="Custom message", sender="Human", sender_name="User", type=ArtifactType.MESSAGE, files=[]
+        )
 
     def test_validate_message_ai_sender_newline_formatting(self):
         """Test message validation for AI sender with newline formatting."""
@@ -255,6 +266,39 @@ class TestChatOutputResponse:
 
         # List messages should not be processed for newlines when sender is not AI
         assert response.message == message_list
+
+    @pytest.mark.parametrize("message", [MULTIMODAL_CONTENT, []])
+    def test_message_validation_keeps_list_message_for_ai_sender(self, message):
+        """List content has no markdown to normalise, so the AI-sender pass must not touch it."""
+        response = ChatOutputResponse(message=message, sender="Machine", type="message")
+
+        assert response.message == message
+
+    @pytest.mark.parametrize("content", ["Hello\nthere", MULTIMODAL_CONTENT])
+    def test_from_message_builds_real_response(self, content):
+        """The factory must supply the required type field and keep list content as-is."""
+        response = ChatOutputResponse.from_message(AIMessage(content=content))
+
+        assert response.type == ArtifactType.MESSAGE
+        assert response.message == ("Hello\n\nthere" if isinstance(content, str) else content)
+
+    def test_from_message_normalises_files(self):
+        """Files go through validate_files, the same as the direct constructor."""
+        response = ChatOutputResponse.from_message(AIMessage(content="Hi"), files=[{"path": "dir/a.png"}])
+
+        assert response.files == [{"path": "dir/a.png", "name": "a.png", "type": "png"}]
+
+    def test_from_message_rejects_invalid_files(self):
+        with pytest.raises(ValidationError, match="Files must be a list of dictionaries"):
+            ChatOutputResponse.from_message(AIMessage(content="Hi"), files=["a.png"])
+
+    def test_from_message_honours_explicit_artifact_type(self):
+        response = ChatOutputResponse.from_message(
+            AIMessage(content="Hello"), sender="User", artifact_type=ArtifactType.OBJECT
+        )
+
+        assert response.type == ArtifactType.OBJECT
+        assert response.sender == "User"
 
 
 class TestDataOutputResponse:
