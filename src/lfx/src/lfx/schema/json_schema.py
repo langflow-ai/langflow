@@ -1,12 +1,25 @@
 """JSON Schema utilities for LFX."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, create_model
 
 from lfx.log.logger import logger
 
 NULLABLE_TYPE_LENGTH = 2  # Number of types in a nullable union (the type itself + null)
+
+
+def _enum_to_literal(values: Any) -> Any:
+    """Convert a JSON Schema enum list to ``typing.Literal`` if all values are supported.
+
+    Falls back to ``None`` for empty lists or values that ``typing.Literal`` does
+    not accept (such as dicts, lists, or floats).
+    """
+    if not isinstance(values, list) or not values:
+        return None
+    if any(v is not None and not isinstance(v, (str, int, bool)) for v in values):
+        return None
+    return Literal[tuple(values)]
 
 
 def _snake_to_camel(name: str) -> str:
@@ -136,6 +149,17 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
         s = resolve_ref(s)
 
         if "anyOf" in s:
+            # Handle nullable enum (e.g. {"anyOf": [{"type": "string", "enum": [...]}, {"type": "null"}]})
+            dict_subs = [sub for sub in s["anyOf"] if isinstance(sub, dict)]
+            if len(dict_subs) == NULLABLE_TYPE_LENGTH and any(sub.get("type") == "null" for sub in dict_subs):
+                non_null_sub = next((sub for sub in dict_subs if sub.get("type") != "null"), None)
+                if non_null_sub is not None:
+                    resolved_non_null = resolve_ref(non_null_sub)
+                    if "enum" in resolved_non_null:
+                        lit = _enum_to_literal(resolved_non_null["enum"])
+                        if lit is not None:
+                            return lit if None in resolved_non_null["enum"] else lit | None
+
             # Handle common pattern for nullable types (anyOf with string and null)
             subtypes = [sub.get("type") for sub in s["anyOf"] if isinstance(sub, dict) and "type" in sub]
 
@@ -166,6 +190,14 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
             if non_null_types:
                 return non_null_types[0]
             return str
+
+        if "enum" in s:
+            lit = _enum_to_literal(s["enum"])
+            if lit is not None:
+                t_val = s.get("type")
+                if isinstance(t_val, list) and "null" in t_val and None not in s["enum"]:
+                    return lit | None
+                return lit
 
         t = s.get("type", "any")  # Use string "any" as default instead of Any type
         if isinstance(t, list):
