@@ -129,6 +129,16 @@ describe("getNodesWithDefaultValue exposure copy (LE-1810)", () => {
     expect(node.data.node?.template.param.api_editable).toBe(true);
   });
 
+  it("should_omit_an_exposed_tool_catalog_from_the_snippet_and_keep_other_agent_fields", () => {
+    const node = makeNode({
+      tool_catalog: { ...exposedField, type: "tool_catalog", value: [] },
+      system_prompt: { ...exposedField },
+    });
+    const [copy] = getNodesWithDefaultValue([node], []);
+    expect(copy.data.node?.template).not.toHaveProperty("tool_catalog");
+    expect(copy.data.node?.template.system_prompt.api_editable).toBe(true);
+  });
+
   it("copies an off-node exposed field as NOT exposed", () => {
     const node = makeNode({
       param: { ...exposedField, advanced: true },
