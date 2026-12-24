@@ -4255,5 +4255,21 @@
   "settings.upgrade.applyNeedsPreview": "먼저 Flow를 선택하고 미리 보세요.",
   "settings.upgrade.applyNothingReady": "미리 본 Flow 중 자동으로 업데이트할 수 있는 항목이 없습니다.",
   "settings.upgrade.applyNeedsConfirmation": "업데이트를 검토했고 최신 백업이 있음을 확인하세요.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "자동 변환",
+  "autoConvert.intro": "Langflow는 호환되는 유형을 자동으로 변환합니다. 연결 위에 마우스를 올리면 언제든지 변환을 확인할 수 있습니다.",
+  "autoConvert.gotIt": "확인",
+  "autoConvert.insert": "Type Convert 컴포넌트 삽입",
+  "autoConvert.badgeAriaLabel": "{{from}}에서 {{to}}(으)로 자동 변환",
+  "autoConvert.accepts": "{{type}} 허용",
+  "autoConvert.provides": "{{type}} 제공",
+  "autoConvert.converts": "{{from}} → {{to}} 자동 변환.",
+  "autoConvert.setting": "유형 자동 변환",
+  "autoConvert.settingTooltip": "새 연결에서 Message, JSON, Table 간 변환",
+  "autoConvert.describe.TableToMessage": "표 형식 데이터를 Markdown 텍스트로 변환합니다.",
+  "autoConvert.describe.JSONToMessage": "객체의 텍스트 필드 또는 객체 전체를 텍스트로 사용합니다.",
+  "autoConvert.describe.MessageToJSON": "텍스트를 JSON 객체에 넣습니다.",
+  "autoConvert.describe.TableToJSON": "행을 JSON 객체 안의 목록에 넣습니다.",
+  "autoConvert.describe.JSONToTable": "객체를 테이블 행으로 변환합니다.",
+  "autoConvert.describe.MessageToTable": "텍스트를 한 행짜리 테이블에 넣습니다."
 }

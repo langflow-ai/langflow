@@ -4256,5 +4256,21 @@
   "settings.upgrade.applyNeedsPreview": "Primeiro selecione fluxos e visualize-os.",
   "settings.upgrade.applyNothingReady": "Nenhum dos fluxos visualizados pode ser atualizado automaticamente.",
   "settings.upgrade.applyNeedsConfirmation": "Confirme que revisou as atualizações e tem um backup atual.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "Conversão automática",
+  "autoConvert.intro": "O Langflow converte automaticamente os tipos compatíveis. Passe o cursor sobre a conexão para inspecionar a conversão a qualquer momento.",
+  "autoConvert.gotIt": "Entendi",
+  "autoConvert.insert": "Inserir componente Type Convert",
+  "autoConvert.badgeAriaLabel": "Conversão automática de {{from}} para {{to}}",
+  "autoConvert.accepts": "Aceita {{type}}",
+  "autoConvert.provides": "Fornece {{type}}",
+  "autoConvert.converts": "Converte automaticamente {{from}} → {{to}}.",
+  "autoConvert.setting": "Converter tipos automaticamente",
+  "autoConvert.settingTooltip": "Converter entre Message, JSON e Table em novas conexões",
+  "autoConvert.describe.TableToMessage": "Converte dados tabulares em texto Markdown.",
+  "autoConvert.describe.JSONToMessage": "Usa o campo de texto do objeto ou o objeto inteiro como texto.",
+  "autoConvert.describe.MessageToJSON": "Coloca o texto em um objeto JSON.",
+  "autoConvert.describe.TableToJSON": "Coloca as linhas em uma lista dentro de um objeto JSON.",
+  "autoConvert.describe.JSONToTable": "Converte o objeto em linhas de tabela.",
+  "autoConvert.describe.MessageToTable": "Coloca o texto em uma tabela de uma linha."
 }

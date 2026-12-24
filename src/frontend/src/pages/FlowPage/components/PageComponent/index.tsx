@@ -53,6 +53,7 @@ import { useAddComponent } from "@/hooks/use-add-component";
 import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
+import { buildEdgeData } from "@/utils/auto-convert";
 import { nodeColorsName } from "@/utils/styleUtils";
 import { isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
@@ -827,10 +828,11 @@ export default function Page({
     (oldEdge: EdgeType, newConnection: Connection) => {
       if (isValidConnection(newConnection, nodes, edges)) {
         edgeUpdateSuccessful.current = true;
-        oldEdge.data = {
-          targetHandle: scapeJSONParse(newConnection.targetHandle!),
-          sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
-        };
+        oldEdge.data = buildEdgeData(
+          scapeJSONParse(newConnection.sourceHandle!),
+          scapeJSONParse(newConnection.targetHandle!),
+          useFlowStore.getState().nodes,
+        );
         setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
       }
     },

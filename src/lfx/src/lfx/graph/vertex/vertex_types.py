@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import yaml
 from langchain_core.messages import AIMessage, AIMessageChunk
 
+from lfx.graph.edge.auto_convert import AutoConvertError, convert_value
 from lfx.graph.edge.field_mapping import apply_field_mapping
 from lfx.graph.schema import CHAT_COMPONENTS, RECORDS_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, log_vertex_build, rewrite_file_path
@@ -166,6 +167,15 @@ class ComponentVertex(Vertex):
             # Read the mapped field from this run's live value. The conditionally
             # excluded default above is the target's own value and is never mapped.
             result = apply_field_mapping(result, edge, source=self, target=requester)
+        elif (auto_convert := getattr(edge, "auto_convert", None)) is not None:
+            try:
+                result = convert_value(result, auto_convert.to)
+            except AutoConvertError as e:
+                msg = (
+                    f"Could not convert the value from {self.display_name} to {auto_convert.to} "
+                    f"for {requester.display_name}: {e}."
+                )
+                raise ValueError(msg) from e
         return result
 
     def extract_messages_from_artifacts(self, artifacts: dict[str, Any]) -> list[dict]:

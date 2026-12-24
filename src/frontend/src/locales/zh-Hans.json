@@ -4255,5 +4255,21 @@
   "settings.upgrade.applyNeedsPreview": "请先选择流程并预览。",
   "settings.upgrade.applyNothingReady": "预览的流程都无法自动更新。",
   "settings.upgrade.applyNeedsConfirmation": "请确认你已检查更新并有最新的备份。",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "自动转换",
+  "autoConvert.intro": "Langflow 会自动转换兼容的类型。将鼠标悬停在连接上即可随时查看转换。",
+  "autoConvert.gotIt": "知道了",
+  "autoConvert.insert": "插入 Type Convert 组件",
+  "autoConvert.badgeAriaLabel": "从 {{from}} 自动转换为 {{to}}",
+  "autoConvert.accepts": "接受 {{type}}",
+  "autoConvert.provides": "提供 {{type}}",
+  "autoConvert.converts": "自动转换 {{from}} → {{to}}。",
+  "autoConvert.setting": "自动转换类型",
+  "autoConvert.settingTooltip": "在新连接上于 Message、JSON 和 Table 之间转换",
+  "autoConvert.describe.TableToMessage": "将表格数据转换为 Markdown 文本。",
+  "autoConvert.describe.JSONToMessage": "使用对象的文本字段，或将整个对象作为文本。",
+  "autoConvert.describe.MessageToJSON": "将文本放入 JSON 对象。",
+  "autoConvert.describe.TableToJSON": "将各行以列表形式放入 JSON 对象。",
+  "autoConvert.describe.JSONToTable": "将对象转换为表格行。",
+  "autoConvert.describe.MessageToTable": "将文本放入单行表格。"
 }

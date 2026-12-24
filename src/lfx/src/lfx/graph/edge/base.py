@@ -2,6 +2,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, NoReturn, cast
 
+from lfx.graph.edge.auto_convert import (
+    AUTO_CONVERT_KEY,
+    AutoConvert,
+    AutoConvertError,
+    auto_convert_problem,
+    convertible_type,
+    parse_auto_convert,
+)
 from lfx.graph.edge.field_mapping import (
     FIELD_MAPPING_KEY,
     FieldMapping,
@@ -62,6 +70,7 @@ class Edge:
         self._data = edge.copy()
         self.is_cycle = False
         self.field_mapping: FieldMapping | None = None
+        self.auto_convert: AutoConvert | None = None
         if data := edge.get("data", {}):
             self._source_handle = data.get("sourceHandle", {})
             self._target_handle = cast("TargetHandleDict", data.get("targetHandle", {}))
@@ -100,6 +109,9 @@ class Edge:
                 raise ValueError(msg)
             self.target_param = self.target_handle.field_name
             self.field_mapping = self._parse_field_mapping(data.get(FIELD_MAPPING_KEY), source, target)
+            if self.field_mapping is None:
+                # A field mapping already converts the field it reads.
+                self.auto_convert = self._parse_auto_convert(data.get(AUTO_CONVERT_KEY), source, target)
             # validate handles
             self.validate_handles(source, target)
         else:
@@ -137,13 +149,25 @@ class Edge:
             )
             raise ValueError(msg) from e
 
+    def _parse_auto_convert(self, raw, source, target) -> AutoConvert | None:
+        if raw is None:
+            return None
+        try:
+            return parse_auto_convert(raw)
+        except AutoConvertError as e:
+            self._raise_unconvertible(source, target, str(e), cause=e)
+
     def validate_handles(self, source, target) -> None:
         if isinstance(self._source_handle, str) or self.source_handle.base_classes:
             if self.field_mapping is not None:
                 self._raise_unmappable(source, target, "the connection uses a legacy format")
+            if self.auto_convert is not None:
+                self._raise_unconvertible(source, target, "the connection uses a legacy format")
             self._legacy_validate_handles(source, target)
         elif self.field_mapping is not None:
             self._validate_mapped_handles(source, target)
+        elif self.auto_convert is not None:
+            self._validate_converted_handles(source, target)
         else:
             self._validate_handles(source, target)
 
@@ -154,7 +178,32 @@ class Edge:
         )
         raise ValueError(msg)
 
-    def _mapped_source_output(self, source) -> dict | None:
+    def _raise_unconvertible(self, source, target, reason: str, *, cause: Exception | None = None) -> NoReturn:
+        msg = (
+            f"Cannot automatically convert the value from {source.display_name} into "
+            f"{self._field_label(target)} on {target.display_name}: {reason}."
+        )
+        raise ValueError(msg) from cause
+
+    def _validate_converted_handles(self, source, target) -> None:
+        """Check a converted edge by what can be converted, not by matching type names."""
+        if self.auto_convert is None:
+            return
+        if source.data.get("node", {}).get("template", {}).get("_type") != "Component":
+            # Only a ComponentVertex reads results per edge, which is where the value is converted.
+            self._raise_unconvertible(source, target, f"{source.display_name} is a legacy component")
+        output = self._source_output(source)
+        problem = auto_convert_problem(
+            self.auto_convert,
+            output=output,
+            output_types=output.get("types") if output else self.source_handle.output_types,
+            target_handle=cast("dict[str, Any]", self._target_handle),
+        )
+        if problem:
+            self._raise_unconvertible(source, target, problem)
+        self.valid_handles = True
+
+    def _source_output(self, source) -> dict | None:
         return next((output for output in source.outputs if output.get("name") == self.source_handle.name), None)
 
     def _validate_mapped_handles(self, source, target) -> None:
@@ -166,7 +215,7 @@ class Edge:
         if source.data.get("node", {}).get("template", {}).get("_type") != "Component":
             # Only a ComponentVertex reads results per edge, which is where the mapping is applied.
             self._raise_unmappable(source, target, f"{source.display_name} is a legacy component")
-        output = self._mapped_source_output(source)
+        output = self._source_output(source)
         output_label = (output or {}).get("display_name") or self.source_handle.name or "source"
         # An edge into or out of a component in a loop is a CycleEdge, but its value is
         # still read through _get_result, so only the two edges a loop hands over itself
@@ -253,6 +302,7 @@ class Edge:
         self.target_reqs = state.get("target_reqs")
         self.matched_type = state.get("matched_type")
         self.field_mapping = state.get("field_mapping")
+        self.auto_convert = state.get("auto_convert")
 
     def validate_edge(self, source, target) -> None:
         # If the self.source_handle has base_classes, then we are using the legacy
@@ -261,6 +311,8 @@ class Edge:
             self._legacy_validate_edge(source, target)
         elif self.field_mapping is not None:
             self._validate_mapped_edge(source)
+        elif self.auto_convert is not None:
+            self._validate_converted_edge(source)
         else:
             self._validate_edge(source, target)
 
@@ -271,6 +323,13 @@ class Edge:
         output_types = [t for output in self.source_types for t in output["types"]] or self.source_handle.output_types
         self.valid = True
         self.matched_type = next((t for t in output_types if is_structured_output([t])), None)
+
+    def _validate_converted_edge(self, source) -> None:
+        # _validate_converted_handles has already checked both ends.
+        self.source_types = [output for output in source.outputs if output["name"] == self.source_handle.name]
+        output_types = [t for output in self.source_types for t in output["types"]] or self.source_handle.output_types
+        self.valid = True
+        self.matched_type = next((t for t in output_types if convertible_type([t])), None)
 
     def _validate_edge(self, source, target) -> None:
         # Validate that the outputs of the source node are valid inputs

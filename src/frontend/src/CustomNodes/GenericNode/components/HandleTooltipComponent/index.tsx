@@ -1,6 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { convertTestName } from "@/components/common/storeCardComponent/utils/convert-test-name";
 import { Badge } from "@/components/ui/badge";
+import type { ConvertibleType } from "@/types/flow";
 import { nodeColorsName } from "@/utils/styleUtils";
 
 export default function HandleTooltipComponent({
@@ -10,6 +11,7 @@ export default function HandleTooltipComponent({
   isCompatible,
   isSameNode,
   left,
+  conversion,
 }: {
   isInput: boolean;
   tooltipTitle: string;
@@ -17,10 +19,30 @@ export default function HandleTooltipComponent({
   isCompatible: boolean;
   isSameNode: boolean;
   left: boolean;
+  /** Set when connecting here converts the value. */
+  conversion?: { from: ConvertibleType; to: ConvertibleType };
 }) {
   const { t } = useTranslation();
   const tooltips = tooltipTitle.split("\n");
   const plural = tooltips.length > 1 ? "s" : "";
+
+  if (conversion && isConnecting && isCompatible && !isSameNode) {
+    return (
+      <div
+        className="flex flex-col gap-1.5 text-xs"
+        data-testid="auto-convert-tooltip"
+      >
+        <span className="font-semibold">
+          {isInput
+            ? t("autoConvert.accepts", { type: conversion.to })
+            : t("autoConvert.provides", { type: conversion.from })}
+        </span>
+        <span className="opacity-80">
+          {t("autoConvert.converts", conversion)}
+        </span>
+      </div>
+    );
+  }
 
   return (
     <div className="font-medium">

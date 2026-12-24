@@ -4255,5 +4255,21 @@
   "settings.upgrade.applyNeedsPreview": "Select flows and preview them first.",
   "settings.upgrade.applyNothingReady": "None of the previewed flows can be updated automatically.",
   "settings.upgrade.applyNeedsConfirmation": "Confirm that you reviewed the updates and have a current backup.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "Automatic conversion",
+  "autoConvert.intro": "Langflow automatically converts compatible types. Hover over the connection to inspect the conversion at any time.",
+  "autoConvert.gotIt": "Got it",
+  "autoConvert.insert": "Insert Type Convert component",
+  "autoConvert.badgeAriaLabel": "Automatic conversion from {{from}} to {{to}}",
+  "autoConvert.accepts": "Accepts {{type}}",
+  "autoConvert.provides": "Provides {{type}}",
+  "autoConvert.converts": "Automatically converts {{from}} → {{to}}.",
+  "autoConvert.setting": "Auto-convert types",
+  "autoConvert.settingTooltip": "Convert between Message, JSON, and Table on new connections",
+  "autoConvert.describe.TableToMessage": "Converts tabular data to Markdown text.",
+  "autoConvert.describe.JSONToMessage": "Uses the object's text field, or the whole object as text.",
+  "autoConvert.describe.MessageToJSON": "Puts the text in a JSON object.",
+  "autoConvert.describe.TableToJSON": "Puts the rows in a list inside a JSON object.",
+  "autoConvert.describe.JSONToTable": "Converts the object to table rows.",
+  "autoConvert.describe.MessageToTable": "Puts the text in a one-row table."
 }

@@ -4256,5 +4256,21 @@
   "settings.upgrade.applyNeedsPreview": "Wählen Sie Flows aus und zeigen Sie zuerst eine Vorschau an.",
   "settings.upgrade.applyNothingReady": "Keiner der geprüften Flows kann automatisch aktualisiert werden.",
   "settings.upgrade.applyNeedsConfirmation": "Bestätigen Sie, dass Sie die Aktualisierungen geprüft haben und eine aktuelle Sicherung besitzen.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "Automatische Konvertierung",
+  "autoConvert.intro": "Langflow konvertiert kompatible Typen automatisch. Bewegen Sie den Mauszeiger über die Verbindung, um die Konvertierung jederzeit zu prüfen.",
+  "autoConvert.gotIt": "Verstanden",
+  "autoConvert.insert": "Type-Convert-Komponente einfügen",
+  "autoConvert.badgeAriaLabel": "Automatische Konvertierung von {{from}} in {{to}}",
+  "autoConvert.accepts": "Akzeptiert {{type}}",
+  "autoConvert.provides": "Liefert {{type}}",
+  "autoConvert.converts": "Konvertiert automatisch {{from}} → {{to}}.",
+  "autoConvert.setting": "Typen automatisch konvertieren",
+  "autoConvert.settingTooltip": "Bei neuen Verbindungen zwischen Message, JSON und Table konvertieren",
+  "autoConvert.describe.TableToMessage": "Konvertiert Tabellendaten in Markdown-Text.",
+  "autoConvert.describe.JSONToMessage": "Verwendet das Textfeld des Objekts oder das gesamte Objekt als Text.",
+  "autoConvert.describe.MessageToJSON": "Legt den Text in einem JSON-Objekt ab.",
+  "autoConvert.describe.TableToJSON": "Legt die Zeilen als Liste in einem JSON-Objekt ab.",
+  "autoConvert.describe.JSONToTable": "Konvertiert das Objekt in Tabellenzeilen.",
+  "autoConvert.describe.MessageToTable": "Legt den Text in einer einzeiligen Tabelle ab."
 }

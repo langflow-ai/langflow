@@ -29,7 +29,9 @@ import {
 } from "@/CustomNodes/utils/get-handle-id";
 import { customDownloadNodeJson } from "@/customization/utils/custom-download-json";
 import { customDownloadFlow } from "@/customization/utils/custom-reactFlowUtils";
+import useAutoConvertStore from "@/stores/autoConvertStore";
 import useFlowStore from "@/stores/flowStore";
+import { refreshAutoConvert, resolveAutoConvert } from "@/utils/auto-convert";
 import getFieldTitle from "../CustomNodes/utils/get-field-title";
 import {
   INPUT_TYPES,
@@ -368,6 +370,16 @@ export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
       }
     }
 
+    if (
+      edgeInNewEdges?.data?.autoConvert &&
+      newEdges.includes(edgeInNewEdges) &&
+      !refreshAutoConvert(edgeInNewEdges.data, sourceNode)
+    ) {
+      newEdges = newEdges.filter((e) => e !== edgeInNewEdges);
+      brokenEdges.push(generateAlertObject(sourceNode, targetNode, edge));
+      return;
+    }
+
     // Pass the retained reference: its id/handles reflect any migration above.
     newEdges = filterHiddenFieldsEdges(
       edgeInNewEdges ?? edge,
@@ -538,7 +550,13 @@ export function isValidConnection(
     ]) ||
     sourceHandleObject.output_types.some((t) =>
       typeIsCompatibleWith(t, [targetHandleObject.type]),
-    )
+    ) ||
+    (useAutoConvertStore.getState().enabled &&
+      resolveAutoConvert(
+        sourceHandleObject,
+        targetHandleObject,
+        nodesArray.find((node) => node.id === source),
+      ))
   ) {
     const targetNode = nodesArray.find((node) => node.id === target!);
     const targetNodeDataNode = targetNode?.data?.node;
@@ -1614,6 +1632,7 @@ export function reconnectEdges(
     }
     if (newSourceHandle && newTargetHandle) {
       edge.data = {
+        ...edge.data,
         sourceHandle: newSourceHandle,
         targetHandle: newTargetHandle,
       };

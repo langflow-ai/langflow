@@ -14,7 +14,11 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import useFlowStore from "@/stores/flowStore";
+import type { EdgeType } from "@/types/flow";
+import { getConvertibleSource } from "@/utils/auto-convert";
 import { scapeJSONParse } from "@/utils/reactflowUtils";
+import AutoConvertBadge from "./components/AutoConvertBadge";
+import { useLingeringHover } from "./use-lingering-hover";
 
 const UNRECOGNIZED_DOM_PROPS = [
   "targetPosition",
@@ -31,12 +35,14 @@ export const DefaultEdge = memo(function DefaultEdge({
   targetHandleId,
   targetX,
   targetY,
+  data,
   ...props
-}: EdgeProps) {
+}: EdgeProps<EdgeType>) {
   const { t } = useTranslation();
   const getNode = useFlowStore((state) => state.getNode);
   const edges = useFlowStore((state) => state.edges);
   const setEdges = useFlowStore((state) => state.setEdges);
+  const [isHovered, onHoverChange] = useLingeringHover();
 
   const sourceNode = getNode(source);
   const targetNode = getNode(target);
@@ -70,7 +76,7 @@ export const DefaultEdge = memo(function DefaultEdge({
 
   const edgePathLoop = `M ${sourceXNew} ${sourceYNew} C ${sourceXNew + distance} ${sourceYNew + sourceDistanceY}, ${targetXNew - distance} ${targetYNew + distanceY}, ${targetXNew} ${targetYNew}`;
 
-  const [edgePath] = getBezierPath({
+  const [edgePath, labelX, labelY] = getBezierPath({
     sourceX: sourceXNew,
     sourceY: sourceYNew,
     sourcePosition: Position.Right,
@@ -78,6 +84,9 @@ export const DefaultEdge = memo(function DefaultEdge({
     targetX: targetXNew,
     targetY: targetYNew,
   });
+
+  const convertTo = data?.autoConvert?.to;
+  const convertFrom = convertTo && getConvertibleSource(data.sourceHandle);
 
   const { animated, selectable, deletable, selected, ...domSafeProps } = props;
 
@@ -102,6 +111,7 @@ export const DefaultEdge = memo(function DefaultEdge({
 
       <ContextMenu>
         <ContextMenuTrigger asChild>
+          {/* biome-ignore lint/a11y/noStaticElementInteractions: hover only previews what the badge button opens */}
           <path
             className="react-flow__edge-interaction"
             d={targetHandleObject.output_types ? edgePathLoop : edgePath}
@@ -109,6 +119,8 @@ export const DefaultEdge = memo(function DefaultEdge({
             strokeWidth={20}
             fill="none"
             data-testid={`edge-context-menu-trigger`}
+            onMouseEnter={convertTo && (() => onHoverChange(true))}
+            onMouseLeave={convertTo && (() => onHoverChange(false))}
           />
         </ContextMenuTrigger>
         <ContextMenuContent>
@@ -125,6 +137,18 @@ export const DefaultEdge = memo(function DefaultEdge({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+
+      {convertTo && convertFrom && (
+        <AutoConvertBadge
+          edgeId={props.id}
+          from={convertFrom}
+          to={convertTo}
+          x={labelX}
+          y={labelY}
+          isHovered={isHovered}
+          onHoverChange={onHoverChange}
+        />
+      )}
     </>
   );
 });

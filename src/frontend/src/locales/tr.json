@@ -4255,5 +4255,21 @@
   "settings.upgrade.applyNeedsPreview": "Önce Flow'ları seçip önizleyin.",
   "settings.upgrade.applyNothingReady": "Önizlenen Flow'ların hiçbiri otomatik olarak güncellenemiyor.",
   "settings.upgrade.applyNeedsConfirmation": "Güncellemeleri gözden geçirdiğinizi ve güncel bir yedeğiniz olduğunu onaylayın.",
-  "settings.upgrade.check.release": "Langflow {{version}}"
+  "settings.upgrade.check.release": "Langflow {{version}}",
+  "autoConvert.title": "Otomatik dönüştürme",
+  "autoConvert.intro": "Langflow uyumlu türleri otomatik olarak dönüştürür. Dönüştürmeyi istediğiniz zaman incelemek için bağlantının üzerine gelin.",
+  "autoConvert.gotIt": "Anladım",
+  "autoConvert.insert": "Type Convert bileşeni ekle",
+  "autoConvert.badgeAriaLabel": "{{from}} türünden {{to}} türüne otomatik dönüştürme",
+  "autoConvert.accepts": "{{type}} kabul eder",
+  "autoConvert.provides": "{{type}} sağlar",
+  "autoConvert.converts": "Otomatik olarak dönüştürür: {{from}} → {{to}}.",
+  "autoConvert.setting": "Türleri otomatik dönüştür",
+  "autoConvert.settingTooltip": "Yeni bağlantılarda Message, JSON ve Table arasında dönüştür",
+  "autoConvert.describe.TableToMessage": "Tablo verilerini Markdown metnine dönüştürür.",
+  "autoConvert.describe.JSONToMessage": "Nesnenin metin alanını veya nesnenin tamamını metin olarak kullanır.",
+  "autoConvert.describe.MessageToJSON": "Metni bir JSON nesnesine yerleştirir.",
+  "autoConvert.describe.TableToJSON": "Satırları bir JSON nesnesi içindeki listeye yerleştirir.",
+  "autoConvert.describe.JSONToTable": "Nesneyi tablo satırlarına dönüştürür.",
+  "autoConvert.describe.MessageToTable": "Metni tek satırlık bir tabloya yerleştirir."
 }
