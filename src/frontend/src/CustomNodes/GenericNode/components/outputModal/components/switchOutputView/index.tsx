@@ -1,7 +1,8 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
-import DecisionInspection from "@/components/core/decisionInspection";
-import { findDecisionEvidence } from "@/components/core/decisionInspection/decision-evidence";
+import EvidenceInspection, {
+  findOutputInspection,
+} from "@/components/core/decisionInspection/EvidenceInspection";
 import JsonOutputViewComponent from "@/components/core/jsonOutputComponent/json-output-view";
 import { MAX_TEXT_LENGTH } from "@/constants/constants";
 import type { LogsLogType, OutputLogType } from "@/types/api";
@@ -62,14 +63,17 @@ const SwitchOutputView: React.FC<SwitchOutputViewProps> = ({
     resultMessage = resultMessage.raw;
   }
 
-  // A stopped Smart Router has no output, but its log keeps the evidence. The
-  // log is keyed to whichever output was building when the run stopped, so
-  // every output's logs are searched.
-  const decisionEvidence = useMemo(
+  // A stopped Smart Router or Guardrails run has no output, but its log keeps
+  // the evidence. The log is keyed to whichever output was building when the
+  // run stopped, so every output's logs are searched.
+  const inspection = useMemo(
     () =>
       type === "outputs"
-        ? (findDecisionEvidence(resultMessage) ??
-          findDecisionEvidence(Object.values(flowPoolNode?.data?.logs ?? {})))
+        ? findOutputInspection(
+            resultMessage,
+            Object.values(flowPoolNode?.data?.logs ?? {}),
+            flowPoolNode?.valid === false,
+          )
         : null,
     [type, resultMessage, flowPoolNode],
   );
@@ -149,8 +153,8 @@ const SwitchOutputView: React.FC<SwitchOutputViewProps> = ({
 
   return type === "outputs" ? (
     <>
-      {decisionEvidence && !isToolOutput && (
-        <DecisionInspection evidence={decisionEvidence} className="mb-4" />
+      {inspection && !isToolOutput && (
+        <EvidenceInspection inspection={inspection} className="mb-4" />
       )}
       <Case condition={isToolOutput && resultMessageMemoized}>
         <ToolOutputDisplay
