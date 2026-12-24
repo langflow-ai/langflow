@@ -10,6 +10,31 @@ from lfx.schema.json_schema import create_input_schema_from_json_schema
 from pydantic import BaseModel, ValidationError
 
 
+@pytest.mark.parametrize(
+    ("name", "token"),
+    [("team/task", "team~1task"), ("a~b", "a~0b"), ("literal~1", "literal~01")],
+)
+def test_escaped_definition_names(name, token):
+    """The input model and flattened fields must resolve the same JSON Pointer token."""
+    schema = {
+        "type": "object",
+        "$defs": {
+            name: {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]},
+        },
+        "properties": {"task": {"$ref": f"#/$defs/{token}"}},
+        "required": ["task"],
+    }
+
+    model = create_input_schema_from_json_schema(schema)
+    assert model.model_validate({"task": {"id": 1}}).task.id == 1
+    with pytest.raises(ValidationError):
+        model.model_validate({"task": {}})
+
+    flat = flatten_schema(schema)
+    assert flat["properties"]["task.id"] == {"type": "integer"}
+    assert flat["required"] == ["task.id"]
+
+
 class TestCreateInputSchemaFromJsonSchema:
     """Tests for create_input_schema_from_json_schema."""
 
