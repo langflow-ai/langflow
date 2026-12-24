@@ -4,6 +4,7 @@ from typing import Literal
 
 import pytest
 from lfx.base.mcp import util
+from lfx.schema.json_schema import create_input_schema_from_json_schema
 from pydantic import BaseModel, ValidationError
 
 
@@ -54,3 +55,43 @@ def test_normalize_required_nullable_str_still_maps_none_to_empty():
 
     normalized = util._normalize_arguments_for_mcp({"name": None}, Schema, "test_tool")
     assert normalized["name"] == ""
+
+
+NULLABLE_ENUM_SCHEMA = {
+    "type": "object",
+    "properties": {"status": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]}},
+    "required": ["status"],
+}
+
+
+def test_normalize_nullable_literal_union_preserves_none():
+    schema = create_input_schema_from_json_schema(NULLABLE_ENUM_SCHEMA)
+
+    normalized = util._normalize_arguments_for_mcp({"status": None}, schema, "test_tool")
+    assert normalized["status"] is None
+    assert schema.model_validate(normalized).status is None
+
+
+class _RecordingClient:
+    def __init__(self):
+        self.calls: list[dict] = []
+
+    async def run_tool(self, tool_name, arguments):  # noqa: ARG002
+        self.calls.append(arguments)
+
+
+@pytest.mark.parametrize("use_async", [True, False])
+async def test_tool_wrappers_accept_explicit_null_for_nullable_enum(use_async):
+    schema = create_input_schema_from_json_schema(NULLABLE_ENUM_SCHEMA)
+    client = _RecordingClient()
+    factory = util.create_tool_coroutine if use_async else util.create_tool_func
+    tool = factory("set_status", schema, client)
+
+    if use_async:
+        await tool(status=None)
+    else:
+        tool(status=None)
+
+    # The call reaches the client instead of failing local validation, and None is not rewritten to "".
+    assert len(client.calls) == 1
+    assert client.calls[0].get("status") is None

@@ -1,5 +1,6 @@
 """Tests for JSON schema utilities, including self-referential schema handling."""
 
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -521,6 +522,50 @@ class TestCreateInputSchemaFromJsonSchema:
         }
         model = create_input_schema_from_json_schema(schema)
         assert model.model_fields["value"].annotation is str
+
+    def test_anyof_enum_branches_merge_into_one_literal(self):
+        """Enum-only anyOf branches become a single Literal, which form adapters can turn into one dropdown."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string", "enum": ["b", "a"]}]},
+                "maybe": {"anyOf": [{"enum": ["x"]}, {"enum": ["y"]}, {"type": "null"}]},
+            },
+            "required": ["choice", "maybe"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["choice"].annotation == Literal["a", "b"]
+        assert model.model_json_schema()["properties"]["choice"]["enum"] == ["a", "b"]
+        assert model.model_validate({"choice": "b", "maybe": None}).maybe is None
+        assert model.model_validate({"choice": "a", "maybe": "y"}).maybe == "y"
+        with pytest.raises(ValidationError):
+            model.model_validate({"choice": "a", "maybe": "z"})
+
+    def test_anyof_enum_with_unrestricted_branch_keeps_base_type(self):
+        """An enum branch next to an unrestricted branch must not reject values the other branch allows."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {"anyOf": [{"type": "string", "enum": ["a", "b"]}, {"type": "string"}]},
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["value"].annotation is str
+        assert model.model_validate({"value": "anything"}).value == "anything"
+
+    def test_anyof_null_branch_admits_none_when_enum_type_excludes_null(self):
+        """A separate {"type": "null"} branch admits None even when the enum branch's type filters it out."""
+        schema = {
+            "type": "object",
+            "properties": {"value": {"anyOf": [{"type": "string", "enum": ["a", None]}, {"type": "null"}]}},
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"value": None}).value is None
+        assert model.model_validate({"value": "a"}).value == "a"
+        with pytest.raises(ValidationError):
+            model.model_validate({"value": "b"})
 
     def test_enum_intersected_with_declared_type(self):
         """Enum values that conflict with the declared JSON Schema type must be excluded."""

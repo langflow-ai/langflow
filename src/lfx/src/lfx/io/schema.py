@@ -99,6 +99,13 @@ _SCHEMA_INPUT_TYPES_BY_CLS: dict[type[InputTypes], list[str]] = {
 }
 
 
+def _annotation_has_literal(annotation: Any) -> bool:
+    """Return True if a ``Literal`` appears anywhere in the annotation (e.g. ``list[Literal[...]] | None``)."""
+    if get_origin(annotation) is Literal:
+        return True
+    return any(_annotation_has_literal(arg) for arg in get_args(annotation))
+
+
 def _resolve_input_type(annotation: Any, *, required: bool) -> tuple[type[InputTypes], bool, list[Any] | None]:
     """Resolve a Pydantic annotation into a Langflow input type."""
     ann = annotation
@@ -322,8 +329,9 @@ def schema_to_langflow_inputs(schema: type[BaseModel]) -> list[InputTypes]:
 
         if options is not None:
             input_kwargs["options"] = options
-            # Preserve MessageTextInput's privacy default instead of inheriting
-            # DropdownInput's opt-in for arbitrary external schema enums.
+        if _annotation_has_literal(model_field.annotation):
+            # Enums come from arbitrary external schemas: preserve MessageTextInput's privacy
+            # default instead of inheriting the Dropdown/Int/Bool widget's telemetry opt-in.
             input_kwargs["track_in_telemetry"] = False
 
         handle_input_types = _SCHEMA_INPUT_TYPES_BY_CLS.get(lf_cls)

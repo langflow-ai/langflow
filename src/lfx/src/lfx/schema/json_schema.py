@@ -1,6 +1,6 @@
 """JSON Schema utilities for LFX."""
 
-from typing import Any, Literal, Union, get_origin
+from typing import Any, Literal, get_args, get_origin
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, create_model
 
@@ -65,11 +65,18 @@ def _intersect_enum_lists(first: list[Any], second: list[Any]) -> list[Any]:
     return [v for v in first if any(v == w and type(v) is type(w) for w in second)]
 
 
-def _combine_union(types: list[Any]) -> Any:
-    """Combine one or more Python type annotations into a union without dropping branches."""
-    if len(types) == 1:
-        return types[0]
-    return Union[tuple(types)]  # noqa: UP007
+def _merge_literals(literals: list[Any]) -> Any:
+    """Merge several ``Literal`` annotations into one ``Literal`` holding every value.
+
+    A single ``Literal`` validates exactly like a union of literals, but downstream
+    consumers (such as the Langflow form adapter) only understand the single form.
+    """
+    values: list[Any] = []
+    for literal in literals:
+        for value in get_args(literal):
+            if not any(value == existing and type(value) is type(existing) for existing in values):
+                values.append(value)
+    return Literal[tuple(values)]  # ty: ignore[invalid-type-form]
 
 
 def _snake_to_camel(name: str) -> str:
@@ -232,7 +239,8 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
                     if "enum" in resolved_non_null:
                         lit = _enum_to_literal(resolved_non_null["enum"], resolved_non_null.get("type"))
                         if lit is not None:
-                            return lit if None in resolved_non_null["enum"] else lit | None
+                            # The sibling {"type": "null"} branch always admits None.
+                            return lit | None
 
             # Handle common pattern for nullable types (anyOf with string and null)
             subtypes = [sub.get("type") for sub in any_of if isinstance(sub, dict) and "type" in sub]
@@ -258,17 +266,27 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
                     }.get(non_null_type, Any)
                 return Any
 
-            # For other anyOf cases, combine branches into a union only when every
-            # non-null branch is a Literal (e.g. anyOf: [{enum: ["a"]}, {enum: ["b"]}]);
+            # For other anyOf cases, merge the branches into one Literal only when every
+            # non-null branch is an enum (e.g. anyOf: [{enum: ["a"]}, {enum: ["b"]}]);
             # otherwise preserve the existing behavior of returning the first non-null type.
             has_null = any(isinstance(sub, dict) and sub.get("type") == "null" for sub in any_of)
-            parsed_branches = [parse_type(sub) for sub in any_of]
-            non_null_types = [t for t in parsed_branches if t is not None and t is not type(None)]
-            if non_null_types:
-                if all(get_origin(t) is Literal for t in non_null_types):
-                    combined = _combine_union(non_null_types)
-                    return combined | None if has_null else combined
-                return non_null_types[0]
+            parsed_branches = [(sub, parse_type(sub)) for sub in any_of]
+            non_null = [(sub, t) for sub, t in parsed_branches if t is not None and t is not type(None)]
+            # {"type": "null"} branches parse to Any; they are covered by has_null, not by the merge.
+            value_branches = [
+                (sub, t) for sub, t in non_null if not (isinstance(sub, dict) and sub.get("type") == "null")
+            ]
+            if value_branches and all(get_origin(t) is Literal for _, t in value_branches):
+                merged = _merge_literals([t for _, t in value_branches])
+                return merged | None if has_null else merged
+            if non_null:
+                first_sub, first_type = non_null[0]
+                if get_origin(first_type) is Literal and isinstance(first_sub, dict):
+                    # Another branch admits values outside this enum, so keep the branch's
+                    # base type (as before enums were supported) instead of the narrower Literal.
+                    resolved_first = resolve_ref(first_sub)
+                    return parse_type({k: v for k, v in resolved_first.items() if k != "enum"})
+                return first_type
             return str
 
         effective_enum = s.get("enum")

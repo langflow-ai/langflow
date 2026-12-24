@@ -480,6 +480,16 @@ def _annotation_accepts_none(annotation: Any) -> bool:
     return False
 
 
+def _is_enum_annotation(annotation: Any) -> bool:
+    """Check if annotation is a ``Literal`` enum, alone or inside a union (e.g. ``Literal[...] | None``)."""
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return True
+    if origin is UnionType or origin is Union:
+        return any(get_origin(arg) is Literal for arg in get_args(annotation))
+    return False
+
+
 def _is_pydantic_model_type(annotation: Any) -> bool:
     """Check if annotation refers to a Pydantic BaseModel (possibly in Union with None)."""
     ann = annotation
@@ -591,7 +601,7 @@ def _normalize_arguments_for_mcp(
             if not (model_field.is_required() or field_name in arguments):
                 continue
             expected = _resolve_expected_type(model_field.annotation)
-            if get_origin(model_field.annotation) is Literal and _annotation_accepts_none(model_field.annotation):
+            if _is_enum_annotation(model_field.annotation) and _annotation_accepts_none(model_field.annotation):
                 result[field_name] = None
             elif expected in (list, dict, str) and model_field.is_required():
                 result[field_name] = [] if expected is list else ({} if expected is dict else "")

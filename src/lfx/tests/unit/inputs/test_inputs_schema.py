@@ -435,6 +435,45 @@ def test_schema_to_langflow_inputs_handles_enum_types_and_privacy():
     assert isinstance(inputs["mixed"], MessageTextInput)
 
 
+def test_schema_to_langflow_inputs_enum_inputs_are_not_tracked_in_telemetry():
+    schema = {
+        "type": "object",
+        "properties": {
+            "retries": {"enum": [1, 2, 3]},
+            "flag": {"type": "boolean", "enum": [True, False]},
+            "plain_count": {"type": "integer"},
+        },
+        "required": ["retries", "flag", "plain_count"],
+    }
+    model = create_input_schema_from_json_schema(schema)
+    inputs = {inp.name: inp for inp in schema_to_langflow_inputs(model)}
+
+    assert isinstance(inputs["retries"], IntInput)
+    assert inputs["retries"].track_in_telemetry is False
+    assert isinstance(inputs["flag"], BoolInput)
+    assert inputs["flag"].track_in_telemetry is False
+    # Ordinary (non-enum) inputs keep their widget's default.
+    assert inputs["plain_count"].track_in_telemetry is IntInput.model_fields["track_in_telemetry"].default
+
+
+def test_schema_to_langflow_inputs_multi_branch_enum_becomes_one_dropdown():
+    schema = {
+        "type": "object",
+        "properties": {
+            "choice": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string", "enum": ["b"]}]},
+            "other": {"type": "string"},
+        },
+        "required": ["choice", "other"],
+    }
+    model = create_input_schema_from_json_schema(schema)
+    inputs = {inp.name: inp for inp in schema_to_langflow_inputs(model)}
+
+    assert isinstance(inputs["choice"], DropdownInput)
+    assert inputs["choice"].options == ["a", "b"]
+    # Unrelated fields are still generated.
+    assert isinstance(inputs["other"], MessageTextInput)
+
+
 def test_resolve_input_type_unwraps_typing_union_literal():
     # Python 3.11 produces typing.Union for Literal[...] | None rather than types.UnionType.
     lf_cls, is_list, options = _resolve_input_type(Union[Literal["a", "b"], None], required=False)  # noqa: UP007
