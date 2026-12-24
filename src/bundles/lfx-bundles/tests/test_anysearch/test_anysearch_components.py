@@ -312,6 +312,7 @@ class TestAnySearchSearch:
         assert updated["sub_domain"]["options"] == []
         assert updated["sub_domain"]["value"] == ""
 
+
 @pytest.mark.unit
 class TestAnySearchDirectory:
     async def test_directory_component_reads_domains_and_sub_domains(self) -> None:
