@@ -336,6 +336,31 @@ class TestWaitForFlush:
         tracer._flush_task = asyncio.create_task(fake_flush())
         await tracer.wait_for_flush()
         assert completed == [True]
+        assert tracer._flush_task is None
+        await tracer.wait_for_flush()
+        assert completed == [True]
+
+    @pytest.mark.asyncio
+    async def test_wait_for_flush_preserves_newer_task(self):
+        tracer = _make_tracer()
+
+        async def schedule_next_flush():
+            tracer._flush_task = asyncio.create_task(asyncio.sleep(0))
+
+        tracer._flush_task = asyncio.create_task(schedule_next_flush())
+        await tracer.wait_for_flush()
+        assert tracer._flush_task is not None
+        await tracer.wait_for_flush()
+        assert tracer._flush_task is None
+
+    @pytest.mark.asyncio
+    async def test_wait_for_flush_propagates_cancellation_and_releases_task(self):
+        tracer = _make_tracer()
+        tracer._flush_task = asyncio.create_task(asyncio.Event().wait())
+        tracer._flush_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await tracer.wait_for_flush()
+        assert tracer._flush_task is None
 
     @pytest.mark.asyncio
     async def test_wait_for_flush_noop_when_no_task(self):
@@ -354,6 +379,7 @@ class TestWaitForFlush:
         tracer._flush_task = asyncio.create_task(failing_flush())
         # Should not raise
         await tracer.wait_for_flush()
+        assert tracer._flush_task is None
 
 
 # ---------------------------------------------------------------------------

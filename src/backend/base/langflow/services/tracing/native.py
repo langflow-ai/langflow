@@ -18,7 +18,7 @@ from lfx.log.logger import logger
 from typing_extensions import override
 
 from langflow.serialization.serialization import serialize
-from langflow.services.database.models.traces.model import SpanStatus, SpanType
+from langflow.services.database.models.traces.model import SpanKind, SpanStatus, SpanTable, SpanType, TraceTable
 from langflow.services.tracing.base import BaseTracer
 from langflow.services.tracing.span_sorting import (
     LANGFLOW_SPAN_NAMESPACE,
@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
     from langchain_classic.callbacks.base import BaseCallbackHandler
     from lfx.graph.vertex.base import Vertex
+    from sqlalchemy.ext.asyncio import AsyncSession
 
     from langflow.services.tracing.schema import Log
 
@@ -44,6 +45,35 @@ TYPE_MAP = {
     "parser": SpanType.PARSER,
     "agent": SpanType.AGENT,
 }
+
+
+async def _write_trace(session: AsyncSession, trace: TraceTable, spans: list[dict[str, Any]]) -> None:
+    """Write a trace and its ordered spans in the session's transaction."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+    dialect = session.bind.dialect.name if session.bind is not None else None
+    if dialect not in ("postgresql", "sqlite"):
+        await session.merge(trace)
+        for row in spans:
+            await session.merge(SpanTable(**row))
+        return
+
+    # A subflow can share the run ID with a concurrent first flush. Upsert the
+    # trace before the spans so both writers can persist their own children.
+    insert = pg_insert if dialect == "postgresql" else sqlite_insert
+    connection = await session.connection()
+    for model, rows in ((TraceTable, [trace.model_dump()]), (SpanTable, spans)):
+        if not rows:
+            continue
+        statement = insert(model)
+        upsert = statement.on_conflict_do_update(
+            index_elements=["id"],
+            set_={key: statement.excluded[key] for key in rows[0] if key != "id"},
+        )
+        # Separate parameter sets preserve parent-first order and allow the
+        # same span ID twice in one flush (the last update wins).
+        await connection.execute(upsert, rows)
 
 
 class NativeTracer(BaseTracer):
@@ -275,11 +305,18 @@ class NativeTracer(BaseTracer):
 
         Called by TracingService after end() to ensure database write completes.
         """
-        if self._flush_task is not None:
-            try:
-                await self._flush_task
-            except Exception as e:  # noqa: BLE001
-                logger.debug("Error waiting for flush: %s", e)
+        task = self._flush_task
+        if task is None:
+            return
+        try:
+            await task
+        except Exception as e:  # noqa: BLE001
+            logger.debug("Error waiting for flush: %s", e)
+        finally:
+            # The task's context points back to this tracer and its span data.
+            # A later flush may already have replaced the task we awaited.
+            if task.done() and self._flush_task is task:
+                self._flush_task = None
 
     def _finalize_pending_spans(self) -> None:
         """Force-complete spans that started but never received an end_trace.
@@ -315,8 +352,9 @@ class NativeTracer(BaseTracer):
         self._finalize_pending_spans()
         try:
             from lfx.services.deps import session_scope
+            from lfx.services.session import NoopSession as LfxNoopSession
 
-            from langflow.services.database.models.traces.model import SpanTable, TraceTable
+            from langflow.services.database.session import NoopSession
 
             try:
                 flow_uuid = UUID(self.flow_id)
@@ -350,6 +388,8 @@ class NativeTracer(BaseTracer):
             )
 
             async with session_scope() as session:
+                if isinstance(session, (NoopSession, LfxNoopSession)):
+                    return
                 trace = TraceTable(
                     id=self.trace_id,
                     name=self.trace_name,
@@ -361,30 +401,32 @@ class NativeTracer(BaseTracer):
                     total_latency_ms=total_latency_ms,
                     total_tokens=total_tokens,
                 )
-                await session.merge(trace)
 
                 # Pre-compute UUIDs and topologically sort so parents are inserted before children
                 # (required by PostgreSQL's immediate FK enforcement on span.parent_span_id → span.id).
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
 
-                for span_data, span_uuid, parent_uuid in resolved:
-                    span = SpanTable(
-                        id=span_uuid,
-                        trace_id=self.trace_id,
-                        parent_span_id=parent_uuid,
-                        name=span_data["name"],
-                        span_type=span_data["span_type"],
-                        status=span_data["status"],
-                        start_time=span_data["start_time"],
-                        end_time=span_data["end_time"],
-                        latency_ms=span_data["latency_ms"],
-                        inputs=span_data["inputs"],
-                        outputs=span_data["outputs"],
-                        error=span_data.get("error"),
-                        attributes=span_data.get("attributes") or {},
-                    )
-                    await session.merge(span)
+                rows = [
+                    {
+                        "id": span_uuid,
+                        "trace_id": self.trace_id,
+                        "parent_span_id": parent_uuid,
+                        "name": span_data["name"],
+                        "span_type": span_data["span_type"],
+                        "span_kind": SpanKind.INTERNAL,
+                        "status": span_data["status"],
+                        "start_time": span_data["start_time"],
+                        "end_time": span_data["end_time"],
+                        "latency_ms": span_data["latency_ms"],
+                        "inputs": span_data["inputs"],
+                        "outputs": span_data["outputs"],
+                        "error": span_data.get("error"),
+                        "attributes": span_data.get("attributes") or {},
+                    }
+                    for span_data, span_uuid, parent_uuid in resolved
+                ]
+                await _write_trace(session, trace, rows)
 
                 logger.debug("Flushed %d spans to database", len(self.completed_spans))
 
