@@ -17573,14 +17573,6 @@
         "lineCount": 1
       }
     ],
-    "src/bundles/lfx-bundles/src/lfx_bundles/sidehop/__init__.py": [
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 68,
-        "endColumn": 83,
-        "lineCount": 1
-      }
-    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/socialscrape/__init__.py": [
       {
         "rule": "missing-union-attribute",

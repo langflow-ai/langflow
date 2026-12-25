@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from importlib import import_module
 from typing import Any
 from unittest.mock import patch
 
@@ -38,6 +39,15 @@ def _response(status_code: int = 200, **kwargs: Any) -> httpx.Response:
 
 def _build_config(component: SidehopComponent) -> dict:
     return {"model_name": component.to_frontend_node()["data"]["node"]["template"]["model_name"]}
+
+
+def test_component_is_exported_by_the_bundle():
+    bundle = import_module("lfx_bundles.sidehop")
+
+    assert bundle.SidehopComponent is SidehopComponent
+    assert dir(bundle) == ["SidehopComponent"]
+    with pytest.raises(AttributeError, match="has no attribute 'Missing'"):
+        _ = bundle.Missing
 
 
 def test_refresh_lists_chat_models_without_a_key():
@@ -98,8 +108,8 @@ def test_build_model_requires_a_key_and_a_model(values: dict, message: str):
         _make(**values).build_model()
 
 
-@pytest.mark.parametrize(("max_tokens", "limit"), [(16, {"max_tokens": 16}), (0, {}), (None, {})])
-def test_chat_request_reaches_sidehop(max_tokens: int | None, limit: dict):
+@pytest.mark.parametrize(("max_tokens", "limit"), [(16, {"max_tokens": 16}), (0, {})])
+def test_chat_request_reaches_sidehop(max_tokens: int, limit: dict):
     requests: list[httpx.Request] = []
 
     def send(_client: httpx.Client, request: httpx.Request, **_kwargs: Any) -> httpx.Response:

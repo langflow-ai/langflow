@@ -1,4 +1,5 @@
-const SvgSidehop = (props) => (
+// The logo keeps its own dark background, so it looks the same in both themes.
+const SvgSidehop = ({ isDark: _isDark = false, ...props }) => (
   <svg
     xmlns="http://www.w3.org/2000/svg"
     width="1em"
