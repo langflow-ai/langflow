@@ -482,9 +482,9 @@ async def test_deletion_never_follows_reused_name_to_a_new_uuid(
     replacement = None
     replacement_memory = None
 
-    async def delete_then_recreate(record):
+    async def delete_then_recreate(record, **kwargs):
         nonlocal replacement, replacement_memory
-        await original_delete(record)
+        await original_delete(record, **kwargs)
         if record.id != old.id or replacement is not None:
             return
         # Deterministically interleave a second completed delete and name reuse
