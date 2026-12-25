@@ -1,6 +1,7 @@
 import functools
 import platform
-from contextlib import contextmanager
+import tempfile
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -141,11 +142,39 @@ def set_secure_permissions(file_path: Path) -> None:
 def write_secret_to_file(path: Path, value: str) -> None:
     if not _keys_persisted.get():
         return
+    with suppress(OSError, ValueError):
+        if read_secret_from_file(path) == value:
+            # A write empties the file first, and a process that reads it then generates a key.
+            _restrict_kept_secret_file(path)
+            return
     path.write_text(value, encoding="utf-8")
     try:
         set_secure_permissions(path)
     except Exception:  # noqa: BLE001
         logger.exception("Failed to set secure permissions on secret key")
+
+
+def create_secret_file(path: Path, value: str) -> str:
+    """Save a generated secret, unless path already holds one, and return the one in use.
+
+    Processes that start together on an empty CONFIG_DIR each generate a secret. The first
+    to link its finished file to path wins, and the others use the secret they find there.
+    """
+    if not _keys_persisted.get():
+        return value
+    with (
+        suppress(OSError, NotImplementedError),
+        tempfile.NamedTemporaryFile("w", encoding="utf-8", prefix=f".{path.name}.", dir=path.parent) as file,
+    ):
+        file.write(value)
+        file.flush()
+        path.hardlink_to(file.name)  # fails if path exists
+    if path.exists() and (secret := read_secret_from_file(path)):
+        _restrict_kept_secret_file(path)
+        return secret
+    # The file is empty, or this filesystem has no hard links.
+    write_secret_to_file(path, value)
+    return value
 
 
 def read_secret_from_file(path: Path) -> str:
