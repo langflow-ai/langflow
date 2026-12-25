@@ -148,12 +148,10 @@ class PaidApiCaller(Component):
         return retried.text
 ```
 
-To *create* the `payment_proof` value, use a MIT-licensed x402 payment client
-such as [`feeless402`](https://pypi.org/project/feeless402/) (`pip install
-feeless402; nano-pay init`). It signs a Nano send block locally, returns the
-v1 `X-PAYMENT` / v2 `PAYMENT-SIGNATURE` header value, and — with `prework`
-— keeps steady-state payments sub-second. The canonical [x402 reference
-client](https://github.com/coinbase/x402) documents the same pattern.
+To *create* the `payment_proof` value, use an x402 payment client for the
+rail the seller names in `accepts[]`: it signs the payment and returns the
+v1 `X-PAYMENT` / v2 `PAYMENT-SIGNATURE` header value. The canonical [x402 reference
+client](https://github.com/coinbase/x402) documents the pattern.
 
 x402 is rail-agnostic — the `accepts[]` envelope names a scheme, network and asset. A feeless, instant rail like Nano (XNO) keeps sub-cent per-call payments practical for both the tool seller and the agent buyer, with no gas and no merchant account. But the pattern works the same for any rail the seller lists.
 
