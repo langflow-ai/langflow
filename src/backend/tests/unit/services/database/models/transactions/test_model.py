@@ -16,15 +16,26 @@ class _NestedPayload(BaseModel):
     code: str
 
 
+def test_writer_reuses_only_the_owned_snapshot_of_plain_json(monkeypatch):
+    monkeypatch.setattr(model, "get_max_text_length", lambda: 16)
+    monkeypatch.setattr(model, "get_max_items_length", lambda: 2)
+    source = {"items": [{"name": "x" * 16}, 2]}
+    tx = TransactionBase(flow_id=uuid.uuid4(), vertex_id="vertex", inputs=source, status="success")
+    row = transaction_writer_row(tx)
+    assert row["inputs"] is tx.inputs
+    source["items"][0]["name"] = "mutated"
+    assert row["inputs"] == {"items": [{"name": "x" * 16}, 2]}
+
+
 @pytest.mark.parametrize(
     "payload",
     [
         None,
         {},
         {"items": [{"number": 3, "ok": False, "float": 3.7, "value": None}], "label": "visible"},
-        {"api_key": "short", "body": [{"db_password": "sample-long-value", "code": "omit"}]},
+        {"api_key": "short", "body": [{"db_password": "long-test-value", "code": "omit"}]},  # pragma: allowlist secret
         {"body": ({"nestedToken": "short", "code": "omit"},)},
-        {"body": _NestedPayload(api_key="short", code="omit")},
+        {"body": _NestedPayload(api_key="short", code="omit")},  # pragma: allowlist secret
         {"body": {"nested": ["x" * 50, "y", "z", "overflow"]}},
         {"values": [float("nan"), float("inf"), float("-inf")]},
         {"nested": {"value": datetime(2025, 1, 1, tzinfo=timezone.utc), "id": uuid.UUID(int=1)}},
