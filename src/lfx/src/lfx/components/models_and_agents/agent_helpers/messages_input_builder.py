@@ -7,7 +7,7 @@ helper performs the conversion.
 
 from collections.abc import Iterable
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from lfx.log.logger import logger
 from lfx.schema.data import Data
@@ -32,6 +32,8 @@ def build_initial_messages(
             converted = _safe_to_lc_message(item)
             if converted is not None:
                 messages.append(converted)
+        # Anthropic rejects system messages that come after the first turn.
+        messages.sort(key=lambda message: not isinstance(message, SystemMessage))
 
     if not _append_input(messages, input_value):
         # No fresh user turn: inject a deterministic prompt — blank content or a tail
@@ -72,7 +74,7 @@ def _append_input(messages: list[BaseMessage], input_value: Message | str | None
         if _has_blank_text(input_value) and not getattr(input_value, "files", None):
             return False
         lc_message = input_value.to_lc_message()
-        if isinstance(lc_message, AIMessage):
+        if isinstance(lc_message, (AIMessage, SystemMessage)):
             lc_message = HumanMessage(content=lc_message.content)
         messages.append(lc_message)
         return True

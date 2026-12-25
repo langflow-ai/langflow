@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, cast
 from langchain_classic.agents import AgentExecutor, BaseMultiActionAgent, BaseSingleActionAgent
 from langchain_classic.agents.agent import RunnableAgent
 from langchain_core.callbacks.base import BaseCallbackHandler
-from langchain_core.messages import BaseMessage, HumanMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable
 
 from lfx.base.agents.callback import AgentAsyncHandler
@@ -154,6 +154,8 @@ class LCAgentComponent(Component):
             lc_message = value.to_lc_message()
             messages.append(lc_message)
 
+        # Anthropic rejects system messages that come after the first turn.
+        messages.sort(key=lambda message: not isinstance(message, SystemMessage))
         return messages
 
     async def run_agent(

@@ -17,7 +17,7 @@ def _as_user_turn(message: BaseMessage) -> BaseMessage:
     end on a model turn, which Gemini rejects with 400 "Requests ending with a model
     turn are not supported".
     """
-    if isinstance(message, AIMessage):
+    if isinstance(message, (AIMessage, SystemMessage)):
         return HumanMessage(content=message.content)
     return message
 

@@ -6,7 +6,7 @@ imported by other components — if a second consumer ever appears, move it up t
 """
 
 import pytest
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from lfx.components.models_and_agents.agent_helpers.messages_input_builder import (
     build_initial_messages,
 )
@@ -281,6 +281,25 @@ def test_should_end_with_human_turn_when_ai_sender_input_follows_history() -> No
     assert isinstance(messages[0], HumanMessage)
     assert isinstance(messages[-1], HumanMessage), "request must never end with a model turn"
     assert _content_text(messages[-1]) == "Idea: an AI-powered plant sitter."
+
+
+def test_should_move_system_messages_in_history_to_the_front() -> None:
+    """Anthropic rejects a system message that follows a user turn."""
+    history = [
+        Message(text="hello", sender=MESSAGE_SENDER_USER),
+        Message(text="be brief", sender="System"),
+        Message(text="hi", sender=MESSAGE_SENDER_AI),
+    ]
+
+    messages = build_initial_messages(input_value="bye", chat_history=history)
+
+    assert [type(message) for message in messages] == [SystemMessage, HumanMessage, AIMessage, HumanMessage]
+
+
+def test_should_send_a_system_sender_input_as_a_user_turn() -> None:
+    messages = build_initial_messages(input_value=Message(text="hi", sender="System"), chat_history=None)
+
+    assert [type(message) for message in messages] == [HumanMessage]
 
 
 def test_should_skip_malformed_chat_history_items_without_crashing_the_turn() -> None:
