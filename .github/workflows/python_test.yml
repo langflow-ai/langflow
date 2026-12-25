@@ -283,17 +283,18 @@ jobs:
           url="https://pypi.org/pypi/langflow-base/json"
 
           status=$(curl -sS -o "$RUNNER_TEMP/langflow-base-pypi.json" -w "%{http_code}" "$url")
+          version_released=false
           if [ "$status" = "404" ]; then
-            last_released_version=""
+            version_released=false
           elif [ "$status" != "200" ]; then
             echo "Failed to fetch langflow-base releases: HTTP $status"
             cat "$RUNNER_TEMP/langflow-base-pypi.json"
             exit 1
-          else
-            last_released_version=$(jq -r '.releases | keys[]' "$RUNNER_TEMP/langflow-base-pypi.json" | sort -V | tail -n 1)
+          elif jq -e --arg v "$version" '.releases | has($v) and (.[$v] | length > 0)' "$RUNNER_TEMP/langflow-base-pypi.json" >/dev/null; then
+            version_released=true
           fi
 
-          if [ "$version" != "$last_released_version" ]; then
+          if [ "$version_released" != "true" ]; then
             echo "Version $version has not been released yet. Skipping the rest of the job."
             echo skipped=true >> "$GITHUB_OUTPUT"
             exit 0
@@ -325,9 +326,11 @@ jobs:
           kill $SERVER_PID || (echo "Failed to terminate the server" && exit 1)
           sleep 20 # give the server some time to terminate
           # Check if the server is still running
-          if kill -0 $SERVER_PID 2>/dev/null; then
+          if kill -0 "$SERVER_PID" 2>/dev/null; then
             echo "Failed to terminate the server"
-            exit 0
+            kill -9 "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit 1
           else
             echo "Server terminated successfully"
           fi
