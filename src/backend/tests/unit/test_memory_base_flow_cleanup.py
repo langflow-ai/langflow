@@ -320,6 +320,7 @@ async def test_cancel_active_jobs_does_not_open_a_second_session(monkeypatch):
 def _fake_backend(*, delete_error: Exception | None = None, connection_ok: bool = True) -> MagicMock:
     backend = MagicMock()
     backend.ensure_ready = AsyncMock()
+    backend.missing_data_error = AsyncMock(return_value=None)
     backend.delete_collection = AsyncMock(side_effect=delete_error)
     backend.test_connection = AsyncMock(return_value=TestConnectionResult(ok=connection_ok, message="probe"))
     backend.teardown = AsyncMock()

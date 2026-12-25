@@ -39,6 +39,9 @@ class _RemoteStore:
                     msg = "connection refused"
                     raise ConnectionError(msg)
 
+            async def missing_data_error(self) -> None:
+                return None
+
             async def delete_collection(self) -> None:
                 store.deleted.append((kb_name, backend_config))
 
