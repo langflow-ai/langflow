@@ -931,20 +931,21 @@ class SaveToFileComponent(Component):
         # Create temporary file
         import tempfile
 
-        with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", suffix=f".{file_format}", delete=False
-        ) as temp_file:
-            temp_file.write(content)
-            temp_file_path = temp_file.name
-
+        temp_file_path: str | None = None
         try:
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", suffix=f".{file_format}", delete=False
+            ) as temp_file:
+                temp_file_path = temp_file.name
+                temp_file.write(content)
+
             # Upload to S3
             s3_client.upload_file(temp_file_path, bucket_name, file_path)
             s3_url = f"s3://{bucket_name}/{file_path}"
             return Message(text=f"File successfully uploaded to {s3_url}")
         finally:
-            # Clean up temp file
-            if Path(temp_file_path).exists():
+            # Clean up temp file, also when writing it failed
+            if temp_file_path and Path(temp_file_path).exists():
                 Path(temp_file_path).unlink()
 
     async def _save_to_google_drive(self) -> Message:
@@ -978,16 +979,17 @@ class SaveToFileComponent(Component):
 
         # Create temporary file
         file_path = f"{self.file_name}.{file_format}"
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            suffix=f".{file_format}",
-            delete=False,
-        ) as temp_file:
-            temp_file.write(content)
-            temp_file_path = temp_file.name
-
+        temp_file_path: str | None = None
         try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                suffix=f".{file_format}",
+                delete=False,
+            ) as temp_file:
+                temp_file_path = temp_file.name
+                temp_file.write(content)
+
             # Upload to Google Drive
             # Note: We skip explicit folder verification since it requires broader permissions.
             # If the folder doesn't exist or isn't accessible, the create() call will fail with a clear error.
@@ -1011,8 +1013,8 @@ class SaveToFileComponent(Component):
             file_url = f"https://drive.google.com/file/d/{file_id}/view"
             return Message(text=f"File successfully uploaded to Google Drive: {file_url}")
         finally:
-            # Clean up temp file
-            if Path(temp_file_path).exists():
+            # Clean up temp file, also when writing it failed
+            if temp_file_path and Path(temp_file_path).exists():
                 Path(temp_file_path).unlink()
 
     async def _save_to_google_apps(self, drive_service, credentials, content: str, app_type: str) -> Message:
