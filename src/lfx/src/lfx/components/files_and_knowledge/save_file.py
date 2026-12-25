@@ -17,6 +17,7 @@ from lfx.custom import Component
 from lfx.inputs import SortableListInput
 from lfx.inputs.inputs import DataFrameInput
 from lfx.io import BoolInput, DropdownInput, SecretStrInput, StrInput
+from lfx.log.logger import logger
 from lfx.schema import Data, DataFrame, Message
 from lfx.services.deps import get_settings_service, get_storage_service, session_scope
 from lfx.template.field.base import Output
@@ -843,6 +844,16 @@ class SaveToFileComponent(Component):
         final_path = Path.cwd() / file_path if not file_path.is_absolute() else file_path
         return Message(text=f"{confirmation} at {final_path}")
 
+    @staticmethod
+    def _delete_temp_file(temp_file_path: str | None) -> None:
+        """Delete the local copy of an upload, without hiding the result of the upload if that fails."""
+        if temp_file_path is None:
+            return
+        try:
+            Path(temp_file_path).unlink(missing_ok=True)
+        except OSError as e:
+            logger.warning("Could not delete the temporary file %s: %s", temp_file_path, e)
+
     async def _save_to_aws(self) -> Message:
         """Save file to AWS S3 using S3 functionality."""
         import os
@@ -945,8 +956,7 @@ class SaveToFileComponent(Component):
             return Message(text=f"File successfully uploaded to {s3_url}")
         finally:
             # Clean up temp file, also when writing it failed
-            if temp_file_path and Path(temp_file_path).exists():
-                Path(temp_file_path).unlink()
+            self._delete_temp_file(temp_file_path)
 
     async def _save_to_google_drive(self) -> Message:
         """Save file to Google Drive using Google Drive functionality."""
@@ -1014,8 +1024,7 @@ class SaveToFileComponent(Component):
             return Message(text=f"File successfully uploaded to Google Drive: {file_url}")
         finally:
             # Clean up temp file, also when writing it failed
-            if temp_file_path and Path(temp_file_path).exists():
-                Path(temp_file_path).unlink()
+            self._delete_temp_file(temp_file_path)
 
     async def _save_to_google_apps(self, drive_service, credentials, content: str, app_type: str) -> Message:
         """Save content to Google Apps (Slides or Docs)."""

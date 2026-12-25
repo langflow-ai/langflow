@@ -446,13 +446,8 @@ class TestSaveToFileComponent(ComponentTestBaseWithoutClient):
         assert key == f"files/{user_id}/report.txt"
         assert "my-bucket" in result.text
 
-    @pytest.mark.asyncio
-    @pytest.mark.usefixtures("fake_googleapiclient")
-    @pytest.mark.parametrize("location", ["AWS", "Google Drive"])
-    async def test_cloud_save_removes_the_temp_file_when_writing_it_fails(
-        self, component_class, monkeypatch, tmp_path, location
-    ):
-        """A full disk must not leave part of the content, which also keeps the disk full."""
+    @staticmethod
+    async def _cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location):
         create_temp_file = tempfile.NamedTemporaryFile
 
         def create_on_full_disk(*args, **kwargs):
@@ -493,7 +488,31 @@ class TestSaveToFileComponent(ComponentTestBaseWithoutClient):
         ):
             await component.save_to_file()
 
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_googleapiclient")
+    @pytest.mark.parametrize("location", ["AWS", "Google Drive"])
+    async def test_cloud_save_removes_the_temp_file_when_writing_it_fails(
+        self, component_class, monkeypatch, tmp_path, location
+    ):
+        """A full disk must not leave part of the content, which also keeps the disk full."""
+        await self._cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location)
+
         assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_googleapiclient")
+    @pytest.mark.parametrize("location", ["AWS", "Google Drive"])
+    async def test_cloud_save_keeps_the_write_error_when_the_temp_file_cannot_be_deleted(
+        self, component_class, monkeypatch, tmp_path, location
+    ):
+        """The user must see why the save failed, and the log must name the file that is left."""
+        monkeypatch.setattr(Path, "unlink", MagicMock(side_effect=PermissionError("denied")))
+
+        with patch("lfx.components.files_and_knowledge.save_file.logger") as mock_logger:
+            await self._cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location)
+
+        mock_logger.warning.assert_called_once()
+        assert str(next(tmp_path.iterdir())) in mock_logger.warning.call_args.args
 
     @pytest.mark.asyncio
     async def test_save_message_to_html(self, component_class):
