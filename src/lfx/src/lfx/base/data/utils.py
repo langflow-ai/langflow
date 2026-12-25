@@ -65,7 +65,8 @@ def parse_structured_text(text: str, file_path: str) -> str | dict | list:
     Returns:
         Parsed content (dict/list for JSON, dict for YAML, str for XML)
     """
-    if file_path.endswith(".json"):
+    lower_path = file_path.lower()
+    if lower_path.endswith(".json"):
         loaded_json = orjson.loads(text)
         if isinstance(loaded_json, dict):
             loaded_json = {k: normalize_text(v) if isinstance(v, str) else v for k, v in loaded_json.items()}
@@ -73,10 +74,10 @@ def parse_structured_text(text: str, file_path: str) -> str | dict | list:
             loaded_json = [normalize_text(item) if isinstance(item, str) else item for item in loaded_json]
         return orjson.dumps(loaded_json).decode("utf-8")
 
-    if file_path.endswith((".yaml", ".yml")):
+    if lower_path.endswith((".yaml", ".yml")):
         return yaml.safe_load(text)
 
-    if file_path.endswith(".xml"):
+    if lower_path.endswith(".xml"):
         xml_element = ElementTree.fromstring(text)
         return ElementTree.tostring(xml_element, encoding="unicode")
 
@@ -396,9 +397,10 @@ def parse_local_text_file_to_data(file_path: str, *, silent_errors: bool, encodi
     """
     metadata = {}
     try:
-        if file_path.endswith(".pdf"):
+        lower_path = file_path.lower()
+        if lower_path.endswith(".pdf"):
             text = parse_pdf_to_text(file_path)
-        elif file_path.endswith(".docx"):
+        elif lower_path.endswith(".docx"):
             text = read_docx_file(file_path)
         else:
             text, selected = _read_text_file_with_encoding(file_path, encoding=encoding)
@@ -426,9 +428,10 @@ async def parse_text_file_to_data_async(
     """
     metadata = {}
     try:
-        if file_path.endswith(".pdf"):
+        lower_path = file_path.lower()
+        if lower_path.endswith(".pdf"):
             text = await parse_pdf_to_text_async(file_path)
-        elif file_path.endswith(".docx"):
+        elif lower_path.endswith(".docx"):
             text = await read_docx_file_async(file_path)
         else:
             # Text files - read directly, no temp file needed
