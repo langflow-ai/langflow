@@ -142,6 +142,27 @@ def test_delivers_all_three_signals_to_a_live_endpoint(monkeypatch):
 
 @requires_otel
 @pytest.mark.usefixtures("clean_otel_env")
+def test_the_logs_probe_runs_without_the_exporter_names_sdk_1_46_removed(monkeypatch):
+    """lfx[otel] allows opentelemetry-sdk up to 2.0, and 1.46 dropped the pre-1.39 log exporter names.
+
+    Hiding them here makes an older lockfile behave like a fresh install, where the logs probe
+    used to fail with an ImportError and the doctor blamed the endpoint.
+    """
+    from opentelemetry.sdk._logs import export
+
+    for old_name in ("InMemoryLogExporter", "ConsoleLogExporter", "LogExporter", "LogExportResult"):
+        monkeypatch.delattr(export, old_name, raising=False)
+
+    with _CollectorStub(status=200) as collector:
+        monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", collector.endpoint)
+        logs = _by_signal(run_doctor(timeout=5))["logs"]
+
+        assert logs.status == OK, logs.detail
+        assert collector.body_length("/v1/logs") > 0
+
+
+@requires_otel
+@pytest.mark.usefixtures("clean_otel_env")
 def test_a_sampler_that_drops_the_probe_is_not_reported_as_delivered(monkeypatch):
     """A non-recording probe span means nothing was sent, and OK there is the worst failure mode.
 
@@ -246,13 +267,14 @@ def test_every_failure_names_the_endpoint_and_protocol(monkeypatch):
 def test_an_unbuildable_exporter_is_reported_with_its_route(monkeypatch):
     """The other failure branch: the exporter cannot even be constructed.
 
-    The gRPC exporters reject a malformed timeout during construction. HTTP exporters now
-    warn and use their default timeout instead. The failure must name the endpoint, protocol
-    and underlying error before any probe payload exists.
+    The gRPC exporters reject an unknown compression during construction. (A malformed timeout
+    no longer does: HTTP exporters warn and use their default, and so do gRPC ones since
+    opentelemetry-sdk 1.46.) The failure must name the endpoint, protocol and underlying error
+    before any probe payload exists.
     """
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://127.0.0.1:4318")
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_PROTOCOL", "grpc")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TIMEOUT", "abc")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "abc")
 
     report = run_doctor()
 

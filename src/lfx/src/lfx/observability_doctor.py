@@ -321,9 +321,11 @@ def _probe_logs(resource):
     """One real log record, emitted through a throwaway logger provider."""
     from opentelemetry._logs import SeverityNumber
     from opentelemetry.sdk._logs import LoggerProvider
-    from opentelemetry.sdk._logs.export import InMemoryLogExporter, SimpleLogRecordProcessor
+    from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogRecordProcessor
 
-    sink = InMemoryLogExporter()
+    # InMemoryLogRecordExporter is the name since opentelemetry-sdk 1.39. 1.46 removed the old
+    # InMemoryLogExporter alias, which made every logs check fail with an ImportError.
+    sink = InMemoryLogRecordExporter()
     provider = LoggerProvider(resource=resource, shutdown_on_exit=False)
     provider.add_log_record_processor(SimpleLogRecordProcessor(sink))
     provider.get_logger(PROBE_NAME).emit(
@@ -398,7 +400,7 @@ def _check_signal(signal: str, resource, timeout: float | None) -> SignalReport:
         )
     except Exception as exc:  # noqa: BLE001
         # Endpoint and protocol belong on every failure line, not only the ones that reached the
-        # wire: a malformed gRPC OTEL_EXPORTER_OTLP_TIMEOUT raises before any request exists, and
+        # wire: an unknown gRPC OTEL_EXPORTER_OTLP_COMPRESSION raises before any request exists, and
         # "which end is wrong" is still the question. (A bad certificate path does not: both
         # transports construct fine and fail later, which the export branch below covers.)
         report.status = FAILED
