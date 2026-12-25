@@ -16,31 +16,34 @@ buy tool access in flow instead of stopping at every paid endpoint.
 ## How x402 works
 
 `x402` is a request-for-payment pattern. A server that offers a paid endpoint
-answers an unpaid request like this (v2 envelope):
+answers an unpaid request with a `PaymentRequired` object (x402 v2). This
+example offers the `exact` scheme on Nano mainnet; `network` is a CAIP-2 id
+and `amount` is an integer string in the asset's smallest unit (for XNO, raw:
+1 XNO = 10^30 raw, so this is 0.0012 XNO):
 
 ```http
 HTTP/1.1 402 Payment Required
 Content-Type: application/json
-PAYMENT-REQUIRED: v2; scheme=exact; network=nano; asset=XNO; amount=1200000000000000000000000000000; payTo=nano_1...
+PAYMENT-REQUIRED: eyJ4NDAyVmVyc2lvbiI6IDIsICJhY2NlcHRzIjogW3sic2NoZW1lIjogImV4YWN0IiwgIm5ldHdvcmsiOiAibmFubzptYWlubmV0IiwgImFzc2V0IjogIlhOTyIsICJhbW91bnQiOiAiMTIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCIsICJwYXlUbyI6ICJuYW5vXzEuLi4iLCAibWF4VGltZW91dFNlY29uZHMiOiAxMjB9XX0=
 
 {
-  "reason": "Payment required",
+  "x402Version": 2,
   "accepts": [
     {
       "scheme": "exact",
-      "network": "nano",
+      "network": "nano:mainnet",
       "asset": "XNO",
-      "amount": "1200000000000000000000000000000",
-      "decimals": 30,
-      "payTo": "nano_1..."
+      "amount": "1200000000000000000000000000",
+      "payTo": "nano_1...",
+      "maxTimeoutSeconds": 120
     }
   ]
 }
 ```
 
-The `accepts[]` array lists the payment methods the seller accepts, and the
-`PAYMENT-REQUIRED` header (v2) carries the same requirement so a client can
-read it without parsing the body. The caller picks one method, creates the
+The `accepts[]` array lists the payment methods the seller accepts. In v2 the
+`PAYMENT-REQUIRED` header carries the same `PaymentRequired` object as
+base64-encoded JSON, so a client can read it without parsing the body. The caller picks one method, creates the
 payment to the listed `payTo` address, and retries the original request with a
 proof header. The flow is documented by the [x402 specification](https://x402.org)
 and by sellers and wallets such as [OpenSea's x402 docs](https://docs.opensea.io/docs/x402)
@@ -70,6 +73,8 @@ header, completes the payment when a value is returned, and never moves money on
 a malformed response:
 
 ```python
+import base64
+import binascii
 import json
 import httpx
 from lfx.custom.custom_component.component import Component
@@ -86,19 +91,18 @@ def _read_accepts(resp: httpx.Response) -> list:
     except (ValueError, json.JSONDecodeError):
         pass  # non-JSON body; fall back to the header
 
-    hdr = resp.headers.get("PAYMENT-REQUIRED", "")
     if isinstance(body_accepts, list) and body_accepts:
         return body_accepts
-    if hdr.startswith("v2"):
+    # v2: the header is the same PaymentRequired object, base64-encoded JSON.
+    hdr = resp.headers.get("PAYMENT-REQUIRED", "")
+    if hdr:
         try:
-            params = dict(
-                (k.strip(), v.strip())
-                for k, v in (p.split("=", 1) for p in hdr.split(";")[1:] if "=" in p)
-            )
-            return [params]
-        except ValueError:
+            decoded = json.loads(base64.b64decode(hdr, validate=True))
+        except (ValueError, binascii.Error):
             return []
-    return body_accepts if isinstance(body_accepts, list) else []
+        accepts = decoded.get("accepts") if isinstance(decoded, dict) else None
+        return accepts if isinstance(accepts, list) else []
+    return []
 
 
 class PaidApiCaller(Component):
