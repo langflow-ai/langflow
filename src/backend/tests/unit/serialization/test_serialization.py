@@ -138,6 +138,20 @@ class TestSerializationHypothesis:
         result: dict = serialize(model)
         assert result == {"name": "test", "value": value}
 
+    def test_list_subclass_with_iterator_protocol_is_not_consumed(self) -> None:
+        class StreamList(list):
+            def __iter__(self):
+                return self
+
+            def __next__(self):
+                if not self:
+                    raise StopIteration
+                return self.pop()
+
+        stream = StreamList(["pending"])
+        assert serialize({"stream": stream}) == {"stream": "Unconsumed Stream"}
+        assert next(stream) == "pending"
+
     def test_async_iterator_handling(self) -> None:
         async def async_gen():
             yield 1
