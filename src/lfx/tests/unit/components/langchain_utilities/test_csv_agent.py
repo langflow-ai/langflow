@@ -240,8 +240,25 @@ class TestCSVAgentComponent:
         """Test that cleanup silently handles errors for non-existent files."""
         component = component_class()
         component._temp_file_path = "/tmp/non_existent_file_xyz.csv"
-        # Should not raise an error
-        component._cleanup_temp_file()
+        with patch("lfx.components.langchain_utilities.csv_agent.logger") as mock_logger:
+            # Should not raise an error
+            component._cleanup_temp_file()
+
+        mock_logger.warning.assert_not_called()
+
+    def test_cleanup_temp_file_logs_a_failed_deletion(self, component_class, tmp_path):
+        """The copy holds the user's data, so nobody should believe that it is gone."""
+        component = component_class()
+        component._temp_file_path = str(tmp_path / "copy.csv")
+
+        with (
+            patch.object(Path, "unlink", side_effect=PermissionError("denied")),
+            patch("lfx.components.langchain_utilities.csv_agent.logger") as mock_logger,
+        ):
+            component._cleanup_temp_file()
+
+        mock_logger.warning.assert_called_once()
+        assert component._temp_file_path in mock_logger.warning.call_args.args
 
     def test_build_agent_response_with_local_file(self, component_class, model_value, mock_langchain_experimental):
         """Test build_agent_response with local CSV file."""

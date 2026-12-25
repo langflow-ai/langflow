@@ -1,4 +1,3 @@
-import contextlib
 import tempfile
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from lfx.inputs.inputs import (
     ModelInput,
 )
 from lfx.io import BoolInput, SecretStrInput, StrInput
+from lfx.log.logger import logger
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
 from lfx.services.tracing.base import callback_invocation_scope
@@ -262,5 +262,8 @@ class CSVAgentComponent(LCAgentComponent):
     def _cleanup_temp_file(self) -> None:
         """Clean up temporary file if one was created."""
         if hasattr(self, "_temp_file_path"):
-            with contextlib.suppress(Exception):
-                Path(self._temp_file_path).unlink()  # Ignore cleanup errors
+            try:
+                Path(self._temp_file_path).unlink(missing_ok=True)
+            except OSError as e:
+                # Not worth failing the run, but the copy holds the user's data
+                logger.warning("Could not delete the temporary copy %s of the CSV file: %s", self._temp_file_path, e)
