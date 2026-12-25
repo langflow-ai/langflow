@@ -10,7 +10,14 @@ import {
 import { usePatchProviderAccount } from "@/controllers/API/queries/deployment-provider-accounts/use-patch-provider-account";
 import { usePostProviderAccount } from "@/controllers/API/queries/deployment-provider-accounts/use-post-provider-account";
 import { useErrorAlert } from "../hooks/use-error-alert";
-import type { ProviderAccount, ProviderCredentials } from "../types";
+import {
+  DEPLOYMENT_PROVIDERS,
+  type DeploymentProvider,
+  FLY_PROVIDER_KEY,
+  getProviderKeyForType,
+  type ProviderAccount,
+  type ProviderCredentials,
+} from "../types";
 import ProviderCredentialsForm from "./provider-credentials-form";
 import ProviderModalIntro from "./provider-modal-intro";
 
@@ -37,6 +44,12 @@ export default function AddProviderModal({
   const [credentials, setCredentials] =
     useState<ProviderCredentials>(EMPTY_CREDENTIALS);
   const [isSaving, setIsSaving] = useState(false);
+  const [newProvider, setNewProvider] = useState<DeploymentProvider>(
+    DEPLOYMENT_PROVIDERS[0],
+  );
+  const isFly = provider
+    ? provider.provider_key === FLY_PROVIDER_KEY
+    : newProvider.type === "fly";
 
   const { mutateAsync: createProviderAccount } = usePostProviderAccount();
   const { mutateAsync: updateProviderAccount } = usePatchProviderAccount();
@@ -49,11 +62,17 @@ export default function AddProviderModal({
     typeof provider?.provider_data?.url === "string"
       ? provider.provider_data.url
       : "";
+  const providerOrgSlug =
+    typeof provider?.provider_data?.org_slug === "string"
+      ? provider.provider_data.org_slug
+      : "";
   const initialName = provider?.name ?? "";
   const canSave = isEditMode
     ? trimmedName !== "" &&
       (trimmedName !== initialName || trimmedApiKey !== "")
-    : trimmedName !== "" && trimmedApiKey !== "" && trimmedUrl !== "";
+    : trimmedName !== "" &&
+      trimmedApiKey !== "" &&
+      (isFly || trimmedUrl !== "");
 
   useEffect(() => {
     if (!open) return;
@@ -64,10 +83,12 @@ export default function AddProviderModal({
             provider_key: provider.provider_key,
             url: providerUrl,
             api_key: "",
+            org_slug: providerOrgSlug,
           }
         : EMPTY_CREDENTIALS,
     );
-  }, [open, provider, providerUrl]);
+    if (!provider) setNewProvider(DEPLOYMENT_PROVIDERS[0]);
+  }, [open, provider, providerUrl, providerOrgSlug]);
 
   function handleClose() {
     if (isSaving) return;
@@ -92,13 +113,19 @@ export default function AddProviderModal({
             : {}),
         });
       } else {
+        const trimmedOrgSlug = credentials.org_slug?.trim() ?? "";
         await createProviderAccount({
           name: trimmedName,
-          provider_key: credentials.provider_key,
-          provider_data: {
-            url: trimmedUrl,
-            api_key: trimmedApiKey,
-          },
+          provider_key: getProviderKeyForType(newProvider.type),
+          provider_data: isFly
+            ? {
+                api_key: trimmedApiKey,
+                ...(trimmedOrgSlug ? { org_slug: trimmedOrgSlug } : {}),
+              }
+            : {
+                url: trimmedUrl,
+                api_key: trimmedApiKey,
+              },
         });
       }
       setCredentials(EMPTY_CREDENTIALS);
@@ -126,11 +153,23 @@ export default function AddProviderModal({
         <DialogDescription className="sr-only">
           {provider
             ? `Configure environment ${provider.name}.`
-            : "Add a new watsonx Orchestrate environment."}
+            : "Add a new deployment environment."}
         </DialogDescription>
 
         <div className="flex flex-col gap-4 pt-2">
-          <ProviderModalIntro provider={provider} />
+          <ProviderModalIntro
+            provider={provider}
+            selectedProvider={newProvider}
+            onSelectProvider={(next) => {
+              if (next.id === newProvider.id) return;
+              // Credentials belong to one provider. Never carry a key over to another.
+              setCredentials((prev) => ({
+                ...EMPTY_CREDENTIALS,
+                name: prev.name,
+              }));
+              setNewProvider(next);
+            }}
+          />
 
           <ProviderCredentialsForm
             credentials={credentials}
@@ -138,6 +177,7 @@ export default function AddProviderModal({
             apiKeyRequired={!provider}
             urlRequired={!provider}
             urlReadOnly={!!provider}
+            variant={isFly ? "fly" : "watsonx"}
           />
         </div>
 

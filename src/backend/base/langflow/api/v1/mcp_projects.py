@@ -1808,6 +1808,9 @@ async def init_mcp_servers():
                         default_auth=get_default_project_auth_settings(settings_service.auth_settings, project_user),
                     )
                     reconciled_mcp_server = False
+                    was_open = persist_reason is not None and (
+                        stored_project_auth_type(project.auth_settings) == "none"
+                    )
 
                     try:
                         async with session.begin_nested():
@@ -1824,8 +1827,13 @@ async def init_mcp_servers():
                             )
                             if should_reconcile_project_server:
                                 from langflow.api.v1.projects_mcp_helpers import register_mcp_servers_for_project
+                                from langflow.api.v2.mcp import mcp_stdio_restricted_for_user
 
-                                if project_user is not None:
+                                # Registering for an owner who may not run stdio servers is refused, and that
+                                # would undo the auth change above and leave an open project open.
+                                if project_user is not None and not (
+                                    was_open and mcp_stdio_restricted_for_user(project_user, settings_service.settings)
+                                ):
                                     reconciled_mcp_server = await register_mcp_servers_for_project(
                                         project,
                                         target_auth_settings,

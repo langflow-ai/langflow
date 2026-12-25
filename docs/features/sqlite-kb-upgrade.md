@@ -173,7 +173,9 @@ Authenticated superuser endpoints expose status and exceptional recovery:
 - `POST /api/v1/knowledge-base-storage/migrations/{id}/retry`
 - `GET /api/v1/knowledge-base-storage/pending-cleanup`
 - `POST /api/v1/knowledge-base-storage/pending-cleanup/{kb_id}/retry` with
-  `{"expected_generation": <storage_generation from the inventory>}`
+  `{"expected_generation": <storage_generation from the inventory>}`. When the connected store
+  doesn't have the recorded chunks (today only MongoDB Atlas can tell), it returns 409 until
+  `"data_is_gone": true` confirms that they are gone and not on another cluster.
 - `POST /api/v1/knowledge-base-storage/attention/{kb_id}/detach` with
   `{"expected_generation": <storage_generation from the inventory>}`
 
