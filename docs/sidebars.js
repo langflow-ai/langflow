@@ -579,6 +579,7 @@ module.exports = {
             "Components/bundles-confluence",
             "Components/bundles-couchbase",
             "Components/bundles-cuga",
+            "Components/bundles-darkeye",
             "Components/bundles-datastax",
             "Components/bundles-deepseek",
             "Components/bundles-discord",
