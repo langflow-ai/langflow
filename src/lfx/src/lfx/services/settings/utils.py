@@ -1,4 +1,5 @@
 import functools
+import os
 import platform
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
@@ -147,11 +148,16 @@ def write_secret_to_file(path: Path, value: str) -> None:
             # A write empties the file first, and a process that reads it then generates a key.
             _restrict_kept_secret_file(path)
             return
-    path.write_text(value, encoding="utf-8")
-    try:
-        set_secure_permissions(path)
-    except Exception:  # noqa: BLE001
-        logger.exception("Failed to set secure permissions on secret key")
+    # Restrict the file before the new secret is in it: after the write, other accounts could read
+    # the secret until the chmod. Empty it last: a start that finds it empty saves a key of its own.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        try:
+            set_secure_permissions(path)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to set secure permissions on secret key")
+        file.truncate()
+        file.write(value)
 
 
 def create_secret_file(path: Path, value: str) -> str:

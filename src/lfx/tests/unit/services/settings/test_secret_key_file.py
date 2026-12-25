@@ -5,8 +5,9 @@ from pathlib import Path
 from threading import Barrier
 
 import pytest
+from lfx.services.settings import utils
 from lfx.services.settings.auth import AuthSettings
-from lfx.services.settings.utils import generate_rsa_key_pair, keys_not_persisted
+from lfx.services.settings.utils import generate_rsa_key_pair, keys_not_persisted, write_secret_to_file
 
 SAVED = "saved-" + "a" * 37
 OTHER = "other-" + "b" * 37
@@ -94,6 +95,28 @@ def test_provided_key_that_is_already_saved_is_not_rewritten(key_file, monkeypat
     assert key_file.stat().st_mtime_ns == 0
     if os.name != "nt":
         assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no Unix file modes")
+@pytest.mark.parametrize(("saved", "mode_before"), [("", 0o600), (OTHER, 0o644)])
+def test_key_is_written_after_the_file_is_restricted(key_file, monkeypatch, saved, mode_before):
+    if saved:
+        key_file.write_text(saved)
+        key_file.chmod(0o644)
+    restrict = utils.set_secure_permissions
+    before = []
+
+    def record_and_restrict(path):
+        before.append((path.read_text(), stat.S_IMODE(path.stat().st_mode)))
+        restrict(path)
+
+    monkeypatch.setattr(utils, "set_secure_permissions", record_and_restrict)
+
+    write_secret_to_file(key_file, SAVED)
+
+    assert before == [(saved, mode_before)]
+    assert key_file.read_text() == SAVED
+    assert stat.S_IMODE(key_file.stat().st_mode) == 0o600
 
 
 def test_keys_not_persisted_creates_no_key_files(key_file):
