@@ -52,6 +52,38 @@ def test_should_generate_id_and_keep_structured_content_in_sync_when_both_are_mi
     assert message.content[0]["id"] is None
 
 
+def test_should_not_duplicate_a_standard_tool_call_when_generating_its_id() -> None:
+    message = AIMessage(content_blocks=[{"type": "tool_call", "id": None, "name": "known_tool", "args": {}}])
+
+    result = ToolCallIDMiddleware().wrap_model_call(MagicMock(), MagicMock(return_value=message))
+
+    generated_id = result.tool_calls[0]["id"]
+    assert generated_id.startswith("call_")
+    assert result.content_blocks == result.tool_calls
+    assert message.content[0]["id"] is None
+
+
+def test_should_match_standard_and_native_tool_blocks_in_call_order() -> None:
+    message = AIMessage(
+        content=[
+            {"type": "tool_call", "id": "call_search", "name": "search", "args": {}},
+            {"type": "text", "text": "Checking the result"},
+            {"type": "tool_use", "id": None, "name": "check", "input": {}},
+        ],
+        tool_calls=[
+            {"type": "tool_call", "id": None, "name": "search", "args": {}},
+            {"type": "tool_call", "id": "call_check", "name": "check", "args": {}},
+        ],
+    )
+
+    result = ToolCallIDMiddleware().wrap_model_call(MagicMock(), MagicMock(return_value=message))
+
+    assert [call["id"] for call in result.tool_calls] == ["call_search", "call_check"]
+    assert result.content[1] == message.content[1]
+    assert result.content[2]["id"] == "call_check"
+    assert message.content[2]["id"] is None
+
+
 def test_should_preserve_response_identity_when_all_ids_are_valid() -> None:
     message = AIMessage(
         content="",
