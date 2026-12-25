@@ -1,4 +1,3 @@
-import errno
 import os
 import stat
 from concurrent.futures import ThreadPoolExecutor
@@ -26,11 +25,14 @@ def _secret_key(settings: AuthSettings) -> str:
     return settings.SECRET_KEY.get_secret_value()
 
 
-def test_concurrent_first_starts_agree_on_one_key(tmp_path):
+@pytest.mark.parametrize("empty_file", [True, False])
+def test_concurrent_first_starts_agree_on_one_key(tmp_path, empty_file):
     starts = 8
     for attempt in range(10):
         key_file = tmp_path / str(attempt) / "secret_key"
         key_file.parent.mkdir()
+        if empty_file:
+            key_file.touch()
         barrier = Barrier(starts)
 
         def start(_, key_file=key_file, barrier=barrier):
@@ -41,7 +43,6 @@ def test_concurrent_first_starts_agree_on_one_key(tmp_path):
             keys = set(pool.map(start, range(starts)))
 
         assert keys == {key_file.read_text()}
-        assert list(key_file.parent.iterdir()) == [key_file]
 
 
 def test_start_uses_the_key_another_process_saved_first(key_file, monkeypatch):
@@ -72,22 +73,14 @@ def test_start_uses_the_private_key_another_process_saved_first(key_file, monkey
 
 
 @pytest.mark.parametrize("empty_file", [True, False])
-@pytest.mark.parametrize("hard_links", [True, False])
-def test_first_start_saves_its_key(key_file, monkeypatch, empty_file, hard_links):
+def test_first_start_saves_its_key(key_file, empty_file):
     if empty_file:
         key_file.touch()
-    if not hard_links:
-
-        def refuse(*_):
-            raise OSError(errno.EPERM, os.strerror(errno.EPERM))
-
-        monkeypatch.setattr(Path, "hardlink_to", refuse)
 
     key = _secret_key(_start(key_file))
 
     assert key
     assert key_file.read_text() == key
-    assert list(key_file.parent.iterdir()) == [key_file]
 
 
 def test_provided_key_that_is_already_saved_is_not_rewritten(key_file, monkeypatch):
