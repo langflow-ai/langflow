@@ -286,7 +286,7 @@ class TestListPosts:
         ("kind", "path", "limit"),
         [
             ("scheduled", "/v1/posts/scheduled", 100),
-            ("published", "/v1/posts/published", 100),
+            ("published", "/v1/posts/published", 25),
             ("drafts", "/v1/drafts", 50),
         ],
     )
@@ -324,7 +324,9 @@ class TestListPosts:
             await component.get_posts()
         assert http.call_count == 2
 
-    @pytest.mark.parametrize(("kind", "limit"), [("drafts", 51), ("scheduled", 101), ("scheduled", 0)])
+    @pytest.mark.parametrize(
+        ("kind", "limit"), [("drafts", 51), ("published", 26), ("scheduled", 101), ("scheduled", 0)]
+    )
     async def test_limit_out_of_range_never_reaches_the_api(self, kind, limit):
         with _mock_http() as http:
             frame = await _posts(kind=kind, limit=limit).get_posts()

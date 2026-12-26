@@ -88,6 +88,6 @@ To read the next page, enter the `cursor` in the **Cursor** field and run the co
 | SupaBird API Key (`api_key`) | SecretString | Input parameter. Your SupaBird API key. |
 | Posts (`kind`) | Dropdown | Input parameter. One of `scheduled`, `published`, or `drafts`. Default: `scheduled`. |
 | Social Set (`social_set`) | String | Input parameter. The social set to list. Leave empty to list every set. |
-| Limit (`limit`) | Integer | Input parameter. How many posts to return, from 1 to 100 for scheduled and published posts and from 1 to 50 for drafts. Default: `20`. |
+| Limit (`limit`) | Integer | Input parameter. How many posts to return, from 1 to 100 for scheduled posts, 1 to 25 for published posts and 1 to 50 for drafts. Default: `20`. |
 | Cursor (`cursor`) | String | Input parameter. The cursor from a previous run, to read the next page. Leave empty for the first page. |
 | Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SupaBird to answer. Default: `30`. |

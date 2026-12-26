@@ -23,8 +23,8 @@ KIND_PATHS = {
     "published": "/v1/posts/published",
     "drafts": "/v1/drafts",
 }
-# Scheduled and published lists take 1-100 per page; drafts take 1-50.
-MAX_LIMIT = {"scheduled": 100, "published": 100, "drafts": 50}
+# The most posts the API returns per page for each list.
+MAX_LIMIT = {"scheduled": 100, "published": 25, "drafts": 50}
 
 
 class SupaBirdListPostsComponent(Component):
@@ -64,7 +64,7 @@ class SupaBirdListPostsComponent(Component):
         IntInput(
             name="limit",
             display_name="Limit",
-            info="How many posts to return: 1-100 for scheduled and published, 1-50 for drafts.",
+            info="How many posts to return: 1-100 for scheduled, 1-25 for published, 1-50 for drafts.",
             value=20,
             advanced=True,
             tool_mode=True,
