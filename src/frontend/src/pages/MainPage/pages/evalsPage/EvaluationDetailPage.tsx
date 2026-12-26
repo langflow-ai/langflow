@@ -43,11 +43,13 @@ export default function EvaluationDetailPage() {
   const {
     data: runsPage,
     refetch: refetchRuns,
-    isError: runsFailed,
+    isFetchedAfterMount: runsFetched,
   } = useGetEvaluationRuns({
     evaluationId,
     poll: true,
   });
+  // Not isError: each new request clears it, and the spinner would come back.
+  const runsFailed = runsFetched && !runsPage;
   const runs = runsPage?.items ?? [];
   const anyActive = runs.some((run) => !TERMINAL_RUN_STATUSES.has(run.status));
   const selectedRunId = searchParams.get("run") ?? runs[0]?.id ?? null;
@@ -139,11 +141,10 @@ export default function EvaluationDetailPage() {
     );
   }
 
-  // The runs list stops polling once it fails, so a spinner would never end: say it could not load.
-  if (runsFailed && !runsPage) {
+  if (evaluation && runsFailed) {
     return (
       <EvalsPageShell
-        title={evaluation?.name ?? t("evals.evaluations.title")}
+        title={evaluation.name}
         titleTestId="evaluation-detail-title"
         back={back}
       >

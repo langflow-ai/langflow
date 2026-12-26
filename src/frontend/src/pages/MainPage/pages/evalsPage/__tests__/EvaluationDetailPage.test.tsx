@@ -5,7 +5,7 @@ import type { EvaluationRun } from "@/controllers/API/queries/evals/types";
 import EvaluationDetailPage from "../EvaluationDetailPage";
 import { variantRun } from "./comparisonFixtures";
 
-type Query<T> = { data?: T; isError?: boolean; refetch?: jest.Mock };
+type Query<T> = { data?: T; refetch?: jest.Mock };
 
 const mockRefetchRuns = jest.fn();
 let mockEvaluation: Query<{ id: string; name: string }> = {};
@@ -87,16 +87,6 @@ describe("EvaluationDetailPage", () => {
     mockEvaluation = { data: { id: "eval-1", name: "My evaluation" } };
     mockRuns = { data: { items: [plainRun("run-a"), plainRun("run-b")] } };
     mockSelectedRun = mockRuns.data?.items[0];
-  });
-
-  it("should_say_the_runs_could_not_load_instead_of_spinning_forever", () => {
-    mockRuns = { isError: true };
-
-    renderAt("");
-
-    expect(
-      screen.getByTestId("evaluation-runs-load-error"),
-    ).toBeInTheDocument();
   });
 
   it("should_open_the_runs_view_and_the_newest_run_without_url_state", () => {

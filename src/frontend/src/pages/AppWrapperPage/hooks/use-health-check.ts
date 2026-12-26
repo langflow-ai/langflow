@@ -17,7 +17,10 @@ export function useHealthCheck() {
 
   const isMutating = useIsMutating();
   const isFetching = useIsFetching({
-    predicate: (query) => query.queryKey[0] !== "useGetHealthQuery",
+    predicate: ({ queryKey, state, meta }) =>
+      queryKey[0] !== "useGetHealthQuery" &&
+      // While the server is away, a poll that goes on after a failure would leave no pause for this check.
+      !(meta?.pollsAfterFailure && state.errorUpdatedAt > state.dataUpdatedAt),
   });
   const isBuilding = useFlowStore((state) => state.isBuilding);
 

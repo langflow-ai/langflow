@@ -5,6 +5,11 @@ import {
   runsListRefetchInterval,
 } from "../polling";
 
+const httpError = (status?: number) => ({
+  isAxiosError: true,
+  response: status && { status },
+});
+
 describe("runRefetchInterval", () => {
   it("should poll a run that is still going", () => {
     expect(
@@ -30,14 +35,27 @@ describe("runRefetchInterval", () => {
     },
   );
 
-  it("should stop polling when the run cannot be loaded", () => {
-    expect(runRefetchInterval({ status: "error", data: undefined })).toBe(
-      false,
-    );
-    expect(
-      runRefetchInterval({ status: "error", data: { status: "running" } }),
-    ).toBe(false);
-  });
+  it.each([
+    [401, false],
+    [403, false],
+    [404, false],
+    [422, false],
+    [429, RUN_POLL_MS],
+    [502, RUN_POLL_MS],
+    [undefined, RUN_POLL_MS],
+  ])(
+    "should poll again unless the server refused, after a request that failed with %s",
+    (code, interval) => {
+      const failed = { status: "error", error: httpError(code) } as const;
+      expect(runRefetchInterval({ ...failed, data: undefined })).toBe(interval);
+      expect(
+        runRefetchInterval({ ...failed, data: { status: "running" } }),
+      ).toBe(interval);
+      expect(
+        runRefetchInterval({ ...failed, data: { status: "completed" } }),
+      ).toBe(false);
+    },
+  );
 });
 
 describe("runsListRefetchInterval", () => {
@@ -50,7 +68,7 @@ describe("runsListRefetchInterval", () => {
     ).toBe(RUNS_LIST_POLL_MS);
   });
 
-  it("should not poll when every run ended, nothing loaded, or the list failed", () => {
+  it("should not poll when every run ended, nothing loaded, or the server refuses the list", () => {
     expect(
       runsListRefetchInterval({
         status: "success",
@@ -63,6 +81,7 @@ describe("runsListRefetchInterval", () => {
     expect(
       runsListRefetchInterval({
         status: "error",
+        error: httpError(404),
         data: { items: [{ status: "running" }] },
       }),
     ).toBe(false);
