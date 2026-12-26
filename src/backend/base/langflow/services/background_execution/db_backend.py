@@ -112,9 +112,10 @@ class DBBackgroundQueue:
         decision: Any,
     ) -> bool:
         """The queued row is the hand-off. No separate dispatch or compensation follows commit."""
-        return await self._job_service.queue_suspended_resume(
-            _coerce_uuid(job_id), request_id=request_id, decision=decision
+        signal_id = await self._job_service.publish_suspended_resume(
+            _coerce_uuid(job_id), request_id=request_id, decision=decision, enqueue=True
         )
+        return signal_id is not None
 
     # ----------------------------------------------------------- worker claim
 

@@ -79,13 +79,17 @@ async def _suspend_a_job(job_service, *, request_id="req-1", owner=None):
     return user_id, job_id
 
 
-async def _facade():
+def _resume_facade(job_service, *, scaled):
+    """Inspect the committed hand-off before a runner can consume its decision."""
+    from langflow.services.background_execution.db_backend import DBBackgroundQueue
     from langflow.services.background_execution.service import BackgroundExecutionService
     from langflow.services.deps import get_settings_service
 
-    svc = BackgroundExecutionService(settings_service=get_settings_service(), frame_source_factory=_noop_factory)
-    await svc.start()
-    return svc
+    return BackgroundExecutionService(
+        settings_service=get_settings_service(),
+        frame_source_factory=_noop_factory,
+        backend=DBBackgroundQueue(job_service=job_service, owner="api:test") if scaled else None,
+    )
 
 
 @pytest.mark.real_services
@@ -118,7 +122,7 @@ async def test_resume_job_writes_resume_signal_with_decision(real_services_job_s
     job_service = real_services_job_service
     user_id, job_id = await _suspend_a_job(job_service, request_id="req-a")
 
-    svc = await _facade()
+    svc = _resume_facade(job_service, scaled=False)
     try:
         decision = {"choice": "approve", "note": "looks good"}
         accepted = await svc.resume_job(job_id, _StubUser(user_id), request_id="req-a", decision=decision)
@@ -139,7 +143,7 @@ async def test_resume_flips_out_of_suspended(real_services_job_service) -> None:
     job_service = real_services_job_service
     user_id, job_id = await _suspend_a_job(job_service, request_id="req-b")
 
-    svc = await _facade()
+    svc = await _facade_with(_noop_factory)
     try:
         await svc.resume_job(job_id, _StubUser(user_id), request_id="req-b", decision={"choice": "x"})
     finally:
@@ -155,7 +159,7 @@ async def test_second_resume_for_same_request_is_rejected(real_services_job_serv
     job_service = real_services_job_service
     user_id, job_id = await _suspend_a_job(job_service, request_id="req-c")
 
-    svc = await _facade()
+    svc = _resume_facade(job_service, scaled=False)
     try:
         first = await svc.resume_job(job_id, _StubUser(user_id), request_id="req-c", decision={"choice": "a"})
         second = await svc.resume_job(job_id, _StubUser(user_id), request_id="req-c", decision={"choice": "b"})
@@ -165,7 +169,9 @@ async def test_second_resume_for_same_request_is_rejected(real_services_job_serv
         await svc.stop()
 
     signals = await job_service.unconsumed_signals(job_id)
-    assert len([s for s in signals if s.signal_type == SignalType.RESUME]) == 1  # only one RESUME row
+    assert [s.data for s in signals if s.signal_type == SignalType.RESUME] == [
+        {"request_id": "req-c", "decision": {"choice": "a"}}
+    ]
 
 
 @pytest.mark.real_services
@@ -174,7 +180,7 @@ async def test_stale_request_id_is_rejected(real_services_job_service) -> None:
     job_service = real_services_job_service
     user_id, job_id = await _suspend_a_job(job_service, request_id="req-real")
 
-    svc = await _facade()
+    svc = await _facade_with(_noop_factory)
     try:
         accepted = await svc.resume_job(job_id, _StubUser(user_id), request_id="req-WRONG", decision={"choice": "a"})
         assert accepted is False
@@ -535,26 +541,15 @@ async def test_resume_does_not_leave_a_queued_row_for_the_sweep(real_services_jo
     job_service = real_services_job_service
     user_id, job_id = await _suspend_a_job(job_service, request_id="req-nosweep")
 
-    svc = await _facade_with(_noop_factory)
+    svc = _resume_facade(job_service, scaled=False)
     try:
-        await svc.resume_job(job_id, _StubUser(user_id), request_id="req-nosweep", decision={"choice": "go"})
+        assert await svc.resume_job(job_id, _StubUser(user_id), request_id="req-nosweep", decision={"choice": "go"})
+        assert (await job_service.get_job_by_job_id(job_id)).status == JobStatus.IN_PROGRESS
         # The sweep only re-enqueues QUEUED workflow rows; a resumed row must not appear there.
         queued_ids = await job_service.queued_workflow_job_ids()
         assert job_id not in queued_ids
     finally:
         await svc.stop()
-
-
-def _scaled_facade(job_service):
-    from langflow.services.background_execution.db_backend import DBBackgroundQueue
-    from langflow.services.background_execution.service import BackgroundExecutionService
-    from langflow.services.deps import get_settings_service
-
-    return BackgroundExecutionService(
-        settings_service=get_settings_service(),
-        frame_source_factory=_noop_factory,
-        backend=DBBackgroundQueue(job_service=job_service, owner="api:test"),
-    )
 
 
 @pytest.mark.real_services
@@ -567,7 +562,7 @@ async def test_scaled_resume_requeues_for_a_worker_instead_of_running_in_process
     assert paused.lease_heartbeat_at is not None
     assert paused.job_metadata["owner"] == "worker:old"
     assert paused.job_metadata["heartbeat_at"]
-    svc = _scaled_facade(job_service)
+    svc = _resume_facade(job_service, scaled=True)
     accepted = await svc.resume_job(job_id, _StubUser(user_id), request_id="req-scaled", decision={"choice": "approve"})
     assert accepted is True
 
@@ -590,14 +585,15 @@ async def test_scaled_resume_requeues_for_a_worker_instead_of_running_in_process
 
 @pytest.mark.real_services
 @pytest.mark.no_blockbuster
-async def test_scaled_resume_failed_signal_insert_leaves_pause_retryable(real_services_job_service) -> None:
+@pytest.mark.parametrize("scaled", [True, False], ids=["scaled", "local"])
+async def test_resume_failed_signal_insert_leaves_pause_retryable(real_services_job_service, scaled) -> None:
     """A failed decision transaction must not leave the API holding a worker lease."""
     from langflow.services.database.models.jobs.model import ExecutionSignal
     from sqlalchemy import event
 
     jobs = real_services_job_service
     user_id, job_id = await _suspend_a_job(jobs)
-    svc = _scaled_facade(jobs)
+    svc = _resume_facade(jobs, scaled=scaled)
 
     def fail_after_insert(_mapper, _connection, signal):
         if signal.job_id == job_id and signal.signal_type == SignalType.RESUME:
@@ -620,11 +616,87 @@ async def test_scaled_resume_failed_signal_insert_leaves_pause_retryable(real_se
 
 @pytest.mark.real_services
 @pytest.mark.no_blockbuster
+@pytest.mark.parametrize("scaled", [True, False], ids=["scaled", "local"])
+async def test_resume_replaces_only_a_stale_decision(real_services_job_service, scaled) -> None:
+    """A failed dispatch on an older API can leave a decision on a retryable pause."""
+    jobs = real_services_job_service
+    user_id, job_id = await _suspend_a_job(jobs)
+    await jobs.write_signal(job_id, SignalType.RESUME, {"request_id": "req-1", "decision": "approve"})
+    stop = await jobs.write_signal(job_id, SignalType.STOP)
+    svc = _resume_facade(jobs, scaled=scaled)
+    assert await svc.resume_job(job_id, _StubUser(user_id), request_id="req-1", decision="reject")
+    signals = await jobs.unconsumed_signals(job_id)
+    assert [s.id for s in signals if s.signal_type == SignalType.STOP] == [stop.id]
+    assert [s.data for s in signals if s.signal_type == SignalType.RESUME] == [
+        {"request_id": "req-1", "decision": "reject"}
+    ]
+
+
+@pytest.mark.real_services
+@pytest.mark.no_blockbuster
+@pytest.mark.parametrize("ownerless", [False, True], ids=["default", "injected"])
+async def test_local_resume_dispatch_failure_allows_a_new_decision(real_services_job_service, ownerless) -> None:
+    from langflow.services.background_execution.executor import InProcessExecutor
+    from langflow.services.background_execution.in_process_backend import InProcessBackend
+    from langflow.services.background_execution.live_bus import InMemoryLiveBus
+    from langflow.services.background_execution.service import BackgroundExecutionService
+    from langflow.services.deps import get_settings_service
+
+    jobs = real_services_job_service
+    user_id, job_id = await _suspend_a_job(jobs)
+
+    def local_service():
+        if not ownerless:
+            return _resume_facade(jobs, scaled=False)
+        settings = get_settings_service()
+        backend = InProcessBackend(
+            executor=InProcessExecutor(max_concurrency=1),
+            bus=InMemoryLiveBus(),
+            settings=settings.settings,
+            owner=None,
+            get_frame_source_factory=lambda: _noop_factory,
+        )
+        return BackgroundExecutionService(settings_service=settings, backend=backend)
+
+    svc = local_service()
+    await svc.stop()
+    with pytest.raises(RuntimeError, match="Executor is closed"):
+        await svc.resume_job(job_id, _StubUser(user_id), request_id="req-1", decision="approve")
+    paused = await jobs.get_job_by_job_id(job_id)
+    assert paused.status == JobStatus.SUSPENDED
+    assert "owner" not in paused.job_metadata
+    assert paused.lease_heartbeat_at is None
+    assert not await jobs.unconsumed_signals(job_id)
+
+    retry = local_service()
+    assert await retry.resume_job(job_id, _StubUser(user_id), request_id="req-1", decision="reject")
+    assert (await jobs.get_job_by_job_id(job_id)).status == JobStatus.IN_PROGRESS
+    assert [s.data for s in await jobs.unconsumed_signals(job_id)] == [{"request_id": "req-1", "decision": "reject"}]
+
+
+@pytest.mark.real_services
+@pytest.mark.no_blockbuster
+async def test_late_dispatch_failure_cannot_undo_another_resume(real_services_job_service) -> None:
+    jobs = real_services_job_service
+    _, job_id = await _suspend_a_job(jobs)
+    first = await jobs.publish_suspended_resume(job_id, request_id="req-1", decision="approve", owner="api")
+    assert first is not None
+    assert not await jobs.rollback_local_resume(job_id, owner="other", signal_id=first)
+    assert await jobs.rollback_local_resume(job_id, owner="api", signal_id=first)
+    second = await jobs.publish_suspended_resume(job_id, request_id="req-1", decision="reject", owner="api")
+    assert second is not None
+    assert not await jobs.rollback_local_resume(job_id, owner="api", signal_id=first)
+    assert (await jobs.get_job_by_job_id(job_id)).status == JobStatus.IN_PROGRESS
+    assert [s.id for s in await jobs.unconsumed_signals(job_id)] == [second]
+
+
+@pytest.mark.real_services
+@pytest.mark.no_blockbuster
 async def test_scaled_resume_lost_reply_preserves_worker_claim(real_services_job_service, monkeypatch) -> None:
     """A worker can claim a committed resume before the API receives its reply."""
     jobs = real_services_job_service
     user_id, job_id = await _suspend_a_job(jobs)
-    svc = _scaled_facade(jobs)
+    svc = _resume_facade(jobs, scaled=True)
     backend = svc._backend
     hand_back = backend.hand_back
 
@@ -649,13 +721,14 @@ async def test_scaled_resume_lost_reply_preserves_worker_claim(real_services_job
 
 @pytest.mark.real_services
 @pytest.mark.no_blockbuster
-async def test_scaled_resume_rechecks_request_after_another_pause(real_services_job_service, monkeypatch) -> None:
+@pytest.mark.parametrize("scaled", [True, False], ids=["scaled", "local"])
+async def test_resume_rechecks_request_after_another_pause(real_services_job_service, monkeypatch, scaled) -> None:
     """A delayed request must not consume a later pause on the same job."""
     from langflow.services.deps import get_job_service
 
     jobs = real_services_job_service
     user_id, job_id = await _suspend_a_job(jobs)
-    svc = _scaled_facade(jobs)
+    svc = _resume_facade(jobs, scaled=scaled)
     reader = get_job_service()
     read_job = reader.get_job_by_job_id
 
