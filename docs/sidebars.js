@@ -603,6 +603,7 @@ module.exports = {
             "Components/bundles-keenable",
             "Components/bundles-langchain",
             "Components/bundles-lite-llm",
+            "Components/bundles-little-canary",
             "Components/bundles-lmstudio",
             "Components/bundles-maritalk",
             "Components/bundles-mem0",
