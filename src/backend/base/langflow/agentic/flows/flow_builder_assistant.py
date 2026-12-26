@@ -410,7 +410,7 @@ Pick the model in this STRICT priority order:
    whatever the user actually has keys for, e.g. Anthropic, Google, Groq).
 3. Only if neither an Available-language-model block nor a restrictive
    Model-provider-policy notice is present may you preserve the historical
-   fallback `provider="OpenAI", name="gpt-4o-mini"`.
+   fallback `provider="OpenAI", name="gpt-5.4-mini"`.
 
 `configure_component(component_id="Agent-...", params='{"model": [{"provider": "<provider>", "name": "<name>"}]}')`.
 Never run a flow whose Agent has no model. NEVER claim in your reply that you
@@ -578,7 +578,7 @@ async def get_graph(
 
     Args:
         provider: Model provider (e.g., "OpenAI", "Anthropic").
-        model_name: Model name (e.g., "gpt-4o").
+        model_name: Model name (e.g., "gpt-5.4").
         api_key_var: Optional API key variable name.
         iterations_limit: Per-request Agent step budget; defaults to the shared
             assistant budget (``LANGFLOW_ASSISTANT_ITERATIONS`` or the pinned
@@ -595,7 +595,7 @@ async def get_graph(
     )
 
     provider = provider or "OpenAI"
-    model_name = model_name or "gpt-4o"
+    model_name = model_name or "gpt-5.4"
     if iterations_limit is None:
         step_budget = assistant_iterations_default()
     else:

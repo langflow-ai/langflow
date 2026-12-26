@@ -5,13 +5,14 @@ This flow translates user input to English and classifies intent as either
 
 Usage:
     from langflow.agentic.flows.translation_flow import get_graph
-    graph = await get_graph(provider="OpenAI", model_name="gpt-4o-mini")
+    graph = await get_graph(provider="OpenAI", model_name="gpt-5.4-mini")
 """
 
-from lfx.base.models.model_metadata import get_provider_param_mapping
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.components.models import LanguageModelComponent
 from lfx.graph import Graph
+
+from langflow.agentic.flows.model_config import build_model_config as _build_model_config
 
 TRANSLATION_PROMPT = """You are a Language Detection, Translation, and Intent Classification \
 Agent for Langflow Assistant.
@@ -295,29 +296,6 @@ Output: {{"translation": "thank you very much", "intent": "question"}}
 """
 
 
-def _build_model_config(provider: str, model_name: str) -> list[dict]:
-    """Build model configuration for LanguageModelComponent."""
-    param_mapping = get_provider_param_mapping(provider)
-    metadata: dict = {
-        "api_key_param": param_mapping.get("api_key_param", "api_key"),
-        "context_length": 128000,
-        "model_class": param_mapping.get("model_class", "ChatOpenAI"),
-        "model_name_param": param_mapping.get("model_param", "model"),
-    }
-    # Include extra params like base_url_param for providers like Ollama
-    for extra_param in ("url_param", "project_id_param", "base_url_param"):
-        if extra_param in param_mapping:
-            metadata[extra_param] = param_mapping[extra_param]
-    return [
-        {
-            "icon": provider,
-            "metadata": metadata,
-            "name": model_name,
-            "provider": provider,
-        }
-    ]
-
-
 def get_graph(
     provider: str | None = None,
     model_name: str | None = None,
@@ -327,7 +305,7 @@ def get_graph(
 
     Args:
         provider: Model provider (e.g., "OpenAI", "Anthropic"). Defaults to OpenAI.
-        model_name: Model name (e.g., "gpt-4o-mini"). Defaults to gpt-4o-mini.
+        model_name: Model name (e.g., "gpt-5.4-mini"). Defaults to gpt-5.4-mini.
         api_key_var: Optional API key variable name (e.g., "OPENAI_API_KEY").
 
     Returns:
@@ -335,7 +313,7 @@ def get_graph(
     """
     # Use defaults if not provided
     provider = provider or "OpenAI"
-    model_name = model_name or "gpt-4o-mini"
+    model_name = model_name or "gpt-5.4-mini"
 
     # Create chat input component
     chat_input = ChatInput()
