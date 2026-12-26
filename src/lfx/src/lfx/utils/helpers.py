@@ -31,4 +31,10 @@ def get_mime_type(file_path: str | Path) -> str:
 
 
 def build_content_type_from_extension(extension: str):
-    return EXTENSION_TO_CONTENT_TYPE.get(extension.lower(), "application/octet-stream")
+    normalized_extension = extension.lower().lstrip(".")
+    content_type = EXTENSION_TO_CONTENT_TYPE.get(normalized_extension)
+    if content_type is not None:
+        return content_type
+
+    content_type, _ = mimetypes.guess_type(f"file.{normalized_extension}")
+    return content_type or "application/octet-stream"
