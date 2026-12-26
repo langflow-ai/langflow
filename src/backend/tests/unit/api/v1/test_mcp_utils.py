@@ -81,11 +81,16 @@ async def test_handle_list_resources_includes_flow_and_user_files(monkeypatch):
             name="summary.pdf",
             path=f"{user_id}/uploaded-summary.pdf",
             provider="File Manager",
-        )
+        ),
+        SimpleNamespace(
+            name="notes.md",
+            path=f"{user_id}/notes.md",
+            provider="File Manager",
+        ),
     ]
 
     fake_session = FakeSession(flows=flows, user_files=user_files)
-    storage_service = FakeStorageService({f"flow-{flow_id}": ["flow-doc.docx"]})
+    storage_service = FakeStorageService({f"flow-{flow_id}": ["flow-doc.docx", "flow-page.htm"]})
 
     monkeypatch.setattr(mcp_utils, "session_scope", lambda: FakeSessionContext(fake_session))
     monkeypatch.setattr(mcp_utils, "get_storage_service", lambda: storage_service)
@@ -103,13 +108,19 @@ async def test_handle_list_resources_includes_flow_and_user_files(monkeypatch):
 
     resources_by_uri = {str(resource.uri): resource for resource in resources}
     flow_uri = f"http://localhost:4000/api/v1/files/download/{flow_id}/flow-doc.docx"
+    flow_html_uri = f"http://localhost:4000/api/v1/files/download/{flow_id}/flow-page.htm"
     user_uri = f"http://localhost:4000/api/v1/files/download/{user_id}/uploaded-summary.pdf"
+    user_markdown_uri = f"http://localhost:4000/api/v1/files/download/{user_id}/notes.md"
     assert flow_uri in resources_by_uri
+    assert flow_html_uri in resources_by_uri
     assert user_uri in resources_by_uri
+    assert user_markdown_uri in resources_by_uri
     assert (
         resources_by_uri[flow_uri].mimeType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
     )
+    assert resources_by_uri[flow_html_uri].mimeType == "text/html"
     assert resources_by_uri[user_uri].mimeType == "application/pdf"
+    assert resources_by_uri[user_markdown_uri].mimeType == "text/markdown"
 
 
 @pytest.mark.asyncio
