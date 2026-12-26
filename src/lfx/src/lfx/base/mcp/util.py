@@ -13,7 +13,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from types import UnionType
-from typing import Annotated, Any, TypedDict, Union, get_args, get_origin
+from typing import Annotated, Any, Literal, TypedDict, Union, get_args, get_origin
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
@@ -452,6 +452,14 @@ def _resolve_expected_type(annotation: Any) -> type | None:
         if non_none:
             ann = non_none[0]
             origin = get_origin(ann)
+    if origin is Literal:
+        non_none_args = [a for a in get_args(ann) if a is not None]
+        arg_types = {type(a) for a in non_none_args}
+        if len(arg_types) == 1:
+            single_type = next(iter(arg_types))
+            if single_type in (int, float, bool, str):
+                return single_type
+        return None
     if origin is list or ann is list:
         return list
     if origin is dict or ann is dict:
@@ -462,12 +470,69 @@ def _resolve_expected_type(annotation: Any) -> type | None:
 
 
 def _annotation_accepts_none(annotation: Any) -> bool:
-    """Check if annotation accepts None (e.g. Union[X, None], X | None)."""
+    """Check if annotation accepts None (e.g. Union[X, None], X | None, Literal[..., None])."""
     origin = get_origin(annotation)
     if origin is UnionType or origin is Union:
         args = get_args(annotation)
         return type(None) in args
+    if origin is Literal:
+        return any(a is None or a is type(None) for a in get_args(annotation))
     return False
+
+
+def _is_enum_annotation(annotation: Any) -> bool:
+    """Check if annotation is a ``Literal`` enum, alone or inside a union (e.g. ``Literal[...] | None``)."""
+    origin = get_origin(annotation)
+    if origin is Literal:
+        return True
+    if origin is UnionType or origin is Union:
+        return any(get_origin(arg) is Literal for arg in get_args(annotation))
+    return False
+
+
+def _unwrap_optional(annotation: Any) -> Any:
+    """Return ``X`` for ``X | None`` (or ``Union[X, None]``); return the annotation unchanged otherwise."""
+    if get_origin(annotation) is UnionType or get_origin(annotation) is Union:
+        non_none = [arg for arg in get_args(annotation) if arg is not type(None)]
+        if len(non_none) == 1:
+            return non_none[0]
+    return annotation
+
+
+def _enum_list_item_type(annotation: Any) -> type | None:
+    """Return the primitive type of numeric/boolean enum items in ``list[Literal[...]]``, else ``None``."""
+    ann = _unwrap_optional(annotation)
+    if get_origin(ann) is not list or not get_args(ann):
+        return None
+    item = _unwrap_optional(get_args(ann)[0])
+    if get_origin(item) is not Literal:
+        return None
+    item_types = {type(arg) for arg in get_args(item) if arg is not None}
+    if len(item_types) == 1:
+        item_type = next(iter(item_types))
+        if item_type in (int, float, bool):
+            return item_type
+    return None
+
+
+def _restore_explicit_enum_nulls(
+    arguments: dict[str, Any], provided_args: dict[str, Any], validated: BaseModel
+) -> dict[str, Any]:
+    """Re-add nullable enum fields the caller explicitly set to None, which ``exclude_none`` drops.
+
+    Only fields typed as an enum that admits None are restored; other None values keep
+    being omitted as before.
+    """
+    for field_name, model_field in type(validated).model_fields.items():
+        if (
+            field_name in provided_args
+            and provided_args[field_name] is None
+            and getattr(validated, field_name) is None
+            and _is_enum_annotation(model_field.annotation)
+            and _annotation_accepts_none(model_field.annotation)
+        ):
+            arguments.update(validated.model_dump(by_alias=True, include={field_name}))
+    return arguments
 
 
 def _is_pydantic_model_type(annotation: Any) -> bool:
@@ -581,7 +646,9 @@ def _normalize_arguments_for_mcp(
             if not (model_field.is_required() or field_name in arguments):
                 continue
             expected = _resolve_expected_type(model_field.annotation)
-            if expected in (list, dict, str) and model_field.is_required():
+            if _is_enum_annotation(model_field.annotation) and _annotation_accepts_none(model_field.annotation):
+                result[field_name] = None
+            elif expected in (list, dict, str) and model_field.is_required():
                 result[field_name] = [] if expected is list else ({} if expected is dict else "")
             elif expected in (list, dict, str) and _annotation_accepts_none(model_field.annotation):
                 result[field_name] = None
@@ -614,7 +681,15 @@ def _normalize_arguments_for_mcp(
         if expected is str:
             result[field_name] = value
             continue
-        result[field_name] = _try_convert_value(value, expected, field_name, tool_name)
+        converted = _try_convert_value(value, expected, field_name, tool_name)
+        item_type = _enum_list_item_type(model_field.annotation) if expected is list else None
+        if item_type is not None and isinstance(converted, list):
+            # Literal items are not coerced by Pydantic, so convert "2" -> 2 before enum validation.
+            converted = [
+                item if item is None else _try_convert_value(item, item_type, field_name, tool_name)
+                for item in converted
+            ]
+        result[field_name] = converted
     # Preserve extra keys so Pydantic validation can report them
     result.update({k: v for k, v in arguments.items() if k not in schema_field_names})
     return result
@@ -746,6 +821,7 @@ def create_tool_coroutine(tool_name: str, arg_schema: type[BaseModel], client) -
         try:
             # by_alias: send the server's own property names (e.g. `_user_goal`), not sanitized field names.
             arguments = _strip_none_recursive(validated.model_dump(exclude_none=True, by_alias=True))
+            arguments = _restore_explicit_enum_nulls(arguments, provided_args, validated)
             result = await client.run_tool(tool_name, arguments=arguments)
         except Exception as e:
             await logger.aerror(f"Tool '{tool_name}' execution failed: {e}")
@@ -778,6 +854,7 @@ def create_tool_func(tool_name: str, arg_schema: type[BaseModel], client) -> Cal
 
         try:
             arguments = _strip_none_recursive(validated.model_dump(exclude_none=True, by_alias=True))
+            arguments = _restore_explicit_enum_nulls(arguments, provided_args, validated)
             result = run_until_complete(client.run_tool(tool_name, arguments=arguments))
         except Exception as e:
             logger.error(f"Tool '{tool_name}' execution failed: {e}")

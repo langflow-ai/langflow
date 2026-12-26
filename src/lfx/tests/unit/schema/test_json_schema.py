@@ -1,5 +1,6 @@
 """Tests for JSON schema utilities, including self-referential schema handling."""
 
+from typing import Literal
 from unittest.mock import patch
 
 import pytest
@@ -380,6 +381,355 @@ class TestCreateInputSchemaFromJsonSchema:
         tags = convert_to_openai_tool(tool)["function"]["parameters"]["properties"]["tags"]
         arr = next(v for v in tags.get("anyOf", [tags]) if v.get("type") == "array")
         assert arr["items"] == {"type": "string"}
+
+    def test_nested_enum_preserved_and_validated(self):
+        """Nested array-of-object enum constraints must survive conversion and validate values (issue #17296)."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "intent": {
+                                "type": "string",
+                                "enum": ["classification", "concept_definition"],
+                            }
+                        },
+                        "required": ["intent"],
+                    },
+                }
+            },
+            "required": ["tasks"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        json_schema = model.model_json_schema()
+
+        intent_schema = json_schema["$defs"]["AnonModel0"]["properties"]["intent"]
+        assert intent_schema["enum"] == ["classification", "concept_definition"]
+        assert intent_schema["type"] == "string"
+
+        valid = model.model_validate({"tasks": [{"intent": "classification"}]})
+        assert valid.tasks[0].intent == "classification"
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"tasks": [{"intent": "classify"}]})
+
+    def test_top_level_enum_preserved_and_validated(self):
+        """A top-level enum property must preserve its allowed values and reject others."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "mode": {"type": "string", "enum": ["fast", "accurate"]},
+                "retries": {"type": "integer", "enum": [1, 2, 3]},
+                "label": {"enum": ["alpha", "beta"]},
+            },
+            "required": ["mode"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        props = model.model_json_schema()["properties"]
+
+        assert props["mode"]["enum"] == ["fast", "accurate"]
+        label_variants = props["label"].get("anyOf", [props["label"]])
+        assert any(v.get("enum") == ["alpha", "beta"] for v in label_variants)
+        retries_variants = props["retries"].get("anyOf", [props["retries"]])
+        assert any(v.get("enum") == [1, 2, 3] for v in retries_variants)
+
+        instance = model.model_validate({"mode": "fast", "retries": 2, "label": "alpha"})
+        assert instance.mode == "fast"
+        assert instance.retries == 2
+        assert instance.label == "alpha"
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"mode": "slow"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"mode": "fast", "retries": 4})
+
+    @pytest.mark.parametrize(
+        "status_schema",
+        [
+            {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
+            {"anyOf": [{"enum": ["open", "closed"]}, {"type": "null"}]},
+            {"type": ["string", "null"], "enum": ["open", "closed", None]},
+        ],
+        ids=["anyOf-typed-null", "anyOf-untyped-null", "type-list-null-in-enum"],
+    )
+    def test_nullable_enum_accepts_none_and_validates(self, status_schema):
+        """A required nullable enum must accept None and allowed values, and reject others."""
+        schema = {
+            "type": "object",
+            "properties": {"status": status_schema},
+            "required": ["status"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        prop = model.model_json_schema()["properties"]["status"]
+        variants = prop.get("anyOf", [prop])
+        assert any(v.get("enum") and "open" in v["enum"] and "closed" in v["enum"] for v in variants)
+
+        assert model.model_validate({"status": None}).status is None
+        assert model.model_validate({"status": "open"}).status == "open"
+        with pytest.raises(ValidationError):
+            model.model_validate({"status": "invalid"})
+
+    def test_type_list_null_with_enum_excluding_null_rejects_none(self):
+        """When type allows null but enum excludes null, both constraints apply and None must fail."""
+        schema = {
+            "type": "object",
+            "properties": {"status": {"type": ["string", "null"], "enum": ["open", "closed"]}},
+            "required": ["status"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"status": "open"}).status == "open"
+        with pytest.raises(ValidationError):
+            model.model_validate({"status": None})
+        with pytest.raises(ValidationError):
+            model.model_validate({"status": "invalid"})
+
+    def test_anyof_multiple_enum_branches_preserved(self):
+        """Multiple enum branches in anyOf must all remain valid instead of keeping only the first."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {
+                    "anyOf": [
+                        {"type": "string", "enum": ["a"]},
+                        {"type": "string", "enum": ["b"]},
+                    ]
+                }
+            },
+            "required": ["choice"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"choice": "a"}).choice == "a"
+        assert model.model_validate({"choice": "b"}).choice == "b"
+        with pytest.raises(ValidationError):
+            model.model_validate({"choice": "c"})
+
+    def test_anyof_non_literal_branches_keep_first_non_null_type(self):
+        """Non-Literal anyOf branches must keep the existing behavior of returning the first non-null type."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "anyOf": [
+                        {"type": "string"},
+                        {"type": "integer"},
+                    ]
+                }
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["value"].annotation is str
+
+    def test_anyof_enum_branches_merge_into_one_literal(self):
+        """Enum-only anyOf branches become a single Literal, which form adapters can turn into one dropdown."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "choice": {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "string", "enum": ["b", "a"]}]},
+                "maybe": {"anyOf": [{"enum": ["x"]}, {"enum": ["y"]}, {"type": "null"}]},
+            },
+            "required": ["choice", "maybe"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["choice"].annotation == Literal["a", "b"]
+        assert model.model_json_schema()["properties"]["choice"]["enum"] == ["a", "b"]
+        assert model.model_validate({"choice": "b", "maybe": None}).maybe is None
+        assert model.model_validate({"choice": "a", "maybe": "y"}).maybe == "y"
+        with pytest.raises(ValidationError):
+            model.model_validate({"choice": "a", "maybe": "z"})
+
+    def test_anyof_enum_with_unrestricted_branch_keeps_base_type(self):
+        """An enum branch next to an unrestricted branch must not reject values the other branch allows."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {"anyOf": [{"type": "string", "enum": ["a", "b"]}, {"type": "string"}]},
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_fields["value"].annotation is str
+        assert model.model_validate({"value": "anything"}).value == "anything"
+
+    def test_anyof_merges_nested_nullable_enum_branch(self):
+        """A nested Literal[...] | None branch merges with sibling enum branches and keeps its null."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "value": {
+                    "anyOf": [
+                        {"anyOf": [{"type": "string", "enum": ["a"]}, {"type": "null"}]},
+                        {"type": "string", "enum": ["b"]},
+                    ]
+                }
+            },
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"value": "a"}).value == "a"
+        assert model.model_validate({"value": "b"}).value == "b"
+        assert model.model_validate({"value": None}).value is None
+        with pytest.raises(ValidationError):
+            model.model_validate({"value": "c"})
+
+    def test_anyof_enum_respects_outer_type(self):
+        """The property's own type next to anyOf still applies: "string" excludes a null enum value."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "strict": {"type": "string", "enum": ["a", None], "anyOf": [{"type": "string"}, {"type": "null"}]},
+                "nullable": {
+                    "type": ["string", "null"],
+                    "enum": ["a", None],
+                    "anyOf": [{"type": "string"}, {"type": "null"}],
+                },
+            },
+            "required": ["strict", "nullable"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"strict": "a", "nullable": None}).nullable is None
+        with pytest.raises(ValidationError):
+            model.model_validate({"strict": None, "nullable": "a"})
+
+    def test_integer_enum_keeps_integral_float(self):
+        """JSON Schema treats 2.0 as an integer, so it must not be filtered out of an integer enum."""
+        schema = {
+            "type": "object",
+            "properties": {"n": {"type": "integer", "enum": [1, 2.0]}},
+            "required": ["n"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"n": 1}).n == 1
+        assert model.model_validate({"n": 2}).n == 2
+
+    def test_anyof_null_branch_admits_none_when_enum_type_excludes_null(self):
+        """A separate {"type": "null"} branch admits None even when the enum branch's type filters it out."""
+        schema = {
+            "type": "object",
+            "properties": {"value": {"anyOf": [{"type": "string", "enum": ["a", None]}, {"type": "null"}]}},
+            "required": ["value"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"value": None}).value is None
+        assert model.model_validate({"value": "a"}).value == "a"
+        with pytest.raises(ValidationError):
+            model.model_validate({"value": "b"})
+
+    def test_enum_intersected_with_declared_type(self):
+        """Enum values that conflict with the declared JSON Schema type must be excluded."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "name": {"type": "string", "enum": ["a", None]},
+                "code": {"type": "integer", "enum": [1, "a"]},
+                "mixed": {"enum": ["a", 1, None]},
+            },
+            "required": ["name", "code", "mixed"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"name": "a", "code": 1, "mixed": None}).mixed is None
+        assert model.model_validate({"name": "a", "code": 1, "mixed": "a"}).mixed == "a"
+        assert model.model_validate({"name": "a", "code": 1, "mixed": 1}).mixed == 1
+        with pytest.raises(ValidationError):
+            model.model_validate({"name": None, "code": 1, "mixed": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"name": "a", "code": "a", "mixed": "a"})
+
+    def test_sibling_enum_with_ref_and_anyof(self):
+        """Sibling enum constraints alongside $ref or anyOf must be preserved and intersected."""
+        schema = {
+            "type": "object",
+            "$defs": {
+                "PlainStr": {"type": "string"},
+                "EnumStr": {"type": "string", "enum": ["a", "b"]},
+            },
+            "properties": {
+                "narrowed_plain": {"$ref": "#/$defs/PlainStr", "enum": ["a"]},
+                "narrowed_enum": {"$ref": "#/$defs/EnumStr", "enum": ["b", "c"]},
+                "anyof_enum": {"anyOf": [{"type": "string"}, {"type": "null"}], "enum": ["a"]},
+            },
+            "required": ["narrowed_plain", "narrowed_enum", "anyof_enum"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        valid = model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": "a"})
+        assert valid.narrowed_plain == "a"
+        assert valid.narrowed_enum == "b"
+        assert valid.anyof_enum == "a"
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "b", "narrowed_enum": "b", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "a", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "c", "anyof_enum": "a"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": None})
+        with pytest.raises(ValidationError):
+            model.model_validate({"narrowed_plain": "a", "narrowed_enum": "b", "anyof_enum": "b"})
+
+    def test_array_items_enum_and_ref_enum(self):
+        """Enums in array items and $defs/$ref targets (including nullable) must be preserved."""
+        schema = {
+            "type": "object",
+            "$defs": {
+                "Color": {"type": "string", "enum": ["red", "green"]},
+            },
+            "properties": {
+                "tags": {"type": "array", "items": {"type": "string", "enum": ["a", "b"]}},
+                "color": {"anyOf": [{"$ref": "#/$defs/Color"}, {"type": "null"}]},
+            },
+            "required": ["tags", "color"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        props = model.model_json_schema()["properties"]
+        assert props["tags"]["items"]["enum"] == ["a", "b"]
+
+        instance = model.model_validate({"tags": ["a"], "color": "red"})
+        assert instance.tags == ["a"]
+        assert instance.color == "red"
+        assert model.model_validate({"tags": ["b"], "color": None}).color is None
+
+        with pytest.raises(ValidationError):
+            model.model_validate({"tags": ["c"], "color": "red"})
+        with pytest.raises(ValidationError):
+            model.model_validate({"tags": ["a"], "color": "blue"})
+
+    def test_non_hashable_and_unsupported_enum_values_fallback(self):
+        """Enums with dicts, lists, floats, or empty lists fall back without failing."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "obj": {"type": "object", "enum": [{"a": 1}, {"b": 2}]},
+                "arr": {"type": "array", "items": {"type": "string"}, "enum": [["x"], ["y"]]},
+                "ratio": {"type": "number", "enum": [0.5, 1.0]},
+                "empty": {"type": "string", "enum": []},
+            },
+        }
+        model = create_input_schema_from_json_schema(schema)
+        instance = model.model_validate({"obj": {"c": 3}, "arr": ["z"], "ratio": 0.75, "empty": "anything"})
+        assert instance.obj == {"c": 3}
+        assert instance.arr == ["z"]
+        assert instance.ratio == 0.75
+        assert instance.empty == "anything"
+
+    def test_schema_without_enum_unchanged(self):
+        """A schema without enum keywords continues to produce unrestricted types."""
+        schema = {
+            "type": "object",
+            "properties": {
+                "intent": {"type": "string"},
+                "count": {"type": "integer"},
+            },
+            "required": ["intent"],
+        }
+        model = create_input_schema_from_json_schema(schema)
+        intent_prop = model.model_json_schema()["properties"]["intent"]
+        assert intent_prop["type"] == "string"
+        assert "enum" not in intent_prop
+        assert model.model_validate({"intent": "anything"}).intent == "anything"
 
 
 class TestUnderscorePropertyNames:
