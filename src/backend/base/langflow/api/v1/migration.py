@@ -1097,17 +1097,23 @@ async def _stream_checks(step: dict[str, Any]) -> AsyncIterator[bytes]:
         else:
             step["status"] = "done"
     finally:
-        # Stopped first, so a record that fails to save cannot leave the child running.
+        # Stopped and reaped first, so neither cancellation nor a record that fails to save
+        # can leave the child running or unreaped.
         if drain:
             drain.cancel()
-        if process and process.returncode is None:
-            process.kill()
+        if process:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+            with anyio.CancelScope(shield=True):
+                await process.wait()
+        if drain:
+            with anyio.CancelScope(shield=True), contextlib.suppress(asyncio.CancelledError):
+                await drain
         if step["status"] == "running":
             step["status"] = "cancelled"
         step["finished_at"] = _now()
         _save(keep)
-        if process:
-            await process.wait()
 
 
 def _event(event: dict[str, Any]) -> bytes:
