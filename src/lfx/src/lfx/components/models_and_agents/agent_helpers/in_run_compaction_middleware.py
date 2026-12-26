@@ -5,8 +5,8 @@ LangChain's `SummarizationMiddleware` with six changes:
 
 - The thresholds come from the model window: compact at 80%, keep the newest 25%, and send at most
   60% to the summary call.
-- A failed summary call leaves the messages as they are. The parent class replaces them with an error
-  text, which loses the run's context.
+- A failed or discarded summary keeps the history and still limits the newest tool results. The parent
+  class replaces history with an error text on failure, which loses the run's context.
 - The summary input keeps the current request. Input past 60% of the window is summarized in parts, oldest
   first, and each part starts with the summary of the parts before it, so no message and no earlier summary is
   dropped. A message larger than a part is split over two parts. The request is cut to a quarter of the limit in
@@ -107,13 +107,14 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         count, count_suffix = self.token_counter, getattr(self, "_partial_token_counter", self.token_counter)
         self.token_counter = lambda messages: count(messages) + _dense_extra(messages)
         self._partial_token_counter = lambda messages: count_suffix(messages) + _dense_extra(messages)
-        # The middleware is built for each run, so one failure stops compaction for the rest of the run.
+        # The middleware is built for each run, so one failure stops summary calls for the rest of the run.
         self._failed = False
         self._request: Any = None
 
     async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         if self._failed:
-            return None
+            # Later parallel tool results can still exceed the kept share. Fitting them needs no model call.
+            return _fit_update(self._fit_newest_step(state["messages"]))
         before = self.token_counter(state["messages"])
         start = perf_counter()
         # `_acreate_summary` sends the "running" event only when a compaction really starts.
@@ -135,7 +136,7 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
             self._failed = True
             if self._event["sent"]:
                 await self._emit("failed", duration=round((perf_counter() - start) * 1000))
-            return None if fitted is None else {"messages": _newest_step(fitted)}
+            return _fit_update(fitted)
         if update is None:
             return None if fitted is None else await self._fit_only(fitted, start)
         update = {**update, "messages": _keep_request(state["messages"], update["messages"])}
@@ -144,12 +145,12 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         if after >= self._trigger_tokens:
             # Why: a current request that fills most of the window is kept word for word, so the result stays
             # above the trigger and every later step would pay another summary call. Stop for this run, and
-            # keep the old messages when the summary did not even make them smaller.
+            # discard the summary when it did not even make the messages smaller.
             self._failed = True
             await logger.awarning(f"in_run_compaction_ineffective tokens_before={before} tokens_after={after}")
             if after >= before:
                 await self._emit("failed", duration=duration)
-                return None
+                return _fit_update(fitted)
         await logger.ainfo(f"in_run_compaction tokens_before={before} tokens_after={after} duration_ms={duration}")
         await self._emit("done", duration=duration, tokens_after=after)
         return update
@@ -341,6 +342,11 @@ def _newest_step(messages: list[Any]) -> list[Any]:
     while start > 0 and isinstance(messages[start - 1], ToolMessage):
         start -= 1
     return messages[start:]
+
+
+def _fit_update(fitted: list[Any] | None) -> dict[str, Any] | None:
+    """Replace just the fitted tool results by id when there is no usable summary."""
+    return None if fitted is None else {"messages": _newest_step(fitted)}
 
 
 def _current_request(messages: list[Any]) -> Any | None:
