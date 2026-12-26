@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import os
+import time
 import uuid
 from typing import Any
 
@@ -102,23 +103,31 @@ class JSONFlow:
             raise ValueError(msg)
 
 
-def download_flow_from_github(name: str, version: str) -> JSONFlow:
-    response = requests.get(
-        f"https://raw.githubusercontent.com/langflow-ai/langflow/v{version}/src/backend/base/langflow/initial_setup/starter_projects/{name}.json",
-        timeout=10,
-    )
+def _get_github_fixture(url: str) -> requests.Response:
+    """Retry transient gateway errors while fetching historical fixtures, before evaluating any component code."""
+    for delay in (0, 1, 2):
+        if delay:
+            time.sleep(delay)
+        response = requests.get(url, timeout=10)
+        if response.status_code not in {502, 503, 504}:
+            break
     response.raise_for_status()
+    return response
+
+
+def download_flow_from_github(name: str, version: str) -> JSONFlow:
+    response = _get_github_fixture(
+        f"https://raw.githubusercontent.com/langflow-ai/langflow/v{version}/src/backend/base/langflow/initial_setup/starter_projects/{name}.json",
+    )
     as_json = response.json()
     return JSONFlow(json=as_json)
 
 
 def download_component_from_github(module: str, file_name: str, version: str) -> Component:
     version_string = f"v{version}" if version != "main" else version
-    response = requests.get(
+    response = _get_github_fixture(
         f"https://raw.githubusercontent.com/langflow-ai/langflow/{version_string}/src/backend/base/langflow/components/{module}/{file_name}.py",
-        timeout=10,
     )
-    response.raise_for_status()
     return Component(_code=response.text)
 
 
