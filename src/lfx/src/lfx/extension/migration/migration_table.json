@@ -5062,6 +5062,11 @@
       "added_in": "1.13.0"
     },
     {
+      "bare_class_name": "ImagineArtImageGenerationComponent",
+      "target": "ext:imagineart:ImagineArtImageGenerationComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
       "bare_class_name": "GmailSendComponent",
       "target": "ext:google:GmailSendComponent@official",
       "added_in": "1.13.0"

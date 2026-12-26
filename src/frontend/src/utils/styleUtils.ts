@@ -491,6 +491,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "IBM", name: "ibm", icon: "WatsonxAI" },
   { display_name: "IBM Confluent", name: "confluent", icon: "Confluent" },
   { display_name: "Icosa Computing", name: "icosacomputing", icon: "Icosa" },
+  { display_name: "ImagineArt", name: "imagineart", icon: "Sparkles" },
   { display_name: "JigsawStack", name: "jigsawstack", icon: "JigsawStack" },
   { display_name: "Jira", name: "jira", icon: "Jira" },
   { display_name: "Keenable", name: "keenable", icon: "Keenable" },

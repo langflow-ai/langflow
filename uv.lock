@@ -65,6 +65,7 @@ members = [
     "lfx-gitlab",
     "lfx-google",
     "lfx-ibm",
+    "lfx-imagineart",
     "lfx-jira",
     "lfx-microsoft",
     "lfx-nextplaid",
@@ -8942,6 +8943,7 @@ bundles = [
     { name = "lfx-empiriolabs" },
     { name = "lfx-exa" },
     { name = "lfx-firecrawl" },
+    { name = "lfx-imagineart" },
     { name = "lfx-nextplaid" },
     { name = "lfx-paddle" },
     { name = "lfx-serpingapi" },
@@ -9066,6 +9068,7 @@ requires-dist = [
     { name = "lfx-gitlab", editable = "src/bundles/gitlab" },
     { name = "lfx-google", editable = "src/bundles/google" },
     { name = "lfx-ibm", editable = "src/bundles/ibm" },
+    { name = "lfx-imagineart", marker = "extra == 'bundles'", editable = "src/bundles/imagineart" },
     { name = "lfx-jira", editable = "src/bundles/jira" },
     { name = "lfx-microsoft", editable = "src/bundles/microsoft" },
     { name = "lfx-nextplaid", marker = "extra == 'bundles'", editable = "src/bundles/nextplaid" },
@@ -11494,6 +11497,21 @@ requires-dist = [
     { name = "lfx", editable = "src/lfx" },
     { name = "numpy", specifier = ">=1.26.4,<3.0.0" },
     { name = "presto-python-client", specifier = ">=0.8,<1" },
+]
+
+[[package]]
+name = "lfx-imagineart"
+version = "0.1.0"
+source = { editable = "src/bundles/imagineart" }
+dependencies = [
+    { name = "httpx" },
+    { name = "lfx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.24.0,<1.0.0" },
+    { name = "lfx", editable = "src/lfx" },
 ]
 
 [[package]]
