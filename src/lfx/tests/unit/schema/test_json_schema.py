@@ -417,6 +417,37 @@ class TestMapValueSchemas:
             model.model_validate({"groups": {"one": [{}]}})
         assert exc.value.errors()[0]["loc"] == ("groups", "one", 0, "id")
 
+    @pytest.mark.parametrize(
+        ("value_schema", "values"),
+        [
+            ({"anyOf": [{"type": "string"}, {"type": "integer"}]}, {"a": "text", "b": 3}),
+            ({"anyOf": [{"type": "integer"}, {"type": "null"}]}, {"a": 3, "b": None}),
+            ({"type": ["string", "integer", "null"]}, {"a": "text", "b": 3, "c": None}),
+        ],
+        ids=["heterogeneous", "nullable", "type-array"],
+    )
+    def test_map_values_preserve_union_members(self, value_schema, values):
+        schema = {"type": "object", "properties": {"data": {"type": "object", "additionalProperties": value_schema}}}
+        model = create_input_schema_from_json_schema(schema)
+        assert model.model_validate({"data": values}).model_dump() == {"data": values}
+        with pytest.raises(ValidationError):
+            model.model_validate({"data": {"a": []}})
+
+    @pytest.mark.parametrize("with_union", [False, True], ids=["array", "union"])
+    def test_recursive_array_map_values(self, with_union):
+        ref = {"$ref": "#/$defs/Nested"}
+        array = {"type": "array", "items": ref}
+        schema = {
+            "type": "object",
+            "properties": {"data": {"type": "object", "additionalProperties": ref}},
+            "$defs": {"Nested": {"anyOf": [{"type": "integer"}, array]} if with_union else array},
+        }
+        model = create_input_schema_from_json_schema(schema)
+        data = {"data": {"empty": [], "nested": [[]]}}
+        assert model.model_validate(data).model_dump() == data
+        with pytest.raises(ValidationError):
+            model.model_validate({"data": {"invalid": {}}})
+
     @pytest.mark.parametrize("additional", [True, {}])
     def test_free_form_map_keeps_arbitrary_values(self, additional):
         schema = {"type": "object", "properties": {"data": {"type": "object", "additionalProperties": additional}}}
