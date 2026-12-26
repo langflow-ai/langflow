@@ -2577,6 +2577,10 @@ class Component(CustomComponent):
                         self._event_manager.on_message(data=data_dict)
 
             await asyncio.to_thread(_send_event)
+            # EventManager schedules the enqueue with call_soon_threadsafe. A fast
+            # worker can finish before to_thread suspends, so let that callback run
+            # before the graph emits end_vertex on this loop.
+            await asyncio.sleep(0)
 
     def _should_stream_message(self, stored_message: Message, original_message: Message) -> bool:
         from lfx.memory.flow_context import should_persist_messages
