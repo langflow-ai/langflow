@@ -101,9 +101,13 @@ async def test_handle_list_resources_includes_flow_and_user_files(monkeypatch):
     finally:
         mcp_utils.current_user_ctx.reset(token)
 
-    uris = {str(resource.uri) for resource in resources}
-    assert f"http://localhost:4000/api/v1/files/download/{flow_id}/flow-doc.docx" in uris
-    assert f"http://localhost:4000/api/v1/files/download/{user_id}/uploaded-summary.pdf" in uris
+    by_uri = {str(resource.uri): resource for resource in resources}
+    assert f"http://localhost:4000/api/v1/files/download/{flow_id}/flow-doc.docx" in by_uri
+    assert f"http://localhost:4000/api/v1/files/download/{user_id}/uploaded-summary.pdf" in by_uri
+    docx_uri = f"http://localhost:4000/api/v1/files/download/{flow_id}/flow-doc.docx"
+    pdf_uri = f"http://localhost:4000/api/v1/files/download/{user_id}/uploaded-summary.pdf"
+    assert by_uri[docx_uri].mimeType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    assert by_uri[pdf_uri].mimeType == "application/pdf"
 
 
 @pytest.mark.asyncio
