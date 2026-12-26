@@ -166,6 +166,15 @@ class TestAddEndTrace:
         assert span["error"] == "something broke"
         assert span["outputs"]["error"] == "something broke"
 
+    def test_end_trace_with_an_error_without_a_message(self):
+        tracer = _make_tracer()
+        tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {})
+        tracer.end_trace("comp-1", "Comp", error=TimeoutError())
+
+        [span] = tracer.completed_spans
+        assert (span["status"], span["error"]) == (SpanStatus.ERROR, "TimeoutError")
+        assert span["outputs"]["error"] == "TimeoutError"
+
     def test_end_trace_with_logs(self):
         tracer = _make_tracer()
         tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {})
@@ -567,6 +576,21 @@ class TestLangchainSpans:
         span = tracer.completed_spans[0]
         assert span["status"] == SpanStatus.ERROR
         assert span["error"] == "timeout error"
+
+    @pytest.mark.parametrize(
+        ("error", "status", "text"),
+        [(TimeoutError(), SpanStatus.ERROR, "TimeoutError"), (asyncio.CancelledError(), SpanStatus.OK, "")],
+    )
+    def test_step_that_ends_with_an_error_without_a_message(self, error, status, text):
+        """LangChain reports a stopped run as CancelledError(). Stopping a run isn't a failure."""
+        tracer = _make_tracer()
+        callback = tracer.get_langchain_callback()
+        run_id = uuid4()
+        callback.on_chain_start({}, {}, run_id=run_id)
+        callback.on_chain_error(error, run_id=run_id)
+
+        [span] = tracer.completed_spans
+        assert (span["status"], span["error"]) == (status, text)
 
     def test_end_langchain_span_accumulates_tokens_to_component(self):
         tracer = _make_tracer()
