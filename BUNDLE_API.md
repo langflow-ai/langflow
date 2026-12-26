@@ -224,6 +224,11 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Playground replies with message storage off (2026-12-17).** Chat Output
+  delivers replies and reports delivery errors without creating Chat Output
+  history rows. `Component` omits the private text iterator from message
+  events so synchronous and asynchronous streams can deliver every chunk.
+
 - **pandas 3 `StringDtype` and `UNDEFINED` output guards (2026-12-17).**
   `TableInput.validate_value()` now normalizes missing pandas 3 `StringDtype`
   cells to `None` when serializing table rows to lists of dictionaries, matching

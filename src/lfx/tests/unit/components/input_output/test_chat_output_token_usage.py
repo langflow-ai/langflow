@@ -1,10 +1,15 @@
 """Tests for ChatOutput upstream token usage accumulation in message_response()."""
 
+import asyncio
+import json
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import UUID
 
 import pytest
 from lfx.components.input_output.chat_output import ChatOutput
+from lfx.events.event_manager import create_default_event_manager
 from lfx.schema.message import Message
 from lfx.schema.properties import Usage
 
@@ -105,7 +110,16 @@ class TestChatOutputTokenUsageAccumulation:
         assert result.properties.usage is None
 
     @pytest.mark.asyncio
-    async def test_updates_stored_message_when_usage_and_stored(self):
+    @pytest.mark.parametrize(
+        ("updated_id", "event_id"),
+        [
+            ("stored-id", "stored-id"),
+            (UUID("6b703ada-17b3-452f-baac-a2c8fe9a9621"), "6b703ada-17b3-452f-baac-a2c8fe9a9621"),
+            (None, None),
+        ],
+        ids=["string", "uuid", "missing"],
+    )
+    async def test_updates_stored_message_when_usage_and_stored(self, updated_id, event_id):
         # Arrange
         usage = Usage(input_tokens=10, output_tokens=20, total_tokens=30)
         vertex = _make_vertex(accumulate_return=usage)
@@ -114,7 +128,7 @@ class TestChatOutputTokenUsageAccumulation:
         component.session_id = "test-session"
 
         stored_message = Message(text="hello", id="stored-id")
-        updated_message = Message(text="hello", id="stored-id")
+        updated_message = Message(text="hello", id=updated_id)
         updated_message.properties.usage = usage
 
         with (
@@ -132,6 +146,33 @@ class TestChatOutputTokenUsageAccumulation:
             result = await component.message_response()
 
             # Assert (inside patch context while mocks are still active)
+            assert result is updated_message
             assert result.properties.usage == usage
+            assert result.get_id() == updated_id
             mock_update.assert_called_once()
-            mock_send_event.assert_called_once()
+            mock_send_event.assert_awaited_once_with(updated_message, id_=event_id)
+
+
+@pytest.mark.asyncio
+async def test_final_usage_precedes_end_vertex_when_worker_finishes_immediately():
+    queue = asyncio.Queue()
+    manager = create_default_event_manager(queue)
+    chat = ChatOutput(should_store_message=False)
+    chat.set_event_manager(manager)
+    message = Message(text="hello world")
+    message.properties.usage = Usage(input_tokens=10, output_tokens=4, total_tokens=14)
+
+    # A fast executor can finish before the caller awaits its future. Keep the real
+    # cross-thread enqueue, but force that ordering without depending on runner speed.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+
+        async def completed_worker(func, *args, **kwargs):
+            return pool.submit(func, *args, **kwargs).result(timeout=5)
+
+        with patch("asyncio.to_thread", completed_worker):
+            await chat._send_message_event(message, id_="reply")
+
+    manager.on_end_vertex(data={"id": "chat"})
+    events = [json.loads(queue.get_nowait()[1]) for _ in range(queue.qsize())]
+    assert [event["event"] for event in events] == ["add_message", "end_vertex"]
+    assert events[0]["data"]["properties"]["usage"]["total_tokens"] == 14
