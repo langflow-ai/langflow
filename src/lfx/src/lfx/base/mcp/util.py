@@ -657,6 +657,7 @@ def _convert_mcp_result(result: Any) -> Any:
     """Convert a CallToolResult into a format LangChain agents can consume.
 
     - Text-only results → plain string (backward compatible).
+    - Structured results without content blocks → JSON text for the agent.
     - Results containing images or unsupported blocks → list of LangChain
       content blocks so that vision-capable LLMs receive proper multimodal
       input instead of a raw base64 string (fixes issue #11812).
@@ -670,6 +671,9 @@ def _convert_mcp_result(result: Any) -> Any:
 
     content = getattr(result, "content", None)
     if not content:
+        structured = getattr(result, "structuredContent", None)
+        if isinstance(structured, dict):
+            return json.dumps(structured, ensure_ascii=False)
         return ""
 
     needs_list = any(getattr(block, "type", None) != "text" for block in content)
