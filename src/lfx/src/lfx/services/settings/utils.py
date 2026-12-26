@@ -1,12 +1,14 @@
 import functools
+import os
 import platform
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
+from filelock import FileLock
 
 from lfx.log.logger import logger
 
@@ -141,11 +143,37 @@ def set_secure_permissions(file_path: Path) -> None:
 def write_secret_to_file(path: Path, value: str) -> None:
     if not _keys_persisted.get():
         return
-    path.write_text(value, encoding="utf-8")
-    try:
-        set_secure_permissions(path)
-    except Exception:  # noqa: BLE001
-        logger.exception("Failed to set secure permissions on secret key")
+    with suppress(OSError, ValueError):
+        if read_secret_from_file(path) == value:
+            # A write empties the file first, and a process that reads it then generates a key.
+            _restrict_kept_secret_file(path)
+            return
+    # Restrict the file before the new secret is in it: after the write, other accounts could read
+    # the secret until the chmod. Empty it last: a start that finds it empty saves a key of its own.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as file:
+        try:
+            set_secure_permissions(path)
+        except Exception:  # noqa: BLE001
+            logger.exception("Failed to set secure permissions on secret key")
+        file.truncate()
+        file.write(value)
+
+
+def create_secret_file(path: Path, value: str) -> str:
+    """Save a generated secret, unless path already holds one, and return the one in use.
+
+    Processes that start together on an empty CONFIG_DIR each generate a secret. The first
+    to take the lock saves its own, and the others use the one they then find in the file.
+    """
+    if not _keys_persisted.get():
+        return value
+    with FileLock(f"{path}.lock"):
+        if path.exists() and (secret := read_secret_from_file(path)):
+            _restrict_kept_secret_file(path)
+            return secret
+        write_secret_to_file(path, value)
+    return value
 
 
 def read_secret_from_file(path: Path) -> str:
