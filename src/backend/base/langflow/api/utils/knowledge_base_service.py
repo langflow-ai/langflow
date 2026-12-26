@@ -465,34 +465,36 @@ async def update_stats(
     deleted between the ingestion start and the finalize call; we
     don't want that to fail the run.
     """
-    from langflow.services.knowledge_base_storage.runtime import operation
+    from langflow.services.knowledge_base_storage.runtime import chunks_to_record, operation
 
     if await get_by_id(record_id) is None:
         return
-    async with operation(record_id), session_scope() as session:
-        row = await session.get(KnowledgeBaseRecord, record_id)
-        if row is None:
-            await logger.awarning("knowledge_base row %s missing on update_stats; skipping", record_id)
-            return
-        if chunks is not None:
-            row.chunks = chunks
-        if words is not None:
-            row.words = words
-        if characters is not None:
-            row.characters = characters
-        if size_bytes is not None:
-            row.size_bytes = size_bytes
-        if source_types is not None:
-            row.source_types = sorted(set(source_types))
-        if chunk_size is not None:
-            row.chunk_size = chunk_size
-        if chunk_overlap is not None:
-            row.chunk_overlap = chunk_overlap
-        if not isinstance(separator, _UnsetType):
-            row.separator = separator
-        row.updated_at = datetime.now(timezone.utc)
-        session.add(row)
-        await session.commit()
+    async with operation(record_id) as current:
+        chunks = await chunks_to_record(current, chunks)
+        async with session_scope() as session:
+            row = await session.get(KnowledgeBaseRecord, record_id)
+            if row is None:
+                await logger.awarning("knowledge_base row %s missing on update_stats; skipping", record_id)
+                return
+            if chunks is not None:
+                row.chunks = chunks
+            if words is not None:
+                row.words = words
+            if characters is not None:
+                row.characters = characters
+            if size_bytes is not None:
+                row.size_bytes = size_bytes
+            if source_types is not None:
+                row.source_types = sorted(set(source_types))
+            if chunk_size is not None:
+                row.chunk_size = chunk_size
+            if chunk_overlap is not None:
+                row.chunk_overlap = chunk_overlap
+            if not isinstance(separator, _UnsetType):
+                row.separator = separator
+            row.updated_at = datetime.now(timezone.utc)
+            session.add(row)
+            await session.commit()
 
 
 async def update_status(
@@ -622,7 +624,7 @@ async def delete_prepared_record(
     record_id = record.id
     if job_service is not None:
         await _cancel_inflight_ingestion_for_kb(kb_name=record.name, asset_id=record_id, job_service=job_service)
-    await delete_storage_for_record(record)
+    await delete_storage_for_record(record, via=context.via)
     removed = False
     async with operation(record_id, allowed_states=("deleted",)), session_scope() as session:
         row = await session.get(KnowledgeBaseRecord, record_id)

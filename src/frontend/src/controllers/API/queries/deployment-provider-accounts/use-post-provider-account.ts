@@ -8,8 +8,11 @@ export interface ProviderAccountCreateRequest {
   name: string;
   provider_key: string;
   provider_data: {
-    url: string;
+    /** Required by watsonx Orchestrate. Fly.io uses its public API by default. */
+    url?: string;
     api_key: string;
+    /** Fly.io only. */
+    org_slug?: string;
   };
 }
 

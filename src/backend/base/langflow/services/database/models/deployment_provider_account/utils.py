@@ -97,6 +97,8 @@ def validate_provider_url_optional(v: str | None, info: object) -> str | None:
 _PROVIDER_HOSTNAME_ALLOWLIST: dict[DeploymentProviderKey, tuple[str, ...]] = {
     # https://www.ibm.com/docs/en/watsonx/watson-orchestrate/base?topic=api-getting-endpoint
     DeploymentProviderKey.WATSONX_ORCHESTRATE: (".ibm.com",),  # note: on-prem is not supported
+    # https://fly.io/docs/machines/api/
+    DeploymentProviderKey.FLY: ("api.machines.dev",),
 }
 
 

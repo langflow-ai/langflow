@@ -61,11 +61,11 @@ def test_version_payload_dialect_defaults_to_unknown():
 async def test_version_event_carries_the_configured_dialect():
     settings_service = get_settings_service()
     service = TelemetryService(settings_service)
-    service.do_not_track = False
-    service.segment_write_key = "segment-test-key"
+    service.transport.do_not_track = False
+    service.transport.write_key = "segment-test-key"
 
     await service.log_package_version()
 
-    _, payload, _, _ = service.telemetry_queue.get_nowait()
+    payload, _, _ = service.transport.queue.get_nowait()
     assert payload.database_dialect == database_dialect(settings_service.settings.database_url)
     assert payload.database_dialect != "unknown"

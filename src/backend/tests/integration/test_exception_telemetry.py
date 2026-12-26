@@ -13,6 +13,7 @@ from langflow.services.telemetry.schema import (
     VersionPayload,
 )
 from langflow.services.telemetry.service import TelemetryService
+from lfx.services.telemetry.transport import SegmentTransport
 
 
 class TestExceptionTelemetryIntegration:
@@ -23,13 +24,14 @@ class TestExceptionTelemetryIntegration:
         """Integration test verifying the exact HTTP request sent to Segment."""
         # Create service
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://api.segment.test/v1/track"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "test-installation"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://api.segment.test/v1/track"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "test-installation"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
             "productVersion": "1.0.0",
             "osName": "darwin",
         }
@@ -39,7 +41,7 @@ class TestExceptionTelemetryIntegration:
         mock_response.status_code = 200
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_response
-        telemetry_service.client = mock_client
+        telemetry_service.transport.client = mock_client
 
         # Create a real exception to get realistic stack trace
         try:
@@ -53,9 +55,8 @@ class TestExceptionTelemetryIntegration:
             real_exc = exc
 
         # Mock _queue_event to directly call send_telemetry_data
-        async def mock_queue_event(event_tuple):
-            func, payload, path = event_tuple
-            await func(payload, path)
+        async def mock_queue_event(payload, path):
+            await telemetry_service.send_telemetry_data(payload, path)
 
         telemetry_service._queue_event = mock_queue_event
 
@@ -86,17 +87,18 @@ class TestExceptionTelemetryIntegration:
         """Integration test for exception telemetry service without FastAPI."""
         # Create service with mocked dependencies
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://mock-telemetry.example.com"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://mock-telemetry.example.com"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
             "productVersion": "1.0.0",
             "osName": "darwin",
         }
 
         # Mock the async queue and HTTP client
-        telemetry_service.telemetry_queue = asyncio.Queue()
+        telemetry_service.transport.queue = asyncio.Queue()
 
         # Track actual calls
         http_calls = []
@@ -104,15 +106,14 @@ class TestExceptionTelemetryIntegration:
         async def mock_send_data(payload, path):
             http_calls.append(
                 {
-                    "url": f"{telemetry_service.base_url}/{path}",
+                    "url": f"{telemetry_service.transport.base_url}/{path}",
                     "payload": payload.model_dump(by_alias=True),
                     "path": path,
                 }
             )
 
         # Mock _queue_event to call our mock directly
-        async def mock_queue_event(event_tuple):
-            _func, payload, path = event_tuple
+        async def mock_queue_event(payload, path):
             await mock_send_data(payload, path)
 
         telemetry_service._queue_event = mock_queue_event
