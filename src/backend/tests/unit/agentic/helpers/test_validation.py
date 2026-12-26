@@ -269,6 +269,14 @@ class GoodComponent(Component):
         assert result.class_name == "MyEmbeddings"
         assert "SyntaxError" in result.error
 
+    def test_should_report_syntax_error_for_truncated_component(self):
+        """A declaration cut off inside its bases should still report the syntax error."""
+        result = validate_component_code("class Broken(Component")
+
+        assert result.is_valid is False
+        assert result.class_name == "Broken"
+        assert "SyntaxError" in result.error
+
     def test_should_return_invalid_on_syntax_error(self):
         """Should return is_valid=False for code with syntax errors."""
         code = "class BadComp(Component):\n    def broken(self\n"

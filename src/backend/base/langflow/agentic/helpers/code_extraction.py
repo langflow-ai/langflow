@@ -1,10 +1,11 @@
 """Code and data extraction from markdown responses."""
 
+import ast
 import json
 import logging
 import re
 
-from langflow.agentic.helpers.validation import _safe_extract_class_name
+from langflow.agentic.helpers.validation import COMPONENT_BASE_PATTERN, _extract_class_name_regex
 
 logger = logging.getLogger(__name__)
 
@@ -53,10 +54,32 @@ def _find_unclosed_code_block(text: str) -> list[str]:
     return []
 
 
+def _contains_component_class(code: str) -> bool:
+    """Check whether code declares a component, even if it has syntax errors."""
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        # Keep broken components selectable so the assistant can repair them.
+        return _extract_class_name_regex(code) is not None
+
+    return any(
+        _is_component_base(base) for node in ast.walk(tree) if isinstance(node, ast.ClassDef) for base in node.bases
+    )
+
+
+def _is_component_base(base: ast.expr) -> bool:
+    """Check a base class by name, e.g. ``Component`` or ``custom.Component``."""
+    if isinstance(base, ast.Name):
+        return COMPONENT_BASE_PATTERN.search(base.id) is not None
+    if isinstance(base, ast.Attribute):
+        return COMPONENT_BASE_PATTERN.search(base.attr) is not None
+    return False
+
+
 def _find_component_code(matches: list[str]) -> str | None:
     """Find the first match that looks like a Langflow component."""
     for match in matches:
-        if _safe_extract_class_name(match) is not None:
+        if _contains_component_class(match):
             return match.strip()
     return None
 
