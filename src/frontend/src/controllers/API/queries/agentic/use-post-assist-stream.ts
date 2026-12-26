@@ -1,5 +1,6 @@
 import { getURL } from "../../helpers/constants";
 import type {
+  AgenticActionProposalEvent,
   AgenticAssistRequest,
   AgenticCancelledEvent,
   AgenticCompleteEvent,
@@ -21,6 +22,7 @@ interface StreamCallbacks {
   onFlowUpdate?: (event: AgenticFlowUpdateEvent) => void;
   onToolStart?: (event: AgenticToolStartEvent) => void;
   onFileWritten?: (event: AgenticFileWrittenEvent) => void;
+  onActionProposal?: (event: AgenticActionProposalEvent) => void;
   onError?: (event: AgenticErrorEvent) => void;
   onCancelled?: (event: AgenticCancelledEvent) => void;
 }
@@ -74,6 +76,9 @@ function processSSELine(
       break;
     case "file_written":
       callbacks.onFileWritten?.(event);
+      break;
+    case "action_proposal":
+      callbacks.onActionProposal?.(event);
       break;
     case "error":
       callbacks.onError?.(event);

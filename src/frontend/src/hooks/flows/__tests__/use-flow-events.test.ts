@@ -196,9 +196,21 @@ describe("useFlowEvents", () => {
     expect(apiGetMock).toHaveBeenCalledWith(
       expect.stringContaining("/flow-1/events"),
       expect.objectContaining({
-        params: { since: expect.any(Number) },
+        params: { since: expect.any(Number), visible: true },
       }),
     );
+  });
+
+  // The server lists the flows open in the UI for an agent, the one in view first.
+  it("should tell the server when the tab is out of view", async () => {
+    const visibility = jest
+      .spyOn(document, "visibilityState", "get")
+      .mockReturnValue("hidden");
+    await mountHook();
+
+    const [, config] = apiGetMock.mock.calls[0];
+    expect(config.params.visible).toBe(false);
+    visibility.mockRestore();
   });
 
   it("should seed the cursor in the past so events posted just before mount survive", async () => {

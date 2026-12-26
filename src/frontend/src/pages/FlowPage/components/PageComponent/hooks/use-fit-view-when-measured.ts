@@ -32,7 +32,8 @@ export function useFitViewWhenMeasured(fitViewOptions?: FitViewOptions) {
   const nodesInitialized = useNodesInitialized();
   const canvasWidth = useStore((state) => state.width);
   const canvasHeight = useStore((state) => state.height);
-  const { fitView, getViewport } = useReactFlow();
+  const canvasNodeCount = useStore((state) => state.nodeLookup.size);
+  const { fitView, getViewport, getInternalNode } = useReactFlow();
 
   // Options are rebuilt on every render at the call site; reading them through
   // a ref keeps them out of the effect's deps so a re-render can't re-fit and
@@ -56,6 +57,18 @@ export function useFitViewWhenMeasured(fitViewOptions?: FitViewOptions) {
     // the request that the flow itself is about to make.
     if (!currentFlowId) return;
     if (!nodesInitialized) return;
+    // A flow applied over a measured one reaches ReactFlow a render later, and
+    // until then "initialized" describes the old graph: a fit now would frame
+    // the old nodes and spend the request before the new ones arrive.
+    // Hidden nodes are never measured, as useNodesInitialized assumes; a node can
+    // measure 0 wide, so "measured" means the dimensions exist.
+    const flowNodes = useFlowStore.getState().nodes;
+    const waitingForNodes = flowNodes.some((node) => {
+      if (node.hidden) return false;
+      const measured = getInternalNode(node.id)?.measured;
+      return measured?.width === undefined || measured?.height === undefined;
+    });
+    if (waitingForNodes) return;
     // Request 0 is the store's initial value — no one has asked for a fit.
     if (fitViewRequest.id === 0) return;
 
@@ -105,8 +118,10 @@ export function useFitViewWhenMeasured(fitViewOptions?: FitViewOptions) {
     fitViewRequest,
     canvasWidth,
     canvasHeight,
+    canvasNodeCount,
     fitView,
     getViewport,
+    getInternalNode,
   ]);
 }
 

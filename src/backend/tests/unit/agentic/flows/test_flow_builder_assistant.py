@@ -345,6 +345,56 @@ class TestRunFlowToolWiring:
         assert "run_flow" in prompt_lower
 
 
+class TestReadOnlyToolkit:
+    """A workspace turn reads and proposes: its toolkit has no tool that edits, runs, or writes."""
+
+    WRITING_TOOLS = frozenset(
+        {
+            "add_component",
+            "build_flow",
+            "configure_component",
+            "connect_components",
+            "edit_file",
+            "generate_component",
+            "propose_field_edit",
+            "propose_plan",
+            "remove_component",
+            "run_flow",
+            "use_template",
+            "write_file",
+        }
+    )
+
+    async def test_a_read_only_turn_gets_no_writing_tool(self):
+        from langflow.agentic.flows.flow_builder_assistant import build_toolkit
+        from lfx.mcp.flow_builder_tools import set_canvas_read_only
+
+        set_canvas_read_only(enabled=True)
+        try:
+            names = {tool.name for tool in await build_toolkit()}
+        finally:
+            set_canvas_read_only(enabled=False)
+
+        assert names.isdisjoint(self.WRITING_TOOLS)
+        reading = {
+            "get_flow_trace",
+            "list_flow_versions",
+            "propose_new_flow",
+            "propose_restore",
+            "propose_api_key",
+            "propose_schedule",
+        }
+        assert reading <= names
+        assert {"search_components", "describe_component", "read_file"} <= names
+
+    async def test_a_normal_turn_keeps_every_writing_tool(self):
+        from langflow.agentic.flows.flow_builder_assistant import build_toolkit
+
+        names = {tool.name for tool in await build_toolkit()}
+
+        assert names >= self.WRITING_TOOLS
+
+
 class TestProposePlanInToolkit:
     """The propose_plan tool must be present in the agent's toolkit and be
     callable by name through the standard tool interface.
