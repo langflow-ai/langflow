@@ -179,8 +179,10 @@ test(
       await visitor.goto(`/playground/${flowId}/`);
       await ask(visitor, "wipe staging?");
 
+      // The reason shows twice by design: a toast that closes on its own and
+      // the notice that stays in the chat. Check the one that stays.
       await expect(
-        visitor.getByRole("alert").filter({
+        visitor.getByTestId("run-error-notice").filter({
           hasText: "This flow needs a human decision",
         }),
       ).toBeVisible({ timeout: TIMEOUTS.standard });
