@@ -14,7 +14,7 @@ from pydantic import ValidationError
 
 from langflow.agentic.api.schemas import ValidationResult
 
-CLASS_NAME_PATTERN = re.compile(r"class\s+(\w+)\s*\([^)]*Component[^)]*\)")
+CLASS_NAME_PATTERN = re.compile(r"^[ \t]*class\s+(\w+)\s*\([^)]*(?:Component|\bLC[A-Z])[^)]*\)", re.MULTILINE)
 
 
 class _ReturnChecker(ast.NodeVisitor):

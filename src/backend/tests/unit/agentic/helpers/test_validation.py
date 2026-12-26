@@ -50,6 +50,30 @@ class TestExtractClassNameRegex:
         code = "class Analyzer(CustomComponent):\n    pass"
         assert _extract_class_name_regex(code) == "Analyzer"
 
+    def test_should_extract_from_lc_base_class(self):
+        """Should recognize LC bases whose name does not contain 'Component'."""
+        code = "class MyEmbeddings(LCEmbeddingsModel)\n    x = 1"
+        assert _extract_class_name_regex(code) == "MyEmbeddings"
+
+    @pytest.mark.parametrize(
+        "decoy",
+        [
+            "# class Old(LCEmbeddingsModel):",
+            's = "class Example(LCEmbeddingsModel)"',
+            "# class Old(Component):",
+        ],
+    )
+    def test_should_ignore_class_text_in_comments_and_strings(self, decoy):
+        """Should not treat a commented-out or quoted class as a component."""
+        code = f"{decoy}\nclass Settings:\n    limit = (5"
+        assert _extract_class_name_regex(code) is None
+
+    @pytest.mark.parametrize("base", ["LCEmbeddingsModel", "Component"])
+    def test_should_skip_commented_class_before_real_component(self, base):
+        """Should return the real class, not a commented-out one above it."""
+        code = f"# class Old({base}):\nclass Real({base})\n    x = 1"
+        assert _extract_class_name_regex(code) == "Real"
+
     def test_should_return_none_for_empty_code(self):
         """Should return None for empty string."""
         assert _extract_class_name_regex("") is None
@@ -236,6 +260,14 @@ class GoodComponent(Component):
         assert result.is_valid is True
         assert result.class_name == "GoodComponent"
         assert result.error is None
+
+    def test_should_report_syntax_error_for_lc_component(self):
+        """The retry prompt needs the real syntax error, not a missing class name."""
+        result = validate_component_code("class MyEmbeddings(LCEmbeddingsModel)\n    x = 1")
+
+        assert result.is_valid is False
+        assert result.class_name == "MyEmbeddings"
+        assert "SyntaxError" in result.error
 
     def test_should_return_invalid_on_syntax_error(self):
         """Should return is_valid=False for code with syntax errors."""

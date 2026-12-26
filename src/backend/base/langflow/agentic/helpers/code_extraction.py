@@ -4,6 +4,8 @@ import json
 import logging
 import re
 
+from langflow.agentic.helpers.validation import _safe_extract_class_name
+
 logger = logging.getLogger(__name__)
 
 PYTHON_CODE_BLOCK_PATTERN = r"```python\s*([\s\S]*?)```"
@@ -54,7 +56,7 @@ def _find_unclosed_code_block(text: str) -> list[str]:
 def _find_component_code(matches: list[str]) -> str | None:
     """Find the first match that looks like a Langflow component."""
     for match in matches:
-        if "class " in match and "Component" in match:
+        if _safe_extract_class_name(match) is not None:
             return match.strip()
     return None
 

@@ -147,6 +147,40 @@ And here's the component:
         assert "class HelloWorldComponent" in result
         assert result.strip() != other_code
 
+    def test_skips_helper_class_that_only_mentions_component(self):
+        """A comment mentioning Component should not make a helper class a component."""
+        helper_code = "class Settings:\n    # Used by the Component below.\n    limit = 5"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{VALID_COMPONENT_CODE}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == VALID_COMPONENT_CODE.strip()
+
+    def test_finds_component_inheriting_from_lc_embeddings_model(self):
+        """Should recognize Langflow base classes without 'Component' in their name."""
+        helper_code = "class Settings:\n    limit = 5"
+        embeddings_code = """from lfx.base.embeddings.model import LCEmbeddingsModel
+
+
+class MyEmbeddings(LCEmbeddingsModel):
+    display_name = "My Embeddings"
+"""
+        text = f"```python\n{helper_code}\n```\n\n```python\n{embeddings_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == embeddings_code.strip()
+
+    def test_finds_malformed_lc_component_after_helper_class(self):
+        """A syntax error should not hide the component, so the retry gets the right code."""
+        helper_code = "class Settings:\n    limit = 5"
+        broken_code = "class MyEmbeddingsComponent(LCEmbeddingsModel)\n    x = 1"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{broken_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == broken_code
+
     def test_should_return_first_block_when_no_component_code(self):
         """Should return first code block when none contain Component class."""
         text = "```python\nprint('hello')\n```\n\n```python\nx = 42\n```"
@@ -470,10 +504,6 @@ class TestBugsAndEdgeCases:
         assert result is not None
         assert '```"' in result
 
-    @pytest.mark.xfail(
-        reason="BUG: L90 'Component' in match matches ComponentFactory, not just inheritance",
-        strict=True,
-    )
     def test_find_component_code_false_positive_substring(self):
         """_find_component_code should not match non-Component classes."""
         non_component = "class ComponentFactory:\n    pass"
