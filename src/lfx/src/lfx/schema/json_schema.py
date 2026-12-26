@@ -1,5 +1,7 @@
 """JSON Schema utilities for LFX."""
 
+from functools import reduce
+from operator import or_
 from typing import Any
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, create_model
@@ -97,8 +99,8 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
     model_cache: dict[str, type[BaseModel]] = {}
     # Tracks $def names currently being built to detect self-referential schemas
     building: set[str] = set()
-    # Maps bypass _build_model, so guard recursive values by resolved schema identity.
-    building_maps: set[int] = set()
+    # Map values can recurse through arrays and unions without ever building a named model.
+    active_map_values: set[int] = set()
     # Monotonic counter for anonymous nested-object models. Using len(model_cache)
     # is unsafe during recursive descent because the cache is populated only after
     # a build completes, causing concurrent in-progress models to collide on the
@@ -127,16 +129,35 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
                 return {"type": "string"}
         return s
 
-    def parse_type(s: dict[str, Any] | None) -> Any:
+    def parse_type(s: dict[str, Any] | None, *, map_value: bool = False) -> Any:
         """Map a JSON Schema subschema to a Python type (possibly nested)."""
         if s is None:
             return None
-        # Preserve the original subschema so we can detect when an object was
-        # reached via a named $ref and route it through _build_model's $ref branch
-        # for stable naming and cache reuse.
-        original = s
-        s = resolve_ref(s)
+        resolved = resolve_ref(s)
+        if not map_value and not active_map_values:
+            return parse_resolved_type(s, resolved)
 
+        # Preserve all alternatives throughout a map value, including array items.
+        key = id(resolved)
+        if key in active_map_values:
+            return Any
+        active_map_values.add(key)
+        try:
+            kind = resolved.get("type")
+            if "anyOf" in resolved:
+                choices = resolved["anyOf"]
+            elif isinstance(kind, list):
+                choices = [{**resolved, "type": member} for member in kind]
+            elif kind == "null":
+                return type(None)
+            else:
+                return parse_resolved_type(s, resolved)
+            return reduce(or_, (parse_type(choice) for choice in choices)) if choices else Any
+        finally:
+            active_map_values.remove(key)
+
+    def parse_resolved_type(original: dict[str, Any], s: dict[str, Any]) -> Any:
+        """Parse the resolved schema, retaining the original $ref for named model reuse."""
         if "anyOf" in s:
             # Handle common pattern for nullable types (anyOf with string and null)
             subtypes = [sub.get("type") for sub in s["anyOf"] if isinstance(sub, dict) and "type" in sub]
@@ -197,14 +218,10 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
             # With no fixed properties, additionalProperties can describe the type of every value.
             if not s.get("properties"):
                 value_schema = s.get("additionalProperties")
-                if not isinstance(value_schema, dict) or not value_schema or id(s) in building_maps:
+                if not isinstance(value_schema, dict) or not value_schema:
                     return dict[str, Any]
-                building_maps.add(id(s))
-                try:
-                    value_type: Any = parse_type(value_schema)
-                    return dict[str, value_type]
-                finally:
-                    building_maps.remove(id(s))
+                value_type: Any = parse_type(value_schema, map_value=True)
+                return dict[str, value_type]
             # If the object was reached via a named $ref, pass the original $ref-bearing
             # subschema so _build_model uses its $ref branch (stable name, cache reuse).
             if isinstance(original, dict) and "$ref" in original:
