@@ -294,3 +294,55 @@ async def test_cached_ids_still_validate_reclaimed_ownership(ingestion, active_u
     finally:
         await old_writer.teardown()
         await new_writer.teardown()
+
+
+@pytest.mark.parametrize("index", ["FAILED", "missing", "missing, and the model changed"])
+@pytest.mark.usefixtures("client")
+async def test_uploading_the_same_file_again_still_checks_the_atlas_index(active_user, monkeypatch, index):
+    """Every chunk is a duplicate, so nothing is written, but the KB must not look repaired when it isn't."""
+    from langchain_core.documents import Document
+    from langflow.api.utils import knowledge_base_service
+    from lfx.base.knowledge_bases.backends import mongodb
+    from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+    built = []
+
+    async def indexes(_self):
+        return [{"name": mongodb.INDEX_NAME, "status": "FAILED"}] if index == "FAILED" else []
+
+    async def create(_self, dimension, _similarity):
+        built.append(dimension)
+
+    async def stored_size(_self):
+        return 2 if index == "missing" else 3
+
+    async def already_stored(_self, ids):
+        return [Document(id=i, page_content="x", metadata={"job_id": str(uuid4())}) for i in ids]
+
+    async def nothing_missing(_self):
+        return None
+
+    monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+    monkeypatch.setattr(mongodb.MongoAtlasUriPolicy, "check", lambda *_: None)
+    monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "search_indexes", indexes)
+    monkeypatch.setattr(mongodb.MongoAtlasIndexManager, "create", create)
+    monkeypatch.setattr(mongodb.MongoAtlasChunkReader, "vector_size", stored_size)
+    monkeypatch.setattr(mongodb.MongoAtlasBackend, "get_documents_by_ids", already_stored)
+    monkeypatch.setattr(mongodb.MongoAtlasBackend, "_ensure_data_is_here", nothing_missing)
+    record = await knowledge_base_service.create_record(
+        user_id=active_user.id, name="repeat", model_selection={}, backend_type="mongodb", chunks=1
+    )
+    backend = await backend_for_name(
+        active_user.id, record.name, embedding_function=LocalEmbeddings(), preserve_existing_documents=True
+    )
+    upload = backend.add_documents([Document(id="same", page_content="x", metadata={"job_id": str(uuid4())})])
+    try:
+        if index == "missing":
+            assert await upload == 0
+            assert built == [2]
+        else:
+            with pytest.raises(BackendConfigurationError, match=r"could not build|3-dimension"):
+                await upload
+            assert built == []
+    finally:
+        await backend.teardown()

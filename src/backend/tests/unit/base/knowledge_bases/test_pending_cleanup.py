@@ -239,6 +239,9 @@ async def test_remote_failure_propagates_and_uses_kb_owner(active_user, storage_
         async def ensure_ready(self):
             calls.append("ready")
 
+        async def missing_data_error(self):
+            return None
+
         async def delete_collection(self):
             calls.append("delete")
             msg = "remote unavailable"

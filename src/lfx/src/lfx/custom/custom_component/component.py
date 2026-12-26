@@ -1901,7 +1901,7 @@ class Component(CustomComponent):
         and returns the result. Raises a ValueError if the output method is not defined, or a TypeError
         if the method invocation fails.
         """
-        if output.cache and output.value != UNDEFINED:
+        if output.cache and output.value is not UNDEFINED:
             return output.value
 
         if output.method is None:
@@ -1963,7 +1963,7 @@ class Component(CustomComponent):
                 "Please ensure that the output is correctly configured and try again."
             )
             raise KeyError(msg)
-        if output.cache and output.value != UNDEFINED:
+        if output.cache and output.value is not UNDEFINED:
             return output.value
         return await self._get_output_result(output)
 

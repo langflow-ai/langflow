@@ -1,21 +1,18 @@
 """Unit tests for IBM watsonx.ai component."""
 
+import sys
 from unittest.mock import Mock, patch
 
-# langchain-ibm / ibm-watsonx-ai are real runtime deps of the lfx-ibm bundle,
-# importable on every supported Python version including 3.14 (upstream lifted
-# the <3.14 cap). Import directly so a real import regression surfaces instead
-# of silently skipping the suite.
-import langchain_ibm  # noqa: F401
 import pytest
 from lfx.schema.dotdict import dotdict
 
-# NOTE: the prior in-tree test pre-populated ``sys.modules["langchain_ibm"]``
-# with a MagicMock so the lfx workspace venv (which did not pull
-# langchain-ibm in) could still import the component.  The bundle declares
-# the library as a real runtime dep, so the mock is no longer needed.
-# Tests that need to fake out the SDK use ``@patch`` at the bundle
-# import path, e.g. ``@patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")``.
+# The component imports ``langchain_ibm`` when it builds the model, so tests fake the SDK with
+# ``@patch("langchain_ibm.ChatWatsonx")``. The patch imports the real package, so an import
+# regression fails the test instead of skipping it.
+requires_watsonx_sdk = pytest.mark.skipif(
+    sys.version_info >= (3, 15),
+    reason="langchain-ibm and ibm-watsonx-ai do not support Python 3.15, so lfx-ibm omits them there.",
+)
 
 
 # Create a mock SecretStr class
@@ -174,7 +171,8 @@ class TestWatsonxAIComponent:
         # model2 is in the new list, so it should be preserved
         assert result["model_name"]["value"] == "model2"
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_project_id(self, mock_chatwatsonx, wx_component):
         """Test building model with ProjectID container scope."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -206,7 +204,8 @@ class TestWatsonxAIComponent:
         assert call_kwargs["model_id"] == "ibm/granite-3-8b-instruct"
         assert call_kwargs["streaming"] is False
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_space_id(self, mock_chatwatsonx, wx_component):
         """Test building model with SpaceID container scope."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -239,7 +238,8 @@ class TestWatsonxAIComponent:
         assert call_kwargs["streaming"] is True
         assert call_kwargs["params"]["stop"] == ["END"]
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_secret_str_api_key(self, mock_chatwatsonx, wx_component):
         """Test that SecretStr API key is properly converted to string.
 
@@ -371,7 +371,8 @@ class TestWatsonxAIComponent:
         assert result["model_name"]["options"] == ["model1"]
         assert result["model_name"]["value"] == "model1"
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_logit_bias_json(self, mock_chatwatsonx, wx_component):
         """Test building model with logit_bias as JSON string."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -388,7 +389,8 @@ class TestWatsonxAIComponent:
         call_kwargs = mock_chatwatsonx.call_args[1]
         assert call_kwargs["params"]["logit_bias"] == {"1003": -100, "1004": 100}
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     @patch("lfx_ibm.components.ibm.watsonx.logger")
     def test_build_model_with_invalid_logit_bias_json(self, mock_logger, mock_chatwatsonx, wx_component):
         """Test that invalid logit_bias JSON uses default value."""
@@ -407,7 +409,8 @@ class TestWatsonxAIComponent:
         assert call_kwargs["params"]["logit_bias"] == {"1003": -100, "1004": -100}
         mock_logger.warning.assert_called_once()
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_params_structure(self, mock_chatwatsonx, wx_component):
         """Test that model params are structured correctly."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -445,7 +448,8 @@ class TestWatsonxAIComponent:
         assert params["time_limit"] == 600000
         assert params["logit_bias"] is None
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_both_project_and_space_id_raises_error(self, mock_chatwatsonx, wx_component):
         """Test that providing both project_id and space_id raises ValueError."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -460,7 +464,8 @@ class TestWatsonxAIComponent:
         # Ensure ChatWatsonx was not called
         mock_chatwatsonx.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_neither_project_nor_space_id_raises_error(self, mock_chatwatsonx, wx_component):
         """Test that providing neither project_id nor space_id raises ValueError."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -475,7 +480,8 @@ class TestWatsonxAIComponent:
         # Ensure ChatWatsonx was not called
         mock_chatwatsonx.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_with_empty_string_project_and_space_id_raises_error(self, mock_chatwatsonx, wx_component):
         """Test that providing empty strings for both project_id and space_id raises ValueError."""
         wx_component.api_key = "test-api-key"  # pragma: allowlist secret
@@ -490,7 +496,8 @@ class TestWatsonxAIComponent:
         # Ensure ChatWatsonx was not called
         mock_chatwatsonx.assert_not_called()
 
-    @patch("lfx_ibm.components.ibm.watsonx.ChatWatsonx")
+    @requires_watsonx_sdk
+    @patch("langchain_ibm.ChatWatsonx")
     def test_build_model_blocks_metadata_url(self, mock_chatwatsonx, wx_component, monkeypatch):
         """base_url is tenant-editable; SSRF policy must block internal/cloud-metadata hosts."""
         monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")

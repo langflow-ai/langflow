@@ -16,11 +16,11 @@
 ### Use `session_scope()` context manager with explicit transaction awareness
 - Category: best practices
 - Severity: critical
-- Description: Langflow uses async sessions exclusively. The `session_scope()` context manager provides auto-commit on successful exit and auto-rollback on exception. For read-only paths, use `session_scope_readonly()` which skips commit overhead. In route handlers, use the injectable variants via `Depends(injectable_session_scope)`. Missing commits can silently drop intended updates, while ad-hoc or long-lived transactions increase contention and deadlock risk.
+- Description: Langflow uses async sessions exclusively. The `session_scope()` context manager provides auto-commit on successful exit and auto-rollback on exception. For read-only paths, use `session_scope_readonly()` which skips commit overhead. In route handlers, use `DbSession` (`Depends(injectable_session_scope, scope="function")`) for writes or `DbSessionReadOnly` (`Depends(injectable_session_scope_readonly)`) for reads. Missing commits can silently drop intended updates, while ad-hoc or long-lived transactions increase contention and deadlock risk.
 - Suggested fix:
   - For write operations in services/CRUD: use `async with session_scope() as session:` which auto-commits on success.
   - For read-only operations: use `async with session_scope_readonly() as session:` to avoid unnecessary commit calls.
-  - In route handlers: use `session: AsyncSession = Depends(injectable_session_scope)` for writes or `Depends(injectable_session_scope_readonly)` for reads.
+  - In route handlers: use `DbSession` (`Annotated[AsyncSession, Depends(injectable_session_scope, scope="function")]`) for writes — `scope="function"` is required so commit teardown runs before the response is sent and FastAPI shares one session per request — or `DbSessionReadOnly` (`Depends(injectable_session_scope_readonly)`) for reads.
   - Keep transaction windows short: avoid network I/O, heavy computation, or unrelated work inside the session scope.
 - Example:
   - Bad:

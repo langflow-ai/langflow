@@ -32,6 +32,7 @@ import { EvernoteIcon } from "@/icons/Evernote";
 import { ExaIcon } from "@/icons/Exa";
 import { FBIcon } from "@/icons/FacebookMessenger";
 import { FirecrawlIcon } from "@/icons/Firecrawl";
+import { FlyIcon } from "@/icons/Fly";
 import { freezeAllIcon } from "@/icons/freezeAll";
 import { GitBookIcon } from "@/icons/GitBook";
 import { GitLoaderIcon } from "@/icons/GitLoader";
@@ -161,6 +162,7 @@ export const eagerIconsMapping = {
   Exa: ExaIcon,
   FacebookMessenger: FBIcon,
   Firecrawl: FirecrawlIcon,
+  Fly: FlyIcon,
   FreezeAll: freezeAllIcon,
   GitBook: GitBookIcon,
   GitLoader: GitLoaderIcon,

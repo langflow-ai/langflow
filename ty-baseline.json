@@ -13047,6 +13047,14 @@
         "lineCount": 1
       }
     ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/atomicmail/__init__.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 68,
+        "endColumn": 83,
+        "lineCount": 1
+      }
+    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/baidu/__init__.py": [
       {
         "rule": "missing-union-attribute",
@@ -13119,12 +13127,6 @@
     ],
     "src/bundles/lfx-bundles/src/lfx_bundles/cleanlab/cleanlab_evaluator.py": [
       {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 17,
-        "lineCount": 1
-      },
-      {
         "rule": "pydantic-discarded-extra-argument",
         "startColumn": 22,
         "endColumn": 40,
@@ -13138,12 +13140,6 @@
       }
     ],
     "src/bundles/lfx-bundles/src/lfx_bundles/cleanlab/cleanlab_rag_evaluator.py": [
-      {
-        "rule": "import-not-found",
-        "startColumn": 5,
-        "endColumn": 17,
-        "lineCount": 1
-      },
       {
         "rule": "pydantic-discarded-extra-argument",
         "startColumn": 22,

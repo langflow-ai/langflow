@@ -73,9 +73,15 @@ const ListComponent = ({
         });
       })
       .catch((err) => {
+        // Show the server's reason when it gives one, such as a flow that is still deployed.
+        const detail = err?.response?.data?.detail;
         setErrorData({
           title: t("flow.errorDeleting"),
-          list: [t("flow.errorDeletingRetry")],
+          list: [
+            typeof detail === "string" && detail
+              ? detail
+              : t("flow.errorDeletingRetry"),
+          ],
         });
       });
   };
