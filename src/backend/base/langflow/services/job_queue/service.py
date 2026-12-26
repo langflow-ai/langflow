@@ -232,8 +232,8 @@ class JobQueueService(Service):
         This coroutine performs the following steps:
             1. Marks the service as closed, preventing further job queue creation.
             2. Cancels the background periodic cleanup task and awaits its termination.
-            3. Iterates over all registered job queues to clean up their resources—cancelling active tasks and
-            clearing queued items.
+            3. Cancels the running jobs and waits until they end.
+            4. Cleans up every registered job queue.
         """
         self._closed = True
         if self._cleanup_task:
@@ -243,6 +243,14 @@ class JobQueueService(Service):
                 exc = self._cleanup_task.exception()
                 if exc is not None:
                     raise exc
+
+        # cleanup_job re-raises the CancelledError of a job that still runs. ServiceManager.teardown only catches
+        # Exception, so that would skip every service after this one.
+        running = [task for _, _, task, _ in self._queues.values() if task and not task.done()]
+        for task in running:
+            task.cancel()
+        if running:
+            await asyncio.wait(running)
 
         # Clean up each registered job queue.
         for job_id in list(self._queues.keys()):
