@@ -15,10 +15,13 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from lfx.base.agents.events import process_agent_events
+from lfx.base.memory.context_budget import estimate_tokens
+from lfx.base.memory.session_memory import FOLD_SYSTEM_PROMPT
 from lfx.components.models_and_agents.agent_helpers.graph_event_adapter import adapt_graph_events_to_executor_shape
 from lfx.components.models_and_agents.agent_helpers.in_run_compaction_middleware import (
     COMPACTION_PROMPT,
     InRunCompactionMiddleware,
+    _cut,
 )
 from lfx.schema.message import Message
 
@@ -435,6 +438,21 @@ async def test_should_keep_the_summarized_parts_when_a_later_part_fails():
     sent = str(main.calls[-1])
     assert all(f"LEDGER-{i}-HEAD" in sent for i in range(4))
     assert len(str(main.calls[-1])) < len(str(max(main.calls, key=lambda c: len(str(c)))))
+
+
+def test_should_fit_a_multipart_request_in_the_summary_without_changing_the_original():
+    request = HumanMessage(content=[{"type": "text", "text": COMPACTION_PROMPT}, FOLD_SYSTEM_PROMPT])
+    total = estimate_tokens(COMPACTION_PROMPT + FOLD_SYSTEM_PROMPT)
+    budget = total // 2
+
+    fitted = _cut(request, budget, total)
+
+    first, second = fitted.content
+    assert estimate_tokens(first["text"]) + estimate_tokens(second) <= budget + 60  # two cut markers
+    for part, original in ((first["text"], COMPACTION_PROMPT), (second, FOLD_SYSTEM_PROMPT)):
+        assert part.startswith(original[:20])
+        assert part.endswith(original[-20:])
+    assert request.content == [{"type": "text", "text": COMPACTION_PROMPT}, FOLD_SYSTEM_PROMPT]
 
 
 @pytest.mark.parametrize("share", [0.5, 0.7])

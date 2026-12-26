@@ -293,11 +293,14 @@ def _text(content: Any) -> str:
 def _cut(message: Any, tokens: int, total: int) -> Any:
     """`message` with its text cut to its share of `tokens`, by its size in `total`, head and tail kept.
 
-    A message whose content is a list of blocks, other than a tool result, passes as it is.
+    For requests with attachments, share the cut across text blocks and leave the other blocks in place.
     """
     share = max(1, estimate_tokens(_text(message.content)) * tokens // total)
     if isinstance(message, ToolMessage):
         return ToolResultCapMiddleware(share)._cap(message)  # noqa: SLF001
+    if isinstance(message, HumanMessage) and isinstance(message.content, list):
+        blocks = ToolResultCapMiddleware(share)._cap_blocks(message.content)  # noqa: SLF001
+        return message.model_copy(update={"content": blocks})
     if isinstance(message.content, str):
         return message.model_copy(update={"content": cap_text(message.content, share)})
     return message
