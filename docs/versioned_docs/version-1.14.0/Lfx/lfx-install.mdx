@@ -43,6 +43,32 @@ Install the LFX engine and any provider extensions your flows need.
 
 <PartialExtensionBundleInstall />
 
+You can also build an external extension from a source revision you have reviewed.
+Install it in an environment whose Python and LFX versions the extension accepts.
+For example, the [Loom extension](https://github.com/ClickHouse/loom/tree/c368d35b229f2dc2cb032e02283c5d0c455fdc1c/integrations/langflow), which is maintained outside Langflow, accepts Python 3.11 through 3.14 and LFX 1.13.3 through 1.14.x.
+With uv 0.4.8 or later and Python 3.11 available, build both the Loom Python SDK and the extension from the same pinned checkout and install them in a new virtual environment:
+
+```bash
+git clone --filter=blob:none --sparse https://github.com/ClickHouse/loom.git loom-lfx-source
+cd loom-lfx-source
+git sparse-checkout set sdk/python integrations/langflow
+git checkout --detach c368d35b229f2dc2cb032e02283c5d0c455fdc1c
+uv venv --no-project --python 3.11 .venv
+source .venv/bin/activate
+uv build sdk/python --wheel --out-dir dist/sdk
+uv build integrations/langflow --wheel --out-dir dist/langflow
+uv pip install dist/sdk/*.whl dist/langflow/*.whl
+lfx extension list
+```
+
+`lfx-loom` appears in the `lfx extension list` output.
+The extension requires the Loom Python SDK (`clickhouse-loom>=1.2.0,<2`), which this example builds from the same revision instead of installing it from PyPI.
+To use the extension in an existing Langflow 1.13.3 through 1.14.x environment rather than a new one, activate that environment and run the same `uv pip install` command from the checkout.
+
+At this revision, Loom's CI installs the built wheels and checks that LFX discovers the extension and loads its component class.
+These checks do not run a live Langflow flow.
+Discovery does not need a Loom server or credentials.
+
 ## Clone the Langflow repository
 
 To run LFX from source without a PyPI install:
