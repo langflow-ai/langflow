@@ -139,9 +139,7 @@ def _loop_graph(agent: EchoAgent) -> Graph:
     _feed_back_to_loop(loop, agent)
     chat_output = ChatOutput(_id="chat_output")
     chat_output.set(input_value=loop.done_output, should_store_message=False)
-    graph = Graph(loop, chat_output)
-    graph.set_run_id("loop-run")
-    return graph
+    return Graph(loop, chat_output)
 
 
 @pytest.mark.asyncio
@@ -166,8 +164,8 @@ async def test_should_resume_the_paused_tool_call_from_the_saved_state_when_a_pe
     chat_output.set(input_value=agent.message_response, should_store_message=False)
     graph = Graph(chat_input, chat_output)
     graph.session_id = "session-1"
-    graph.set_run_id("approval-run")
-    graph.job_id = "approval-run"
+    graph.set_run_id()
+    graph.job_id = graph.run_id
     requests: list[dict] = []
 
     def approve(request: dict) -> dict:
