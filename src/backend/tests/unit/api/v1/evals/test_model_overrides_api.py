@@ -7,6 +7,7 @@ from .conftest import create_dataset, load_flow_data, wait_for_run
 
 GPT = [{"name": "gpt-4o", "provider": "OpenAI", "metadata": {}}]
 MINI = [{"name": "gpt-4o-mini", "provider": "OpenAI", "metadata": {}}]
+DECISION = [{"name": "jev-latest", "provider": "TypeSafe", "metadata": {}}]
 
 
 def _flow_with_model_picker() -> tuple[dict, str]:
@@ -256,3 +257,60 @@ class TestHistoryBasis:
 
         assert own_model.json()["basis"] == "model"
         assert same_override.json()["basis"] == "history"
+
+
+async def _create_decision_mode_flow(client, headers) -> tuple[dict, str]:
+    """A node in its decision mode, as a Smart Router leaves it: the Language Model picker hidden but still set."""
+    data, node_id = _flow_with_model_picker()
+    template = next(n for n in data["nodes"] if n["data"]["id"] == node_id)["data"]["node"]["template"]
+    template["model"].update(show=False, required=False)
+    template["decision_model"] = {
+        "type": "model",
+        "display_name": "Decision Model",
+        "model_type": "decision",
+        "show": True,
+        "required": True,
+        "value": DECISION,
+    }
+    response = await client.post("api/v1/flows/", json={"name": "Decision", "data": data}, headers=headers)
+    assert response.status_code == 201, response.text
+    return response.json(), node_id
+
+
+class TestPickerOfTheActiveMode:
+    async def test_should_check_and_estimate_only_the_picker_the_run_uses(self, client, logged_in_headers):
+        flow, node_id = await _create_decision_mode_flow(client, logged_in_headers)
+        dataset = await create_dataset(client, logged_in_headers, "decision-mode", [("a", "a")])
+
+        check = await client.get("api/v1/evaluations/check", params={"flow_id": flow["id"]}, headers=logged_in_headers)
+        estimate = await client.post(
+            "api/v1/evaluations/estimate",
+            json={"flow_id": flow["id"], "dataset_id": dataset["id"]},
+            headers=logged_in_headers,
+        )
+
+        pickers = check.json()["model_pickers"]
+        assert [(p["node_id"], p["field"], p["model_type"]) for p in pickers] == [
+            (node_id, "decision_model", "decision")
+        ]
+        assert estimate.status_code == 200, estimate.text
+        assert estimate.json()["llm_calls"] == 1
+        assert estimate.json()["unpriced_models"] == ["jev-latest"]
+        assert estimate.json()["cost_low"] is None
+
+    async def test_should_refuse_an_override_for_the_hidden_picker(self, client, logged_in_headers):
+        flow, node_id = await _create_decision_mode_flow(client, logged_in_headers)
+        dataset = await create_dataset(client, logged_in_headers, "decision-hidden", [("a", "a")])
+
+        response = await client.post(
+            "api/v1/evaluations/estimate",
+            json={
+                "flow_id": flow["id"],
+                "dataset_id": dataset["id"],
+                "model_overrides": [{"node_id": node_id, "field": "model", "value": MINI}],
+            },
+            headers=logged_in_headers,
+        )
+
+        assert response.status_code == 422
+        assert "not in this flow version" in response.text

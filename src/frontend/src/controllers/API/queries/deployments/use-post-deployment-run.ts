@@ -22,6 +22,8 @@ export interface DeploymentRunProviderData {
   failed_at?: string | null;
   cancelled_at?: string | null;
   last_error?: string | null;
+  /** Fly.io runs finish in the same request and carry their text here. */
+  output_text?: string | null;
 }
 
 export interface DeploymentRunResponse {

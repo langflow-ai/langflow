@@ -5,6 +5,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi_pagination import Page, Params
 from fastapi_pagination.ext.sqlmodel import apaginate
+from lfx.base.knowledge_bases.backends.base import MissingDataError
 from lfx.utils.file_path_security import LocalFileAccessError, enforce_local_file_access, enforce_storage_key_scope
 from sqlalchemy.orm.exc import StaleDataError
 from sqlmodel import col, delete, func, select
@@ -573,7 +574,7 @@ async def delete_messages_session(
             await delete_messages_for_user_by_session(session, current_user.id, session_id)
             await _delete_session_summaries(session, current_user.id, owned_sessions)
             await session.commit()
-    except StorageUnavailableError as e:
+    except (StorageUnavailableError, MissingDataError) as e:
         await session.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
     except Exception as e:
@@ -658,7 +659,7 @@ async def delete_messages_sessions(
             )
             await _delete_session_summaries(session, current_user.id, affected_session_ids)
             await session.commit()
-    except StorageUnavailableError as e:
+    except (StorageUnavailableError, MissingDataError) as e:
         await session.rollback()
         raise HTTPException(status_code=409, detail=str(e)) from e
     except Exception as e:

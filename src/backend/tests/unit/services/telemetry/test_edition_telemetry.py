@@ -49,7 +49,7 @@ async def test_edition_is_sent_as_product_plan_name(tmp_path, edition, payload, 
         return httpx.Response(200)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service.client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, path)
 
     assert len(requests) == 1

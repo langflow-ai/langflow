@@ -114,6 +114,34 @@ describe("DBProviderInput", () => {
     }
   });
 
+  it.each([
+    ["mongodb", false],
+    ["postgres", true],
+  ])(
+    "offers MongoDB Atlas only as the server default (default: %s)",
+    async (serverDefault, comingSoon) => {
+      const previousState = useUtilityStore.getState();
+      useUtilityStore.setState({
+        localVectorStoreAvailable: true,
+        defaultVectorStoreBackend: serverDefault,
+        configuredVectorStoreBackends: [serverDefault],
+      });
+      try {
+        render(
+          <MemoryRouter>
+            <DBProviderInput {...baseProps} value="sqlite" />
+          </MemoryRouter>,
+        );
+        fireEvent.click(screen.getByRole("combobox"));
+        const atlas = await screen.findByTestId("mongodb-provider-option");
+        expect(atlas.getAttribute("aria-disabled") === "true").toBe(comingSoon);
+        expect(/coming soon/i.test(atlas.textContent ?? "")).toBe(comingSoon);
+      } finally {
+        useUtilityStore.setState(previousState);
+      }
+    },
+  );
+
   it("should_have_no_axe_violations", async () => {
     const { container } = render(
       <MemoryRouter>
