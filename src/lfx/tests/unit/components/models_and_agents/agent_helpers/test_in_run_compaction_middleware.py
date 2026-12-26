@@ -266,7 +266,15 @@ class RecordingToolChat(ToolCapableFakeChat):
         return await super()._agenerate(messages, *args, **kwargs)
 
 
-async def test_should_fit_one_step_of_parallel_tool_results_that_passes_the_window():
+@pytest.mark.parametrize(
+    ("history", "summary_calls"),
+    [
+        pytest.param([], 0, id="no-history"),
+        # Reach the summary trigger before the model issues the parallel calls.
+        pytest.param([("user", "x" * 6_400), ("ai", "noted")], 1, id="after-summary-failure"),
+    ],
+)
+async def test_should_fit_one_step_of_parallel_tool_results_that_passes_the_window(history, summary_calls):
     # LE-3489-13: one step reads many large pages. AI/tool pairs cannot be split, so the summary alone
     # cannot make that step smaller.
     reads = AIMessage(
@@ -276,12 +284,13 @@ async def test_should_fit_one_step_of_parallel_tool_results_that_passes_the_wind
         ],
     )
     main = RecordingToolChat(responses=[reads, AIMessage(content="done")], calls=[])
-    summarizer = FakeMessagesListChatModel(responses=[AIMessage(content=SUMMARY)])
+    summarizer = CountingBrokenChat(responses=[])
     agent = create_agent(model=main, tools=[read_page], middleware=[InRunCompactionMiddleware(summarizer, WINDOW)])
 
-    state = await agent.ainvoke({"messages": [("user", "read pages 0 to 5")]})
+    state = await agent.ainvoke({"messages": [*history, ("user", "read pages 0 to 5")]})
 
     assert state["messages"][-1].content == "done"
+    assert summarizer.calls == summary_calls
     sent = main.calls[-1]
     results = [m for m in sent if isinstance(m, ToolMessage)]
     assert len(results) == 6  # every page still reaches the model, each with its head

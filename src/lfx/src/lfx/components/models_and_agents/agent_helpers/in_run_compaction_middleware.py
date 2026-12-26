@@ -107,13 +107,15 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         count, count_suffix = self.token_counter, getattr(self, "_partial_token_counter", self.token_counter)
         self.token_counter = lambda messages: count(messages) + _dense_extra(messages)
         self._partial_token_counter = lambda messages: count_suffix(messages) + _dense_extra(messages)
-        # The middleware is built for each run, so one failure stops compaction for the rest of the run.
+        # The middleware is built for each run, so one failure stops summary calls for the rest of the run.
         self._failed = False
         self._request: Any = None
 
     async def abefore_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         if self._failed:
-            return None
+            # Later parallel tool results can still exceed the kept share. Fitting them needs no model call.
+            fitted = self._fit_newest_step(state["messages"])
+            return None if fitted is None else {"messages": _newest_step(fitted)}
         before = self.token_counter(state["messages"])
         start = perf_counter()
         # `_acreate_summary` sends the "running" event only when a compaction really starts.
