@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import os
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Sequence
@@ -1431,38 +1431,39 @@ class JobService(Service):
         msg = f"fail_queued_job exhausted {_APPEND_EVENT_MAX_RETRIES} retries for job {job_id} (event seq contention)"
         raise RuntimeError(msg) from last_exc
 
-    async def requeue_resumed_job(self, job_id: UUID, *, owner: str) -> bool:
-        """Hand this owner's resumed IN_PROGRESS claim back to the queue. True iff we won.
+    async def queue_suspended_resume(self, job_id: UUID, *, request_id: str, decision: Any) -> bool:
+        """Publish a decision and a claimable job in the same transaction.
 
-        Scaled-mode resume: the API wins the SUSPENDED->IN_PROGRESS flip and writes
-        the durable RESUME signal, but must NOT run the job itself — a worker does.
-        This flips the row to QUEUED and clears the resume claim's lease so
-        ``claim_next_queued_lease`` picks it up. Guarded on status AND the exact
-        owner token, so it can never demote a run some worker already owns.
+        A scaled API never runs the job. Committing an intermediate IN_PROGRESS
+        lease would leave nothing for a worker to claim if the API exited.
         """
         from sqlmodel import update
 
-        owner_expr = col(Job.job_metadata)["owner"].as_string()
         async with self._job_for_metadata_update(job_id) as (session, job):
-            if job is None or job.status != JobStatus.IN_PROGRESS:
+            if job is None or job.type != JobType.WORKFLOW or job.status != JobStatus.SUSPENDED:
                 return False
             metadata = dict(job.job_metadata or {})
-            if metadata.get("owner") != owner:
+            # The job can pause again between the facade's read and this lock.
+            pending = metadata.get("pending_request_id")
+            if pending is not None and pending != request_id:
                 return False
             metadata.pop("owner", None)
             metadata.pop("heartbeat_at", None)
             stmt = (
                 update(Job)
-                .where(
-                    Job.job_id == job_id,
-                    Job.status == JobStatus.IN_PROGRESS,
-                    owner_expr == owner,
-                )
+                .where(col(Job.job_id) == job_id, col(Job.status) == JobStatus.SUSPENDED)
                 .values(status=JobStatus.QUEUED, job_metadata=metadata or None, lease_heartbeat_at=None)
             )
             result = await session.exec(stmt)  # type: ignore[call-overload]
+            if result.rowcount != 1:
+                return False
+            session.add(
+                ExecutionSignal(
+                    job_id=job_id, signal_type=SignalType.RESUME, data={"request_id": request_id, "decision": decision}
+                )
+            )
             await session.flush()
-            return result.rowcount == 1
+            return True
 
     async def purge_terminal_jobs(self, *, older_than_days: float, limit: int = 5000) -> int:
         """Delete terminal jobs older than the window plus their child rows. Returns rows deleted.

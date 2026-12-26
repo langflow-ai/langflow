@@ -15,11 +15,12 @@ and ``tail`` is the same bus reattach with durable replay.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from typing import TYPE_CHECKING, Any
 
 from langflow.services.background_execution.db_backend import _TAIL_END_STATUSES
 from langflow.services.background_execution.runner import JobRunner
-from langflow.services.database.models.jobs.model import SignalType
+from langflow.services.database.models.jobs.model import JobStatus, SignalType
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable
@@ -91,9 +92,25 @@ class InProcessBackend:
 
         await self._executor.submit(str(job_id), _coro)
 
-    async def hand_back(self, job_id: UUID, *, flow_id: UUID, request: dict[str, Any], user: Any, owner: str) -> bool:  # noqa: ARG002
-        """Resume hand-off: in-process mode re-runs the job right here."""
-        await self.dispatch(job_id, flow_id=flow_id, request=request, user=user)
+    async def hand_back(
+        self, job_id: UUID, *, flow_id: UUID, request: dict[str, Any], user: Any, request_id: str, decision: Any
+    ) -> bool:
+        """Claim locally so a startup sweep cannot also dispatch this run."""
+        from langflow.services.deps import get_job_service
+
+        jobs = get_job_service()
+        if not await jobs.claim_suspended_for_resume(job_id, owner=self._owner):
+            return False
+        await jobs.write_signal(job_id, SignalType.RESUME, {"decision": decision, "request_id": request_id})
+        try:
+            await self.dispatch(job_id, flow_id=flow_id, request=request, user=user)
+        except Exception:
+            # Only local dispatch needs compensation. A DB worker may already
+            # have claimed a scaled resume by the time the caller sees an error.
+            with contextlib.suppress(Exception):
+                await jobs.consume_signals(job_id, SignalType.RESUME)
+            await jobs.update_job_status(job_id, JobStatus.SUSPENDED)
+            raise
         return True
 
     # ---------------------------------------------------------------- control
