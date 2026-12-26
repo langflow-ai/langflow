@@ -53,6 +53,8 @@ REMEDIATIONS: tuple[Remediation, ...] = (
         markers=(
             "function tools with reasoning_effort are not supported",
             "use function tools, use /v1/responses",
+            # Newer wording (GH-17247), which only suggests the Responses API.
+            "function tools conflict with the default 'reasoning_effort' in chat completions",
         ),
         overrides={"use_responses_api": True},
         providers=("OpenAI",),
