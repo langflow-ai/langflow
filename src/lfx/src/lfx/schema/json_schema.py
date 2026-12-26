@@ -97,6 +97,8 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
     model_cache: dict[str, type[BaseModel]] = {}
     # Tracks $def names currently being built to detect self-referential schemas
     building: set[str] = set()
+    # Maps bypass _build_model, so guard recursive values by resolved schema identity.
+    building_maps: set[int] = set()
     # Monotonic counter for anonymous nested-object models. Using len(model_cache)
     # is unsafe during recursive descent because the cache is populated only after
     # a build completes, causing concurrent in-progress models to collide on the
@@ -192,10 +194,17 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
             return list[schema_type]
 
         if t == "object":
-            # Generic object (no properties) ⇒ dict[str, Any] for free-form key-value pairs
-            # This preserves nested dictionaries (fixes issue #9881)
+            # With no fixed properties, additionalProperties can describe the type of every value.
             if not s.get("properties"):
-                return dict[str, Any]
+                value_schema = s.get("additionalProperties")
+                if not isinstance(value_schema, dict) or not value_schema or id(s) in building_maps:
+                    return dict[str, Any]
+                building_maps.add(id(s))
+                try:
+                    value_type: Any = parse_type(value_schema)
+                    return dict[str, value_type]
+                finally:
+                    building_maps.remove(id(s))
             # If the object was reached via a named $ref, pass the original $ref-bearing
             # subschema so _build_model uses its $ref branch (stable name, cache reuse).
             if isinstance(original, dict) and "$ref" in original:
