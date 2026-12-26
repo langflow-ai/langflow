@@ -22,6 +22,12 @@ const PROVIDER_KEY_MAP: Record<string, DeploymentProvider> = {
     name: "watsonx Orchestrate",
     icon: "Bot",
   },
+  fly: {
+    id: "fly",
+    type: "fly",
+    name: "Fly.io",
+    icon: "Fly",
+  },
 };
 
 type Phase = "provider" | "deployments" | "review";

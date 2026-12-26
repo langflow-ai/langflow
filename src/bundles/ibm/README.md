@@ -41,10 +41,16 @@ components appear in the palette under the `ibm` bundle group.
 >   fail to build the vector store at runtime there. Use an x86_64 image
 >   or install `ibm-db` from source if you need Db2 on aarch64.
 > * `ibm-watsonx-ai` (>=1.5.13) and `langchain-ibm` (>=1.1.0) added Python 3.14
->   support upstream, so the watsonx components are importable on the supported
->   stable Python versions (3.11–3.14). Python 3.15 support is in preview.
+>   support upstream, so the watsonx components work on the supported
+>   stable Python versions (3.11–3.14).
 >   Earlier releases capped at `<3.14`;
 >   the bundle pins were bumped to pick up the 3.14-capable builds.
+> * Python 3.15 support is in preview. `ibm-watsonx-ai`, `langchain-ibm`, and
+>   the `ibm-watsonx-orchestrate-*` clients don't support Python 3.15 yet, so
+>   the bundle doesn't install them there. The watsonx.ai components still
+>   appear in the palette, but they raise an error when they run, and
+>   deployments to watsonx Orchestrate are unavailable. The Db2 and
+>   watsonx.data components aren't affected.
 
 ## Develop
 
