@@ -3,6 +3,7 @@ import dataclasses
 import os
 import time
 import uuid
+from random import SystemRandom
 from typing import Any
 
 import pytest
@@ -105,9 +106,11 @@ class JSONFlow:
 
 def _get_github_fixture(url: str) -> requests.Response:
     """Retry transient gateway errors while fetching historical fixtures, before evaluating any component code."""
-    for delay in (0, 1, 2):
+    # Parallel CI workers can see the same 503 for several seconds. Stagger retries
+    # across workers and cap the total sleep at 15 seconds.
+    for delay in (0, 1, 3, 8):
         if delay:
-            time.sleep(delay)
+            time.sleep(delay + SystemRandom().random())
         response = requests.get(url, timeout=10)
         if response.status_code not in {502, 503, 504}:
             break

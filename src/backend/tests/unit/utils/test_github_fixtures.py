@@ -24,14 +24,28 @@ def test_component_download_recovers_from_gateway_errors(status):
     assert component._code == "class Example: pass"
     url = "https://raw.githubusercontent.com/langflow-ai/langflow/v1.0.19/src/backend/base/langflow/components/data/URL.py"
     assert get.call_args_list == [call(url, timeout=10)] * 2
-    sleep.assert_called_once_with(1)
+    sleep.assert_called_once()
 
 
-def test_flow_download_does_not_retry_a_missing_file():
+def test_flow_download_recovers_after_three_consecutive_503s():
+    responses = [_response(503) for _ in range(3)] + [_response(200, b'{"data": {}}')]
+    with patch("requests.get", side_effect=responses) as get, patch("time.sleep") as sleep:
+        flow = download_flow_from_github("example", "1.1.1")
+
+    assert flow.json == {"data": {}}
+    assert get.call_count == 4
+    delays = [pause.args[0] for pause in sleep.call_args_list]
+    assert len(delays) == 3
+    assert 0 < delays[0] < delays[1] < delays[2]
+    assert 12 <= sum(delays) <= 15
+
+
+@pytest.mark.parametrize("status", [403, 404, 429])
+def test_flow_download_does_not_retry_client_errors(status):
     with (
-        patch("requests.get", return_value=_response(404)) as get,
+        patch("requests.get", return_value=_response(status)) as get,
         patch("time.sleep") as sleep,
-        pytest.raises(requests.HTTPError, match="404"),
+        pytest.raises(requests.HTTPError, match=str(status)),
     ):
         download_flow_from_github("missing", "1.1.1")
 
@@ -40,7 +54,7 @@ def test_flow_download_does_not_retry_a_missing_file():
 
 
 def test_flow_download_raises_the_last_error_after_bounded_retries():
-    responses = [_response(503), _response(503), _response(504)]
+    responses = [_response(503), _response(503), _response(503), _response(504)]
     with (
         patch("requests.get", side_effect=responses) as get,
         patch("time.sleep") as sleep,
@@ -48,5 +62,5 @@ def test_flow_download_raises_the_last_error_after_bounded_retries():
     ):
         download_flow_from_github("example", "1.1.1")
 
-    assert get.call_count == 3
-    assert sleep.call_args_list == [call(1), call(2)]
+    assert get.call_count == 4
+    assert sleep.call_count == 3
