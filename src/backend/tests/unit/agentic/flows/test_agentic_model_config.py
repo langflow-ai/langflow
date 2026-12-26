@@ -85,3 +85,74 @@ class TestRegistryKnowsGroqAndAzure:
     @pytest.mark.parametrize("class_name", ["ChatGroq", "AzureChatOpenAI"])
     def test_should_resolve_groq_and_azure_without_unknown_class_error(self, class_name):
         _model_class_is_resolvable(class_name)
+
+
+class TestBuildModelConfigPropagatesReasoningMetadata:
+    """Reasoning models must propagate metadata so get_llm drops temperature."""
+
+    @pytest.mark.parametrize("model_name", ["gpt-5.4", "gpt-5.4-mini"])
+    def test_should_mark_openai_reasoning_models(self, model_name):
+        config = build_model_config("OpenAI", model_name)
+        metadata = config[0]["metadata"]
+        assert metadata["reasoning"] is True
+        assert metadata["reasoning_models"] == [model_name]
+
+    @pytest.mark.parametrize(
+        ("provider", "model_name"),
+        [("OpenAI", "gpt-4o"), ("OpenAI", "gpt-4o-mini"), ("CustomProvider", "custom-model")],
+    )
+    def test_should_not_mark_non_reasoning_or_unknown_models(self, provider, model_name):
+        metadata = build_model_config(provider, model_name)[0]["metadata"]
+        assert "reasoning" not in metadata
+        assert "reasoning_models" not in metadata
+
+    @pytest.mark.parametrize("model_name", ["gpt-5.4", "gpt-5.4-mini"])
+    def test_get_llm_should_omit_temperature_for_reasoning_config(self, model_name, monkeypatch):
+        from lfx.base.models import unified_models
+        from lfx.base.models.unified_models import get_llm
+
+        captured: dict = {}
+
+        class _DummyModel:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        monkeypatch.setattr(unified_models, "get_model_class", lambda _name: _DummyModel)
+        monkeypatch.setattr(unified_models, "get_api_key_for_provider", lambda *_args, **_kwargs: "dummy-key")
+        monkeypatch.setattr(unified_models, "get_all_variables_for_provider", lambda *_args, **_kwargs: {})
+
+        get_llm(
+            model=build_model_config("OpenAI", model_name),
+            user_id=None,
+            api_key="dummy-key",
+            temperature=0.1,
+            stream=False,
+        )
+
+        assert captured["model"] == model_name
+        assert "temperature" not in captured
+
+    def test_get_llm_should_keep_temperature_for_non_reasoning_config(self, monkeypatch):
+        from lfx.base.models import unified_models
+        from lfx.base.models.unified_models import get_llm
+
+        captured: dict = {}
+
+        class _DummyModel:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        monkeypatch.setattr(unified_models, "get_model_class", lambda _name: _DummyModel)
+        monkeypatch.setattr(unified_models, "get_api_key_for_provider", lambda *_args, **_kwargs: "dummy-key")
+        monkeypatch.setattr(unified_models, "get_all_variables_for_provider", lambda *_args, **_kwargs: {})
+
+        get_llm(
+            model=build_model_config("OpenAI", "gpt-4o"),
+            user_id=None,
+            api_key="dummy-key",
+            temperature=0.1,
+            stream=False,
+        )
+
+        assert captured["model"] == "gpt-4o"
+        assert captured["temperature"] == 0.1
