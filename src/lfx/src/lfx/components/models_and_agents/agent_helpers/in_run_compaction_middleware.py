@@ -260,7 +260,14 @@ class InRunCompactionMiddleware(SummarizationMiddleware):
         """The current request cut to a quarter of the summary limit, head and tail kept."""
         limit = self.trim_tokens_to_summarize
         size = self.token_counter([request])
-        return request if limit is None or size <= limit // 4 else _cut(request, limit // 4, size)
+        if limit is None or size <= limit // 4:
+            return request
+        if isinstance(request.content, list):
+            # Only the current request is also kept in full outside the summary.
+            share = max(1, estimate_tokens(_text(request.content)) * (limit // 4) // size)
+            blocks = ToolResultCapMiddleware(share)._cap_blocks(request.content)  # noqa: SLF001
+            return request.model_copy(update={"content": blocks})
+        return _cut(request, limit // 4, size)
 
     async def _summarize(self, messages: list[Any]) -> str:
         response = await asyncio.wait_for(
@@ -293,14 +300,11 @@ def _text(content: Any) -> str:
 def _cut(message: Any, tokens: int, total: int) -> Any:
     """`message` with its text cut to its share of `tokens`, by its size in `total`, head and tail kept.
 
-    For requests with attachments, share the cut across text blocks and leave the other blocks in place.
+    A message whose content is a list of blocks, other than a tool result, passes as it is.
     """
     share = max(1, estimate_tokens(_text(message.content)) * tokens // total)
     if isinstance(message, ToolMessage):
         return ToolResultCapMiddleware(share)._cap(message)  # noqa: SLF001
-    if isinstance(message, HumanMessage) and isinstance(message.content, list):
-        blocks = ToolResultCapMiddleware(share)._cap_blocks(message.content)  # noqa: SLF001
-        return message.model_copy(update={"content": blocks})
     if isinstance(message.content, str):
         return message.model_copy(update={"content": cap_text(message.content, share)})
     return message
