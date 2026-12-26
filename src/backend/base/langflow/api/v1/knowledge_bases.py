@@ -11,6 +11,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Request, UploadFile
 from lfx.base.data.utils import extract_text_from_bytes
 from lfx.base.knowledge_bases.backends import BackendType, create_backend, is_local_backend, is_local_chroma
+from lfx.base.knowledge_bases.backends.base import MissingDataError
 from lfx.base.knowledge_bases.backends.naming import StorageRoutingNotAllowedError, ensure_storage_routing_allowed
 from lfx.base.knowledge_bases.backends.postgres import resolve_default_kb_backend
 from lfx.base.knowledge_bases.ingestion_sources import (
@@ -1560,7 +1561,7 @@ async def get_knowledge_base_chunks(
                         if offset <= matched_count < offset + limit:
                             matched.append((entry_id, entry.content, dict(entry.metadata)))
                         matched_count += 1
-        except StorageUnavailableError:
+        except (StorageUnavailableError, MissingDataError):
             raise
         except Exception as iter_error:
             await logger.aerror("iter_documents failed for '%s': %s", kb_name, iter_error)
@@ -1580,6 +1581,8 @@ async def get_knowledge_base_chunks(
 
     except StorageUnavailableError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except MissingDataError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:
@@ -1666,7 +1669,7 @@ async def get_knowledge_base_metadata_keys(
                                     truncated = True
                                     break
                                 bucket[stringified] = None
-        except StorageUnavailableError:
+        except (StorageUnavailableError, MissingDataError):
             raise
         except Exception as iter_error:
             await logger.aerror("iter_documents failed while listing metadata keys for '%s': %s", kb_name, iter_error)
@@ -1679,6 +1682,8 @@ async def get_knowledge_base_metadata_keys(
 
     except StorageUnavailableError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except MissingDataError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except HTTPException:
         raise
     except Exception as e:

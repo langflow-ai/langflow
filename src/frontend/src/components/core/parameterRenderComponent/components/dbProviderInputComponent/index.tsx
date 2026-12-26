@@ -21,6 +21,7 @@ import {
   getDBProviderOption,
   getDefaultDBProviderConfig,
   isDBProviderConfigured,
+  isDBProviderSelectable,
   resolveUIBackendType,
   type StoredDBProviderId,
 } from "@/constants/dbProviderConstants";
@@ -218,16 +219,16 @@ export function DBProviderInput({
         (provider) => localVectorStoreAvailable || provider.id !== "sqlite",
       ).map((provider) => ({
         provider,
-        configured:
-          provider.status === "available"
-            ? isDBProviderConfigured(
-                provider.id as StoredDBProviderId,
-                globalVariables,
-                localVectorStoreAvailable,
-                defaultVectorStoreBackend,
-                configuredVectorStoreBackends,
-              )
-            : false,
+        selectable: isDBProviderSelectable(provider, defaultVectorStoreBackend),
+        configured: isDBProviderSelectable(provider, defaultVectorStoreBackend)
+          ? isDBProviderConfigured(
+              provider.id as StoredDBProviderId,
+              globalVariables,
+              localVectorStoreAvailable,
+              defaultVectorStoreBackend,
+              configuredVectorStoreBackends,
+            )
+          : false,
       })),
     [
       globalVariables,
@@ -238,7 +239,7 @@ export function DBProviderInput({
   );
 
   const handleSelect = (provider: DBProviderOption) => {
-    if (provider.status !== "available") return;
+    if (!isDBProviderSelectable(provider, defaultVectorStoreBackend)) return;
 
     const backendType = provider.id as StoredDBProviderId;
     if (
@@ -335,10 +336,11 @@ export function DBProviderInput({
           onKeyDown={refocusSelectedCommandItemOnNavigate}
         >
           <CommandList className="max-h-[300px] overflow-y-auto">
-            {selectableOptions.map(({ provider, configured }) => (
+            {selectableOptions.map(({ provider, selectable, configured }) => (
               <DBProviderOptionItem
                 key={provider.id}
                 provider={provider}
+                selectable={selectable}
                 configured={configured}
                 selected={provider.id === value}
                 onSelect={() => handleSelect(provider)}
@@ -369,17 +371,19 @@ export function DBProviderInput({
 
 function DBProviderOptionItem({
   provider,
+  selectable,
   configured,
   selected,
   onSelect,
 }: {
   provider: DBProviderOption;
+  selectable: boolean;
   configured: boolean;
   selected: boolean;
   onSelect: () => void;
 }) {
   const { t } = useTranslation();
-  const isComingSoon = provider.status === "coming_soon";
+  const isComingSoon = !selectable;
   const isDisabled = isComingSoon || !configured;
 
   return (

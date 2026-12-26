@@ -61,6 +61,21 @@ describe("Card rendering", () => {
     expect(screen.getByText("8")).toBeInTheDocument();
   });
 
+  it("labels the Fly.io account field from its locale key", () => {
+    renderCards([
+      makeProvider({
+        id: "prov-fly",
+        name: "My Fly account",
+        provider_key: "fly",
+        provider_data: { org_slug: "acme" },
+      }),
+    ]);
+
+    // t() resolves keys against en.json here, so a missing key would render the key itself.
+    expect(screen.getByText("Organization")).toBeInTheDocument();
+    expect(screen.getByText("acme")).toBeInTheDocument();
+  });
+
   it("renders multiple provider cards", () => {
     renderCards([
       makeProvider({ id: "prov-1", name: "Prod" }),
