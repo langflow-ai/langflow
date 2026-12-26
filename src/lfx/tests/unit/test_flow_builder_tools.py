@@ -8,6 +8,7 @@ import pytest
 from lfx.mcp.flow_builder_tools import (
     AddComponent,
     BuildFlowFromSpec,
+    ConfigureComponent,
     ConnectComponents,
     DescribeComponentType,
     ProposePlan,
@@ -617,6 +618,98 @@ class TestAddComponent:
         comp.set(component_type="TotallyFake")
         result = comp.add_component()
         assert "error" in result.data
+
+
+class TestConfigurePrompt:
+    def setup_method(self):
+        reset_working_flow()
+
+    def teardown_method(self):
+        reset_working_flow()
+
+    @staticmethod
+    def add(kind):
+        tool = AddComponent()
+        tool.set(component_type=kind)
+        return tool.add_component().data["id"]
+
+    @staticmethod
+    def configure(prompt, **params):
+        tool = ConfigureComponent()
+        tool.set(component_id=prompt, params=json.dumps(params))
+        return tool.configure_component().data
+
+    @pytest.mark.parametrize("connected", [False, True])
+    def test_review_prompt_and_syntax_together(self, connected):
+        from lfx.mcp.flow_builder_tools import set_propose_existing_edits
+
+        prompt = self.add("Prompt Template")
+        assert "error" not in self.configure(prompt, template="{text}", text="saved")
+        if connected:
+            connect = ConnectComponents()
+            connect.set(source_id=self.add("ChatInput"), source_output="message", target_id=prompt, target_input="text")
+            assert "error" not in connect.connect_components().data
+        before = copy.deepcopy(get_working_flow())
+        assert before is not None
+        init_working_flow(copy.deepcopy(before), "flow-1")
+        set_propose_existing_edits(enabled=True)
+        drain_flow_events()
+
+        result = self.configure(prompt, template="{{text}} {{language}}", use_double_brackets=True)
+        assert "error" not in result
+        assert get_working_flow() == before
+        (event,) = drain_flow_events()
+        assert event["action"] == "edit_field"
+        assert event["use_double_brackets"] is True
+        assert set(event["prompt_inputs"]) == {"text", "language"}
+        assert event["prompt_inputs"]["text"]["value"] == ""
+
+    def test_legacy_variable_list_does_not_own_builtin_fields(self):
+        prompt = self.add("Prompt Template")
+        flow = get_working_flow()
+        assert flow is not None
+        inner = flow["data"]["nodes"][0]["data"]["node"]
+        inner["custom_fields"] = {"template": ["tool_placeholder"]}
+        assert "error" not in self.configure(prompt, template="{text}")
+        assert "tool_placeholder" in inner["template"]
+
+    def test_prompt_variable_accepts_a_chat_connection(self):
+        chat = self.add("ChatInput")
+        prompt = self.add("Prompt Template")
+        drain_flow_events()
+        assert "error" not in self.configure(prompt, template="Translate {text}. Literal: {{example}}")
+        (event,) = drain_flow_events()
+        assert list(event["prompt_inputs"]) == ["text"]
+        assert event["prompt_inputs"]["text"]["input_types"] == ["Message"]
+
+        connect = ConnectComponents()
+        connect.set(source_id=chat, source_output="message", target_id=prompt, target_input="text")
+        assert "error" not in connect.connect_components().data
+        flow = get_working_flow()
+        assert flow is not None
+        assert flow["data"]["edges"][0]["data"]["targetHandle"]["fieldName"] == "text"
+
+        before = copy.deepcopy(get_working_flow())
+        assert "error" in self.configure(prompt, template="No variables")
+        assert get_working_flow() == before
+
+    def test_prompt_edits_keep_values_and_drop_unused_inputs(self):
+        prompt = self.add("Prompt Template")
+        assert "error" not in self.configure(prompt, template="{keep} {old}", keep="saved")
+        drain_flow_events()
+        assert "error" not in self.configure(prompt, template="{{keep}} {{new}}", use_double_brackets=True)
+        (event,) = drain_flow_events()
+        assert event["prompt_inputs"]["keep"]["value"] == ""
+        flow = get_working_flow()
+        assert flow is not None
+        node = flow["data"]["nodes"][0]["data"]["node"]
+        assert set(node["custom_fields"]["template"]) == {"keep", "new"}
+        assert node["template"]["keep"]["value"] == "saved"
+        assert "old" not in node["template"]
+
+        before = copy.deepcopy(node)
+        assert "error" in self.configure(prompt, template="{{tool_placeholder}}")
+        assert node == before
 
 
 class TestConfigureComponentModelField:

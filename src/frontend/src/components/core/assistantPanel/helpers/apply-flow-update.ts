@@ -42,10 +42,19 @@ export function notifyNodesUntilMounted(
   });
 }
 
+// Older flows can list escaped built-in names as prompt variables.
+const promptFields = new Set([
+  "_type",
+  "code",
+  "template",
+  "tool_placeholder",
+  "use_double_brackets",
+]);
+
 export function applyFlowUpdate(
   event: AgenticFlowUpdateEvent,
   updateNodeInternals: UpdateNodeInternals,
-): void {
+): false | void {
   switch (event.action) {
     case "set_flow": {
       const flow = event.flow as {
@@ -130,6 +139,37 @@ export function applyFlowUpdate(
     case "configure": {
       const compId = event.component_id as string;
       const params = event.params as Record<string, unknown>;
+      const inputs = event.prompt_inputs;
+      if (
+        inputs !== undefined &&
+        (!isPlainObject(inputs) ||
+          !Object.entries(inputs).every(
+            ([key, field]) =>
+              isPlainObject(field) &&
+              field.name === key &&
+              !key.startsWith("_") &&
+              !promptFields.has(key),
+          ))
+      ) {
+        warnDrop("configure", "invalid prompt inputs");
+        return false;
+      }
+      // The user may have connected an input since the working flow was read.
+      if (
+        inputs &&
+        useFlowStore.getState().edges.some((edge) => {
+          const name = edge.data?.targetHandle?.fieldName;
+          return (
+            edge.target === compId &&
+            name &&
+            !promptFields.has(name) &&
+            !Object.hasOwn(inputs, name)
+          );
+        })
+      ) {
+        warnDrop("configure", "prompt input is now connected");
+        return false;
+      }
       if (compId && params) {
         const setNodes = useFlowStore.getState().setNodes;
         setNodes((prev) =>
@@ -138,13 +178,44 @@ export function applyFlowUpdate(
             if (node.id !== compId) return n;
             const data = node.data as Record<string, unknown>;
             const innerNode = (data?.node ?? {}) as Record<string, unknown>;
-            const tpl = (innerNode?.template ?? {}) as Record<string, unknown>;
+            const tpl = { ...(innerNode.template as Record<string, unknown>) };
+            const promptInputs =
+              data.type === "Prompt Template" || data.type === "Prompt"
+                ? inputs
+                : undefined;
+            const custom = innerNode.custom_fields as
+              | Record<string, unknown>
+              | undefined;
+            if (promptInputs) {
+              const old = Array.isArray(custom?.template)
+                ? custom.template
+                : [];
+              for (const key of old) {
+                if (
+                  typeof key === "string" &&
+                  !promptFields.has(key) &&
+                  !Object.hasOwn(promptInputs, key)
+                )
+                  delete tpl[key];
+              }
+              for (const [key, field] of Object.entries(promptInputs)) {
+                if (!Object.hasOwn(tpl, key)) tpl[key] = field;
+              }
+            }
             return {
               ...node,
               data: {
                 ...data,
                 node: {
                   ...innerNode,
+                  ...(promptInputs
+                    ? {
+                        custom_fields: {
+                          ...custom,
+                          template: Object.keys(promptInputs),
+                        },
+                      }
+                    : {}),
                   ...(Array.isArray(event.outputs)
                     ? { outputs: event.outputs }
                     : {}),
@@ -165,7 +236,7 @@ export function applyFlowUpdate(
             } as never;
           }),
         );
-        if (Array.isArray(event.outputs)) updateNodeInternals(compId);
+        if (inputs || Array.isArray(event.outputs)) updateNodeInternals(compId);
       }
       break;
     }

@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    prepare_prompt_inputs,
     validate_router_mode_update,
 )
 from lfx.graph.flow_builder.component import (
@@ -485,6 +486,24 @@ class ConfigureComponent(Component):
         Output(name="result", display_name="Result", method="configure_component"),
     ]
 
+    def _configure_live(self, flow: dict, params: dict) -> None:
+        fb_configure(flow, self.component_id, params)
+        _fill_missing_model_names(flow, self.component_id, params)
+        _mirror_model_value_into_options(flow, self.component_id, params)
+        node = _find_node(flow, self.component_id)
+        data = node["data"] if node else {}
+        inner = data.get("node", {})
+        extra = {}
+        if data.get("type") == "SmartRouter" and "outputs" in inner:
+            extra["outputs"] = inner["outputs"]
+        if data.get("type") in {"Prompt Template", "Prompt"} and (
+            "template" in params or "use_double_brackets" in params
+        ):
+            # Only send handle definitions. Values already on the canvas stay there.
+            names = (inner.get("custom_fields") or {}).get("template", [])
+            extra["prompt_inputs"] = {name: {**inner["template"][name], "value": ""} for name in names}
+        _emit("configure", component_id=self.component_id, params=params, **extra)
+
     def configure_component(self) -> Data:
         emit_tool_start("configure_component", component_id=self.component_id)
         flow = _ensure_working_flow()
@@ -520,26 +539,29 @@ class ConfigureComponent(Component):
         ):
             text_params = {k: v for k, v in params.items() if isinstance(v, str) and k != "model"}
             if text_params:
-                proposed: list[str] = [
-                    k for k, v in text_params.items() if emit_field_edit_proposal(flow, self.component_id, k, v)
-                ]
+                # The syntax flag changes how the proposed text is parsed. Neither
+                # the flag nor its handles may change on the canvas before approval.
+                try:
+                    inputs = prepare_prompt_inputs(flow, node, params) if node and "template" in text_params else None
+                except ValueError as exc:
+                    return Data(data={"error": str(exc)})
+                proposed = []
+                for key, value in text_params.items():
+                    if emit_field_edit_proposal(
+                        flow,
+                        self.component_id,
+                        key,
+                        value,
+                        prompt_inputs=inputs if key == "template" else None,
+                        use_double_brackets=params.get("use_double_brackets"),
+                    ):
+                        proposed.append(key)
+                        if key == "template" and inputs is not None and "use_double_brackets" in params:
+                            proposed.append("use_double_brackets")
                 remaining = {k: v for k, v in params.items() if k not in proposed}
                 if remaining:
                     try:
-                        fb_configure(flow, self.component_id, remaining)
-                        _fill_missing_model_names(flow, self.component_id, remaining)
-                        _mirror_model_value_into_options(flow, self.component_id, remaining)
-                        node = _find_node(flow, self.component_id)
-                        _emit(
-                            "configure",
-                            component_id=self.component_id,
-                            params=remaining,
-                            **(
-                                {"outputs": node["data"]["node"]["outputs"]}
-                                if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
-                                else {}
-                            ),
-                        )
+                        self._configure_live(flow, remaining)
                     except (ValueError, KeyError) as e:
                         logger.warning("configure_component (non-text remainder) failed: %s", e)
                         return Data(data={"error": str(e)})
@@ -553,24 +575,7 @@ class ConfigureComponent(Component):
                     )
 
         try:
-            # fb_configure normalizes the model spec (JSON/YAML/dict/list) in place;
-            # the fill + mirror steps below then read the canonical list[dict].
-            fb_configure(flow, self.component_id, params)
-            # Provider-only selections get the catalog default name, then mirror
-            # into `options` so the dropdown matches instead of its own fallback.
-            _fill_missing_model_names(flow, self.component_id, params)
-            _mirror_model_value_into_options(flow, self.component_id, params)
-            node = _find_node(flow, self.component_id)
-            _emit(
-                "configure",
-                component_id=self.component_id,
-                params=params,
-                **(
-                    {"outputs": node["data"]["node"]["outputs"]}
-                    if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
-                    else {}
-                ),
-            )
+            self._configure_live(flow, params)
             summary = ", ".join(f"{k}={v!r}" for k, v in params.items())
             return Data(data={"text": f"Set {summary} on {self.component_id}", "configured": list(params.keys())})
         except (ValueError, KeyError) as e:

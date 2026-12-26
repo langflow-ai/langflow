@@ -1,7 +1,9 @@
+import { useUpdateNodeInternals } from "@xyflow/react";
 import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useCallback, useState } from "react";
 import type { FlowAction } from "@/controllers/API/queries/agentic";
 import useFlowStore from "@/stores/flowStore";
+import { applyFlowUpdate } from "../helpers/apply-flow-update";
 import {
   GHOST_PRIMARY_BUTTON,
   GHOST_SECONDARY_BUTTON,
@@ -97,6 +99,11 @@ function FlowEditCard({
         </div>
       )}
 
+      {action.use_double_brackets !== undefined && (
+        <div className="text-xs">
+          Double brackets: {action.use_double_brackets ? "on" : "off"}
+        </div>
+      )}
       {isPending && (
         <div className="flex items-center gap-2">
           <button
@@ -140,6 +147,8 @@ export function FlowEditCarousel({
 }: FlowEditCarouselProps) {
   const [currentIndex, setCurrentIndex] = useState(0);
   const setNodes = useFlowStore((state) => state.setNodes);
+  const updateNodeInternals = useUpdateNodeInternals();
+  const [blocked, setBlocked] = useState<string>();
 
   const current = actions[currentIndex];
 
@@ -150,6 +159,31 @@ export function FlowEditCarousel({
   const applyActionPatch = useCallback(
     (action: (typeof actions)[number]) => {
       if (!action?.patch) return;
+      if (action.field === "template" && action.prompt_inputs !== undefined) {
+        const mode = action.use_double_brackets;
+        if (
+          !useFlowStore
+            .getState()
+            .nodes.some((n) => n.id === action.component_id) ||
+          applyFlowUpdate(
+            {
+              event: "flow_update",
+              action: "configure",
+              component_id: action.component_id,
+              params: {
+                template: action.new_value,
+                ...(mode === undefined ? {} : { use_double_brackets: mode }),
+              },
+              prompt_inputs: action.prompt_inputs,
+            },
+            updateNodeInternals,
+          ) === false
+        ) {
+          setBlocked(action.id);
+          return false;
+        }
+        return;
+      }
       for (const op of action.patch) {
         if (op.op !== "replace") continue;
         // Parse the path: /data/nodes/{idx}/data/node/template/{field}/value
@@ -188,13 +222,13 @@ export function FlowEditCarousel({
         }
       }
     },
-    [setNodes],
+    [setNodes, updateNodeInternals],
   );
 
   const handleAccept = useCallback(() => {
     const action = actions[currentIndex];
     if (!action?.patch) return;
-    applyActionPatch(action);
+    if (applyActionPatch(action) === false) return;
     onUpdateAction(action.id, "applied");
     // Auto-advance to next pending
     const nextPending = actions.findIndex(
@@ -215,7 +249,7 @@ export function FlowEditCarousel({
   const handleAcceptAll = useCallback(() => {
     for (const action of actions) {
       if (action.status === "pending") {
-        applyActionPatch(action);
+        if (applyActionPatch(action) === false) continue;
         onUpdateAction(action.id, "applied");
       }
     }
@@ -272,6 +306,12 @@ export function FlowEditCarousel({
         </div>
       </div>
 
+      {blocked === current.id && current.status === "pending" && (
+        <div role="alert" className="text-xs text-destructive">
+          Cannot apply this prompt. Check the current node and its connected
+          inputs.
+        </div>
+      )}
       <FlowEditCard
         action={current}
         onAccept={handleAccept}
