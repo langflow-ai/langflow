@@ -214,6 +214,8 @@ EXTENSION_TO_CONTENT_TYPE = {
     "txt": "text/plain",
     "csv": "text/csv",
     "html": "text/html",
+    "htm": "text/html",
+    "md": "text/markdown",
     "pdf": "application/pdf",
     "png": "image/png",
     "jpg": "image/jpeg",
