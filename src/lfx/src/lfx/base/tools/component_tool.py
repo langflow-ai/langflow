@@ -18,6 +18,7 @@ from typing_extensions import override
 
 from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.log.logger import logger
+from lfx.schema.content_types import ContentBlock, ToolContent
 from lfx.schema.data import Data
 from lfx.schema.message import Message
 from lfx.serialization.serialization import serialize
@@ -25,7 +26,7 @@ from lfx.services.auth.utils import run_sync_auth_validation
 from lfx.services.tracing.base import callback_invocation_scope
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from langchain_core.callbacks import Callbacks
 
@@ -33,9 +34,21 @@ if TYPE_CHECKING:
     from lfx.events.event_manager import EventManager
     from lfx.inputs.inputs import InputTypes
     from lfx.io import Output
+    from lfx.schema.content_types import ContentType
     from lfx.schema.dotdict import dotdict
 
 TOOL_TYPES_SET = {"Tool", "BaseTool", "StructuredTool"}
+# StructuredTool injects a RunnableConfig. Direct func/coroutine callers expect plain text.
+_DIRECT_CALL: RunnableConfig = {}
+
+
+def _iter_tool_calls(blocks: list[ContentType]) -> Iterator[ToolContent]:
+    """Walk agent step groups in order without descending into tool payloads or reasoning."""
+    for block in blocks:
+        if isinstance(block, ToolContent):
+            yield block
+        elif isinstance(block, ContentBlock):
+            yield from _iter_tool_calls(block.contents)
 
 
 class ComponentStructuredTool(StructuredTool):
@@ -99,6 +112,14 @@ class ComponentStructuredTool(StructuredTool):
 
     @staticmethod
     def _content_and_artifact(content: Any) -> tuple[Any, Any | None]:
+        if isinstance(content, Message):
+            # Only carry trace identifiers and timings across the agent boundary.
+            # Tool inputs, results, errors and reasoning can contain private data.
+            calls = [
+                {"name": block.name, "id": block.id, "duration": block.duration}
+                for block in _iter_tool_calls(content.content_blocks)
+            ]
+            return content.get_text(), {"tool_calls": calls} if calls else None
         artifact = None if isinstance(content, str) else serialize(content)
         return content, artifact
 
@@ -200,7 +221,7 @@ def _build_output_function(
     # Capture tool_mode input names so positional args can be mapped to kwargs
     _tool_input_names = [inp.name for inp in component.inputs if getattr(inp, "tool_mode", False)]
 
-    def output_function(*args, **kwargs):
+    def output_function(*args, _lfx_config: RunnableConfig = _DIRECT_CALL, **kwargs):
         try:
             run_sync_auth_validation(lambda: _validate_execution_user(component))
         except Exception as exc:
@@ -246,7 +267,7 @@ def _build_output_function(
                 event_manager.on_build_end(data={"id": comp.get_id()})
 
         if isinstance(result, Message):
-            return result.get_text()
+            return result.get_text() if _lfx_config is _DIRECT_CALL else result
         if isinstance(result, Data):
             return result.data
         if isinstance(result, pd.DataFrame):
@@ -267,7 +288,7 @@ def _build_output_async_function(
     # Capture tool_mode input names so positional args can be mapped to kwargs
     _tool_input_names = [inp.name for inp in component.inputs if getattr(inp, "tool_mode", False)]
 
-    async def output_function(*args, **kwargs):
+    async def output_function(*args, _lfx_config: RunnableConfig = _DIRECT_CALL, **kwargs):
         try:
             await _validate_execution_user(component)
         except Exception as exc:
@@ -309,7 +330,7 @@ def _build_output_async_function(
             if build_started and event_manager:
                 event_manager.on_build_end(data={"id": comp.get_id()})
         if isinstance(result, Message):
-            return result.get_text()
+            return result.get_text() if _lfx_config is _DIRECT_CALL else result
         if isinstance(result, Data):
             return result.data
         if isinstance(result, pd.DataFrame):
