@@ -1,7 +1,7 @@
 """Tests for TransactionService."""
 
 from unittest.mock import AsyncMock, MagicMock, patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from langflow.services.transaction.service import TransactionService
@@ -52,6 +52,41 @@ class TestTransactionService:
     def test_should_return_false_for_is_enabled_when_disabled(self, service_disabled: TransactionService) -> None:
         """Verify is_enabled returns False when transactions are disabled."""
         assert service_disabled.is_enabled() is False
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("accepted", [True, False])
+    async def test_writer_snapshots_payload_and_preserves_direct_fallback(self, service, accepted):
+        service.settings_service.settings.telemetry_writer_enabled = True
+        inputs = {"items": [{"text": "original", "code": "omit"}]}
+        outputs = {"result": ["unchanged"]}
+        flow_id, user_id = uuid4(), uuid4()
+        with (
+            patch("langflow.services.deps.get_telemetry_writer_service") as get_writer,
+            patch("langflow.services.transaction.service.session_scope") as scope,
+            patch("langflow.services.transaction.service.crud_log_transaction") as direct,
+        ):
+            writer = get_writer.return_value
+            writer.is_running.return_value = True
+            writer.enqueue_transaction.return_value = accepted
+            await service.log_transaction(
+                str(flow_id), "vertex", inputs, outputs, "success", user_id=user_id, session_id="session"
+            )
+            writer.enqueue_transaction.assert_called_once()
+            row = writer.enqueue_transaction.call_args.args[0]
+            inputs["items"][0]["text"] = "changed"
+            outputs["result"].append("changed")
+            assert row["flow_id"] == flow_id
+            assert row["user_id"] == user_id
+            assert row["session_id"] == "session"
+            assert row["inputs"] == {"items": [{"text": "original"}]}
+            assert row["outputs"] == {"result": ["unchanged"]}
+            if accepted:
+                scope.assert_not_called()
+                direct.assert_not_awaited()
+            else:
+                direct.assert_awaited_once()
+                assert direct.await_args is not None
+                assert direct.await_args.args[1].timestamp == row["timestamp"]
 
     @pytest.mark.asyncio
     async def test_should_not_log_when_disabled(self, service_disabled: TransactionService) -> None:

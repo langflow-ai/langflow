@@ -1,3 +1,4 @@
+import math
 import re
 from datetime import datetime, timezone
 from typing import Any
@@ -39,11 +40,17 @@ SENSITIVE_KEY_NAMES = frozenset(
     }
 )
 
-# Pattern for keys that end with sensitive suffixes
-SENSITIVE_KEYS_PATTERN = re.compile(
-    r".*[_-]?(api[_-]?key|password|secret|token|credential|auth|bearer|private[_-]?key|access[_-]?key)$",
-    re.IGNORECASE,
+# A suffix can follow any prefix, with or without a separator.
+_SENSITIVE_SUFFIXES = (
+    "password",
+    "secret",
+    "token",
+    "credential",
+    "auth",
+    "bearer",
+    *(f"{prefix}{sep}key" for prefix in ("api", "private", "access") for sep in ("", "_", "-")),
 )
+SENSITIVE_KEYS_PATTERN = re.compile(r".*(?:" + "|".join(_SENSITIVE_SUFFIXES) + r")$", re.IGNORECASE)
 
 # Keys to completely exclude from logs
 EXCLUDED_KEYS = frozenset({"code"})
@@ -65,7 +72,9 @@ def _is_sensitive_key(key: str) -> bool:
     # Check exact match first (faster)
     if key_lower in SENSITIVE_KEY_NAMES:
         return True
-    # Check pattern match for keys ending with sensitive suffixes
+    # Preserve re.IGNORECASE and end-of-line semantics for unusual keys.
+    if key_lower.isascii() and "\n" not in key_lower:
+        return key_lower.endswith(_SENSITIVE_SUFFIXES)
     return bool(SENSITIVE_KEYS_PATTERN.match(key_lower))
 
 
@@ -161,6 +170,45 @@ class TransactionTable(TransactionBase, table=True):  # type: ignore[call-arg]
     __tablename__ = "transaction"
     __table_args__ = (Index("ix_transaction_flow_id_timestamp", "flow_id", "timestamp"),)
     id: UUID | None = Field(default_factory=uuid4, primary_key=True)
+
+
+def _is_writer_ready(value: Any, max_length: int | None, max_items: int | None) -> bool:
+    """Only accept plain JSON values that another sanitize/serialize pass cannot change."""
+    kind = type(value)
+    if value is None or kind is bool or kind is int:
+        return True
+    if kind is str:
+        return max_length is None or len(value) <= max_length
+    if kind is float:
+        return math.isfinite(value)
+    if kind is dict:
+        for key, item in value.items():
+            if type(key) is not str or key in EXCLUDED_KEYS or _is_sensitive_key(key):
+                return False
+            if not _is_writer_ready(item, max_length, max_items):
+                return False
+        return True
+    if kind is list:
+        if max_items is not None and len(value) > max_items:
+            return False
+        return all(_is_writer_ready(item, max_length, max_items) for item in value)
+    return False
+
+
+def transaction_writer_row(transaction: TransactionBase) -> dict[str, Any]:
+    """Transfer a fresh transaction's owned input/output snapshots to the writer."""
+    max_length = get_max_text_length()
+    max_items = get_max_items_length()
+    # TransactionBase has already copied every dict and list. Preserve the full
+    # table round trip for masks, truncation and objects that may expose new
+    # sensitive keys when serialized (including nested models and tuples).
+    if _is_writer_ready(transaction.inputs, max_length, max_items) and _is_writer_ready(
+        transaction.outputs, max_length, max_items
+    ):
+        row = transaction.model_dump(mode="python", exclude={"inputs", "outputs"})
+        row.update(inputs=transaction.inputs, outputs=transaction.outputs, id=uuid4())
+        return row
+    return TransactionTable(**transaction.model_dump()).model_dump(mode="python")
 
 
 class TransactionReadResponse(TransactionBase):

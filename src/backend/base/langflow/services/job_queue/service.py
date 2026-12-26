@@ -14,6 +14,7 @@ from lfx.services.settings.feature_flags import FEATURE_FLAGS
 
 from langflow.events.event_manager import EventManager
 from langflow.services.base import Service
+from langflow.services.tracing.service import component_context_var, trace_context_var
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -395,6 +396,12 @@ class JobQueueService(Service):
             with contextlib.suppress(Exception):
                 main_queue.put_nowait((None, None, time.time()))
             raise
+        finally:
+            # Completed tasks stay available for polling during the cleanup grace
+            # period. Drop only this task's references to graph and span payloads.
+            # Other tasks, including pending trace flushes, own separate contexts.
+            component_context_var.set(None)
+            trace_context_var.set(None)
 
     def get_queue_data(self, job_id: str) -> tuple[asyncio.Queue, EventManager, asyncio.Task | None, float | None]:
         """Retrieve the complete data structure associated with a job's queue.

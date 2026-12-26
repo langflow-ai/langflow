@@ -357,6 +357,10 @@ class TraceloopTracer(BaseTracer):
         return None
 
     def close(self):
+        # Each run constructs this tracer, even without a vendor configuration.
+        # Its finalizer must not force a flush of unrelated application spans.
+        if not getattr(self, "_ready", False):
+            return
         try:
             provider = trace.get_tracer_provider()
             if hasattr(provider, "force_flush"):
