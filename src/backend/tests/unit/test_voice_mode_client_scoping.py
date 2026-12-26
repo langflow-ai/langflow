@@ -148,3 +148,59 @@ def test_get_tts_config_scoped_by_user(monkeypatch):
     assert a is not b
     # The OpenAI client (built from each user's key) is not shared across users.
     assert a.get_openai_client() is not b.get_openai_client()
+
+
+def test_fresh_voice_configs_have_no_hardcoded_elevenlabs_voice(monkeypatch):
+    """A fresh session must not default to a hardcoded (retiring) provider voice."""
+    fake_openai = types.ModuleType("openai")
+    fake_openai.OpenAI = lambda *, api_key: {"api_key": api_key}
+    monkeypatch.setitem(sys.modules, "openai", fake_openai)
+
+    assert vm.VoiceConfig("session-1").elevenlabs_voice is None
+    assert vm.TTSConfig("session-1", "openai-key").elevenlabs_voice is None
+
+
+def test_apply_elevenlabs_config_without_voice_id_keeps_no_default():
+    """Enabling ElevenLabs without a voice_id must not invent a voice."""
+    config = vm.VoiceConfig("session-1")
+
+    vm.apply_elevenlabs_config(config, {"type": "langflow.elevenlabs.config", "enabled": True})
+
+    assert config.use_elevenlabs is True
+    assert config.elevenlabs_voice is None
+
+
+def test_apply_elevenlabs_config_preserves_explicit_voice_on_toggle():
+    """An explicit selection survives toggles that omit or blank voice_id."""
+    config = vm.VoiceConfig("session-1")
+
+    vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": "chosen-voice"})
+    assert config.elevenlabs_voice == "chosen-voice"
+
+    vm.apply_elevenlabs_config(config, {"enabled": False})
+    assert config.use_elevenlabs is False
+    assert config.elevenlabs_voice == "chosen-voice"
+
+    vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": ""})
+    assert config.use_elevenlabs is True
+    assert config.elevenlabs_voice == "chosen-voice"
+
+    vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": None})
+    assert config.elevenlabs_voice == "chosen-voice"
+
+
+def test_elevenlabs_audio_active_requires_selected_voice():
+    """Enabled without a voice keeps OpenAI audio; explicit voice activates ElevenLabs."""
+    config = vm.VoiceConfig("session-1")
+
+    assert vm.elevenlabs_audio_active(config) is False
+
+    vm.apply_elevenlabs_config(config, {"enabled": True})
+    assert config.use_elevenlabs is True
+    assert vm.elevenlabs_audio_active(config) is False
+
+    vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": "chosen-voice"})
+    assert vm.elevenlabs_audio_active(config) is True
+
+    vm.apply_elevenlabs_config(config, {"enabled": False})
+    assert vm.elevenlabs_audio_active(config) is False

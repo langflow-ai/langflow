@@ -156,11 +156,36 @@ async def authenticate_and_get_openai_key(session: DbSession, user: User, websoc
     return user, openai_key
 
 
+def apply_elevenlabs_config(config: "VoiceConfig | TTSConfig", message: dict[str, Any]) -> None:
+    """Apply a ``langflow.elevenlabs.config`` message to a voice/TTS config.
+
+    Only a non-empty ``voice_id`` replaces the current selection, so toggling
+    ElevenLabs (or a client that sends no/empty ``voice_id``) never discards a
+    voice the user already picked, and a fresh session never falls back to a
+    hardcoded provider voice.
+    """
+    config.use_elevenlabs = bool(message.get("enabled"))
+    voice_id = message.get("voice_id")
+    if isinstance(voice_id, str) and voice_id.strip():
+        config.elevenlabs_voice = voice_id.strip()
+
+
+def elevenlabs_audio_active(config: "VoiceConfig | TTSConfig") -> bool:
+    """Whether ElevenLabs should actually produce audio for this config.
+
+    Enabled-but-no-voice must not silence the session: until a voice is
+    selected, OpenAI audio stays in charge.
+    """
+    return bool(config.use_elevenlabs and config.elevenlabs_voice)
+
+
 class VoiceConfig:
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.use_elevenlabs = False
-        self.elevenlabs_voice = "JBFqnCBsd6RMkjVDRZzb"
+        # No hardcoded default: provider default voices can be retired, so a
+        # voice must be selected explicitly (see apply_elevenlabs_config).
+        self.elevenlabs_voice: str | None = None
         self.elevenlabs_model = "eleven_multilingual_v2"
         self.elevenlabs_client = None
         self.elevenlabs_key = None
@@ -220,7 +245,9 @@ class TTSConfig:
 
         self.session_id = session_id
         self.use_elevenlabs = False
-        self.elevenlabs_voice = "JBFqnCBsd6RMkjVDRZzb"
+        # No hardcoded default: provider default voices can be retired, so a
+        # voice must be selected explicitly (see apply_elevenlabs_config).
+        self.elevenlabs_voice: str | None = None
         self.elevenlabs_model = "eleven_multilingual_v2"
         self.elevenlabs_client = None
         self.default_tts_session = {
@@ -414,7 +441,7 @@ def get_create_response(send_handler: SendQueues, session_id, user_id=None):
             msg = original
         msg["type"] = "response.create"
         voice_config = get_voice_config(session_id, user_id)
-        if voice_config.use_elevenlabs:
+        if elevenlabs_audio_active(voice_config):
             response = msg.setdefault("response", {})
             response["modalities"] = ["text"]
         send_handler.openai_send(payload=msg, is_blocking=True)
@@ -953,6 +980,12 @@ async def flow_as_tool_websocket(
                 then run the ElevenLabs TTS call (which expects a sync generator) in a separate thread.
                 """
                 try:
+                    if not voice_config.elevenlabs_voice:
+                        await logger.awarning(
+                            "ElevenLabs is enabled but no voice is selected; skipping ElevenLabs TTS. "
+                            "Select a voice in the voice settings."
+                        )
+                        return
                     elevenlabs_client = await get_or_create_elevenlabs_client(current_user.id)
                     if elevenlabs_client is None:
                         return
@@ -1039,11 +1072,10 @@ async def flow_as_tool_websocket(
                             voice_config.progress_enabled = msg.get("progress_enabled", True)
                         elif msg.get("type") == "langflow.elevenlabs.config":
                             await logger.ainfo(f"langflow.elevenlabs.config {msg}")
-                            voice_config.use_elevenlabs = msg["enabled"]
-                            voice_config.elevenlabs_voice = msg.get("voice_id", voice_config.elevenlabs_voice)
+                            apply_elevenlabs_config(voice_config, msg)
 
                             # Update modalities based on TTS choice
-                            modalities = ["text"] if voice_config.use_elevenlabs else ["audio", "text"]
+                            modalities = ["text"] if elevenlabs_audio_active(voice_config) else ["audio", "text"]
                             openai_realtime_session["modalities"] = modalities
                             session_update = {"type": "session.update", "session": openai_realtime_session}
                             msg_handler.openai_send(session_update)
@@ -1072,13 +1104,17 @@ async def flow_as_tool_websocket(
                         response_id = event.get("response_id", None) or event.get("response", {}).get("id", None)
 
                         do_forward = True
-                        do_forward = do_forward and not (event_type == "response.done" and voice_config.use_elevenlabs)
+                        do_forward = do_forward and not (
+                            event_type == "response.done" and elevenlabs_audio_active(voice_config)
+                        )
                         do_forward = do_forward and event_type.find("flow.") != 0
 
                         if do_forward:
                             msg_handler.client_send(event)
                         if event_type == "response.created":
-                            responses[response_id] = Response(response_id, use_elevenlabs=voice_config.use_elevenlabs)
+                            responses[response_id] = Response(
+                                response_id, use_elevenlabs=elevenlabs_audio_active(voice_config)
+                            )
                             if function_call:
                                 if function_call.is_prog_enabled and not function_call.prog_rsp_id:
                                     function_call.prog_rsp_id = response_id
@@ -1086,12 +1122,12 @@ async def flow_as_tool_websocket(
                                     function_call.func_rsp_id = response_id
                         elif event_type == "response.text.delta":
                             rsp = responses[response_id]
-                            if voice_config.use_elevenlabs:
+                            if elevenlabs_audio_active(voice_config):
                                 delta = event.get("delta", "")
                                 await rsp.text_delta_queue.put(delta)
                         elif event_type == "response.text.done":
                             rsp = responses[response_id]
-                            if voice_config.use_elevenlabs:
+                            if elevenlabs_audio_active(voice_config):
                                 await rsp.text_delta_queue.put(None)
                                 if rsp.text_delta_task and not rsp.text_delta_task.done():
                                     await rsp.text_delta_task
@@ -1336,8 +1372,7 @@ async def flow_tts_websocket(
                             openai_send(event)
                         elif event.get("type") == "langflow.elevenlabs.config":
                             await logger.ainfo(f"langflow.elevenlabs.config {event}")
-                            tts_config.use_elevenlabs = event["enabled"]
-                            tts_config.elevenlabs_voice = event.get("voice_id", tts_config.elevenlabs_voice)
+                            apply_elevenlabs_config(tts_config, event)
                         elif event.get("type") == "voice.settings":
                             # Store the voice setting
                             if event.get("voice"):
@@ -1383,7 +1418,7 @@ async def flow_tts_websocket(
                                         if text:
                                             result = text
                                 if result != "":
-                                    if tts_config.use_elevenlabs:
+                                    if tts_config.use_elevenlabs and tts_config.elevenlabs_voice:
                                         elevenlabs_client = await get_or_create_elevenlabs_client(current_user.id)
                                         if elevenlabs_client is None:
                                             return
@@ -1400,6 +1435,11 @@ async def flow_tts_websocket(
                                             audio_event = {"type": "response.audio.delta", "delta": base64_audio}
                                             client_send(audio_event)
                                     else:
+                                        if tts_config.use_elevenlabs:
+                                            await logger.awarning(
+                                                "ElevenLabs is enabled but no voice is selected; "
+                                                "falling back to OpenAI TTS. Select a voice in the voice settings."
+                                            )
                                         oai_client = tts_config.get_openai_client()
                                         voice = tts_config.get_openai_voice()
                                         response = oai_client.audio.speech.create(
