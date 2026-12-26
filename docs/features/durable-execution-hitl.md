@@ -51,7 +51,7 @@ The pause probe is a no-op unless a component requests it, so normal flows are b
 | Checkpoint | A serialized snapshot of graph state at a layer boundary, written to the DB | `lfx/graph/checkpoint/schema.py`, `checkpoint` table |
 | Suspend | The job transitioning to a durable waiting state | `JobStatus.SUSPENDED` |
 | Resume | Re-hydrating the graph from its checkpoint and continuing past the pause | `resume_from_checkpoint`, `build_resumed_graph_and_get_order` |
-| Single-flight resume | An atomic `SUSPENDED → IN_PROGRESS` claim so a decision is applied exactly once | `claim_suspended_for_resume` |
+| Single-flight resume | One caller can resume each pause. The decision commits with the queued job (scaled) or local lease (in-process). A failed local submission can undo only its own unread decision. | `publish_suspended_resume`, `rollback_local_resume` |
 | Human input request | The pending question shown to the user (tool approval or HumanInput node) | `get_pending_human_request`, `human_input_required` event |
 | Decision | The human's answer: `action_id` (e.g. `approve`/`reject`) plus optional `values` | `graph.human_input_decisions` |
 | Run id | The graph's tracing identity; equals `graph_run_id` on the messages | `graph.set_run_id`, trace `id` |
@@ -137,13 +137,13 @@ The pause probe is a no-op unless a component requests it, so normal flows are b
 
 ### Scenario: Supersede loses the race to a resume
 - **Given** a `SUSPENDED` run whose resume arrives while a rerun's supersede is in flight
-- **When** the resume wins the atomic `SUSPENDED → IN_PROGRESS` claim between supersede's select and its cancel
+- **When** the resume wins the conditional update of the `SUSPENDED` row between supersede's select and its cancel
 - **Then** supersede skips that job entirely — no `CANCELLED` write, no checkpoint delete, no metadata clear (backend) and no lingering STOP signal (`lfx serve`) — and the resumed run finishes normally
 
 ### Scenario: Single-flight resume
 - **Given** two resume requests for the same `SUSPENDED` job
 - **When** both arrive
-- **Then** exactly one claims the `SUSPENDED → IN_PROGRESS` transition; the other is rejected (`NOT_RESUMABLE`)
+- **Then** one caller resumes the paused job and the other is rejected (`NOT_RESUMABLE`)
 
 ### Scenario: The resumed run is one complete backend trace
 - **Given** a run that paused and resumed
@@ -182,7 +182,10 @@ Model the pause as a dedicated exception (`GraphPausedException`) raised at a **
 A decision must apply exactly once even under duplicate clicks, retries, or concurrent callers.
 
 #### Decision
-Claim the job with an atomic `SUSPENDED → IN_PROGRESS` transition (`claim_suspended_for_resume`); on failure during resume, roll the status back so the decision is never silently consumed.
+Both modes use `publish_suspended_resume` to recheck the pending request under the job lock, retire any stale resume decision and commit the new `RESUME` signal with the status change. A transaction rollback leaves the pause retryable.
+
+- In-process execution claims the job with `SUSPENDED → IN_PROGRESS` before dispatch so the startup sweep cannot pick it up. A failed submission can restore the pause only while its own signal remains unread and its owner still matches.
+- Scaled execution clears the previous lease and commits `SUSPENDED → QUEUED`. After commit a worker can claim the job even if the API exits before replying. A lost reply must never undo a worker's claim.
 
 #### Consequences
 - **Benefits**: exactly-once decisions; safe retries; no lost approvals.
@@ -256,7 +259,7 @@ Drain the queue **inline** after cancelling the worker (`service.py::_stop`), an
 ### 6.3 Resume (single-flight)
 - `POST /api/v2/workflows/{job_id}/resume` with `{request_id, decision}`.
 - The route re-enforces `FlowAction.EXECUTE` (`ensure_resume_execute_permission`) before applying the decision — job ownership alone is not enough once shared access has been revoked.
-- `claim_suspended_for_resume` performs the atomic status claim; failure → `NOT_RESUMABLE`.
+- A failed conditional claim in `publish_suspended_resume` returns `NOT_RESUMABLE`.
 - The answered card is stamped via `mark_card_answered` using the `card_message_id` snapshotted **before** the continuation is enqueued, and only when the card's `request_id` matches — so a first decision can never resolve a second pause's card.
 - The gated vertex is located with `request_id_targets_vertex` (`lfx.run.hitl`), which accepts both the node shape and the nonce-suffixed tool-approval shape.
 - `build_resumed_graph_and_get_order` (`api/build.py`):
@@ -316,7 +319,7 @@ Bare `lfx serve` gains the same background + HITL contract without a database, b
 | Build seam + resume rebuild | `api/build.py` | `build_resumed_graph_and_get_order`, `_rerun_non_input_predecessors` |
 | Resume scheduling guard | `lfx/graph/graph/base.py` | `is_vertex_runnable`, `checkpoint_restored_built_ids` |
 | Run-id pinning | `api/utils/flow_utils.py` | `build_graph_from_data` |
-| Durable job + single-flight | `services/background_execution/{runner,service}.py` | `JobStatus.SUSPENDED`, `claim_suspended_for_resume` |
+| Durable job + single-flight | `services/jobs/service.py`, `services/background_execution/` | `JobStatus.SUSPENDED`, `publish_suspended_resume`, `rollback_local_resume` |
 | lfx serve durable substrate | `lfx/services/durable/`, `lfx/cli/serve_durable.py` | `SqliteDurableJobStore`, `SqliteCheckpointStore`, `DurableServeWorkflowHost` |
 | Tracing | `services/tracing/{native,service}.py` | `record_event_span`, `_finalize_pending_spans`, `_stop` drain |
 | Trace UI | `TraceComponent/TraceDetailView.tsx` | `backendHasGate`, `executedOutputSpans` |
@@ -374,7 +377,7 @@ sequenceDiagram
   API->>DB: job SUSPENDED
   API-->>U: Approve / Reject card
   U->>API: POST /v2/workflows/{job}/resume {decision}
-  API->>DB: claim SUSPENDED→IN_PROGRESS (single-flight)
+  API->>DB: commit SUSPENDED→IN_PROGRESS and the decision together (in-process execution)
   API->>G: resume_from_checkpoint + initialize_run(run_id)
   G->>T: record "Human In The Loop — {decision}" span
   G->>T: trace re-run predecessors … Chat Output

@@ -796,35 +796,14 @@ class BackgroundExecutionService(Service):
         # key-rotation/configuration error must leave the pause and decision seam
         # untouched so the caller can retry after restoring the key.
         request = self._reconstruct_request(job)
-        # Win the single-flight flip BEFORE writing the RESUME signal, so exactly one
-        # RESUME row exists per suspend and a loser never strands a stray decision.
-        if not await job_service.claim_suspended_for_resume(job_id, owner=self._owner):
-            return False
-        await job_service.write_signal(job_id, SignalType.RESUME, {"decision": decision, "request_id": request_id})
-        try:
-            # In-process: re-run the job right here. Scaled: hand the row back
-            # to the queue (QUEUED, lease cleared) so a worker claims it — the
-            # RESUME signal is already durable, so a worker that claims
-            # immediately still sees the decision, and the IN_PROGRESS hop above
-            # keeps the single-flight (workers cannot claim the row between the
-            # SUSPENDED flip and the signal write).
-            if not await self._backend.hand_back(
-                job_id,
-                flow_id=job.flow_id,
-                request=request,
-                user=self._user_stub(job.user_id),
-                owner=self._owner,
-            ):
-                msg = f"resume hand-back lost its claim for job {job_id}"
-                raise RuntimeError(msg)
-        except Exception:
-            # Why: claim already flipped SUSPENDED→IN_PROGRESS; a failed enqueue would strand the job
-            # and lose the decision — roll back to SUSPENDED (clearing RESUME) so it can be retried.
-            with contextlib.suppress(Exception):
-                await job_service.consume_signals(job_id, SignalType.RESUME)
-            await job_service.update_job_status(job_id, JobStatus.SUSPENDED)
-            raise
-        return True
+        return await self._backend.hand_back(
+            job_id,
+            flow_id=job.flow_id,
+            request=request,
+            user=self._user_stub(job.user_id),
+            request_id=request_id,
+            decision=decision,
+        )
 
     async def _cancel_suspended(self, job_id: UUID, job_service) -> bool:
         """Cancel a SUSPENDED job; False when a concurrent resume already claimed it.

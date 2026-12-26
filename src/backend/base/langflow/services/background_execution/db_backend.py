@@ -101,13 +101,21 @@ class DBBackgroundQueue:
         """The QUEUED row persisted by submit IS the dispatch; workers claim it."""
         await self.enqueue(str(job_id))
 
-    async def hand_back(self, job_id: Any, *, flow_id: Any, request: Any, user: Any, owner: str) -> bool:  # noqa: ARG002
-        """Resume hand-off: give this owner's claim back to the queue for a worker.
-
-        True iff the owner-guarded IN_PROGRESS->QUEUED flip won; the facade rolls
-        the resume back to SUSPENDED when it did not.
-        """
-        return await self._job_service.requeue_resumed_job(_coerce_uuid(job_id), owner=owner)
+    async def hand_back(
+        self,
+        job_id: Any,
+        *,
+        flow_id: Any,  # noqa: ARG002
+        request: Any,  # noqa: ARG002
+        user: Any,  # noqa: ARG002
+        request_id: str,
+        decision: Any,
+    ) -> bool:
+        """The queued row is the hand-off. No separate dispatch or compensation follows commit."""
+        signal_id = await self._job_service.publish_suspended_resume(
+            _coerce_uuid(job_id), request_id=request_id, decision=decision, enqueue=True
+        )
+        return signal_id is not None
 
     # ----------------------------------------------------------- worker claim
 
