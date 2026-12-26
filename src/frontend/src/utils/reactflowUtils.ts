@@ -64,6 +64,7 @@ import type {
   updateEdgesHandleIdsType,
 } from "../types/utils/reactflowUtils";
 import { canMigrateChatOutputInput } from "./chat-output-migration";
+import { walkFlowNodes } from "./grouped-nodes";
 import {
   cleanMcpConfig,
   type MCPServerValue,
@@ -583,33 +584,35 @@ export function isValidConnection(
   return false;
 }
 
+function removeNodeApiKeys(node: AllNodeType) {
+  if (node.type !== "genericNode") return;
+  const template = node.data.node?.template;
+  for (const key in template) {
+    const field = template[key];
+
+    // The variable picker marks API key references with load_from_db.
+    if (field.password && (key !== "api_key" || field.load_from_db !== true)) {
+      field.value = "";
+      field.load_from_db = false;
+    }
+
+    // Handle MCP server configurations
+    if (
+      key === "mcp_server" &&
+      field.value &&
+      typeof field.value === "object"
+    ) {
+      cleanMcpConfig(field.value as MCPServerValue);
+    }
+  }
+}
+
 export function removeApiKeys(flow: FlowType): FlowType {
   const cleanFlow = cloneDeep(flow);
-  cleanFlow.data!.nodes.forEach((node) => {
-    if (node.type !== "genericNode") return;
-    const template = node.data.node!.template;
-    for (const key in template) {
-      const field = template[key];
-
-      // The variable picker marks API key references with load_from_db.
-      if (
-        field.password &&
-        (key !== "api_key" || field.load_from_db !== true)
-      ) {
-        field.value = "";
-        field.load_from_db = false;
-      }
-
-      // Handle MCP server configurations
-      if (
-        key === "mcp_server" &&
-        field.value &&
-        typeof field.value === "object"
-      ) {
-        cleanMcpConfig(field.value as MCPServerValue);
-      }
-    }
-  });
+  // walkFlowNodes also visits the nodes saved inside groups, at any depth.
+  for (const { node } of walkFlowNodes(cleanFlow.data?.nodes ?? [])) {
+    removeNodeApiKeys(node);
+  }
   return cleanFlow;
 }
 
@@ -2169,7 +2172,7 @@ export function createFlowComponent(
 }
 
 export async function downloadNode(NodeFLow: FlowType) {
-  await customDownloadNodeJson(NodeFLow);
+  await customDownloadNodeJson(removeApiKeys(NodeFLow));
 }
 
 export function updateComponentNameAndType(
@@ -2180,7 +2183,7 @@ export function updateComponentNameAndType(
 export function removeFileNameFromComponents(flow: FlowType) {
   flow.data!.nodes.forEach((node: AllNodeType) => {
     if (node.type === "genericNode") {
-      Object.keys(node.data.node!.template).forEach((field) => {
+      Object.keys(node.data.node?.template ?? {}).forEach((field) => {
         if (node.data.node?.template[field].type === "file") {
           node.data.node!.template[field].value = "";
         }

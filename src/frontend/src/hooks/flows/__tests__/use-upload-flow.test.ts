@@ -198,4 +198,35 @@ describe("atomic flow uploads", () => {
     expect(mockPostUploadFlows).not.toHaveBeenCalled();
     expect(mockPrepareFlows).not.toHaveBeenCalled();
   });
+
+  it("joins exported code line arrays before pasting a dropped flow", async () => {
+    const exported = {
+      ...flow("Exported"),
+      data: {
+        nodes: [
+          {
+            id: "n1",
+            data: {
+              node: {
+                template: {
+                  code: { type: "code", value: ["line one", "line two", ""] },
+                  tags: { type: "str", value: ["a", "b"] },
+                },
+              },
+            },
+          },
+        ],
+        edges: [],
+        viewport: { x: 0, y: 0, zoom: 1 },
+      },
+    } as unknown as FlowType;
+    mockGetObjects.mockResolvedValue([exported]);
+    const { result } = renderHook(() => useUploadFlow());
+
+    await result.current({ files, position: { x: 0, y: 0 } });
+
+    const template = mockPaste.mock.calls[0][0].nodes[0].data.node.template;
+    expect(template.code.value).toBe("line one\nline two\n");
+    expect(template.tags.value).toEqual(["a", "b"]);
+  });
 });
