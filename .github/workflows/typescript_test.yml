@@ -550,7 +550,8 @@ jobs:
       # to github.run_attempt would leave the gate permanently short.
       # skip-decompress keeps each artifact as its raw ZIP. The action's
       # streaming unzip fails on some valid archives ("unexpected end of
-      # file"), so the next step extracts the chosen ZIPs with unzip instead.
+      # file"), so the next step extracts the chosen ZIPs via a central-directory
+      # reader (unzip, with cross-platform fallbacks for Windows runners).
       - name: Download blob reports
         id: download
         continue-on-error: true
@@ -622,6 +623,29 @@ jobs:
             exit 1
           fi
 
+          extract_zip() {
+            local archive="$1" dest="$2"
+            if command -v unzip >/dev/null 2>&1; then
+              unzip -q -o "$archive" -d "$dest"
+            elif command -v 7z >/dev/null 2>&1; then
+              7z x -y -bd -o"$dest" "$archive" >/dev/null
+            elif command -v python3 >/dev/null 2>&1 && python3 -c "import zipfile" >/dev/null 2>&1; then
+              python3 -m zipfile -e "$archive" "$dest"
+            elif command -v python >/dev/null 2>&1 && python -c "import zipfile" >/dev/null 2>&1; then
+              python -m zipfile -e "$archive" "$dest"
+            elif command -v pwsh >/dev/null 2>&1; then
+              local win_archive="$archive" win_dest="$dest"
+              if command -v cygpath >/dev/null 2>&1; then
+                win_archive=$(cygpath -w "$archive")
+                win_dest=$(cygpath -w "$dest")
+              fi
+              pwsh -NoProfile -Command 'Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory($args[0], $args[1], $true)' "$win_archive" "$win_dest"
+            else
+              echo "No zip extraction tool available (checked unzip, 7z, python3, python, pwsh)." >&2
+              return 1
+            fi
+          }
+
           rm -rf "$report_dir"
           mkdir -p "$report_dir"
           while IFS=$'\t' read -r shard attempt zip; do
@@ -630,7 +654,7 @@ jobs:
             else
               echo "Shard $shard <- attempt $attempt"
             fi
-            unzip -q -o "$zip" -d "$report_dir"
+            extract_zip "$zip" "$report_dir"
           done < "$manifest"
 
           npx playwright@"${PLAYWRIGHT_VERSION}" merge-reports --reporter json "$report_dir"
