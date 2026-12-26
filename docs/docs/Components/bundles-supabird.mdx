@@ -1,0 +1,93 @@
+---
+title: SupaBird
+slug: /bundles-supabird
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **SupaBird** bundle.
+
+[SupaBird](https://supabird.io) is a social media growth agent.
+It helps you decide what to post, write it in your voice, schedule it across your connected social accounts, and review the results.
+
+All components need a SupaBird account and API key. SupaBird is a paid app with a free trial; there is no free plan.
+Create the key in the SupaBird app under **Profile** > **API & Apps** at [x.supabird.io](https://x.supabird.io), then enter it in the **SupaBird API Key** field, or store it in a [global variable](/configuration-global-variables) named `SUPABIRD_API_KEY`.
+Langflow sends the key as a Bearer token to `api.supabird.io` only.
+
+The components handle the SupaBird API's long-running calls and limits for you:
+
+* A call that takes longer than about 20 seconds is answered with a job. The component polls the job until it finishes.
+* If SupaBird answers `429 rate_limited` with a short `Retry-After`, the component waits and retries once. A longer wait is shown in the component output.
+* If the account has no Pro plan or trial, the component output says **SupaBird Pro or trial needed**.
+
+For more information, see the [SupaBird API documentation](https://api.supabird.io/v1/docs).
+
+## SupaBird Schedule Post
+
+This component schedules a post, or saves it to Drafts.
+It never posts right away: choose a time, the next free posting slot, or a draft that you schedule later in SupaBird.
+
+It outputs a [`Data`](/data-types#json) object with SupaBird's answer: the post `id`, its `status`, and the `scheduled_at` time, or the saved draft.
+
+### SupaBird Schedule Post parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| SupaBird API Key (`api_key`) | SecretString | Input parameter. Your SupaBird API key. |
+| Text (`text`) | String | Input parameter. The post text, up to 25,000 characters. |
+| When (`mode`) | Dropdown | Input parameter. One of **Schedule at a time**, **Next free slot**, or **Save as draft**. Default: **Schedule at a time**. |
+| Scheduled At (`scheduled_at`) | String | Input parameter. An ISO 8601 time in the future, at most a year ahead, such as `2027-01-15T09:30:00Z`. Used when **When** is **Schedule at a time**. |
+| Social Set (`social_set`) | String | Input parameter. The name, id, or handle of the social set to post as. Needed when the account has several social sets. |
+| Networks (`networks`) | String | Input parameter. Comma-separated: `x`, `linkedin`, `threads`, `bluesky`, `instagram`, or `all`. Leave empty for X only. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each SupaBird request. Default: `30`. |
+
+## SupaBird Generate Ideas
+
+This component writes post ideas in your own voice or in the style of creators you follow, and saves them to **Saved posts** in SupaBird.
+SupaBird writes ideas as a background job that usually takes 30 seconds to 3 minutes, and the component waits for it.
+
+It outputs a [`Table`](/data-types#table) with one row per idea.
+The `text` is the idea, and the other columns include the idea's `id`.
+
+### SupaBird Generate Ideas parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SupaBird API Key (`api_key`) | SecretString | Input parameter. Your SupaBird API key. |
+| Writing Style (`writing_style`) | Dropdown | Input parameter. `myStyle` writes in your own voice, and `creators` writes in the style of the creators you follow. Default: `myStyle`. |
+| Idea Source (`idea_source`) | Dropdown | Input parameter. Where the ideas come from: your own posts (`user`) or creators' posts (`creator`). Default: `user`. |
+| Creators (`creators`) | String | Input parameter. Comma-separated X handles, up to 10. Needed for the `creator` source or the `creators` style unless SupaBird already has your creators. |
+| Number of Ideas (`number_of_posts`) | Integer | Input parameter. How many ideas to write, from 5 to 20. Default: `10`. |
+| Instructions (`instructions`) | String | Input parameter. Guidance in your own words: topics, tone, length. |
+| Social Set (`social_set`) | String | Input parameter. The social set whose X account's voice to use. Default: your default set. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each SupaBird request. Default: `30`. |
+
+## SupaBird List Posts
+
+This component lists one page of your scheduled posts, published posts, or drafts, newest first.
+
+It has two outputs:
+
+* **Posts**: a [`Table`](/data-types#table) with one row per post. The `text` is the post text, and the other columns include `id`, `created_at`, and `social_set`.
+* **Page Info**: a [`Data`](/data-types#json) object with the `cursor` for the next page and `has_more`.
+
+To read the next page, enter the `cursor` in the **Cursor** field and run the component again.
+
+### SupaBird List Posts parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| SupaBird API Key (`api_key`) | SecretString | Input parameter. Your SupaBird API key. |
+| Posts (`kind`) | Dropdown | Input parameter. One of `scheduled`, `published`, or `drafts`. Default: `scheduled`. |
+| Social Set (`social_set`) | String | Input parameter. The social set to list. Leave empty to list every set. |
+| Limit (`limit`) | Integer | Input parameter. How many posts to return, from 1 to 100 for scheduled posts, 1 to 25 for published posts and 1 to 50 for drafts. Default: `20`. |
+| Cursor (`cursor`) | String | Input parameter. The cursor from a previous run, to read the next page. Leave empty for the first page. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for SupaBird to answer. Default: `30`. |

@@ -640,6 +640,7 @@ module.exports = {
             "Components/bundles-slack",
             "Components/bundles-socialscrape",
             "Components/bundles-supabase",
+            "Components/bundles-supabird",
             "Components/bundles-telegram",
             "Components/bundles-upstash",
             "Components/bundles-valkey",
