@@ -378,6 +378,32 @@ class TestGetGraph:
         graph = await get_graph()
         assert graph is not None
 
+    async def test_should_default_to_gpt_5_4_with_reasoning_metadata(self):
+        from unittest.mock import patch
+
+        from langflow.agentic.flows import flow_builder_assistant
+
+        captured: dict = {}
+        orig = flow_builder_assistant.AgentComponent.set_input_value
+
+        def spy(self, name, value):
+            if name == "model":
+                captured["model"] = value
+            return orig(self, name, value)
+
+        with patch.object(flow_builder_assistant.AgentComponent, "set_input_value", spy):
+            await get_graph()
+
+        model_config = captured["model"]
+        assert model_config[0]["provider"] == "OpenAI"
+        assert model_config[0]["name"] == "gpt-5.4"
+        assert model_config[0]["metadata"]["reasoning"] is True
+        assert model_config[0]["metadata"]["reasoning_models"] == ["gpt-5.4"]
+
+    def test_prompt_fallback_should_use_gpt_5_4_mini(self):
+        assert 'fallback `provider="OpenAI", name="gpt-5.4-mini"`' in FLOW_BUILDER_PROMPT
+        assert 'name="gpt-4o-mini"' not in FLOW_BUILDER_PROMPT
+
     async def test_should_accept_provider_and_model(self):
         graph = await get_graph(provider="OpenAI", model_name="gpt-4o")
         assert graph is not None

@@ -27,6 +27,7 @@ class TestBuildModelConfig:
         assert config["metadata"]["model_class"] == "ChatOpenAI"
         assert config["metadata"]["model_name_param"] == "model"
         assert config["metadata"]["api_key_param"] == "api_key"
+        assert "reasoning" not in config["metadata"]
 
     def test_should_build_config_for_anthropic(self):
         """Should build correct config for Anthropic provider."""
@@ -92,7 +93,9 @@ class TestGetGraph:
             call_args = mock_llm_instance.set_input_value.call_args
             model_config = call_args[0][1]
             assert model_config[0]["provider"] == "OpenAI"
-            assert model_config[0]["name"] == "gpt-4o-mini"
+            assert model_config[0]["name"] == "gpt-5.4-mini"
+            assert model_config[0]["metadata"]["reasoning"] is True
+            assert model_config[0]["metadata"]["reasoning_models"] == ["gpt-5.4-mini"]
 
     def test_should_use_provided_provider_and_model(self):
         """Should use provided provider and model_name."""
