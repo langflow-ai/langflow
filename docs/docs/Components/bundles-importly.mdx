@@ -1,0 +1,93 @@
+---
+title: Importly
+slug: /bundles-importly
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Importly** bundle.
+
+[Importly](https://www.importly.io) is a media API.
+It turns a video or audio link from YouTube, TikTok, X, Instagram, Vimeo, podcasts, and 1,000+ other sites into a downloadable file, a transcript, or metadata.
+
+All components need an Importly API key.
+[Create one](https://www.importly.io/dashboard/api-key) (free to try, no card required), then enter it in the **Importly API Key** field, or store it in a [global variable](/configuration-global-variables).
+
+Importly fetches the media on its own servers, so Langflow only sends requests to `api.importly.io`.
+Each completed request uses credit from your Importly balance, and failed requests are free.
+To limit what one request can cost, set **Max Cost (USD)** on the **Importly Transcribe** and **Importly Download** components.
+
+For more information, see the [Importly documentation](https://www.importly.io/docs).
+
+## Importly Transcribe
+
+This component gets the transcript of a video or audio link.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the full transcript.
+The data also has the `source` (captions or speech-to-text), `language`, `duration`, `segments` with start and end times, `costInDollars`, and the `job_id`.
+
+By default (**Source** `auto`), it uses the media's captions when it has them and transcribes the audio when it doesn't, so one component gets a transcript for any link.
+Transcribing a long recording can take a few minutes. Raise **Wait (seconds)** if the component reports that Importly is still working on it.
+
+### Importly Transcribe parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Importly API Key (`api_key`) | SecretString | Input parameter. Your Importly API key. |
+| Media URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the video or audio page. |
+| Source (`mode`) | Dropdown | Input parameter. `auto` uses captions, then speech-to-text. `captions` never runs speech-to-text and fails when the media has no captions. `ai` always uses speech-to-text. Default: `auto`. |
+| Language (`language`) | String | Input parameter. Language code of the transcript, such as `en`. Leave empty to detect it. |
+| Max Cost (USD) (`max_cost_dollars`) | Float | Input parameter. The most this request may cost. `0` means no cap. |
+| Wait (seconds) (`wait_seconds`) | Float | Input parameter. How long to wait for the transcript. Default: `180`. |
+
+## Importly Download
+
+This component turns a video or audio link into a file you can download.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the link to the file.
+The data also has the `title`, `duration`, `filename`, and the file's details, such as its size and codecs.
+
+### Importly Download parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Importly API Key (`api_key`) | SecretString | Input parameter. Your Importly API key. |
+| Media URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the video or audio page. |
+| Audio Only (`audio_only`) | Boolean | Input parameter. Download just the audio. Default: `false`. |
+| Video Quality (`video_quality`) | Dropdown | Input parameter. Highest resolution to download, from `lowest` to `best`. Ignored for audio only. Default: `720p`. |
+| Audio Format (`audio_format`) | Dropdown | Input parameter. The audio file's format for audio only: `mp3`, `m4a`, `opus`, `wav`, `flac`, or `original`. Default: `mp3`. |
+| Max Cost (USD) (`max_cost_dollars`) | Float | Input parameter. The most this request may cost. `0` means no cap. |
+| Wait (seconds) (`wait_seconds`) | Float | Input parameter. How long to wait for the file. Default: `180`. |
+
+## Importly Metadata
+
+This component gets a link's metadata without downloading the media.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the title.
+By default, the data has the `title`, `duration`, `thumbnail`, and `isLive`.
+Enable **Full Metadata** to get everything the source knows, such as the description, uploader, stats, thumbnails, and the download options.
+
+### Importly Metadata parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Importly API Key (`api_key`) | SecretString | Input parameter. Your Importly API key. |
+| Media URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the video or audio page. |
+| Full Metadata (`full`) | Boolean | Input parameter. Return the full metadata instead of the basic fields. Default: `false`. |
+| Wait (seconds) (`wait_seconds`) | Float | Input parameter. How long to wait for the metadata. Default: `90`. |
+
+## See also
+
+* [**AssemblyAI** bundle](./bundles-assemblyai)
+* [**SocialScrape** bundle](./bundles-socialscrape)
