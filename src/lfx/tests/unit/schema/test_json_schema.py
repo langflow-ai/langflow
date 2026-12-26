@@ -382,6 +382,59 @@ class TestCreateInputSchemaFromJsonSchema:
         assert arr["items"] == {"type": "string"}
 
 
+class TestMapValueSchemas:
+    def test_typed_map_validates_values_and_exports_their_type(self):
+        class SearchArgs(BaseModel):
+            counts: dict[str, int]
+
+        model = create_input_schema_from_json_schema(SearchArgs.model_json_schema())
+        assert model.model_validate({"counts": {"docs": 3}}).counts == {"docs": 3}
+        with pytest.raises(ValidationError) as exc:
+            model.model_validate({"counts": {"docs": "not-an-integer"}})
+        assert exc.value.errors()[0]["loc"] == ("counts", "docs")
+
+        tool = StructuredTool.from_function(
+            func=lambda **_: "", name="search", description="Search.", args_schema=model
+        )
+        counts = convert_to_openai_tool(tool)["function"]["parameters"]["properties"]["counts"]
+        assert counts["additionalProperties"] == {"type": "integer"}
+
+    def test_map_of_arrays_validates_referenced_items(self):
+        schema = {
+            "type": "object",
+            "properties": {
+                "groups": {
+                    "type": "object",
+                    "additionalProperties": {"type": "array", "items": {"$ref": "#/$defs/Row"}},
+                }
+            },
+            "$defs": {"Row": {"type": "object", "properties": {"id": {"type": "integer"}}, "required": ["id"]}},
+        }
+        model = create_input_schema_from_json_schema(schema)
+        data = {"groups": {"one": [{"id": 1}]}}
+        assert model.model_validate(data).model_dump() == data
+        with pytest.raises(ValidationError) as exc:
+            model.model_validate({"groups": {"one": [{}]}})
+        assert exc.value.errors()[0]["loc"] == ("groups", "one", 0, "id")
+
+    @pytest.mark.parametrize("additional", [True, {}])
+    def test_free_form_map_keeps_arbitrary_values(self, additional):
+        schema = {"type": "object", "properties": {"data": {"type": "object", "additionalProperties": additional}}}
+        model = create_input_schema_from_json_schema(schema)
+        data = {"data": {"count": 1, "rows": [{"id": "a"}]}}
+        assert model.model_validate(data).model_dump() == data
+
+    def test_recursive_map_stops_at_a_free_form_dict(self):
+        schema = {
+            "type": "object",
+            "properties": {"tree": {"$ref": "#/$defs/Tree"}},
+            "$defs": {"Tree": {"type": "object", "additionalProperties": {"$ref": "#/$defs/Tree"}}},
+        }
+        model = create_input_schema_from_json_schema(schema)
+        data = {"tree": {"branch": {"leaf": {}}}}
+        assert model.model_validate(data).model_dump() == data
+
+
 class TestUnderscorePropertyNames:
     """JSON Schema allows names such as Glean's ``_user_goal``; Pydantic reserves leading underscores."""
 
