@@ -248,16 +248,21 @@ async def test_shared_stream_reaches_chat_and_save(active_user, tmp_path, monkey
     stream = async_chunks() if stream_kind == "async" else sync_chunks()
     first = UsageSource(message=Message(text=stream), input_tokens=3)
     source = UsageSource(input_tokens=7).set(message=first.respond)
-    chat = ChatOutput(should_store_message=False).set(input_value=source.respond)
-    save = LocalStreamSave(file_name="reply", local_format="txt", storage_location=[{"name": "Local"}]).set(
-        input=source.respond
-    )
+    chat = ChatOutput(should_store_message=False)
+    save = LocalStreamSave(file_name="reply", local_format="txt", storage_location=[{"name": "Local"}])
+    # Component.set appends edges. Connect each input once so a direct edge cannot bypass the ordering gate.
     if order == "chat-first":
+        chat.set(input_value=source.respond)
         gate = StreamAfterConsumer().set(stream=source.respond, consumed=chat.message_response)
         save.set(input=gate.forward)
     elif order == "save-first":
+        save.set(input=source.respond)
         gate = StreamAfterConsumer().set(stream=source.respond, consumed=save.save_to_file)
         chat.set(input_value=gate.forward)
+    else:
+        chat.set(input_value=source.respond)
+        save.set(input=source.respond)
+    assert len(chat.get_edges()) == len(save.get_edges()) == 1
 
     user_id = str(active_user.id)
     graph = Graph(first, chat, flow_id=str(uuid4()), user_id=user_id)
