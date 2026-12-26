@@ -156,3 +156,30 @@ class TestRunFlowIntentDeclared:
         run_phrase = re.compile(r"\b(rode o flow|run the flow|execute o flow|execute the flow)\b", re.IGNORECASE)
         offenders = [(i, intent) for i, intent in blocks if intent == "build_flow" and run_phrase.search(i)]
         assert not offenders, f"run-the-flow phrasings must be run_flow, not build_flow: {offenders}"
+
+
+class TestCurrentFlowQuestionsIntent:
+    """Bugfix #17273 — read-only questions about the current flow map to question, not build_flow."""
+
+    def test_current_flow_questions_are_classified_as_question_not_build_flow(self):
+        prompt = TRANSLATION_PROMPT
+        blocks = re.findall(
+            r'Input:\s*"([^"]+)"\s*\nOutput:\s*\{\{"translation":\s*"[^"]+",\s*"intent":\s*"([^"]+)"\}\}',
+            prompt,
+        )
+        question_examples = {inp.lower(): intent for inp, intent in blocks}
+        assert question_examples.get("what does this flow do?") == "question"
+        assert question_examples.get("describe the components on my canvas") == "question"
+
+    def test_diagnostic_run_question_is_not_rescued_as_run_flow(self):
+        from langflow.agentic.services.helpers.intent_classification import _finalize
+
+        diagnostic = _finalize(
+            "Why does my flow fail when I run the flow?",
+            "question",
+            "Why does my flow fail when I run the flow?",
+        )
+        assert diagnostic.intent == "question"
+
+        explicit_run = _finalize("Run the flow", "question", "Run the flow")
+        assert explicit_run.intent == "run_flow"
