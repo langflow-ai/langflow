@@ -71,6 +71,7 @@ from langflow.services.deps import (
 # template tests resolve.
 _RUNTIME_EXT_MODULE_PREFIX = "_lfx_ext."
 _PROMPT_COMPONENT_TYPES = frozenset({"Prompt", "Prompt Template"})
+_MCP_COMPONENT_TYPES = frozenset({"MCP", "MCPTools"})
 
 
 def _merge_node_metadata(current_metadata, latest_metadata):
@@ -102,6 +103,7 @@ def update_projects_components_with_latest_component_versions(project_data, all_
         node_data = node.get("data").get("node")
         node_type = node.get("data").get("type")
         is_prompt_component = node_type in _PROMPT_COMPONENT_TYPES
+        is_mcp_component = node_type in _MCP_COMPONENT_TYPES
 
         if node_type in all_types_dict_flat:
             latest_node = all_types_dict_flat.get(node_type)
@@ -221,6 +223,9 @@ def update_projects_components_with_latest_component_versions(project_data, all_
                     # SKIPPED_FIELD_ATTRIBUTES = {"advanced"}
                     # Iterate through the attributes we want to potentially update
                     for attr in to_check_attributes:
+                        # Keep the tool options discovered from the MCP server.
+                        if is_mcp_component and field_name == "tool" and attr == "options":
+                            continue
                         # Respect the template value by not updating if the attribute is in the skipped set
                         if attr in SKIPPED_FIELD_ATTRIBUTES:
                             continue
@@ -238,8 +243,8 @@ def update_projects_components_with_latest_component_versions(project_data, all_
                                 }
                             )
                             node_data["template"][field_name][attr] = deepcopy(field_dict[attr])
-            # Remove fields that are not in the latest template
-            if not is_prompt_component:
+            # Prompt variables and MCP arguments are absent from their static component templates.
+            if not is_prompt_component and not is_mcp_component:
                 for field_name in list(node_data["template"].keys()):
                     is_tool_mode_and_field_is_tools_metadata = (
                         node_data.get("tool_mode", False) and field_name == "tools_metadata"
