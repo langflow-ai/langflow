@@ -421,7 +421,7 @@ async def handle_list_resources(project_id=None):
                                 uri=f"{base_url}/api/v1/files/download/{flow.id}/{safe_filename}",
                                 name=file_name,
                                 description=f"File in flow: {flow.name}",
-                                mimeType=build_content_type_from_extension(file_name),
+                                mimeType=build_content_type_from_extension(Path(file_name).suffix.lstrip(".")),
                             )
                         )
                 except FileNotFoundError as e:
@@ -442,7 +442,7 @@ async def handle_list_resources(project_id=None):
                     uri=f"{base_url}/api/v1/files/download/{current_user.id}/{safe_filename}",
                     name=stored_filename,
                     description=description,
-                    mimeType=build_content_type_from_extension(stored_filename),
+                    mimeType=build_content_type_from_extension(Path(stored_filename).suffix.lstrip(".")),
                 )
             )
     except Exception as e:
