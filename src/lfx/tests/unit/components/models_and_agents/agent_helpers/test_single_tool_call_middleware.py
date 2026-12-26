@@ -43,6 +43,28 @@ def test_should_keep_only_first_tool_call_when_multiple_are_present() -> None:
     assert final_msg.tool_calls[0]["name"] == "calculator"
 
 
+@pytest.mark.parametrize("block_type", ["tool_call", "tool_use"])
+def test_clamp_removes_dropped_calls_from_structured_content(block_type: str) -> None:
+    message = _ai_message_with_tool_calls("calculator", "fetch")
+    first, second = [
+        {
+            "type": block_type,
+            "id": call["id"],
+            "name": call["name"],
+            "args" if block_type == "tool_call" else "input": {},
+        }
+        for call in message.tool_calls
+    ]
+    text = {"type": "text", "text": "Checking the result"}
+    message = message.model_copy(update={"content": [first, text, second]})
+
+    result = SingleToolCallMiddleware().wrap_model_call(MagicMock(), MagicMock(return_value=message))
+
+    assert result.content == [first, text]
+    assert result.tool_calls == message.tool_calls[:1]
+    assert message.content == [first, text, second]
+
+
 def test_should_pass_through_unchanged_when_response_has_one_tool_call() -> None:
     middleware = SingleToolCallMiddleware()
     single_call = _ai_message_with_tool_calls("calculator")
