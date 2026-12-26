@@ -87,6 +87,29 @@ class TestRunLifecycle:
 
 
 class TestFlowVersions:
+    async def test_should_keep_node_positions_when_it_saves_a_changed_flow(self, client, logged_in_headers):
+        flow = await create_flow(client, logged_in_headers)
+        older = await client.post(f"api/v1/flows/{flow['id']}/versions/", json={}, headers=logged_in_headers)
+        assert older.status_code == 201, older.text
+        nodes = flow["data"]["nodes"]
+        for index, node in enumerate(nodes):
+            node["position"] = {"x": 100 * index, "y": 50}
+        nodes[0]["data"]["node"]["description"] = "changed"
+        saved = await client.patch(f"api/v1/flows/{flow['id']}", json={"data": flow["data"]}, headers=logged_in_headers)
+        assert saved.status_code == 200, saved.text
+        dataset = await create_dataset(client, logged_in_headers, "positions", [("x", "x")])
+        evaluation = await create_evaluation(client, logged_in_headers, flow["id"], dataset["id"])
+
+        run = await wait_for_run(
+            client, logged_in_headers, (await start_run(client, logged_in_headers, evaluation["id"]))["id"]
+        )
+        assert run["flow_version_id"] != older.json()["id"]
+        version = await client.get(
+            f"api/v1/flows/{flow['id']}/versions/{run['flow_version_id']}", headers=logged_in_headers
+        )
+        saved_nodes = version.json()["data"]["nodes"]
+        assert [node.get("position") for node in saved_nodes] == [node["position"] for node in nodes]
+
     async def test_should_run_a_chosen_history_version_and_retain_it(self, client, logged_in_headers):
         flow = await create_flow(client, logged_in_headers)
         snapshot = await client.post(
