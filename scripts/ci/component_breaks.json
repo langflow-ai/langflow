@@ -120,6 +120,22 @@
       "distribution": "langflow",
       "source_version": "1.13.5",
       "target_version": "1.14.0"
+    },
+    {
+      "id": "54a3d1eb6ad213e059ff452146cf2ce2dd92213736c2a03d9740397a34c9f6d0",
+      "reason": "Accept the documented Perplexity Temperature input change from a slider to an optional number field.",
+      "release_note": "docs/release_notes/compatibility/langflow-54a3d1eb6ad2.md",
+      "distribution": "langflow",
+      "source_version": "1.14.1",
+      "target_version": "1.15.0"
+    },
+    {
+      "id": "5756327b2835d4ea1d33fa61d4b42105529db7757f7179161ec8d8fd87ec3ff6",
+      "reason": "Accept the documented Perplexity Temperature input change from a slider to an optional number field.",
+      "release_note": "docs/release_notes/compatibility/lfx-bundles-5756327b2835.md",
+      "distribution": "lfx-bundles",
+      "source_version": "1.4.6",
+      "target_version": "1.4.8"
     }
   ]
 }

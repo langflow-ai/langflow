@@ -10501,7 +10501,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-bundles"
-version = "1.4.7"
+version = "1.4.8"
 source = { editable = "src/bundles/lfx-bundles" }
 dependencies = [
     { name = "lfx" },
@@ -10545,7 +10545,6 @@ all = [
     { name = "langchain-mongodb" },
     { name = "langchain-nvidia-ai-endpoints" },
     { name = "langchain-openai" },
-    { name = "langchain-perplexity" },
     { name = "langchain-pinecone", marker = "python_full_version < '3.14'" },
     { name = "langchain-qdrant" },
     { name = "langchain-sambanova" },
@@ -10611,7 +10610,6 @@ all-no-torch = [
     { name = "langchain-mongodb" },
     { name = "langchain-nvidia-ai-endpoints" },
     { name = "langchain-openai" },
-    { name = "langchain-perplexity" },
     { name = "langchain-pinecone", marker = "python_full_version < '3.14'" },
     { name = "langchain-qdrant" },
     { name = "langchain-sambanova" },
@@ -10791,7 +10789,7 @@ orcarouter = [
     { name = "langchain-openai" },
 ]
 perplexity = [
-    { name = "langchain-perplexity" },
+    { name = "langchain-openai" },
 ]
 pgvector = [
     { name = "langchain-community" },
@@ -10942,9 +10940,9 @@ requires-dist = [
     { name = "langchain-openai", marker = "extra == 'novita'", specifier = ">=1.1.6" },
     { name = "langchain-openai", marker = "extra == 'openrouter'", specifier = ">=1.1.6" },
     { name = "langchain-openai", marker = "extra == 'orcarouter'", specifier = ">=1.1.6" },
+    { name = "langchain-openai", marker = "extra == 'perplexity'", specifier = ">=1.1.6" },
     { name = "langchain-openai", marker = "extra == 'popnow'", specifier = ">=1.1.6" },
     { name = "langchain-openai", marker = "extra == 'xai'", specifier = ">=1.1.6" },
-    { name = "langchain-perplexity", marker = "extra == 'perplexity'", specifier = ">=1.0.0,<2.0.0" },
     { name = "langchain-pinecone", marker = "python_full_version < '3.14' and extra == 'pinecone'", specifier = "~=0.2.13" },
     { name = "langchain-qdrant", marker = "extra == 'qdrant'", specifier = ">=1.0.0,<2.0.0" },
     { name = "langchain-sambanova", marker = "extra == 'sambanova'", specifier = "~=1.0.0" },
