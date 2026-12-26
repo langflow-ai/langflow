@@ -34,7 +34,7 @@ class LittleCanaryScreenComponent(Component):
         except ModuleNotFoundError as exc:
             if exc.name != "little_canary":
                 raise
-            msg = 'Install the Little Canary dependency with uv pip install "lfx-bundles[little-canary]>=1.4.7".'
+            msg = 'Install the Little Canary dependency with uv pip install "lfx-bundles[little-canary]>=1.4.8".'
             raise ImportError(msg) from exc
 
         text = self.input_text.text if isinstance(self.input_text, Message) else self.input_text

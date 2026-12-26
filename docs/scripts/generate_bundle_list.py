@@ -36,7 +36,7 @@ PAGE_FOR_BUNDLE = {
     "mistral": "bundles-mistralai.mdx",
     "toolguard": "policies.mdx",
 }
-EXTRA_VERSION = {"little-canary": ">=1.4.7"}
+EXTRA_VERSION = {"little-canary": ">=1.4.8"}
 INSTALL_SUFFIX = {
     "codeagents": ", then [manually install OpenDsStar](./bundles-codeagents#prerequisites)",
 }

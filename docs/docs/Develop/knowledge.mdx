@@ -165,7 +165,7 @@ Each store uses the owner's UUID, the knowledge base UUID, and its storage gener
 Set `LANGFLOW_KNOWLEDGE_BASES_DIR` to choose the storage root.
 The default is `~/.langflow/knowledge_bases`.
 Keep this directory on a local filesystem on one host.
-Use OpenSearch or Postgres pgvector for deployments that share knowledge storage across hosts.
+Use OpenSearch, Postgres pgvector, or MongoDB Atlas for deployments that share knowledge storage across hosts.
 SQLite search is exact and filters before selecting the closest matches.
 Local scores are negative distance.
 OpenSearch scores also use the negative-distance convention in 1.13, so review downstream score thresholds when upgrading.
@@ -193,7 +193,7 @@ This example uses an OpenSearch container running locally, but you can also use 
 
     If the password fails validation, container startup exits immediately with `Password failed validation`.
 
-    The password must adhere to the https://docs.opensearch.org/latest/security/configuration/demo-configuration/#setting-up-a-custom-admin-password[OpenSearch password complexity requirements].
+    The password must adhere to the [OpenSearch password complexity requirements](https://docs.opensearch.org/latest/security/configuration/demo-configuration/#setting-up-a-custom-admin-password).
     :::
 
 2. Verify the cluster is reachable:
@@ -320,6 +320,76 @@ You can point both at the same PostgreSQL server, or use different databases.
     The Postgres pgvector database is now connected to Langflow as a knowledge base and memory base provider.
     To create a knowledge base using this provider, see [Create a knowledge base](#create-a-knowledge-base).
     To create a memory base using this provider, see [Create a memory base](/memory-bases#create-a-memory-base).
+
+#### MongoDB Atlas
+
+To use [MongoDB Atlas Vector Search](https://www.mongodb.com/docs/atlas/atlas-vector-search/vector-search-overview/) as a database provider, you need an Atlas cluster that your Langflow server can reach, and a database user that can read and write the database and create search indexes.
+A self-managed MongoDB server without Atlas Search doesn't work. For local development, use [Atlas Local](https://www.mongodb.com/docs/atlas/cli/current/atlas-cli-deploy-local/).
+
+If MongoDB Atlas is the only external provider in your server's environment, Langflow uses it by default when you create a knowledge base or memory base.
+The **DB Providers** page can't set up MongoDB Atlas yet, so if another provider is your server's default, create MongoDB Atlas knowledge bases through the Langflow API.
+
+1. In Atlas, open **Network Access** and add the IP address of your Langflow server.
+2. In Atlas, open **Database Access** and create a database user with the `readWrite` role on the database that Langflow uses.
+    The same role lets Langflow create the vector search index for each knowledge base.
+3. Set the connection string and, optionally, the database name, and then start or restart Langflow:
+
+    ```bash
+    export MONGODB_ATLAS_URI="mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/"
+    export MONGODB_ATLAS_DB_NAME="langflow"
+    ```
+
+    If `MONGODB_ATLAS_DB_NAME` isn't set, Langflow uses a database named `langflow`.
+    You can also store these values as Langflow global variables instead of environment variables.
+
+    When `MONGODB_ATLAS_URI` is the only one of `PGVECTOR_CONNECTION_STRING`, `OPENSEARCH_URL`, and `MONGODB_ATLAS_URI` that is set, API requests that don't name a provider create the knowledge base or memory base on MongoDB Atlas.
+
+    If you store the connection string as a global variable, add every host it names to `LANGFLOW_KB_ALLOWED_HOSTS`.
+    A connection string in the `MONGODB_ATLAS_URI` environment variable doesn't need this, because only the server's operator can set it.
+
+    Langflow waits up to 5 seconds to reach the cluster and up to 2 minutes for any reply.
+    To change either limit, set `serverSelectionTimeoutMS` or `socketTimeoutMS` in the connection string, for example `mongodb+srv://USER:PASSWORD@CLUSTER.mongodb.net/?socketTimeoutMS=300000`.
+
+4. Create a knowledge base with `backend_type` set to `mongodb`:
+
+    ```bash
+    curl -X POST "$LANGFLOW_URL/api/v1/knowledge_bases" \
+      -H "Content-Type: application/json" \
+      -H "x-api-key: $LANGFLOW_API_KEY" \
+      -d '{
+        "name": "product_docs",
+        "embedding_provider": "OpenAI",
+        "embedding_model": "text-embedding-3-small",
+        "backend_type": "mongodb",
+        "backend_config": {}
+      }'
+    ```
+
+    Langflow checks that it can reach the cluster before it creates the knowledge base.
+    If the cluster can't be reached, the request fails and no knowledge base is created.
+
+    The optional `backend_config` keys are the following:
+
+    | Key | Default | Description |
+    |---|---|---|
+    | `uri_variable` | `MONGODB_ATLAS_URI` | The name of the variable that holds the connection string. A name other than the default must be a Langflow global variable. |
+    | `db_name_variable` | `MONGODB_ATLAS_DB_NAME` | The name of the variable that holds the database name. A name other than the default must be a Langflow global variable. |
+    | `similarity` | `cosine` | The vector similarity: `cosine`, `euclidean`, or `dotProduct`. |
+
+    Langflow reads the connection string only from a variable, never from `backend_config` itself.
+
+Each knowledge base and memory base stores its chunks in its own collection, named `lf_` followed by 24 hexadecimal characters derived from its owner and name.
+Langflow creates the collection and its vector search index, named `lf_vector_index`, when you upload the first file, because the vector size is known only then.
+Atlas builds search indexes in the background, so a search right after the first upload can report that the knowledge base is still indexing. Try again after a minute.
+
+Each knowledge base uses one Atlas search index.
+Some Atlas cluster tiers limit how many search indexes a cluster can hold, so choose a tier that fits the number of knowledge bases and memory bases you plan to create.
+The limit counts every search index on the cluster, including indexes that Langflow didn't create, such as one on Atlas sample data. Langflow doesn't list those indexes, so check the cluster's **Search & Vector Search** page in Atlas to see them all.
+If Atlas refuses to create an index, the upload fails and the Langflow server log shows the message from Atlas.
+
+Don't change `MONGODB_ATLAS_URI` or `MONGODB_ATLAS_DB_NAME` to point at another cluster or database after you create knowledge bases. Langflow then reports that the knowledge base's chunks aren't on the connected database. To move knowledge bases, move their data with them, or use `langflow relocate-kb`.
+
+To move existing knowledge bases to MongoDB Atlas without re-embedding them, run `langflow relocate-kb --to mongodb`.
 
 ## See also
 

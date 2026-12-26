@@ -6,6 +6,7 @@ import { useDeleteWithConfirmation } from "../hooks/use-delete-with-confirmation
 import { useTestDeploymentModal } from "../hooks/use-test-deployment-modal";
 import {
   type Deployment,
+  FLY_PROVIDER_KEY,
   getDeploymentDisplayName,
   type ProviderAccount,
 } from "../types";
@@ -129,6 +130,11 @@ export default function DeploymentsContent({
         onOpenChange={deploymentDelete.setModalOpen}
         deploymentName={
           getDeploymentDisplayName(deploymentDelete.target) || "—"
+        }
+        providerName={
+          deploymentDelete.target?.provider_key === FLY_PROVIDER_KEY
+            ? "Fly.io"
+            : undefined
         }
         onConfirm={deploymentDelete.confirmDelete}
       />
