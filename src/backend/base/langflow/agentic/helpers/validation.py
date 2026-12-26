@@ -14,7 +14,11 @@ from pydantic import ValidationError
 
 from langflow.agentic.api.schemas import ValidationResult
 
-CLASS_NAME_PATTERN = re.compile(r"class\s+(\w+)\s*\([^)]*Component[^)]*\)")
+# Langflow component bases contain "Component" or use the "LC" prefix (LCEmbeddingsModel).
+_COMPONENT_BASE = r"(?:Component|\bLC[A-Z][a-z])"
+COMPONENT_BASE_PATTERN = re.compile(_COMPONENT_BASE)
+# Does not require the closing parenthesis, so truncated declarations still match.
+CLASS_NAME_PATTERN = re.compile(rf"^[ \t]*class\s+(\w+)\s*\([^):#]*{_COMPONENT_BASE}", re.MULTILINE)
 
 
 class _ReturnChecker(ast.NodeVisitor):
