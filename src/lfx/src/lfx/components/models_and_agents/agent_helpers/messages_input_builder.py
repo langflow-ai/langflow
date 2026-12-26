@@ -7,7 +7,7 @@ helper performs the conversion.
 
 from collections.abc import Iterable
 
-from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 
 from lfx.base.agents.utils import history_item_to_lc_message, system_messages_first
 from lfx.base.memory.session_memory import is_notes_text
@@ -51,16 +51,18 @@ def _merge_notes_into_next_user_message(messages: list[BaseMessage]) -> None:
     Some providers (Bedrock Converse, older Gemini and Anthropic paths) reject adjacent user turns.
     The next message is replaced by a copy; the stored message is not changed.
     """
-    if len(messages) < 2:  # noqa: PLR2004
+    # system_messages_first may have prepended a single merged system rule.
+    start = 1 if messages and isinstance(messages[0], SystemMessage) else 0
+    if len(messages) < start + 2:
         return
-    notes, following = messages[0], messages[1]
+    notes, following = messages[start : start + 2]
     if not (isinstance(notes, HumanMessage) and isinstance(following, HumanMessage) and is_notes_text(notes.content)):
         return
     if isinstance(following.content, str):
         content: str | list = f"{notes.content}\n\n{following.content}"
     else:
         content = [{"type": "text", "text": f"{notes.content}\n\n"}, *following.content]
-    messages[:2] = [following.model_copy(update={"content": content})]
+    messages[start : start + 2] = [following.model_copy(update={"content": content})]
 
 
 def _has_blank_text(item: Data | Message) -> bool:
