@@ -56,7 +56,7 @@ def create_model_metadata(
     )
 
 
-LIVE_MODEL_PROVIDERS: list[str] = ["Ollama", "IBM WatsonX", "OpenRouter"]
+LIVE_MODEL_PROVIDERS: list[str] = ["Ollama", "IBM WatsonX", "Vercel AI Gateway", "OpenRouter"]
 
 # Live only with a custom endpoint configured; empty live fetch keeps the static catalog.
 CONDITIONAL_LIVE_MODEL_PROVIDERS: list[str] = ["OpenAI", "Azure AI Foundry"]
@@ -388,6 +388,56 @@ MODEL_PROVIDER_METADATA: dict[str, Any] = {
         "mapping": {
             "model_class": "ChatWatsonx",
             "model_param": "model_id",
+        },
+    },
+    "Vercel AI Gateway": {
+        "provider_id": "vercel_ai_gateway",
+        "icon": "Vercel AI Gateway",
+        "max_tokens_field_name": "max_tokens",
+        "base_url": "https://vercel_ai_gateway.ai/api/v1",
+        "variables": [
+            {
+                "variable_name": "Vercel AI Gateway API Key",
+                "variable_key": "AI_GATEWAY_API_KEY",
+                "required": True,
+                "is_secret": True,
+                "is_list": False,
+                "options": [],
+                "langchain_param": "api_key",
+                "component_metadata": {
+                    "mapping_field": "api_key",
+                    "required": False,
+                    "advanced": True,
+                    "info": "Falls back to AI_GATEWAY_API_KEY environment variable",
+                },
+            },
+            {
+                "variable_name": "Site URL",
+                "variable_key": "OPENROUTER_SITE_URL",
+                "required": False,
+                "is_secret": False,
+                "is_list": False,
+                "options": [],
+                "is_header": True,
+                "header_name": "HTTP-Referer",
+                "description": "Optional. Sent as the HTTP-Referer header for Vercel AI Gateway attribution.",
+            },
+            {
+                "variable_name": "App Name",
+                "variable_key": "OPENROUTER_APP_NAME",
+                "required": False,
+                "is_secret": False,
+                "is_list": False,
+                "options": [],
+                "is_header": True,
+                "header_name": "X-Title",
+                "description": "Optional. Sent as the X-Title header for Vercel AI Gateway attribution.",
+            },
+        ],
+        "api_docs_url": "https://vercel_ai_gateway.ai/docs",
+        "mapping": {
+            "model_class": "ChatOpenAI",
+            "model_param": "model",
         },
     },
     "OpenRouter": {
