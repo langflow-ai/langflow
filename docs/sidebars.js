@@ -566,6 +566,7 @@ module.exports = {
             "Components/bundles-atomicmail",
             "Components/bundles-azure",
             "Components/bundles-baidu",
+            "Components/bundles-bettertoken",
             "Components/bundles-bing",
             "Components/bundles-cassandra",
             "Components/bundles-cleanlab",
