@@ -481,6 +481,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "GitLab", name: "gitlab", icon: "Gitlab" },
   { display_name: "Glean", name: "glean", icon: "Glean" },
   { display_name: "Google", name: "google", icon: "Google" },
+  { display_name: "Grades.com", name: "grades", icon: "Star" },
   { display_name: "Groq", name: "groq", icon: "Groq" },
   {
     display_name: "Home Assistant",
