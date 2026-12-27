@@ -23,6 +23,18 @@ class TestPreview:
         assert headers == ["q", "a"]
         assert total == 1
 
+    @pytest.mark.parametrize("blank", ['""', '"\t"', '" \r\n "'])
+    def test_should_skip_quoted_blank_records_before_the_header(self, blank):
+        headers, rows, total = preview(f"{blank}\r\nquestion\tanswer\r\nWhere?\tParis\r\n")
+        assert headers == ["question", "answer"]
+        assert rows == [["Where?", "Paris"]]
+        assert total == 1
+
+    def test_should_keep_a_header_containing_only_an_escaped_quote(self):
+        headers, rows, _ = preview('""""\nParis, France\n')
+        assert headers == ['"']
+        assert rows == [["Paris, France"]]
+
     def test_should_keep_commas_in_a_single_column_file(self):
         headers, rows, total = preview("question\nWhat is 2, 3 and 4?\nName a, b\n")
         assert headers == ["question"]

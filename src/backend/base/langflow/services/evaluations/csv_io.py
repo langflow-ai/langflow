@@ -70,20 +70,28 @@ def _header_delimiter_counts(lines: Iterable[str]) -> dict[str, int]:
     counts = dict.fromkeys(CANDIDATE_DELIMITERS, 0)
     quoted = False
     can_open_quote = True
+    has_text = False
     for line in lines:
         if not quoted and not line.strip():
             continue
-        for char in line:
+        for index, char in enumerate(line):
             if char == '"' and (quoted or can_open_quote):
-                # An escaped double quote closes and immediately reopens the quoted region.
+                # A doubled quote closes and reopens the field, contributing one literal quote.
+                if not quoted and index > 0 and line[index - 1] == '"':
+                    has_text = True
                 quoted = not quoted
                 can_open_quote = not quoted
             else:
                 can_open_quote = not quoted and char in counts
                 if can_open_quote:
                     counts[char] += 1
+                elif not char.isspace():
+                    has_text = True
         if not quoted:
-            break
+            if has_text or any(counts.values()):
+                break
+            # A quoted whitespace-only cell is skipped by _headers, just like an empty line.
+            can_open_quote = True
     return counts
 
 
