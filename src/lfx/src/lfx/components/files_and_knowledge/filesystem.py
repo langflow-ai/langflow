@@ -171,7 +171,27 @@ _DENY_BASENAME_SUFFIXES = (".pem", ".key", ".pfx", ".p12")
 _DENY_PATH_FRAGMENTS = frozenset({".ssh", ".aws", ".gnupg", ".docker", ".kube", ".git"})
 
 
+def _check_reserved_segments(path: str) -> str | None:
+    # Compare case-insensitively: APFS and NTFS resolve `.LFSIG` to the
+    # same directory as `.lfsig`, so a case-sensitive equality check
+    # lets uppercase variants slip past the reservation on those
+    # filesystems. `casefold` is the locale-aware lowercase used for
+    # caseless string comparison — broader than `.lower()`.
+    reserved_folds = {seg.casefold() for seg in RESERVED_SEGMENTS}
+    for part in PureWindowsPath(path).parts:
+        folded = part.casefold()
+        if folded in reserved_folds:
+            # Surface the canonical segment name (with leading dot) so
+            # error messages stay stable across modes and OSes.
+            canonical = next(seg for seg in RESERVED_SEGMENTS if seg.casefold() == folded)
+            return f"Path component {canonical!r} is reserved"
+    return None
+
+
 def _check_deny_list(path: str) -> str | None:
+    # Reservation lives here so the files glob/grep discover while walking are filtered too.
+    if reserved_error := _check_reserved_segments(path):
+        return reserved_error
     parts = PureWindowsPath(path).parts
     if not parts:
         return None
@@ -872,20 +892,6 @@ class FileSystemToolComponent(Component):
         # with valid credentials — agents and humans both — because the
         # privilege model depends on these directories being unreachable from
         # the public tool surface.
-        # Compare case-insensitively: APFS and NTFS resolve `.LFSIG` to the
-        # same directory as `.lfsig`, so a case-sensitive equality check
-        # lets uppercase variants slip past the reservation on those
-        # filesystems. `casefold` is the locale-aware lowercase used for
-        # caseless string comparison — broader than `.lower()`.
-        reserved_folds = {seg.casefold() for seg in RESERVED_SEGMENTS}
-        for part in PureWindowsPath(path).parts:
-            folded = part.casefold()
-            if folded in reserved_folds:
-                # Surface the canonical segment name (with leading dot) so
-                # error messages stay stable across modes and OSes.
-                canonical = next(seg for seg in RESERVED_SEGMENTS if seg.casefold() == folded)
-                msg = f"Path component {canonical!r} is reserved"
-                raise PermissionError(msg)
         if deny_error := _check_deny_list(path):
             raise PermissionError(deny_error)
         root_resolved = self._validate_root()

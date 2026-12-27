@@ -354,11 +354,15 @@ jobs:
           BASE_WHEELS=(./base-dist/*.whl)
           if [ ${#BASE_WHEELS[@]} -gt 0 ]; then
             install_wheels "base" "${BASE_WHEELS[@]}"
+          else
+            echo "No candidate base wheel artifact provided; main wheel dependency resolution will verify langflow-base."
           fi
 
           if [ -d ./bundles-dist ]; then
             BUNDLE_WHEELS=(./bundles-dist/*.whl)
-            install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            if [ ${#BUNDLE_WHEELS[@]} -gt 0 ]; then
+              install_wheels "bundle" "${BUNDLE_WHEELS[@]}"
+            fi
           fi
 
           MAIN_WHEELS=()

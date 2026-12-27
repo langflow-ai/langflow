@@ -1877,3 +1877,19 @@ jobs:
           commit: ${{ steps.release_commit.outputs.sha }}
           allowUpdates: true
           updateOnlyUnreleased: false
+
+  test-cross-platform-experimental:
+    name: Test Cross-Platform Installation (Python 3.15)
+    needs: [build-base, build-main, build-lfx, build-sdk, build-bundles]
+    if: |
+      always() &&
+      !cancelled() &&
+      (needs.build-base.result == 'success' || needs.build-main.result == 'success' || needs.build-lfx.result == 'success')
+    uses: ./.github/workflows/cross-platform-test-experimental.yml
+    with:
+      base-artifact-name: ${{ needs.build-base.result == 'success' && 'dist-base' || '' }}
+      main-artifact-name: ${{ needs.build-main.result == 'success' && 'dist-main' || '' }}
+      lfx-artifact-name: ${{ needs.build-lfx.result == 'success' && 'dist-lfx' || '' }}
+      sdk-artifact-name: ${{ needs.build-sdk.result == 'success' && 'dist-sdk' || '' }}
+      bundles-artifact-name: ${{ needs.build-bundles.result == 'success' && needs.build-bundles.outputs.bundles-found == '1' && 'dist-bundles' || '' }}
+      pre_release: ${{ inputs.pre_release }}

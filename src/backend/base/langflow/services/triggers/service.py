@@ -107,8 +107,10 @@ def _reject_mechanism(config: dict | None) -> None:
         raise ValueError(msg)
 
 
-def _check_schedule_can_arm(row: Trigger, flow_data: dict[str, Any] | None) -> None:
-    """Refuse a schedule that would never fire, saying what to fix."""
+def _check_schedule_can_arm(
+    row: Trigger, flow_data: dict[str, Any] | None, *, now: datetime | None = None
+) -> dict[str, Any]:
+    """Return the validated schedule or explain why it cannot fire."""
     try:
         config = validate_schedule_config(row.config or {})
     except InvalidScheduleError as exc:
@@ -119,9 +121,10 @@ def _check_schedule_can_arm(row: Trigger, flow_data: dict[str, Any] | None) -> N
         if reason and not has_timing(row.config or {}):
             raise InvalidScheduleError(reason) from exc
         raise
-    if "run_at" in config and run_at_instant(config) <= datetime.now(timezone.utc):
+    if "run_at" in config and run_at_instant(config) <= (now or datetime.now(timezone.utc)):
         msg = "The date and time to run at has already passed. Pick a later one."
         raise RunAtPassedError(msg)
+    return config
 
 
 async def _arm_slack(session: AsyncSession, row: Trigger, *, connection_ids: frozenset[UUID]) -> None:
@@ -374,8 +377,15 @@ class TriggerService(Service):
         if "." in row.kind and row.kind not in source_kinds() | SLACK_TRIGGER_KINDS:
             msg = "This trigger provider is unavailable. Install its integration bundle before enabling it."
             raise ValueError(msg)
+        next_fire_at = None
         if row.kind == "schedule":
-            _check_schedule_can_arm(row, flow.data if flow else None)
+            from langflow.services.triggers.scheduler import schedule_clock
+
+            # The deadline can pass between validation and arming. Use one instant for both.
+            now = datetime.now(timezone.utc)
+            config = _check_schedule_can_arm(row, flow.data if flow else None, now=now)
+            if row.state != TriggerState.ACTIVE.value:
+                next_fire_at = schedule_clock(config).next_after(now)
         if row.kind in SLACK_TRIGGER_KINDS:
             await _arm_slack(session, row, connection_ids=connection_ids)
         if row.kind in source_kinds():
@@ -433,7 +443,7 @@ class TriggerService(Service):
         # Re-arming starts from now rather than replaying paused ticks. An
         # idempotent enable on an active trigger must preserve its due tick.
         if row.state != TriggerState.ACTIVE.value:
-            row.next_fire_at = None
+            row.next_fire_at = next_fire_at
         return await self.set_state(session, row=row, state=TriggerState.ACTIVE)
 
     async def enable_and_activate(self, session: AsyncSession, *, row: Trigger) -> Trigger:

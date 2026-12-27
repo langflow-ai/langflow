@@ -1,39 +1,84 @@
 ---
-title: Deploy Langflow trigger listeners
+title: Call an outside provider for events
 slug: /deployment-trigger-listeners
 ---
 
-Some triggers need Langflow to call out and hold a connection, or to poll a provider. Slack Socket Mode works this way, and so do polling triggers for Microsoft and Google. That work runs in a separate `langflow listeners` process, not in the API.
+This page is for requests Langflow makes to an outside provider for events.
 
-Use listeners when Langflow is not reachable from the public internet, including Langflow Desktop. If a provider can post to a public HTTPS URL instead, see [Receive provider events with trigger webhooks](./deployment-trigger-webhooks.mdx).
+You need this connection when Slack, Microsoft, Google, or Jira cannot reach Langflow, including on Langflow Desktop. An event listener records the event from the provider, and the Langflow API runs the flow.
+
+When an external provider can send the event to Langflow at a public HTTPS URL instead, see [Receive events sent to Langflow](./deployment-trigger-webhooks).
+
+For how to add a trigger and how the settings list works, see [Triggers](./triggers).
+
+On Langflow Desktop, triggers run only while the app is open.
 
 ## Prerequisites
 
-Complete these before you start the listener. It uses the same database and credentials as the API, and it does not run database migrations.
+The listener uses the Langflow API's database and credentials. It does not create credentials or update the database.
 
-1. Start or upgrade the Langflow API against this database first. If the trigger tables are missing, the listener exits and tells you to start the API.
-2. Use the API's `LANGFLOW_DATABASE_URL`. Use PostgreSQL when more than one API or listener process will run. A single container can use SQLite.
-3. Use the API's `LANGFLOW_SECRET_KEY`. A different key cannot read connection credentials.
-4. If any connection was authorized with OAuth, set `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` to the same value as the API. The listener refreshes tokens itself. Without the registrations, every refresh fails.
+* Langflow has already been started or upgraded against the database named by `LANGFLOW_DATABASE_URL`. Startup applies the migration that creates the trigger tables. For more information, see [Database migrations](./database-migrations).
+* The listener's `LANGFLOW_DATABASE_URL` must match the API database URL.
+* PostgreSQL is required when more than one Langflow or listener process will run. A single container can use SQLite.
+* The listener's `LANGFLOW_SECRET_KEY` must be the same value as the Langflow API's `LANGFLOW_SECRET_KEY`.
+* When a connection is signed in with OAuth, `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` must match the API. The listener refreshes tokens itself. Without the registrations, every refresh fails. For the JSON value, see [Configure connection OAuth](./connection-oauth).
+* To run the listener in the Langflow process, `LANGFLOW_LISTENERS_MODE` must be `subprocess`.
 
-## Choose how to run listeners
+For example, add the following lines to the Langflow `.env` file:
 
-- **Kubernetes:** a second Deployment, with `args: ["langflow", "listeners"]`.
-- **Docker Compose:** a second service, with `command: ["langflow", "listeners"]`.
-- **One container, or Langflow Desktop:** a child of the API, with `LANGFLOW_LISTENERS_MODE=subprocess`.
+```text title=".env"
+LANGFLOW_DATABASE_URL=postgresql://user:password@localhost:5432/langflow
+LANGFLOW_SECRET_KEY=YOUR_LANGFLOW_SECRET_KEY
+LANGFLOW_LISTENERS_MODE=subprocess
+```
 
-`lfx run` and `lfx serve` do not run listeners.
+## Run a listener
 
-In subprocess mode, listeners stop when Langflow stops. On Desktop, triggers fire only while Langflow is open.
+1. Start Langflow. The listener runs in the Langflow process.
+2. On the machine running Langflow, open the default address `http://127.0.0.1:7861/healthz`. A ready listener returns `success`, and a `503` means the listener is not ready to hold connections.
+3. On the trigger component, turn on **Enabled**.
+4. Cause an event the trigger listens for, and confirm the flow runs. Under **Settings** > **Triggers**, the row lists the event.
 
-## Run listeners on Kubernetes
+For Slack Socket Mode, see [Slack triggers](./bundles-slack#slack-triggers).
 
-1. Add a Deployment next to the API Deployment. Use the same image. Set `args` to `["langflow", "listeners"]`.
-2. Pass `LANGFLOW_DATABASE_URL`, `LANGFLOW_SECRET_KEY`, and, when you use OAuth, `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS`.
-3. Set `LANGFLOW_LISTENERS_HEALTH_HOST` to `0.0.0.0`. The default bind is loopback, so probes cannot reach it.
-4. Point the liveness probe at `GET /health` on port `7861`, and the readiness probe at `GET /healthz` on the same port.
-5. Set `terminationGracePeriodSeconds` to at least `30`, and use a `Recreate` strategy so two listener processes do not overlap by accident.
-6. Do not add a Service or Ingress. The listener accepts no provider traffic.
+For Jira Cloud, see [Jira Cloud components](./bundles-jira#enable-polling-triggers).
+
+## Docker Compose
+
+To add listeners to a Langflow container, add the `langflow-listeners` service to the `services` section of Langflow's Docker Compose file.
+
+For more information, see [Use Docker Compose](./deployment-docker#docker-compose).
+
+`depends_on` lists `langflow` and `postgres`, which are the service names from the example Compose file. If your file uses different names, use them instead.
+
+```yaml
+services:
+  langflow-listeners:
+    image: langflowai/langflow:latest
+    command: ["langflow", "listeners"]
+    depends_on:
+      - langflow
+      - postgres
+    environment:
+      - LANGFLOW_DATABASE_URL=${LANGFLOW_DATABASE_URL:?set LANGFLOW_DATABASE_URL to the API's database}
+      - LANGFLOW_SECRET_KEY=${LANGFLOW_SECRET_KEY:?set LANGFLOW_SECRET_KEY to the API process's LANGFLOW_SECRET_KEY}
+      - LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS=${LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS:-}
+      - LANGFLOW_LISTENERS_HEALTH_HOST=0.0.0.0
+    stop_grace_period: 30s
+    restart: unless-stopped
+```
+
+To start the file, run `docker compose up`.
+
+## Kubernetes
+
+To add listeners to a Langflow cluster, add a second Deployment in the same namespace as the Langflow API.
+
+Apply the same Langflow image _after_ the API is running. For the API Deployment, see [Deploy the Langflow production environment on Kubernetes](./deployment-kubernetes-prod).
+
+The Deployment reads `database-url` and `secret-key` from a Secret named `langflow-secrets`. Those values are the API's `LANGFLOW_DATABASE_URL` and `LANGFLOW_SECRET_KEY`.
+
+When a connection is signed in with OAuth, add `connection-oauth-registrations` to `langflow-secret`. If your Secret or keys use different names, change `secretKeyRef` to match. Leave `LANGFLOW_LISTENERS_MODE` unset on the API Deployment. This Deployment runs `langflow listeners`.
 
 ```yaml
 apiVersion: apps/v1
@@ -72,78 +117,19 @@ spec:
             httpGet: {path: /healthz, port: health}
 ```
 
-Example manifests are in [`deploy/listeners/`](https://github.com/langflow-ai/langflow/tree/main/deploy/listeners).
+To start it, save the Deployment as `langflow-listeners.yaml`, and then apply it:
 
-## Run listeners with Docker Compose
-
-1. Add a service that uses the same image as the API.
-2. Set `command` to `["langflow", "listeners"]`.
-3. Set the same database URL, secret key, and OAuth registrations as the API.
-4. Set `LANGFLOW_LISTENERS_HEALTH_HOST` to `0.0.0.0`.
-5. Start the API before this service. Give the container at least 30 seconds to stop.
-
-```yaml
-services:
-  langflow-listeners:
-    image: langflowai/langflow:latest
-    command: ["langflow", "listeners"]
-    depends_on:
-      - langflow
-      - postgres
-    environment:
-      - LANGFLOW_DATABASE_URL=${LANGFLOW_DATABASE_URL:?set LANGFLOW_DATABASE_URL to the API's database}
-      - LANGFLOW_SECRET_KEY=${LANGFLOW_SECRET_KEY:?set LANGFLOW_SECRET_KEY to the API's key}
-      - LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS=${LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS:-}
-      - LANGFLOW_LISTENERS_HEALTH_HOST=0.0.0.0
-    stop_grace_period: 30s
-    restart: unless-stopped
+```bash
+kubectl apply -f langflow-listeners.yaml
 ```
 
-## Run listeners in one container or on Desktop
+Example manifests are available in [`deploy/listeners/`](https://github.com/langflow-ai/langflow/tree/main/deploy/listeners).
 
-1. Set this variable on the Langflow container or app:
-
-    ```bash
-    LANGFLOW_LISTENERS_MODE=subprocess
-    ```
-
-2. Start Langflow. It starts `langflow listeners` as a child and stops that child on shutdown.
-3. Leave Langflow running. On Desktop, triggers fire only while the app is open.
-
-Only one API worker starts the child, even when `LANGFLOW_WORKERS` is greater than 1.
-
-## Confirm the listener is working
-
-1. Open `http://<listener>:7861/healthz`. A ready listener returns success. A `503` means it is not ready to hold connections.
-2. Enable the trigger on the flow. For Slack Socket Mode, use an app-level token connection. For more information, see [Slack triggers](./bundles-slack#slack-triggers). Jira Cloud triggers poll a project and do not need a public URL. For more information, see [Jira Cloud components](./bundles-jira#enable-polling-triggers).
-3. Cause an event the trigger listens for, and confirm the flow runs.
-
-Listeners do not run the flow. The API does. The listener only records the event.
-
-## Troubleshoot
-
-**The listener exits and says the trigger tables are missing.**
-Start or upgrade the API against this database, then start the listener again.
-
-**A trigger says the listener cannot read the connection.**
-The listener's `LANGFLOW_SECRET_KEY` or `LANGFLOW_CONNECTION_OAUTH_REGISTRATIONS` does not match the API. Set both to the API's values and restart the listener. Armed triggers resume on their own.
-
-**A trigger shows "needs reconnect."**
-Read the reason shown on the trigger. If **Allow background runs** is off, choose **Reconnect** on the trigger, then **Allow and resume** in the consent dialog. Only the connection owner can grant this permission. Langflow then tries to activate the trigger and reports any remaining error.
-
-If the provider revoked or expired the credential, open **Settings → Connections** and reauthorize the connection. Return to the trigger and choose **Resume** when it shows **Ready to resume**. Reauthorization does not start the trigger automatically.
-
-**A new replica holds no connections.**
-Check that it uses the same database as the other replicas. If it does, wait a few seconds. The loaded replica releases extra connections, and the new one takes them.
-
-**The same event runs the flow twice.**
-Check whether two triggers are armed on the same source. One trigger records a matching provider event once.
-
-## Reference
+## Environment variables
 
 | Variable | Default | Description |
 |---|---|---|
-| `LANGFLOW_LISTENERS_MODE` | `off` | Set to `subprocess` to run the listener as a child of the API. |
-| `LANGFLOW_LISTENERS_HEALTH_HOST` | `127.0.0.1` | Set to `0.0.0.0` so container probes can reach the health server. |
+| `LANGFLOW_LISTENERS_MODE` | `off` | Set to `subprocess` to run the listener inside the Langflow process. |
+| `LANGFLOW_LISTENERS_HEALTH_HOST` | `127.0.0.1` | Set to `0.0.0.0` so a container health check can reach the listener. |
 | `LANGFLOW_LISTENERS_HEALTH_PORT` | `7861` | Port for `/health` and `/healthz`. |
 | `LANGFLOW_TRIGGER_SLACK_SOCKET_MAX_CONNECTIONS` | `10` | Socket Mode connections one Slack app may hold. Slack's own limit is 10. |

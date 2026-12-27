@@ -23,6 +23,7 @@ from sqlmodel import col, delete, select
 
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerRenewalObservation
 from langflow.services.database.models.trigger.schemas import (
+    IN_FLIGHT_EVENT_STATES,
     TERMINAL_EVENT_STATES,
     TriggerEventFilter,
     TriggerEventState,
@@ -33,6 +34,7 @@ from langflow.services.triggers.errors import ReplayWindowExpiredError, TriggerE
 if TYPE_CHECKING:
     from uuid import UUID
 
+    from sqlalchemy import ColumnElement
     from sqlmodel.ext.asyncio.session import AsyncSession
 
 
@@ -49,6 +51,18 @@ def _as_aware(value: datetime | None) -> datetime | None:
     if value is None:
         return None
     return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+
+
+def holds_concurrency_slot() -> ColumnElement[bool]:
+    """In-flight events whose run counts against the trigger's ``concurrency_limit``.
+
+    A run suspended on a human decision uses no compute and may wait indefinitely,
+    so it must not hold back the trigger's later events.
+    """
+    from langflow.services.database.models.jobs.model import Job, JobStatus
+
+    suspended = select(Job.job_id).where(Job.job_id == TriggerEvent.job_id, Job.status == JobStatus.SUSPENDED).exists()
+    return and_(col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)), not_(suspended))
 
 
 async def append_event(

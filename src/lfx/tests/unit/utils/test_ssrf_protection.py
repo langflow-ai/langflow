@@ -149,6 +149,10 @@ class TestIPBlocking:
             # Broadcast
             "255.255.255.255",
             # IPv6 ranges
+            "::2",  # IPv4-compatible
+            "::ffff:0:0:1",  # IPv4-translated
+            "64:ff9b:1::1",  # Local-use translation
+            "fec0::1",  # Site-local
             "fc00::1",  # ULA
             "fe80::1",  # Link-local
             "ff00::1",  # Multicast

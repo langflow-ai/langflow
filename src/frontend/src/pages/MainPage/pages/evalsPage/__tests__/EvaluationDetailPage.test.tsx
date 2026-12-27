@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { EvaluationRun } from "@/controllers/API/queries/evals/types";
@@ -13,6 +13,7 @@ let mockRuns: Query<{ items: EvaluationRun[] }> = {};
 let mockSelectedRun: EvaluationRun | undefined;
 const mockRunQuery = jest.fn();
 const mockViews = jest.fn();
+const mockDownloadCsv = jest.fn();
 
 jest.mock("@/controllers/API/queries/evals/use-evaluations", () => ({
   exportUrl: () => "",
@@ -27,14 +28,26 @@ jest.mock("@/controllers/API/queries/evals/use-evaluations", () => ({
     return { data: mockSelectedRun };
   },
 }));
+jest.mock("../utils/download-csv", () => ({
+  downloadCsv: (...args: unknown[]) => mockDownloadCsv(...args),
+}));
 jest.mock("../hooks/use-rerun", () => ({
   useRerun: () => ({ canRerun: false, request: jest.fn(), cancel: jest.fn() }),
 }));
 jest.mock("../components/EvalsPageShell", () => ({
   __esModule: true,
-  default: ({ title, children }: { title: ReactNode; children: ReactNode }) => (
+  default: ({
+    title,
+    actions,
+    children,
+  }: {
+    title: ReactNode;
+    actions?: ReactNode;
+    children: ReactNode;
+  }) => (
     <main>
       <h1>{title}</h1>
+      {actions}
       {children}
     </main>
   ),
@@ -91,6 +104,20 @@ describe("EvaluationDetailPage", () => {
 
     expect(screen.getByTestId("run-views")).toHaveTextContent("runs");
     expect(mockRunQuery).toHaveBeenLastCalledWith("run-a");
+  });
+
+  it("should_name_the_exported_csv_after_the_selected_run", () => {
+    mockDownloadCsv.mockResolvedValue(undefined);
+    mockSelectedRun = mockRuns.data?.items[1];
+    renderAt("?run=run-b&view=results");
+
+    fireEvent.click(screen.getByTestId("export-run-button"));
+
+    // The server's Content-Disposition is unreadable to a cross-origin client.
+    expect(mockDownloadCsv).toHaveBeenCalledWith(
+      expect.anything(),
+      "evaluation-run-run-b.csv",
+    );
   });
 
   it("should_honor_the_run_and_view_in_the_url", () => {

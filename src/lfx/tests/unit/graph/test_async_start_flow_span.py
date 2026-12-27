@@ -31,18 +31,36 @@ from opentelemetry import trace
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from opentelemetry.sdk.trace.sampling import ALWAYS_OFF
 
+MODE = sys.argv[1]
 exporter = InMemorySpanExporter()
-provider = TracerProvider()
+provider = TracerProvider(sampler=ALWAYS_OFF if MODE == "sampled_out" else None)
 provider.add_span_processor(SimpleSpanProcessor(exporter))
 trace.set_tracer_provider(provider)
 
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.graph import Graph
+import lfx.graph.graph.base as graph_base
 from lfx.io import Output
+from lfx.log.logger import configure
 from lfx.observability import APPLICATION_TRACER_NAME
 
-MODE = sys.argv[1]
+configure(log_level="WARNING")
+captured_warnings: list[str] = []
+_orig_logger = graph_base.logger
+
+
+class _CapturingLogger:
+    def __getattr__(self, name):
+        return getattr(_orig_logger, name)
+
+    def warning(self, msg, *args, **kwargs):
+        captured_warnings.append(str(msg))
+        return _orig_logger.warning(msg, *args, **kwargs)
+
+
+graph_base.logger = _CapturingLogger()
 
 
 def build():
@@ -68,6 +86,13 @@ async def main():
                     # call, a database query. What matters is what it parents to.
                     with tracer.start_as_current_span("probe.inner") as inner:
                         inner_parent = inner.parent.span_id if inner.parent else None
+    elif MODE == "sampled_out":
+        with graph.flow_execution_span():
+            span = trace.get_current_span()
+            assert span.get_span_context().is_valid
+            assert not span.is_recording()
+            async for _ in graph.async_start(open_flow_span=False):
+                pass
     elif MODE == "async_start_opens":
         async for _ in graph.async_start():
             if inner_parent is None:
@@ -171,6 +196,77 @@ async def main():
                 "caller_trace": caller_ids[0] if caller_ids else None,
                 "caller_span": caller_ids[1] if caller_ids else None,
                 "raised": raised,
+                "warnings": captured_warnings,
+            }
+        )
+    )
+
+
+asyncio.run(main())
+"""
+
+UNCONFIGURED_PROVIDER_PROBE = """
+import asyncio, json, sys
+
+MODE = sys.argv[1]
+
+if MODE == "api_only":
+    class _BlockOtelSdkFinder:
+        def find_spec(self, fullname, path=None, target=None):
+            if fullname == "opentelemetry.sdk" or fullname.startswith("opentelemetry.sdk."):
+                raise ModuleNotFoundError(f"Blocked {fullname!r} to simulate opentelemetry-api without sdk")
+            return None
+
+    sys.meta_path.insert(0, _BlockOtelSdkFinder())
+
+from opentelemetry import trace
+
+if MODE == "noop_provider":
+    trace.set_tracer_provider(trace.NoOpTracerProvider())
+
+from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.graph import Graph
+import lfx.graph.graph.base as graph_base
+from lfx.log.logger import configure
+
+configure(log_level="WARNING")
+captured_warnings: list[str] = []
+_orig_logger = graph_base.logger
+
+
+class _CapturingLogger:
+    def __getattr__(self, name):
+        return getattr(_orig_logger, name)
+
+    def warning(self, msg, *args, **kwargs):
+        captured_warnings.append(str(msg))
+        return _orig_logger.warning(msg, *args, **kwargs)
+
+
+graph_base.logger = _CapturingLogger()
+
+
+def build():
+    chat_input = ChatInput(_id="chat-input")
+    chat_input.set(input_value="hello")
+    chat_output = ChatOutput(_id="chat-output")
+    chat_output.set(input_value=chat_input.message_response)
+    return Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
+
+
+async def main():
+    graph = build()
+    with graph.flow_execution_span():
+        async for _ in graph.async_start(open_flow_span=False):
+            pass
+    async for _ in graph.async_start(open_flow_span=False):
+        pass
+    print(
+        "PROBE_RESULT "
+        + json.dumps(
+            {
+                "warnings": captured_warnings,
+                "provider_type": type(trace.get_tracer_provider()).__name__,
             }
         )
     )
@@ -180,11 +276,11 @@ asyncio.run(main())
 """
 
 
-def run_probe(mode: str) -> dict:
+def _run_probe_script(source: str, mode: str) -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith("OTEL_")}
     with tempfile.TemporaryDirectory() as tmp:
         probe_path = Path(tmp) / "probe.py"
-        probe_path.write_text(PROBE, encoding="utf-8")
+        probe_path.write_text(source, encoding="utf-8")
         completed = subprocess.run(  # noqa: S603
             [sys.executable, str(probe_path), mode],
             env=env,
@@ -195,7 +291,13 @@ def run_probe(mode: str) -> dict:
         )
     assert completed.returncode == 0, completed.stderr
     line = next(ln for ln in completed.stdout.splitlines() if ln.startswith("PROBE_RESULT "))
-    return json.loads(line.removeprefix("PROBE_RESULT "))
+    result = json.loads(line.removeprefix("PROBE_RESULT "))
+    result["output"] = f"{completed.stdout}\n{completed.stderr}"
+    return result
+
+
+def run_probe(mode: str) -> dict:
+    return _run_probe_script(PROBE, mode)
 
 
 def test_a_caller_opened_span_parents_what_the_run_does():
@@ -277,3 +379,43 @@ def test_a_failing_sync_run_reaches_the_caller_and_the_span(mode: str, expected_
     assert len(flow_spans) == 1, result["spans"]
     assert flow_spans[0]["status"] == "error", flow_spans[0]
     assert flow_spans[0]["error_type"] == expected_error_type, flow_spans[0]
+
+
+def test_no_warning_when_otel_api_is_installed_without_sdk():
+    """Bare ``lfx`` has ``opentelemetry-api`` (via FastAPI) without ``opentelemetry-sdk``.
+
+    The default ``ProxyTracerProvider`` yields non-recording spans, so even opening
+    ``flow_execution_span()`` leaves ``is_recording()`` False. That must not warn.
+    """
+    result = _run_probe_script(UNCONFIGURED_PROVIDER_PROBE, "api_only")
+
+    assert result["provider_type"] == "ProxyTracerProvider"
+    assert not any("no span is current" in w for w in result["warnings"]), result["warnings"]
+    assert "no span is current" not in result["output"]
+
+
+def test_no_warning_when_noop_tracer_provider_is_configured():
+    """Explicit ``NoOpTracerProvider`` produces non-recording spans and must not warn."""
+    result = _run_probe_script(UNCONFIGURED_PROVIDER_PROBE, "noop_provider")
+
+    assert result["provider_type"] == "NoOpTracerProvider"
+    assert not any("no span is current" in w for w in result["warnings"]), result["warnings"]
+    assert "no span is current" not in result["output"]
+
+
+def test_no_warning_when_the_sampler_drops_the_caller_span():
+    result = run_probe("sampled_out")
+
+    assert not result["spans"]
+    assert "no span is current" not in result["output"]
+
+
+def test_warns_when_provider_is_configured_and_caller_omits_span():
+    """With a real TracerProvider, omitting the caller span still emits the warning."""
+    deferred_result = run_probe("deferred_but_nobody_opened")
+    caller_result = run_probe("caller_opens")
+
+    assert any("no span is current" in w for w in deferred_result["warnings"]), deferred_result["warnings"]
+    assert "no span is current" in deferred_result["output"]
+    assert not any("no span is current" in w for w in caller_result["warnings"]), caller_result["warnings"]
+    assert "no span is current" not in caller_result["output"]

@@ -150,8 +150,15 @@ Then, you can examine the string output and troubleshoot your parsing template, 
 The webhook endpoint runs only flows that contain a **Webhook** component.
 For any other flow, including a flow that has only an [**Inbound Webhook** trigger](/deployment-trigger-webhooks), it returns the same `404` as for a flow that doesn't exist.
 
+## Schedule and Inbound Webhook components
+
+**Schedule** and **Inbound Webhook** components are additional trigger components that can be added to flows, but they are not triggered through requests to this flow's webhook endpoint.
+
+For how those components and the settings list fit together, see [Triggers](./triggers).
+
 ## See also
 
+- [Triggers](./triggers)
 - [Get started with the Langflow API](/api-reference-api-examples)
 - [**Webhook** component](/webhook)
 - [Flow trigger endpoints](/api-flows-run)

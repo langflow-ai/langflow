@@ -113,9 +113,10 @@ export default function EvaluationDetailPage() {
 
   const handleExport = () => {
     if (!selectedRun) return;
-    downloadCsv(exportUrl("run", selectedRun.id), "evaluation-run.csv").catch(
-      onError(t("evals.exportError")),
-    );
+    downloadCsv(
+      exportUrl("run", selectedRun.id),
+      `evaluation-run-${selectedRun.id}.csv`,
+    ).catch(onError(t("evals.exportError")));
   };
 
   const back = (

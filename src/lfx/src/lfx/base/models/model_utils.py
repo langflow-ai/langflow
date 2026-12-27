@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from uuid import UUID
 
 import httpx
-import requests
 from cachetools import TTLCache
 
 from lfx.base.models.decision_constants import DECISION_CAPABILITIES, LIVE_DECISION_PROVIDERS, is_decision_row
@@ -382,10 +381,7 @@ def get_watsonx_llm_models(
             "version": "2024-09-16",
             "filters": "function_text_chat,!lifecycle_withdrawn",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -417,10 +413,7 @@ def get_watsonx_embedding_models(
             "version": "2024-09-16",
             "filters": "function_embedding,!lifecycle_withdrawn:and",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -552,6 +545,8 @@ OPENROUTER_FETCH_TIMEOUT = 10.0
 
 
 OPENAI_COMPATIBLE_FETCH_TIMEOUT = 10.0
+# OpenAI's own endpoint: the one destination a server-provisioned OPENAI_API_KEY may always reach.
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 AZURE_AI_FOUNDRY_FETCH_TIMEOUT = 10.0
 # Shared wall-clock bound for Foundry HTTP (discovery) and SDK (validate/get_llm).
@@ -709,6 +704,15 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
     base_url = transform_localhost_url(base_url)
 
     api_key = get_provider_variable_value(user_id, "OPENAI_API_KEY")
+    # OPENAI_BASE_URL is always the user's own stored value, but the key can resolve from
+    # the server environment (directly, or through a variable seeded from it). As in
+    # get_llm and credential validation, a server key may only go to OpenAI's own endpoint
+    # or an operator-allowlisted host, so discovery is skipped rather than sending it elsewhere.
+    try:
+        ensure_credential_endpoint_allowed(api_key, base_url, default_url=OPENAI_DEFAULT_BASE_URL)
+    except ValueError as exc:
+        logger.debug(f"Skipping live OpenAI-compatible model discovery: {exc}")
+        return []
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     try:

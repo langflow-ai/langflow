@@ -14,6 +14,7 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { chatMessagePropsType } from "@/types/components";
+import { ChatStreamingContext } from "@/utils/markdownMathPlugins";
 import { cn } from "@/utils/utils";
 import { useMessageDuration } from "../hooks/use-message-duration";
 import { useStreamingMessage } from "../hooks/use-streaming-message";
@@ -179,7 +180,14 @@ export const BotMessage = memo(
     if (isBlankPlaceholder) return null;
 
     return (
-      <>
+      <ChatStreamingContext.Provider
+        value={
+          isStreaming ||
+          Boolean(
+            isBuilding && lastMessage && chat.properties?.state === "partial",
+          )
+        }
+      >
         <div className="w-full word-break-break-word mt-2">
           <div
             className={cn(
@@ -332,7 +340,7 @@ export const BotMessage = memo(
           </div>
         </div>
         <div id={lastMessage ? "last-chat-message" : undefined} />
-      </>
+      </ChatStreamingContext.Provider>
     );
   },
 );

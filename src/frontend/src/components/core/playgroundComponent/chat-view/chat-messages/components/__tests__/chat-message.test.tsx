@@ -16,7 +16,6 @@ jest.mock("react-markdown", () => ({
   ),
 }));
 jest.mock("remark-gfm", () => ({ __esModule: true, default: () => {} }));
-jest.mock("rehype-mathjax", () => ({ __esModule: true, default: () => {} }));
 
 // Mock error-message to avoid ES module issues
 jest.mock("../error-message", () => ({

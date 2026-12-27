@@ -14,9 +14,10 @@ from typing import TYPE_CHECKING
 
 import pytest
 from fastapi import BackgroundTasks
-from langflow.api.build import generate_flow_events
+from langflow.api.build import _gather_vertex_tasks, generate_flow_events
 from lfx.events.event_manager import create_default_event_manager
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
+from lfx.graph.exceptions import GraphPausedException
 from lfx.schema.schema import InputValueRequest
 
 from tests.unit.build_utils import create_flow
@@ -74,6 +75,29 @@ def _drain_events(queue: asyncio.Queue) -> list[dict]:
             continue
         events.append(json.loads(payload.decode("utf-8") if isinstance(payload, bytes) else payload))
     return events
+
+
+async def test_pause_waits_for_parallel_vertices_before_releasing_trigger_capacity():
+    paused = GraphPausedException(checkpoint_id="checkpoint", reason="human_input")
+    pause_complete = asyncio.Event()
+
+    async def request_pause():
+        raise paused
+
+    async def sibling():
+        await pause_complete.wait()
+        # Stay in flight for another loop turn after the pause has propagated.
+        await asyncio.sleep(0)
+
+    gate = asyncio.create_task(request_pause())
+    gate.add_done_callback(lambda _: pause_complete.set())
+    running = asyncio.create_task(sibling())
+    with pytest.raises(GraphPausedException) as exc:
+        await _gather_vertex_tasks([gate, running])
+
+    assert exc.value is paused
+    assert running.done()
+    assert not running.cancelled()
 
 
 async def test_build_path_pause_persists_checkpoint_and_emits_human_input_required(

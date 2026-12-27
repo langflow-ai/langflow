@@ -2730,27 +2730,65 @@ class Component(CustomComponent):
             source=source,
             context_note=context_note,
         )
+        # The API sets the caller's error policy on the graph: True for the flow's
+        # owner, False for anyone else (a public visitor, a signed-in non-owner, a
+        # delegated caller). A runtime that never sets it, such as lfx serve, keeps
+        # the full error for every failure except the typed ones below. A typed error
+        # is redacted in the stream and in the component status under every policy
+        # except the owner's; only the stored message keeps the full diagnostic.
+        expose_error_details = getattr(getattr(self, "graph", None), "expose_error_details", None)
         client_error = None
-        if self._event_manager is not None and not getattr(getattr(self, "graph", None), "expose_error_details", False):
+        untyped_error = False
+        if self._event_manager is not None and not expose_error_details:
             client_error = _delegated_client_error(exception)
+            if client_error is None and expose_error_details is False:
+                client_error = RuntimeError(_SAFE_COMPONENT_ERROR_MESSAGE)
+                untyped_error = True
         if client_error is not None:
-            # Keep the durable owner diagnostic, but never send its policy keys,
-            # connection handles, blocked model or traceback to delegated/public consumers.
+            # Never send policy keys, connection handles, a blocked model, the raw
+            # error or a traceback to delegated/public consumers.
             if self._should_skip_message(error_message):
                 return None
-            self._ensure_message_required_fields(error_message)
-            stored_message = await self._store_message(error_message)
-            self._stored_message_id = stored_message.get_id()
-            client_message = ErrorMessage(
-                flow_id=flow_id,
-                exception=client_error,
-                session_id=session_id,
-                trace_name=trace_name,
-                source=source,
-                include_traceback=False,
+
+            def redacted_error_message(redacted_error: BaseException) -> ErrorMessage:
+                return ErrorMessage(
+                    flow_id=flow_id,
+                    exception=redacted_error,
+                    session_id=session_id,
+                    trace_name=trace_name,
+                    source=source,
+                    include_traceback=False,
+                )
+
+            client_message = redacted_error_message(client_error)
+            # The stored message keeps the full diagnostic when it lands under the
+            # owner's flow. A public run stores it under the visitor's own virtual
+            # flow ID instead, where the visitor can read it back and the owner
+            # cannot, so that copy is redacted too. A failed build still logs the
+            # full error on the server.
+            message_to_store = (
+                redacted_error_message(client_error)
+                if _stores_under_visitor_flow_id(getattr(self, "graph", None))
+                else error_message
             )
+            self._ensure_message_required_fields(message_to_store)
+            # An untyped error used to go through send_message, so its event keeps
+            # what send_message gave it: an in-memory ID on an ephemeral run, and the
+            # stored message's error flag. A stored error has error=False, which a v2
+            # stream reads as a non-fatal notice and keeps out of a non-owner's chat.
+            # Only the content changes.
+            from lfx.memory.flow_context import should_persist_messages
+
+            if untyped_error and not should_persist_messages() and not message_to_store.has_id():
+                message_to_store.id = nanoid.generate()
+            stored_message = await self._store_message(message_to_store)
+            self._stored_message_id = stored_message.get_id()
+            if untyped_error:
+                client_message.error = stored_message.error
             await self._send_message_event(client_message, id_=self._stored_message_id)
-            self.status = stored_message
+            # The status reaches the same caller in the vertex's build data, for
+            # example when the component handles the error and its vertex succeeds.
+            self.status = client_message
             return stored_message
         await self.send_message(error_message)
         return error_message
@@ -2846,6 +2884,23 @@ class Component(CustomComponent):
             str: The formatted error message with component display name.
         """
         return f"[Component: {self.display_name or self.__class__.__name__}] {message}"
+
+
+# What a caller without detailed errors sees in place of a component's own error. It
+# says nothing about the run, because a component may report an error it handled and
+# then finish; the build's terminal error event says when the run itself failed.
+_SAFE_COMPONENT_ERROR_MESSAGE = "A component reported an error."
+
+
+def _stores_under_visitor_flow_id(graph: object) -> bool:
+    """Whether this run stores its messages under the visitor's own virtual flow ID.
+
+    A public run swaps ``flow_id`` for an ID derived from the visitor and keeps the real
+    flow in ``source_flow_id``. The visitor can read messages stored there back through
+    the shared playground history, and the flow's owner cannot.
+    """
+    source_flow_id = getattr(graph, "source_flow_id", None)
+    return bool(source_flow_id) and str(source_flow_id) != str(getattr(graph, "flow_id", None))
 
 
 def _delegated_client_error(exception: BaseException) -> BaseException | None:

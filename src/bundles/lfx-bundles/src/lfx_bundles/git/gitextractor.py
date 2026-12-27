@@ -12,6 +12,8 @@ from lfx.schema.data import Data
 from lfx.schema.message import Message
 from lfx.utils.ssrf_protection import validate_git_repository_url
 
+from lfx_bundles.git._clone import git_clone_environment
+
 
 class GitExtractorComponent(Component):
     display_name = "GitExtractor"
@@ -49,7 +51,7 @@ class GitExtractorComponent(Component):
         temp_dir = tempfile.mkdtemp()
         try:
             # Clone is still sync but wrapped in try/finally
-            git.Repo.clone_from(self.repository_url, temp_dir)
+            git.Repo.clone_from(self.repository_url, temp_dir, env=git_clone_environment(self.repository_url))
             yield temp_dir
         finally:
             shutil.rmtree(temp_dir, ignore_errors=True)

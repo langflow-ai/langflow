@@ -1264,6 +1264,7 @@ async def create_flows(
         db_flow = Flow.model_validate(flow.model_dump(exclude={"id"}))
         if flow.id is not None:
             db_flow.id = flow.id
+        db_flow.last_modified_by = current_user.id
         await _validate_and_assign_folder(session, db_flow, current_user.id)
         session.add(db_flow)
         db_flows.append(db_flow)

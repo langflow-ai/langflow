@@ -11,6 +11,8 @@ from lfx.log.logger import logger
 from lfx.schema.schema import INPUT_FIELD_NAME
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from lfx.graph.graph.base import Graph
     from lfx.graph.schema import RunOutputs
     from lfx.graph.vertex.base import Vertex
@@ -267,6 +269,7 @@ async def run_flow(
     session_id: str | None = None,
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
+    request_variables: Mapping[str, str] | None = None,  # noqa: ARG001
 ) -> list[RunOutputs]:
     """Run a flow with given inputs.
 
@@ -283,6 +286,9 @@ async def run_flow(
         execution_principal: Identity the child graph resolves connections under.
             A sub-flow inherits its parent's principal; without it the child would
             carry ``ExecutionPrincipal.unknown()`` and deny every connection.
+        request_variables: The calling run's request variables. Ignored here: a
+            child may read them only when the caller owns it, and without a flow
+            store lfx cannot tell who owns the graph it was handed.
 
     Returns:
         List of run outputs.
