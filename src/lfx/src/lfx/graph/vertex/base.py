@@ -617,20 +617,19 @@ class Vertex:
         for edge in self.graph.edges:
             incoming[edge.target_id].append(edge.source_id)
 
-        visited: set[str] = set()
-        result: list[Vertex] = []
+        # Keep first-visit order without a separate visited set.
+        upstream: dict[str, Vertex] = {}
         stack = list(incoming.get(self.id, ()))
+        get_vertex = self.graph.get_vertex
 
         while stack:
             vid = stack.pop()
-            if vid in visited:
+            if vid in upstream:
                 continue
-            visited.add(vid)
-            vertex = self.graph.get_vertex(vid)
-            result.append(vertex)
-            stack.extend(incoming.get(vid, ()))
+            upstream[vid] = get_vertex(vid)
+            stack.extend(incoming.pop(vid, ()))
 
-        return result
+        return list(upstream.values())
 
     def _accumulate_upstream_token_usage(self) -> Usage | None:
         """Accumulate token usage from all upstream vertices.
