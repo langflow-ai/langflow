@@ -537,7 +537,7 @@ def _try_convert_value(value: Any, expected_type: type, field_name: str, tool_na
 
     elif expected_type is float:
         expected_type_desc = "number (float)"
-        if isinstance(value, (int, float)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
         if isinstance(value, str):
             try:

@@ -3475,6 +3475,37 @@ class TestNormalizeArgumentsForMcp:
         assert "Parameter 'count'" in str(exc_info.value)
 
 
+class TestMCPNumberArguments:
+    @pytest.fixture
+    def number_tool(self):
+        schema = util.create_input_schema_from_json_schema(
+            {
+                "type": "object",
+                "properties": {"amount": {"type": "number"}, "confirmed": {"type": "boolean"}},
+                "required": ["amount", "confirmed"],
+            }
+        )
+        client = AsyncMock(spec=MCPStdioClient)
+        client.run_tool.return_value = "ok"
+        return util.create_tool_coroutine("quote", schema, client), client
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("value", [True, False])
+    async def test_rejects_boolean_before_dispatch(self, number_tool, value):
+        tool, client = number_tool
+        with pytest.raises(ValueError, match=r"Parameter 'amount' expects number.*bool"):
+            await tool(amount=value, confirmed=True)
+        client.run_tool.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(("value", "expected"), [(0, 0.0), (7, 7.0), (-1.25, -1.25), ("3.75", 3.75)])
+    async def test_preserves_numbers_and_boolean_fields(self, number_tool, value, expected):
+        tool, client = number_tool
+        await tool(amount=value, confirmed=False)
+        client.run_tool.assert_awaited_once_with("quote", arguments={"amount": expected, "confirmed": False})
+        assert client.run_tool.await_args.kwargs["arguments"]["confirmed"] is False
+
+
 class TestSnakeToCamelConversion:
     """Test the _snake_to_camel function from json_schema module."""
 
