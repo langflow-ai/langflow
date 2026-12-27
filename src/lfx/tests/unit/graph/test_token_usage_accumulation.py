@@ -3,6 +3,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.graph import Graph
 from lfx.graph.schema import ResultData
 from lfx.graph.vertex.base import Vertex
 from lfx.schema.properties import Usage
@@ -149,6 +152,23 @@ class TestAccumulateUpstreamTokenUsage:
 
         assert result == Usage(input_tokens=10, output_tokens=5, total_tokens=15)
         edges.__iter__.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_chat_output_counts_completed_predecessor(self):
+        """Chat Output still needs usage after the scheduler clears the input dependency."""
+        chat_input = ChatInput(_id="chat_input", input_value="hello")
+        chat_input.set(should_store_message=False)
+        chat_output = ChatOutput(_id="chat_output")
+        chat_output.set(input_value=chat_input.message_response, should_store_message=False)
+        graph = Graph(chat_input, chat_output)
+        usage = Usage(input_tokens=10, output_tokens=5, total_tokens=15)
+
+        async for step in graph.async_start():
+            if hasattr(step, "vertex") and step.vertex.id == "chat_input":
+                step.vertex.result.token_usage = usage
+
+        message = graph.get_vertex("chat_output").built_object["message"]
+        assert message.properties.usage == usage
 
     def test_includes_own_token_usage(self):
         """Output vertex with its own _token_usage includes it in the total."""
