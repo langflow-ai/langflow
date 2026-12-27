@@ -58,6 +58,11 @@ class TestPreview:
 
 
 class TestPlanImport:
+    def test_should_keep_the_full_value_under_a_quoted_single_column_header(self):
+        text = '"city, country"\r\nParis, France\r\n'
+        plan = plan_import(text, input_column="city, country", expected_column=None, max_rows=10)
+        assert [row.input for row in plan.rows] == ["Paris, France"]
+
     def test_should_read_a_quoted_multiline_header(self):
         text = '\n"question,\nwith context";answer\nWhat is 2+2?;4\n'
         plan = plan_import(text, input_column="question,\nwith context", expected_column="answer", max_rows=10)
