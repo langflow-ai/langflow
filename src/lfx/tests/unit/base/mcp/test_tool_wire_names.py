@@ -4,9 +4,12 @@ Pydantic cannot declare a field named ``_user_goal``, so the input model sanitiz
 ``user_goal``. The call must still send ``_user_goal``, or the server never receives it.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
-from lfx.base.mcp.util import create_tool_coroutine, create_tool_func
+from lfx.base.mcp.util import create_tool_coroutine, create_tool_func, update_tools
 from lfx.schema.json_schema import create_input_schema_from_json_schema
+from mcp.types import CallToolResult, Tool
 
 SCHEMA = {
     "type": "object",
@@ -114,3 +117,25 @@ async def test_tool_keeps_colliding_properties_distinct(use_async):
         tool(_foo="private", foo="public")
 
     assert client.calls == [{"_foo": "private", "foo": "public"}]
+
+
+async def test_declared_tool_keys_take_precedence_over_flattened_paths():
+    schema = {
+        "type": "object",
+        "properties": {
+            "_trace.id": {"type": "string"},
+            "status[0]": {"type": "string"},
+            "options": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+        },
+        "required": ["_trace.id", "status[0]"],
+    }
+    client = AsyncMock(_connected=True)
+    client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
+    client.run_tool.return_value = CallToolResult(content=[])
+    _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
+
+    await tool.ainvoke({"_trace.id": "T135", "status[0]": "paid", "options.limit": 3})
+
+    client.run_tool.assert_awaited_once_with(
+        "orders", arguments={"_trace.id": "T135", "status[0]": "paid", "options": {"limit": 3}}
+    )

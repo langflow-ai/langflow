@@ -1,7 +1,7 @@
 import contextlib
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from typing import Any
 
 from langchain_classic.agents import (
@@ -232,11 +232,8 @@ def safe_cache_set(cache: CacheService, key, value):
         logger.warning(f"Failed to set cache key '{key}'", exc_info=e)
 
 
-def maybe_unflatten_dict(flat: dict[str, Any]) -> dict[str, Any]:
-    """If any key looks nested (contains a dot or "[index]"), rebuild the.
-
-    full nested structure; otherwise return flat as is.
-    """
+def maybe_unflatten_dict(flat: dict[str, Any], *, literal_keys: Collection[str] = ()) -> dict[str, Any]:
+    """Expand dotted and indexed paths, preserving explicitly declared top-level keys."""
     # Quick check: do we have any nested keys?
     if not any(re.search(r"\.|\[\d+\]", key) for key in flat):
         return flat
@@ -246,6 +243,9 @@ def maybe_unflatten_dict(flat: dict[str, Any]) -> dict[str, Any]:
     array_re = re.compile(r"^(.+)\[(\d+)\]$")
 
     for key, val in flat.items():
+        if key in literal_keys:
+            nested[key] = val
+            continue
         parts = key.split(".")
         cur = nested
         for i, part in enumerate(parts):

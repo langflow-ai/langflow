@@ -3300,7 +3300,9 @@ async def update_tools(
                                 # Keep original key (may be flattened e.g. params.search)
                                 converted_dict[key] = value
 
-                    unflattened = maybe_unflatten_dict(converted_dict)
+                    # A declared name like "customer.id" is literal, even when its model field was renamed.
+                    wire_names = (self.metadata or {}).get("input_schema", {}).get("properties", {})
+                    unflattened = maybe_unflatten_dict(converted_dict, literal_keys=original_fields.union(wire_names))
                     # Normalize: convert JSON strings to dict for nested model params
                     normalized = _normalize_arguments_for_mcp(unflattened, self.args_schema, self.name)
                     # Preserve extra keys not in schema (e.g. flattened keys)

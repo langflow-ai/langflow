@@ -11,7 +11,7 @@ from typing import Any, cast, get_args, get_origin
 from langchain_core.tools import StructuredTool  # noqa: TC002
 from pydantic import BaseModel
 
-from lfx.base.agents.utils import maybe_unflatten_dict, safe_cache_get, safe_cache_set
+from lfx.base.agents.utils import safe_cache_get, safe_cache_set
 from lfx.base.mcp.constants import MCP_SERVER_SET_BY_TWEAK
 from lfx.base.mcp.util import (
     MCPStdioClient,
@@ -1214,10 +1214,9 @@ class MCPToolsComponent(ComponentWithCache):
             self.tools, _ = await self.update_tool_list()
             if self.tool != "":
                 exec_tool = self._tool_cache[self.tool]
+                # _build_tool_kwargs only returns declared fields, even when their names contain dots.
                 kwargs = self._build_tool_kwargs(exec_tool.args_schema)
-                unflattened_kwargs = maybe_unflatten_dict(kwargs)
-
-                output = await exec_tool.coroutine(**unflattened_kwargs)
+                output = await exec_tool.coroutine(**kwargs)
                 if getattr(output, "isError", False):
                     # isError=True is a FAILED call; treating its content as data makes it look successful.
                     error_text = " ".join(str(item.model_dump().get("text") or "") for item in output.content).strip()
