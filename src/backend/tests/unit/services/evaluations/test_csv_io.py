@@ -41,6 +41,17 @@ class TestPreview:
         assert headers == ["question", 'answer, including "units", if applicable']
         assert rows == [["Height?", "10 cm"]]
 
+    def test_should_keep_literal_quotes_in_an_unquoted_header(self):
+        headers, rows, _ = preview('question"",answer\nWhat?,4\n')
+        assert headers == ['question""', "answer"]
+        assert rows == [["What?", "4"]]
+
+    def test_should_find_the_separator_after_a_long_quoted_header(self):
+        label = "question," + "x" * 65536
+        headers, rows, _ = preview(f'"{label}",input\nunused,hello\n')
+        assert headers == [label, "input"]
+        assert rows == [["unused", "hello"]]
+
     def test_should_fail_on_an_empty_file(self):
         with pytest.raises(CsvFormatError, match="header"):
             preview("\n \n")
