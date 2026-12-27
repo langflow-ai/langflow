@@ -254,7 +254,10 @@ class LocalStorageService(StorageService, Service):
 
         folder_path = self.data_dir / flow_id
         if not await folder_path.exists() or not await folder_path.is_dir():
-            await logger.awarning(f"Flow {flow_id} directory does not exist.")
+            # A missing flow directory is the normal state for a flow with no
+            # attachments (the directory is created on first upload), so this
+            # is debug-level information, not a warning.
+            await logger.adebug(f"Flow {flow_id} directory does not exist.")
             return []
 
         try:
