@@ -910,7 +910,33 @@ class TestReplaceValueTableOperation:
         (DataFrameOperationsComponent, "perform_operation"),
     ],
 )
-class TestNullableIntegerReplaceValue:
+class TestIntegerReplaceValue:
+    @pytest.mark.parametrize(
+        ("dtype", "untouched", "replacement", "expected_value"),
+        [
+            ("UInt8", 10, "-1", -1),
+            ("Int8", 10, "300", 300),
+            ("Int64", 10, str(2**63 + 1), 2**63 + 1),
+            ("int64", 2**53 + 1, "2.5", 2.5),
+            ("uint64", 2**63 + 1, "-1", -1),
+        ],
+    )
+    def test_replace_preserves_both_values(
+        self, component_class, output_method, dtype, untouched, replacement, expected_value
+    ):
+        original = pd.Series([untouched, 0], dtype=dtype, name="score")
+        component = component_class(
+            df=DataFrame(pd.DataFrame({"score": original})),
+            operation=[{"name": "Replace Value"}],
+            column_name="score",
+            replace_value="0",
+            replacement_value=replacement,
+        )
+
+        result = getattr(component, output_method)()
+
+        assert result["score"].tolist() == [untouched, expected_value]
+
     @pytest.mark.parametrize(
         ("replacement", "expected_value", "expected_dtype"),
         [
