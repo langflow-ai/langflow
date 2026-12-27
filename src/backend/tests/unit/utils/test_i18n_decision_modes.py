@@ -34,7 +34,7 @@ def test_decision_model_score_fields_are_translated(locale):
     _assert_translated("DecisionModel", template, (("candidates", "display_name"), ("candidates", "info")), locale)
 
 
-@pytest.mark.parametrize("locale", LOCALES)
+@pytest.mark.parametrize("locale", [*LOCALES, "id"])
 @pytest.mark.parametrize("kind", ["Boolean", "Score"])
 def test_smart_router_decision_type_help_is_translated(locale, kind):
     template = {

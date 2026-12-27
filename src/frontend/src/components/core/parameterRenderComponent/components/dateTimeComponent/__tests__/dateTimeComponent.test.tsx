@@ -72,33 +72,37 @@ describe("DateTimeComponent", () => {
     expect(save).not.toHaveBeenCalled();
   });
 
-  it("uses the field language for the calendar and its controls", async () => {
-    const user = userEvent.setup();
-    const translations = jest.requireMock("react-i18next");
-    const original = translations.useTranslation();
-    const translate = jest
-      .spyOn(translations, "useTranslation")
-      .mockReturnValue({
-        ...original,
-        i18n: { ...original.i18n, language: "fr" },
-      });
-    try {
-      render(
-        <DateTimeComponent
-          {...baseProps}
-          value="2026-12-24T18:30"
-          handleOnNewValue={jest.fn()}
-        />,
-      );
-      await user.click(screen.getByTestId("run_at_date"));
-      expect(screen.getByRole("grid")).toHaveAccessibleName(/décembre 2026/i);
-      expect(
-        screen.getByRole("button", { name: "Aller au mois suivant" }),
-      ).toBeInTheDocument();
-    } finally {
-      translate.mockRestore();
-    }
-  });
+  it.each([
+    ["fr", /décembre 2026/i, "Aller au mois suivant"],
+    ["id", /desember 2026/i, "Ke bulan berikutnya"],
+  ] as const)(
+    "uses %s for the calendar and its controls",
+    async (language, month, next) => {
+      const user = userEvent.setup();
+      const translations = jest.requireMock("react-i18next");
+      const original = translations.useTranslation();
+      const translate = jest
+        .spyOn(translations, "useTranslation")
+        .mockReturnValue({
+          ...original,
+          i18n: { ...original.i18n, language },
+        });
+      try {
+        render(
+          <DateTimeComponent
+            {...baseProps}
+            value="2026-12-24T18:30"
+            handleOnNewValue={jest.fn()}
+          />,
+        );
+        await user.click(screen.getByTestId("run_at_date"));
+        expect(screen.getByRole("grid")).toHaveAccessibleName(month);
+        expect(screen.getByRole("button", { name: next })).toBeInTheDocument();
+      } finally {
+        translate.mockRestore();
+      }
+    },
+  );
 
   it("should_save_once_both_the_date_and_the_time_are_set", async () => {
     const user = userEvent.setup();

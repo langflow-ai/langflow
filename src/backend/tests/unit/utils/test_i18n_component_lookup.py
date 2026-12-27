@@ -95,12 +95,22 @@ def test_options_marked_for_translation_get_labels_and_keep_their_values() -> No
     assert "option_labels" not in translated["template"]["timezone"]
 
 
+def test_indonesian_schedule_labels_keep_stored_values_and_english_names() -> None:
+    node = _schedule_node()
+    translated = translate_component_node("ScheduleTrigger", node, "id")
+    assert translated["display_name"] == "Schedule"
+    field = translated["template"]["schedule_type"]
+    assert field["option_labels"] == {"Daily": "Harian", "Weekly": "Mingguan"}
+    assert field["value"] == "Weekly"
+    assert node == _schedule_node()
+
+
 def test_every_schedule_option_is_translated_in_every_locale() -> None:
     """The picker is unusable in a language that shows half its choices in English."""
     from lfx.base.triggers.schedule import SCHEDULE_TYPES, WEEKDAYS
 
     expected = {("schedule_type", option) for option in SCHEDULE_TYPES} | {("days_of_week", day) for day in WEEKDAYS}
-    for code in ("de", "es", "fr", "ja", "ko", "pt", "zh-Hans"):
+    for code in ("de", "es", "fr", "id", "ja", "ko", "pt", "zh-Hans"):
         locale = _locale(code)
         missing = [
             option
