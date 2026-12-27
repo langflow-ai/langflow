@@ -229,6 +229,20 @@ async def test_ontime_decision_routes_to_chosen_branch() -> None:
     assert "out_fallback" not in built
 
 
+async def test_a_supervised_run_pauses_and_resumes() -> None:
+    from lfx.graph.supervisor import RunSupervisor
+
+    store = InMemoryCheckpointStore()
+    graph = _hitl_graph(store, enable_fallback=True, late=False)
+    graph.supervisor = RunSupervisor(sinks=())
+    results = await run_graph_with_human_input(
+        graph, decision_provider=lambda _r: {"action_id": "approve", "values": {}}, store=store
+    )
+    assert "out_approve" in {r.vertex.id for r in results}
+    # A pause is not a failure, so there is nothing to record.
+    assert not graph.supervisor.history
+
+
 def _two_hitl_graph(store, *, job_id="job-1"):
     """Two HumanInput nodes in sequence (human1 -> human2 -> final_out), both approve-only.
 

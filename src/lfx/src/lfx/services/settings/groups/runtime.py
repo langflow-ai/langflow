@@ -219,6 +219,31 @@ class RuntimeSettings(BaseModel):
     trigger_purge_interval_s: float = Field(default=3600.0, gt=0)
     """How often the purge pass runs inside the dispatcher loop."""
 
+    # Run supervisor
+    run_supervisor_enabled: bool = False
+    """Watch the steps of every flow run and restart allowed steps after a transient failure
+    (LANGFLOW_RUN_SUPERVISOR_ENABLED). Off by default: a failed step fails the run."""
+    run_supervisor_restartable_components: list[str] = ["LanguageModelComponent", "EmbeddingModel"]
+    """Component types the supervisor may run again, as saved in a flow's ``node.data.type``.
+    List only components that are safe to run twice: a restart repeats the whole step,
+    including anything it already wrote or sent."""
+    run_supervisor_max_restarts_per_step: int = Field(default=2, ge=0)
+    """Restarts one step may use each time it is built."""
+    run_supervisor_max_restarts_per_run: int = Field(default=10, ge=0)
+    """Restarts all steps of one run may use together, loop iterations included."""
+    run_supervisor_backoff_s: float = Field(default=1.0, ge=0)
+    """Seconds before the first restart of a step. Doubles with each further restart."""
+    run_supervisor_max_backoff_s: float = Field(default=30.0, ge=0)
+    """Upper limit for the delay between restarts."""
+    run_supervisor_probe_interval_s: float = Field(default=15.0, gt=0)
+    """How often a running step is recorded as alive. Must be > 0."""
+    run_supervisor_step_timeout_s: float | None = Field(default=None, gt=0)
+    """Seconds a restartable step may run before it is stopped and treated as failed.
+    ``None`` (default) means no limit. Other steps are never stopped."""
+    run_supervisor_policy: str | None = None
+    """Optional ``package.module:factory`` path of a custom restart policy. It replaces the
+    bounded policy, so the restart budgets and backoff above no longer apply."""
+
     # Triggers (TRG-3): the supervised listener process that holds Track B
     # provider connections (Slack Socket Mode, Graph delta polling, Gmail
     # Pub/Sub pull). The listeners never run the dispatcher loops and the API
@@ -440,6 +465,13 @@ class RuntimeSettings(BaseModel):
                 f"({self.listener_lease_ttl_s:g}s): renewal happens on a reconcile pass, so a "
                 "healthy holder would otherwise look dead and lose its connections to another replica."
             )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode="after")
+    def validate_run_supervisor_backoff(self) -> "RuntimeSettings":
+        if self.run_supervisor_max_backoff_s < self.run_supervisor_backoff_s:
+            msg = "run_supervisor_max_backoff_s must be at least run_supervisor_backoff_s"
             raise ValueError(msg)
         return self
 

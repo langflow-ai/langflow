@@ -1807,6 +1807,11 @@ class Component(CustomComponent):
             )
             raise e.cause  # noqa: B904
         except Exception as e:
+            from lfx.graph.supervisor.attempt import restart_is_pending
+
+            if restart_is_pending(self._vertex, e):
+                # The step runs again, so this failure is not final and the user must not see it as one.
+                raise
             await self.send_error(
                 exception=e,
                 session_id=session_id,
@@ -2440,6 +2445,10 @@ class Component(CustomComponent):
         if self._should_skip_message(message):
             return message
 
+        from lfx.graph.supervisor.attempt import note_message_sent
+
+        note_message_sent(self._vertex)
+
         if hasattr(message, "flow_id") and isinstance(message.flow_id, str):
             message.flow_id = UUID(message.flow_id)
 
@@ -2708,6 +2717,9 @@ class Component(CustomComponent):
         flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         if not session_id:
             return None
+        from lfx.graph.supervisor.attempt import note_message_sent
+
+        note_message_sent(self._vertex)
         # AG-UI treats this first error event as terminal, before Vertex can enrich
         # the raised exception. Include the same diagnosis on the emitted message.
         from lfx.utils.flow_validation import explain_restricted_component_mismatch
