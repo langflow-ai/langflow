@@ -66,17 +66,27 @@ class _SingleColumn(csv.excel):
     delimiter = "\x1f"
 
 
-def _header_line(text: str) -> str:
+def _header_delimiter_counts(text: str) -> dict[str, int]:
+    """Count separators outside quoted fields in the first nonblank CSV record."""
+    counts = dict.fromkeys(CANDIDATE_DELIMITERS, 0)
+    quoted = False
     for line in text[:SNIFF_SAMPLE_CHARS].splitlines():
-        if line.strip():
-            return line
-    return ""
+        if not quoted and not line.strip():
+            continue
+        for index, char in enumerate(line):
+            # A doubled quote closes and immediately reopens the quoted region.
+            if char == '"' and (quoted or index == 0 or line[index - 1] in CANDIDATE_DELIMITERS + '"'):
+                quoted = not quoted
+            elif not quoted and char in counts:
+                counts[char] += 1
+        if not quoted:
+            break
+    return counts
 
 
 def _dialect(text: str) -> type[csv.Dialect]:
     """Pick the delimiter from the header row only: data rows often contain commas or semicolons."""
-    header = _header_line(text)
-    counts = {delimiter: header.count(delimiter) for delimiter in CANDIDATE_DELIMITERS}
+    counts = _header_delimiter_counts(text)
     delimiter, count = max(counts.items(), key=lambda pair: pair[1])
     if count == 0:
         return _SingleColumn

@@ -34,12 +34,24 @@ class TestPreview:
         assert headers == ["question", "answer"]
         assert rows == [["One, two", "Three; four"]]
 
+    @pytest.mark.parametrize("delimiter", [";", "\t", "|"])
+    def test_should_ignore_delimiters_inside_quoted_headers(self, delimiter):
+        text = f'question{delimiter}"answer, including ""units"", if applicable"\nHeight?{delimiter}10 cm\n'
+        headers, rows, _ = preview(text)
+        assert headers == ["question", 'answer, including "units", if applicable']
+        assert rows == [["Height?", "10 cm"]]
+
     def test_should_fail_on_an_empty_file(self):
         with pytest.raises(CsvFormatError, match="header"):
             preview("\n \n")
 
 
 class TestPlanImport:
+    def test_should_read_a_quoted_multiline_header(self):
+        text = '\n"question,\nwith context";answer\nWhat is 2+2?;4\n'
+        plan = plan_import(text, input_column="question,\nwith context", expected_column="answer", max_rows=10)
+        assert [(row.input, row.expected_output) for row in plan.rows] == [("What is 2+2?", "4")]
+
     def test_should_keep_quoted_multiline_cells(self):
         plan = plan_import('q,a\n"line one\nline two","x, y"\n', input_column="q", expected_column="a", max_rows=10)
         assert plan.rows[0].input == "line one\nline two"
