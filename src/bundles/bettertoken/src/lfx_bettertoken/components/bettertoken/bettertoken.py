@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import requests
 from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
-from lfx.field_typing import LanguageModel
 from lfx.field_typing.range_spec import RangeSpec
 from lfx.inputs.inputs import (
     BoolInput,
@@ -18,6 +19,9 @@ from lfx.inputs.inputs import (
 )
 from pydantic.v1 import SecretStr
 from typing_extensions import override
+
+if TYPE_CHECKING:
+    from lfx.field_typing import LanguageModel
 
 BETTERTOKEN_BASE_URL = "https://bettertoken.ai/v1"
 
@@ -105,11 +109,13 @@ class BetterTokenModelComponent(LCModelComponent):
             response = requests.get(url, headers=headers, timeout=10)
             response.raise_for_status()
             payload = response.json()
-            models = [item["id"] for item in payload.get("data", []) if isinstance(item, dict) and item.get("id")]
-            return models or DEFAULT_MODELS
-        except requests.RequestException as e:
+            data = payload.get("data", []) if isinstance(payload, dict) else []
+            models = [item["id"] for item in data if isinstance(item, dict) and item.get("id")]
+        except (requests.RequestException, ValueError) as e:
             self.status = f"Error fetching models: {e}"
             return DEFAULT_MODELS
+        else:
+            return models or DEFAULT_MODELS
 
     @override
     def update_build_config(self, build_config: dict, field_value: str, field_name: str | None = None):
@@ -119,6 +125,11 @@ class BetterTokenModelComponent(LCModelComponent):
 
     def build_model(self) -> LanguageModel:  # type: ignore[type-var]
         api_key = self.api_key
+        raw_api_key = SecretStr(api_key).get_secret_value().strip() if isinstance(api_key, str) else ""
+        if not raw_api_key:
+            msg = "BetterToken API key is required."
+            raise ValueError(msg)
+
         temperature = self.temperature
         model_name: str = self.model_name
         max_tokens = self.max_tokens
@@ -129,7 +140,7 @@ class BetterTokenModelComponent(LCModelComponent):
         try:
             output = ChatOpenAI(
                 model=model_name,
-                api_key=(SecretStr(api_key).get_secret_value() if api_key else None),
+                api_key=raw_api_key,
                 max_tokens=max_tokens or None,
                 temperature=temperature,
                 model_kwargs=model_kwargs,

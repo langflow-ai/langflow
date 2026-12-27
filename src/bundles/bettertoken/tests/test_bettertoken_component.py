@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import pytest
 import requests
 from lfx_bettertoken import BetterTokenModelComponent
 from lfx_bettertoken.components.bettertoken.bettertoken import BETTERTOKEN_BASE_URL, DEFAULT_MODELS
@@ -66,3 +67,17 @@ def test_get_models_live_and_fallback():
         side_effect=requests.RequestException("network error"),
     ):
         assert component.get_models() == DEFAULT_MODELS
+
+    bad_json_resp = MagicMock()
+    bad_json_resp.raise_for_status.return_value = None
+    bad_json_resp.json.side_effect = ValueError("invalid json")
+    with patch("lfx_bettertoken.components.bettertoken.bettertoken.requests.get", return_value=bad_json_resp):
+        assert component.get_models() == DEFAULT_MODELS
+
+
+def test_build_model_rejects_missing_api_key():
+    with patch(CHATOPENAI_PATH) as mock_chat:
+        component = BetterTokenModelComponent(**{**DEFAULT_KWARGS, "api_key": ""})
+        with pytest.raises(ValueError, match="BetterToken API key is required"):
+            component.build_model()
+        mock_chat.assert_not_called()
