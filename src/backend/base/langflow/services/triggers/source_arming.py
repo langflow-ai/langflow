@@ -12,7 +12,7 @@ from lfx.integrations.models import ConnectionRef
 from sqlmodel import select
 
 from langflow.services.connection.oauth.config import deployment_context, get_oauth_settings
-from langflow.services.database.models.connection.model import Connection
+from langflow.services.database.models.connection.model import Connection, ConnectionSecret
 from langflow.services.database.models.connection.oauth import ConnectionOAuth
 from langflow.services.database.models.connection.schemas import ConnectionOwnershipMode
 from langflow.services.deps import get_settings_service
@@ -21,8 +21,10 @@ from langflow.services.triggers.constants import (
     MECHANISM_GRAPH_NOTIFICATIONS,
     MICROSOFT_SOURCE_KINDS,
 )
+from langflow.services.triggers.error_codes import CodedTriggerError, TriggerErrorCode
 from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
 from langflow.services.triggers.providers.registry import get_kind, source_kinds
+from langflow.services.triggers.source_errors import SourceConfigurationError
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -159,7 +161,12 @@ async def resolve_arming(session: AsyncSession, *, kind: str, owner_id: UUID, co
         mechanism = extension.push_mechanism if available and delivery != "poll" else None
         if mechanism is None:
             mechanism = extension.poll_mechanism or extension.listener_mechanism
-        if mechanism is None or (context == "hosted" and mechanism != extension.push_mechanism):
+        if context == "hosted" and mechanism != extension.push_mechanism:
+            msg = extension.hosted_unsupported_message or (
+                "This source has no supported delivery mechanism on this deployment."
+            )
+            raise ValueError(msg)
+        if mechanism is None:
             msg = "This source has no supported delivery mechanism on this deployment."
             raise ValueError(msg)
         return SourceArming(connection_id=row.id, mechanism_id=mechanism)
@@ -221,16 +228,40 @@ async def resolve_arming(session: AsyncSession, *, kind: str, owner_id: UUID, co
     return SourceArming(connection_id=row.id, mechanism_id=mechanism)
 
 
+async def require_stored_credential(session: AsyncSession, *, kind: str, arming: SourceArming) -> None:
+    """Refuse to arm an installed provider's source on a connection that holds no credential.
+
+    A connection created without credentials keeps the account and scopes its
+    client sent. Storing a credential is what replaces them with the provider's
+    answer: a manual token is checked before it is saved, and OAuth consent
+    overwrites both. Provider admission trusts that account to reserve a
+    receiver for the whole deployment, so this runs before it.
+
+    Built-in Microsoft and Google sources reserve nothing by account, so their
+    admission is unchanged. Reads the envelope's key only. Nothing is decrypted.
+    """
+    if get_kind(kind) is None:
+        return
+    stored = (
+        await session.exec(
+            select(ConnectionSecret.connection_id).where(ConnectionSecret.connection_id == arming.connection_id)
+        )
+    ).first()
+    if stored is None:
+        msg = "This source connection has no verified credential. Reconnect it before enabling the trigger."
+        raise SourceConfigurationError(msg)
+
+
 async def check_ready(
     session: AsyncSession, *, kind: str, arming: SourceArming, config: dict[str, Any] | None = None
 ) -> None:
     row = await session.get(Connection, arming.connection_id)
     if row is None or row.status in UNUSABLE_CONNECTION_STATUSES:
         msg = "This source connection was revoked or expired. Reconnect it before enabling the trigger."
-        raise ValueError(msg)
+        raise CodedTriggerError(TriggerErrorCode.CONNECTION_UNUSABLE, msg)
     if not row.allow_non_interactive:
         msg = "Turn on Allow background runs for this source connection."
-        raise ValueError(msg)
+        raise CodedTriggerError(TriggerErrorCode.BACKGROUND_RUNS_NOT_ALLOWED, msg)
     extension = get_kind(kind)
     if extension is not None:
         from lfx.integrations.capabilities import ScopeSet

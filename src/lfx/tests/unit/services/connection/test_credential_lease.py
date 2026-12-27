@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -79,6 +80,29 @@ async def test_expiring_credential_is_refreshed() -> None:
     assert await lease.get_token() == "old"
     assert await lease.get_token() == "new"
     assert resolver.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_late_rejection_reports_the_token_the_request_used() -> None:
+    """A rejection of the old token must not name the newer token the lease now holds."""
+    now = datetime.now(timezone.utc)
+    reported = []
+
+    class RecordingResolver(Resolver):
+        async def resolve(self, request: ConnectionResolutionRequest) -> ResolvedCredential:
+            reported.append(request.rejected_token_digest)
+            return await super().resolve(request)
+
+    resolver = RecordingResolver(
+        [_credential("old", now + timedelta(seconds=30)), _credential("new", now + timedelta(hours=1))]
+    )
+    lease = CredentialLease(resolver, _request(), now=lambda: now)
+    used = await lease.get_token()
+    assert await lease.get_token() == "new"
+
+    await lease.get_token_after_auth_error(AuthExpiredError(provider="google"), rejected_token=used)
+
+    assert reported == [None, None, hashlib.sha256(b"old").hexdigest()]
 
 
 @pytest.mark.asyncio

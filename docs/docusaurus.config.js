@@ -113,15 +113,19 @@ const config = {
           sidebarPath: require.resolve("./sidebars.js"), // Use sidebars.js file
           sidebarCollapsed: true,
           // Versioning configuration
-          lastVersion: "1.13.0",
+          lastVersion: "1.14.0",
           versions: {
             current: {
-              label: "1.14.x (Next)",
+              label: "1.15.x (Next)",
               path: "next",
+            },
+            "1.14.0": {
+              label: "1.14.x",
+              path: "",
             },
             "1.13.0": {
               label: "1.13.x",
-              path: "",
+              path: "1.13.0",
             },
             "1.12.0": {
               label: "1.12.x",
@@ -134,10 +138,6 @@ const config = {
             "1.10.0": {
               label: "1.10.x",
               path: "1.10.0",
-            },
-            "1.9.0": {
-              label: "1.9.x",
-              path: "1.9.0",
             },
           },
           rehypePlugins: [rehypeWbrUnderscore],

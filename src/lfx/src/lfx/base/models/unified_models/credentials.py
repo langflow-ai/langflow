@@ -13,6 +13,7 @@ from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.log.logger import logger
 from lfx.services.deps import get_variable_service, session_scope
 from lfx.services.variable import VariableNotFoundError
+from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.services.variable.request_scope import is_env_fallback_disabled
 from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.env_var_security import safe_getenv
@@ -28,6 +29,8 @@ from .provider_queries import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
 
 MODEL_STATUS_KEY_SEPARATOR = "::"
@@ -230,15 +233,26 @@ def provider_variable_from_env(var_key: str) -> str | None:
 
 
 def get_all_variables_for_provider(
-    user_id: UUID | str | None, provider: str, *, include_secrets: bool = True
+    user_id: UUID | str | None,
+    provider: str,
+    *,
+    include_secrets: bool = True,
+    exclude: Collection[str] = (),
 ) -> dict[str, str]:
-    """Get configured provider variables, optionally resolving only non-secret settings."""
+    """Get configured provider variables, optionally resolving only non-secret settings.
+
+    ``exclude`` names variables the caller is about to replace: they are never read, so a stored
+    value that can no longer be decrypted doesn't block saving a new one.
+    """
     result: dict[str, str] = {}
+    account_absences: set[str] = set()
 
     # Get all variable definitions for this provider
     provider_vars = get_provider_all_variables(provider)
     if not include_secrets:
         provider_vars = [variable for variable in provider_vars if not variable.get("is_secret")]
+    if exclude:
+        provider_vars = [variable for variable in provider_vars if variable.get("variable_key") not in exclude]
     if not provider_vars:
         return result
 
@@ -280,6 +294,13 @@ def get_all_variables_for_provider(
                     value = secret_value_to_str(value, strip=True)
                     if value:
                         values[var_key] = value
+                except RuntimeVariableError as exc:
+                    if exc.reason not in {"absent", "variable_not_approved"}:
+                        raise
+                    # The provider catalog includes optional configuration names.
+                    # An authoritative absence leaves the option unset and must
+                    # not pick up a process-wide value in either fallback below.
+                    account_absences.add(var_key)
                 except VariableNotFoundError:
                     # Variable not found - check environment, unless the request disables
                     # env fallback (keeps served flows isolated from process-wide credentials).
@@ -300,7 +321,7 @@ def get_all_variables_for_provider(
     # with "Missing required configuration" while the env var is present.
     for var_info in provider_vars:
         var_key = var_info.get("variable_key")
-        if not var_key or db_values.get(var_key):
+        if not var_key or db_values.get(var_key) or var_key in account_absences:
             continue
         # Honor the request's no-env-fallback contract: a served flow under
         # no_env_fallback must stay isolated from process-wide credentials even on
@@ -586,6 +607,11 @@ def validate_model_provider_key(
     # provider and follows the same rule.
     # Provider IDs such as "typesafe" and display names reach the same decision checks.
     decision_provider = _canonical_provider_name(provider)
+    if decision_provider == "OpenRouter":
+        provider = decision_provider
+        if model_type == "decision" and not secret_value_to_str(variables.get("OPENROUTER_API_KEY"), strip=True):
+            msg = "Enter the OpenRouter API key."
+            raise ValueError(msg)
     if model_type is None and model_name and _is_decision_only_model(decision_provider, model_name):
         # An untyped request for a model that exists only as a decision model, such as a legacy
         # status update, must not be validated as a chat completion.
@@ -601,11 +627,21 @@ def validate_model_provider_key(
         purpose=ModelProviderPolicyPurpose.USE,
         attributes=policy_attributes,
     )
-    if model_type == "decision" or decision_provider in DECISION_ONLY_PROVIDERS:
+    if (model_type == "decision" and decision_provider != "OpenRouter") or decision_provider in DECISION_ONLY_PROVIDERS:
         from lfx.base.models.decision_constants import DECISION_MODELS_DETAILED
         from lfx.base.models.decisions.providers import validate_decision_provider_key
 
         offered = [row["name"] for row in DECISION_MODELS_DETAILED if row["provider"] == decision_provider]
+        if decision_provider == "TypeSafe":
+            from lfx.base.models.decisions.typesafe import get_models
+
+            # Explicit/pinned IDs are validated by System One; discover a default only when needed.
+            policy.require(decision_provider)
+            key = secret_value_to_str(variables.get("TYPESAFE_API_KEY"), strip=True)
+            if model_name:
+                offered = [model_name]
+            elif key:
+                offered = [row["name"] for row in get_models(key)]
         if not model_name and not offered:
             msg = f"{decision_provider} has no decision models."
             raise ValueError(msg)
@@ -698,10 +734,35 @@ def validate_model_provider_key(
             if not is_reasoning_model:
                 llm_kwargs["max_tokens"] = 1
             base_url = variables.get("OPENAI_BASE_URL")
+            if not base_url:
+                if is_env_fallback_disabled():
+                    base_url = "https://api.openai.com/v1"
+                else:
+                    try:
+                        from langchain_openai.chat_models.base import _resolve_gateway_config
+                    except ImportError:
+                        # Older SDKs do not route through the LangSmith gateway.
+                        base_url = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL")
+                    else:
+                        # Use the SDK's resolver before construction so its gateway
+                        # destination receives the same credential policy check.
+                        base_url = _resolve_gateway_config(
+                            base_url=None,
+                            api_key=api_key,
+                            provider_path="openai/v1",
+                            base_url_env="OPENAI_API_BASE",
+                            api_key_env="OPENAI_API_KEY",  # pragma: allowlist secret
+                        ).base_url or os.getenv("OPENAI_BASE_URL")
             if base_url:
                 from lfx.utils.util import transform_localhost_url
 
                 transformed_base_url = transform_localhost_url(base_url)
+                ensure_credential_endpoint_allowed(
+                    api_key,
+                    transformed_base_url,
+                    default_url="https://api.openai.com/v1",
+                    sdk_env_fallback="OPENAI_API_KEY",
+                )
                 validate_connector_url_for_ssrf(transformed_base_url)
                 # A key from the server's environment may only go to OpenAI's own endpoint or an
                 # operator-allowlisted host, as for a flow's OpenAI components: a user's saved base URL
@@ -732,11 +793,14 @@ def validate_model_provider_key(
             llm.invoke("test")
 
         elif provider == "IBM WatsonX":
+            from lfx.base.models.model_utils import ensure_watsonx_credential_endpoint_allowed
+
             api_key = variables.get("WATSONX_APIKEY")
             project_id = variables.get("WATSONX_PROJECT_ID")
             url = variables.get("WATSONX_URL") or "https://us-south.ml.cloud.ibm.com"
             if not api_key or not project_id:
                 return
+            ensure_watsonx_credential_endpoint_allowed(api_key, url)
             validate_connector_url_for_ssrf(url)
 
             if not validation_model:

@@ -25,7 +25,7 @@ The **Read File** component loads a file you upload to Langflow, and the **Web S
 When connected to an **Agent** component as tools, the agent has the option to use these components when handling requests.
 
 1. In Langflow, click **New Flow**, and then select the **Simple Agent** template.
-2. Remove the **URL** and **Calculator** tools, and then add **Read File** and **Web Search** components to your flow.
+2. Remove the **URL** component, and then add **Read File** and **Web Search** components to your flow. The **Calculator** tool is part of the **Agent** component. Leave it enabled, or turn it off in the **Agent** parameters.
 3. In the **Read File** component, upload the file you want to make available to the **Agent** component.
 
     In this tutorial, the agent needs access to a record of customer purchases.
@@ -67,9 +67,11 @@ With your flow operational, connect it to a JavaScript application to use the ag
 
 1. To construct a JavaScript application to connect to your flow, gather the following information:
 
-    * `LANGFLOW_SERVER_ADDRESS`: Your Langflow server's domain. The default value is `127.0.0.1:7860`. You can get this value from the code snippets on your flow's [**API access** pane](/concepts-publish#api-access).
-    * `FLOW_ID`: Your flow's UUID or custom endpoint name. You can get this value from the code snippets on your flow's [**API access** pane](/concepts-publish#api-access).
+    * `LANGFLOW_SERVER_ADDRESS`: Your Langflow server's URL, including the scheme. The default value is `http://127.0.0.1:7860`.
+    * `FLOW_ID`: Your flow's UUID or custom endpoint name.
     * `LANGFLOW_API_KEY`: A valid [Langflow API key](/api-keys-and-authentication).
+
+    These samples use the **v1** tab of the [**API access** pane](/concepts-publish#api-access). `FLOW_ID` is the last segment of the `/api/v1/run/` URL.
 
 2. Copy the following script into a JavaScript file, and then replace the placeholders with the information you gathered in the previous step.
 If you're using the `customer_orders.csv` example file, you can run this example as-is with the example email address in the code sample.

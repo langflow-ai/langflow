@@ -16,6 +16,15 @@ from lfx.log.logger import logger
 LANGFLOW_SPAN_NAMESPACE = UUID("a3e1c2d4-5b6f-7890-abcd-ef1234567890")
 
 
+def resolve_span_uuid(span_id: str | UUID, trace_id: UUID) -> UUID:
+    if isinstance(span_id, UUID):
+        return span_id
+    try:
+        return UUID(span_id)
+    except (ValueError, TypeError):
+        return uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{span_id}")
+
+
 def resolve_span_uuids(
     completed_spans: list[dict[str, Any]],
     trace_id: UUID,
@@ -32,22 +41,9 @@ def resolve_span_uuids(
     """
     resolved: list[tuple[dict[str, Any], UUID, UUID | None]] = []
     for span_data in completed_spans:
-        try:
-            span_uuid = UUID(span_data["id"])
-        except (ValueError, TypeError):
-            span_uuid = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{span_data['id']}")
-
-        parent_uuid: UUID | None = None
-        if span_data.get("parent_span_id"):
-            parent_id = span_data["parent_span_id"]
-            if isinstance(parent_id, UUID):
-                parent_uuid = parent_id
-            else:
-                try:
-                    parent_uuid = UUID(str(parent_id))
-                except (ValueError, TypeError):
-                    parent_uuid = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{parent_id}")
-
+        span_uuid = resolve_span_uuid(span_data["id"], trace_id)
+        parent_id = span_data.get("parent_span_id")
+        parent_uuid = resolve_span_uuid(parent_id, trace_id) if parent_id else None
         resolved.append((span_data, span_uuid, parent_uuid))
     return resolved
 

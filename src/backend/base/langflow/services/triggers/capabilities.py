@@ -18,6 +18,10 @@ Three outcomes per action:
 A state reason outranks a caller reason: a reader looking at a dead trigger is
 told it is dead, which stays true whatever access they are later granted.
 
+A trigger paused because its node left the canvas cannot be resumed: with no
+trigger on the canvas, every event it fired would fail. Reconciliation clears
+that reason when the node is added back.
+
 The answer is conservative, never more permissive than the routes: an action
 listed as allowed is one the route accepts. The converse need not hold - a
 test event on a paused trigger is accepted by the route but is retired without
@@ -48,6 +52,10 @@ _CONNECTION_PROVIDERS = frozenset({PROVIDER_SLACK, PROVIDER_MICROSOFT, PROVIDER_
 #: States whose queued events the dispatcher retires instead of running, so a
 #: test or replay there could never produce a run.
 _RETIRING_STATES = frozenset({TriggerState.PAUSED.value, TriggerState.EXPIRED.value, TriggerState.DEAD.value})
+
+#: Reasons that tell the reader to resume, which is wrong when the schedule cannot arm.
+#: An admin pause is not one of them: the owner must still see who stopped the trigger.
+_RESUME_REASONS = frozenset({TriggerReason.PENDING, TriggerReason.PAUSED})
 
 
 @dataclass(frozen=True)
@@ -82,16 +90,28 @@ def _paused_reason(row: Trigger) -> TriggerReason:
     return TriggerReason.PAUSED
 
 
-def trigger_reason(row: Trigger) -> TriggerReason | None:
+def trigger_reason(
+    row: Trigger, *, recovery_reason: TriggerReason | None = None, listener_unavailable: bool = False
+) -> TriggerReason | None:
     """The one stable code explaining ``row``'s state, or ``None`` when it is running cleanly."""
     state = row.state
     if state == TriggerState.ACTIVE.value:
+        # Outranks ``degraded``: with no listener, nothing reaches the trigger at
+        # all, and ``last_error`` still carries the earlier problem beside it.
+        if listener_unavailable:
+            return TriggerReason.LISTENER_UNAVAILABLE
         return TriggerReason.DEGRADED if row.last_error else None
     if state == TriggerState.PENDING.value:
-        return TriggerReason.CONFIG_INVALID if row.last_error else TriggerReason.PENDING
+        if row.last_error:
+            return TriggerReason.CONFIG_INVALID
+        if row.kind == "whatsapp.event" and not row.signing_secret_encrypted:
+            return TriggerReason.READY_TO_RESUME
+        return TriggerReason.PENDING
     if state == TriggerState.PAUSED.value:
         return _paused_reason(row)
     if state == TriggerState.NEEDS_RECONNECT.value:
+        if recovery_reason is not None:
+            return recovery_reason
         if row.last_error == CONNECTION_NOT_AUTHORIZED_ERROR:
             return TriggerReason.CONSENT_REQUIRED
         return TriggerReason.NEEDS_RECONNECT
@@ -108,8 +128,30 @@ def _uses_connection(row: Trigger) -> bool:
     return row.connection_id is not None or row.provider in _CONNECTION_PROVIDERS or get_kind(row.kind) is not None
 
 
+def _schedule_block(row: Trigger) -> TriggerReason | None:
+    """Why the enable route would refuse ``row``'s schedule, or ``None`` when it would not.
+
+    Asks the route's own check without the saved canvas: the canvas only
+    changes the refusal's wording, not whether there is one, so a list
+    response does not load every flow.
+    """
+    from langflow.services.triggers.schedule_config import InvalidScheduleError, RunAtPassedError
+    from langflow.services.triggers.service import _check_schedule_can_arm
+
+    if row.kind != "schedule" or row.state in {TriggerState.ACTIVE.value, TriggerState.DEAD.value}:
+        return None
+    try:
+        _check_schedule_can_arm(row, None)
+    except RunAtPassedError:
+        return TriggerReason.RUN_AT_PASSED
+    # A run_at near year 9999 can overflow on its way to UTC; the route cannot arm it either.
+    except (InvalidScheduleError, OverflowError):
+        return TriggerReason.CONFIG_INVALID
+    return None
+
+
 def _decide(
-    row: Trigger, reason: TriggerReason | None, caller: TriggerCaller
+    row: Trigger, reason: TriggerReason | None, caller: TriggerCaller, schedule_block: TriggerReason | None
 ) -> dict[TriggerAction, TriggerReason | None]:
     """Each applicable action mapped to ``None`` (allowed) or the reason it is refused."""
     state = row.state
@@ -123,9 +165,15 @@ def _decide(
         decisions[TriggerAction.PAUSE] = write
     if state != TriggerState.ACTIVE.value:
         decisions[TriggerAction.RESUME] = TriggerReason.DEAD if dead else write
+        if state == TriggerState.NEEDS_RECONNECT.value and reason is not TriggerReason.READY_TO_RESUME:
+            decisions[TriggerAction.RESUME] = write or reason
+        if reason is TriggerReason.NODE_REMOVED:
+            decisions[TriggerAction.RESUME] = reason
+        elif schedule_block is not None:
+            decisions[TriggerAction.RESUME] = schedule_block
     decisions[TriggerAction.TEST] = run_block
     if _uses_connection(row):
-        if state != TriggerState.NEEDS_RECONNECT.value:
+        if state != TriggerState.NEEDS_RECONNECT.value or reason is TriggerReason.READY_TO_RESUME:
             decisions[TriggerAction.RECONNECT] = TriggerReason.RECONNECT_NOT_NEEDED
         else:
             decisions[TriggerAction.RECONNECT] = None if caller.owns_connection else TriggerReason.NOT_CONNECTION_OWNER
@@ -136,10 +184,27 @@ def _decide(
     return decisions
 
 
-def trigger_capabilities(row: Trigger, *, caller: TriggerCaller) -> TriggerCapabilities:
-    """The server's answer for ``caller`` on ``row``, in ``TriggerAction`` display order."""
-    reason = trigger_reason(row)
-    decisions = _decide(row, reason, caller)
+def trigger_capabilities(
+    row: Trigger,
+    *,
+    caller: TriggerCaller,
+    recovery_reason: TriggerReason | None = None,
+    resume_block: TriggerReason | None = None,
+    listener_unavailable: bool = False,
+) -> TriggerCapabilities:
+    """The server's answer for ``caller`` on ``row``, in ``TriggerAction`` display order.
+
+    ``listener_unavailable`` is the caller's finding that ``row`` is fed only by
+    the listener process and none is running. It changes the reason and no
+    action: the trigger is armed, and starts receiving once a listener is up.
+    """
+    reason = trigger_reason(row, recovery_reason=recovery_reason, listener_unavailable=listener_unavailable)
+    schedule_block = _schedule_block(row)
+    if schedule_block is not None and reason in _RESUME_REASONS:
+        reason = schedule_block
+    decisions = _decide(row, reason, caller, schedule_block)
+    if resume_block is not None and TriggerAction.RESUME in decisions and row.state != TriggerState.DEAD.value:
+        decisions[TriggerAction.RESUME] = resume_block
     allowed: list[TriggerAction] = []
     blocked: dict[TriggerAction, TriggerReason] = {}
     for action in TriggerAction:

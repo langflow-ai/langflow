@@ -1,4 +1,6 @@
 import asyncio
+from datetime import datetime, timezone
+from uuid import UUID
 
 import pandas as pd
 import pytest
@@ -98,7 +100,10 @@ class TestParseDataFrameComponent(ComponentTestBaseWithoutClient):
                 "string_col": ["A", "B"],
                 "int_col": [1, 2],
                 "bool_col": [True, False],
-                "time_col": pd.to_datetime(["2023-01-01", "2023-01-02"]),
+                # Exercise datetime formatting without pandas 2.x's native conversion, which crashes on Python 3.15.
+                "time_col": pd.Series(
+                    [datetime(2023, 1, 1, tzinfo=timezone.utc), datetime(2023, 1, 2, tzinfo=timezone.utc)], dtype=object
+                ),
             }
         )
         template = "{string_col}-{int_col}-{bool_col}-{time_col}"
@@ -140,3 +145,30 @@ class TestParseDataFrameComponent(ComponentTestBaseWithoutClient):
         assert len(result.text) > 0
         # Optionally, you can assert the result includes a substring from the middle
         assert "Row5000" in result.text
+
+    @pytest.mark.parametrize(
+        "template",
+        ["{id.__class__.__name__}", "{id.hex}", "{details[source]}", "{text:{id.hex}}"],
+    )
+    def test_template_rejects_nested_fields(self, component_class, template):
+        """A template field may not read an attribute or an item of a cell value."""
+        test_dataframe = DataFrame(
+            {
+                "id": [UUID("12345678-1234-5678-1234-567812345678")],
+                "details": [{"source": "chat"}],
+                "text": ["Hello"],
+            }
+        )
+        component = component_class(df=test_dataframe, template=template, sep="\n")
+
+        with pytest.raises(ValueError, match=r"Templates only support top-level field names\."):
+            component.parse_data()
+
+    def test_template_keeps_conversions_and_format_specifiers(self, component_class):
+        """Conversions, format specifiers and escaped braces render as before."""
+        test_dataframe = DataFrame({"id": [UUID("12345678-1234-5678-1234-567812345678")], "text": ["Hello"]})
+        component = component_class(df=test_dataframe, template="{id}|{text!r}|{text:>7}|{{text}}", sep="\n")
+
+        result = component.parse_data()
+
+        assert result.text == "12345678-1234-5678-1234-567812345678|'Hello'|  Hello|{text}"

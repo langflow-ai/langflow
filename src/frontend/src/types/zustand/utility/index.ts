@@ -1,4 +1,5 @@
 import type { EventDeliveryType } from "@/constants/enums";
+import type { ComponentRetirement } from "@/types/api";
 import type { Pagination, Tag } from "@/types/utils/types";
 
 export type UtilityStoreType = {
@@ -12,6 +13,8 @@ export type UtilityStoreType = {
   setPlaygroundScrollBehaves: (behaves: ScrollBehavior) => void;
   maxFileSizeUpload: number;
   setMaxFileSizeUpload: (maxFileSizeUpload: number) => void;
+  publicMaxFileSizeUpload: number;
+  setPublicMaxFileSizeUpload: (publicMaxFileSizeUpload: number) => void;
   flowsPagination: Pagination;
   setFlowsPagination: (pagination: Pagination) => void;
   tags: Tag[];
@@ -38,6 +41,7 @@ export type UtilityStoreType = {
   setDefaultFolderName: (defaultFolderName: string) => void;
   hideGettingStartedProgress: boolean;
   setHideGettingStartedProgress: (hideGettingStartedProgress: boolean) => void;
+  retiredComponents: Record<string, ComponentRetirement>;
   allowCustomComponents: boolean;
   setAllowCustomComponents: (allowCustomComponents: boolean) => void;
   substituteOutdatedComponentCode: boolean;

@@ -1,12 +1,15 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { BlockableButton } from "@/components/core/triggers/BlockableButton";
 import {
+  coreKindsOf,
   filterTriggers,
   providersOf,
-  type TriggerStateFilter,
 } from "@/components/core/triggers/helpers/filter-triggers";
-import { needsAttention } from "@/components/core/triggers/helpers/trigger-presentation";
-import { Button } from "@/components/ui/button";
+import {
+  needsAttention,
+  providerFilterKey,
+} from "@/components/core/triggers/helpers/trigger-presentation";
 import { getAxiosErrorDetail } from "@/controllers/API/helpers/get-axios-error-message";
 import {
   type TriggerBulkAction,
@@ -19,17 +22,16 @@ import BulkTriggersDialog from "./BulkTriggersDialog";
 import OperatorRowMenu from "./OperatorRowMenu";
 import TriggersListState from "./TriggersListState";
 import TriggersTable from "./TriggersTable";
-import TriggersToolbar from "./TriggersToolbar";
+import TriggersToolbar, { type TriggersFiltersProps } from "./TriggersToolbar";
 
 const NO_CONNECTION_NAMES = new Map<string, string>();
 
 /** B3: every user's triggers, a provider filter, and bulk pause or resume. */
-export function OperatorTriggersPanel() {
+export function OperatorTriggersPanel(filters: TriggersFiltersProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
-  const [search, setSearch] = useState("");
-  const [state, setState] = useState<TriggerStateFilter>("all");
+  const { search, state } = filters;
   const [provider, setProvider] = useState<string | undefined>();
   const [bulkAction, setBulkAction] = useState<TriggerBulkAction | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -37,14 +39,18 @@ export function OperatorTriggersPanel() {
 
   const query = useTriggersQuery({ scope: "all" }, { allPages: true });
   const triggers = query.data ?? [];
-  const providers = useMemo(() => providersOf(triggers), [triggers]);
+  const providers = useMemo(
+    () => [...providersOf(triggers), ...coreKindsOf(triggers)],
+    [triggers],
+  );
   const visible = useMemo(
     () => filterTriggers(triggers, { search, state, provider }),
     [triggers, search, state, provider],
   );
   const providerName = provider
-    ? t(`triggers.provider.${provider}`, { defaultValue: provider })
+    ? t(providerFilterKey(provider), { defaultValue: provider })
     : "";
+  const bulkBlocked = provider ? null : t("triggers.operator.chooseProvider");
 
   const runOne = async (trigger: TriggerRead, action: TriggerBulkAction) => {
     setBusyId(trigger.id);
@@ -88,10 +94,7 @@ export function OperatorTriggersPanel() {
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <TriggersToolbar
-          search={search}
-          onSearchChange={setSearch}
-          state={state}
-          onStateChange={setState}
+          {...filters}
           attentionCount={triggers.filter(needsAttention).length}
           providers={providers}
           provider={provider}
@@ -99,25 +102,25 @@ export function OperatorTriggersPanel() {
           searchPlaceholderKey="triggers.searchOperator"
         />
         <div className="flex gap-2">
-          <Button
+          <BlockableButton
             variant="outline"
-            disabled={!provider}
+            blockedReason={bulkBlocked}
             onClick={() => setBulkAction("resume")}
             data-testid="triggers-bulk-resume"
           >
             {provider
               ? t("triggers.operator.resumeAll", { provider: providerName })
               : t("triggers.operator.resumeAllNoProvider")}
-          </Button>
-          <Button
-            disabled={!provider}
+          </BlockableButton>
+          <BlockableButton
+            blockedReason={bulkBlocked}
             onClick={() => setBulkAction("pause")}
             data-testid="triggers-bulk-pause"
           >
             {provider
               ? t("triggers.operator.pauseAll", { provider: providerName })
               : t("triggers.operator.pauseAllNoProvider")}
-          </Button>
+          </BlockableButton>
         </div>
       </div>
       <TriggersListState

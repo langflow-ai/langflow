@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 
 import langflow.services.database.models  # noqa: F401  (register SQLModel tables)
 import pytest
-from langflow.api.v2.mcp import get_server, get_server_list, update_server
+from langflow.api.v2.mcp import get_server, get_server_for_execution, get_server_list, update_server
 from langflow.services.database.models import MCPServer
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -216,13 +216,13 @@ async def test_secrets_encrypted_at_rest(client):  # noqa: ARG001  (boots servic
 # Backward compat — existing file-based users are migrated into the table
 # ---------------------------------------------------------------------------
 @pytest.mark.asyncio
-async def test_backfill_from_legacy_file(client, active_user):  # noqa: ARG001  (boots services)
+async def test_backfill_from_legacy_file(client, administrator_user):  # noqa: ARG001  (boots services)
     """A user's legacy _mcp_servers file is imported into mcp_server (secrets encrypted); re-running is a no-op."""
     from langflow.api.utils.mcp.backfill import backfill_mcp_servers_from_files
     from langflow.api.v2.mcp import upload_server_config
     from langflow.services.deps import get_settings_service, get_storage_service, session_scope
 
-    user = SimpleNamespace(id=active_user.id)
+    user = administrator_user
     legacy = {
         "mcpServers": {
             "weather": {"command": "uvx", "args": ["mcp-server-weather"]},
@@ -489,3 +489,25 @@ async def test_replace_losing_to_concurrent_delete_recreates(tmp_path):
     assert row.config.get("replaced") == "yes", "re-created row must carry the replace's config"
     assert row.config.get("old") is None, "re-created row must not resurrect the deleted config"
     assert result == {"url": "https://y", "replaced": "yes"}, f"replace must return the written config, got {result!r}"
+
+
+@pytest.mark.asyncio
+async def test_only_managed_mcp_servers_can_resolve_account_variables():
+    engine = await _memory_engine()
+    user = SimpleNamespace(id=uuid.uuid4())
+    config = {"url": "https://mcp.example.invalid/mcp"}
+    try:
+        async with AsyncSession(engine, expire_on_commit=False) as session:
+            assert await get_server_for_execution("example", user, session) == (None, False)
+
+            session.add(MCPServer(user_id=user.id, name="example", config=config))
+            await session.commit()
+            assert await get_server_for_execution("example", user, session) == (config, False)
+
+            with patch.multiple("langflow.api.v2.mcp", **CACHE_PATCH):
+                await update_server("example", config, user, session, None, None, merge_existing=True)
+
+            assert await get_server_for_execution("example", user, session) == (config, True)
+            assert await get_server("example", user, session, None, None) == config
+    finally:
+        await engine.dispose()

@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING
 
 import httpx
 from lfx.integrations.errors import HTTP_UNAUTHORIZED, AuthExpiredError, ConnectionNotAuthorizedError, IntegrationError
+from lfx.integrations.models import ConnectionAccount
 
 from langflow.services.database.models.connection.schemas import ConnectionOwnershipMode
 
@@ -53,7 +54,25 @@ class ManualCredentialError(ValueError):
 
 
 async def check_slack_web_token(access_token: str) -> list[str]:
-    """Verify a Web API token and return only scopes reported by Slack.
+    """Verify a Web API token and return only scopes reported by Slack."""
+    scopes, _account = await _auth_test(access_token)
+    return scopes
+
+
+def _verified_account(body: dict) -> ConnectionAccount | None:
+    """The bot or user and workspace ``auth.test`` reports, in the shape Slack OAuth sign-in records."""
+    user_id, team_id, team = body.get("user_id"), body.get("team_id"), body.get("team")
+    if not isinstance(user_id, str) or not user_id:
+        return None
+    return ConnectionAccount(
+        id=user_id,
+        tenant_id=team_id if isinstance(team_id, str) and team_id else None,
+        display=team if isinstance(team, str) and team else None,
+    )
+
+
+async def _auth_test(access_token: str) -> tuple[list[str], ConnectionAccount | None]:
+    """Verify a Web API token; return the scopes and the account Slack reports for it.
 
     App-level tokens stay confined to the Socket Mode listener. No client
     secret or OAuth registration is needed for this fixed, read-only endpoint.
@@ -74,26 +93,40 @@ async def check_slack_web_token(access_token: str) -> list[str]:
             raise AuthExpiredError(provider=PROVIDER_SLACK)
         raise IntegrationError(_CHECK_FAILED, provider=PROVIDER_SLACK)
     # A missing header must never turn the caller's claimed scopes into grants.
-    return sorted({scope.strip() for scope in response.headers.get("x-oauth-scopes", "").split(",") if scope.strip()})
+    scopes = sorted({scope.strip() for scope in response.headers.get("x-oauth-scopes", "").split(",") if scope.strip()})
+    return scopes, _verified_account(body)
 
 
 async def validate_manual_credential(payload: ConnectionCreate, *, context: str) -> ConnectionCreate:
     """Apply local token rules, then verify Slack Web API credentials before saving."""
     payload = prepare_manual_credential(payload, context=context)
-    if payload.provider_key != PROVIDER_SLACK or payload.credentials is None:
+    if payload.provider_key != PROVIDER_SLACK:
         return payload
+    if payload.credentials is None:
+        return payload.model_copy(
+            update={
+                "granted_scopes": [],
+                "executing_identity": payload.executing_identity.model_copy(update={"account": None}),
+            }
+        )
     token = payload.credentials.access_token.get_secret_value()
     if token.startswith(APP_TOKEN_PREFIX):
         return payload
     try:
-        scopes = await check_slack_web_token(token)
+        scopes, account = await _auth_test(token)
     except AuthExpiredError:
         msg = "Slack rejected this token. Paste a valid token and try again."
         raise ManualCredentialError(msg) from None
     except IntegrationError:
         msg = "Slack could not check this token. Try again."
         raise ManualCredentialError(msg) from None
-    return payload.model_copy(update={"granted_scopes": scopes})
+    # Like the scopes, the account is what Slack verified, never what the request claimed.
+    return payload.model_copy(
+        update={
+            "granted_scopes": scopes,
+            "executing_identity": payload.executing_identity.model_copy(update={"account": account}),
+        }
+    )
 
 
 def is_app_token_connection(row: Connection) -> bool:

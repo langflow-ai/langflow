@@ -273,7 +273,10 @@ class TestConnectorIngest:
         )
 
         assert response.status_code == 400
-        assert "outside the configured allow-list" in response.json()["detail"]
+        detail = response.json()["detail"]
+        assert "outside the configured allow-list" in detail
+        # The refusal names neither the submitted path nor the operator's roots.
+        assert str(tmp_path) not in detail
         js.create_job.assert_not_awaited()
         ts.fire_and_forget_task.assert_not_awaited()
 
@@ -452,7 +455,10 @@ class TestFolderIngest:
         )
 
         assert response.status_code == 400
-        assert "outside the configured allow-list" in response.json()["detail"]
+        detail = response.json()["detail"]
+        assert "outside the configured allow-list" in detail
+        # The refusal names neither the submitted path nor the operator's roots.
+        assert str(tmp_path) not in detail
         mock_job_service.assert_not_called()
 
     @patch("langflow.api.v1.knowledge_bases.KBStorageHelper.get_root_path")
@@ -490,8 +496,8 @@ class TestFolderIngest:
             model_selection={"name": "text-embedding-3-small", "provider": "OpenAI"},
         )
 
-        # ``tmp_path`` exists and is a directory, so validation advances past the
-        # path checks to the allow-list gate (empty by default → actionable 400).
+        # The allow-list gate runs before any path check, so an empty allow-list
+        # (the default) gives the actionable 400 whatever the path points at.
         response = await client.post(
             "api/v1/knowledge_bases/folder_kb_real_settings/ingest/folder",
             headers=logged_in_headers,

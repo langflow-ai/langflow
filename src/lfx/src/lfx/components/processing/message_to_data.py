@@ -28,8 +28,10 @@ class MessageToDataComponent(Component):
     def convert_message_to_data(self) -> Data:
         # Check for Message by checking if it has the expected attributes instead of isinstance
         if hasattr(self.message, "data") and hasattr(self.message, "text") and hasattr(self.message, "get_text"):
-            # Convert Message to Data - this works for both langflow.Message and lfx.Message
-            return Data(data=self.message.data)
+            # Convert Message to Data - this works for both langflow.Message and lfx.Message.
+            # The dump keeps the same keys and turns nested models, such as `properties` and
+            # `content_blocks`, into plain dicts, so the result holds values and no message internals.
+            return Data(data=self.message.model_dump()["data"])
 
         msg = "Error converting Message to Data: Input must be a Message object"
         logger.debug(msg, exc_info=True)

@@ -34,6 +34,9 @@ export const useUtilityStore = create<UtilityStoreType>((set, get) => ({
   maxFileSizeUpload: 100 * 1024 * 1024, // 100MB in bytes
   setMaxFileSizeUpload: (maxFileSizeUpload: number) =>
     set({ maxFileSizeUpload: maxFileSizeUpload * 1024 * 1024 }),
+  publicMaxFileSizeUpload: 10 * 1024 * 1024,
+  setPublicMaxFileSizeUpload: (publicMaxFileSizeUpload: number) =>
+    set({ publicMaxFileSizeUpload: publicMaxFileSizeUpload * 1024 * 1024 }),
   serializationMaxItemsLength: 100,
   setSerializationMaxItemsLength: (serializationMaxItemsLength: number) =>
     set({ serializationMaxItemsLength }),
@@ -68,6 +71,7 @@ export const useUtilityStore = create<UtilityStoreType>((set, get) => ({
   hideGettingStartedProgress: false,
   setHideGettingStartedProgress: (hideGettingStartedProgress: boolean) =>
     set({ hideGettingStartedProgress }),
+  retiredComponents: {},
   allowCustomComponents: true,
   setAllowCustomComponents: (allowCustomComponents: boolean) =>
     set({ allowCustomComponents }),

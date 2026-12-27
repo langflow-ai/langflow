@@ -1,11 +1,9 @@
-import { useId } from "react";
 import { useTranslation } from "react-i18next";
-import ShadTooltip from "@/components/common/shadTooltipComponent";
-import { Button } from "@/components/ui/button";
 import type {
   TriggerEventRead,
   TriggerRead,
 } from "@/controllers/API/queries/triggers";
+import { BlockableButton } from "../BlockableButton";
 import { formatDateTime } from "../helpers/format-relative-time";
 import {
   availabilityOf,
@@ -13,8 +11,14 @@ import {
   eventErrorKeyOf,
   parseServerTime,
 } from "../helpers/trigger-presentation";
-import { lineageOf } from "./event-helpers";
+import {
+  deliveryErrorOf,
+  lineageOf,
+  openRunBlockedKeyOf,
+} from "./event-helpers";
+import TriggerEventReceiptBadge from "./TriggerEventReceiptBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
+import TriggerPayloadTree from "./TriggerPayloadTree";
 
 export interface TriggerEventDetailProps {
   trigger: TriggerRead;
@@ -36,10 +40,18 @@ export function TriggerEventDetail({
   replaying,
 }: TriggerEventDetailProps) {
   const { t, i18n } = useTranslation();
-  const replayReasonId = useId();
   const time = parseServerTime(event.created_at);
   const errorKey = eventErrorKeyOf(event.error);
+  const errorDetail = event.error_detail?.trim();
+  const deliveryError = deliveryErrorOf(event);
   const replay = availabilityOf(trigger, "replay");
+  const replayBlockedReason =
+    event.state === "skipped"
+      ? t("triggers.events.skippedCannotReplay")
+      : replay?.blockedReason
+        ? t(blockedReasonKey(replay.blockedReason))
+        : undefined;
+  const openRunBlockedKey = openRunBlockedKeyOf(event);
   const { parent, replays } = lineageOf(event, events);
   const when = (row: TriggerEventRead) => {
     const at = parseServerTime(row.created_at);
@@ -55,65 +67,56 @@ export function TriggerEventDetail({
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <div className="flex items-center gap-2">
-            <TriggerEventStateBadge event={event} />
+            <TriggerEventReceiptBadge />
             {time !== null && (
               <span className="font-medium">
                 {formatDateTime(time, i18n.language)}
               </span>
             )}
           </div>
-          {errorKey && (
+          <p className="text-sm text-muted-foreground">
+            {t("triggers.events.receiptHint")}
+          </p>
+          <TriggerEventStateBadge event={event} />
+          {(errorDetail || errorKey) && (
             <p className="text-sm text-muted-foreground">
-              {t(errorKey)}{" "}
-              <code className="rounded bg-muted px-1 text-xs">
-                {event.error}
-              </code>
+              {errorDetail || (errorKey ? t(errorKey) : null)}{" "}
+              {event.error && (
+                <code className="rounded bg-muted px-1 text-xs">
+                  {event.error}
+                </code>
+              )}
+            </p>
+          )}
+          {deliveryError && (
+            <p
+              className="text-sm text-destructive"
+              data-testid="trigger-event-delivery-error"
+            >
+              {t("triggers.events.whatsapp.failed")}. {deliveryError}
             </p>
           )}
         </div>
         <div className="flex gap-2">
-          <Button
+          <BlockableButton
             variant="outline"
             size="sm"
-            disabled={!event.job_id}
+            blockedReason={openRunBlockedKey ? t(openRunBlockedKey) : undefined}
             onClick={() => onOpenRun(event)}
             data-testid="trigger-event-open-run"
           >
             {t("triggers.events.openRun")}
-          </Button>
+          </BlockableButton>
           {replay && (
-            <ShadTooltip
-              content={
-                replay.blockedReason
-                  ? t(blockedReasonKey(replay.blockedReason))
-                  : undefined
-              }
+            <BlockableButton
+              size="sm"
+              blockedReason={replayBlockedReason}
+              loading={replaying}
+              onClick={() => onReplay(event)}
+              data-testid="trigger-event-replay"
             >
-              <Button
-                size="sm"
-                aria-disabled={replay.blockedReason ? true : undefined}
-                aria-describedby={
-                  replay.blockedReason ? replayReasonId : undefined
-                }
-                className={
-                  replay.blockedReason
-                    ? "cursor-not-allowed opacity-50 aria-disabled:pointer-events-auto"
-                    : ""
-                }
-                loading={replaying}
-                onClick={() => {
-                  if (!replay.blockedReason) onReplay(event);
-                }}
-                data-testid="trigger-event-replay"
-              >
-                {t("triggers.actions.replay")}
-                {replay.blockedReason && (
-                  <span id={replayReasonId} className="sr-only">
-                    {t(blockedReasonKey(replay.blockedReason))}
-                  </span>
-                )}
-              </Button>
-            </ShadTooltip>
+              {t("triggers.actions.replay")}
+            </BlockableButton>
           )}
         </div>
       </div>
@@ -146,15 +149,7 @@ export function TriggerEventDetail({
 
       <div className="flex flex-col gap-2">
         <h3 className="text-sm font-medium">{t("triggers.events.payload")}</h3>
-        {/* Wraps instead of scrolling: a scroll box of its own would need a
-            tab stop, and no role IBM accepts on a tab stop fits read-only
-            text. The detail pane scrolls a long payload instead. */}
-        <pre
-          className="whitespace-pre-wrap break-all rounded-md border bg-muted p-3 font-mono text-xs"
-          data-testid="trigger-event-payload"
-        >
-          {JSON.stringify(event.payload, null, 2)}
-        </pre>
+        <TriggerPayloadTree key={event.id} payload={event.payload} />
         <p className="text-xs text-muted-foreground">
           {t("triggers.events.payloadNote")}
         </p>
@@ -186,17 +181,19 @@ export function TriggerEventDetail({
               )}
             </li>
           )}
-          <li className="flex items-center gap-2">
+          <li className="flex flex-wrap items-center gap-2">
             <span className="font-medium">
               {t("triggers.events.thisEvent")}
             </span>
+            <TriggerEventReceiptBadge />
             <TriggerEventStateBadge event={event} />
           </li>
           {replays.map((child) => (
-            <li key={child.id} className="flex items-center gap-2">
+            <li key={child.id} className="flex flex-wrap items-center gap-2">
               <span className="text-muted-foreground">
                 {t("triggers.events.replayAt", { time: when(child) })}
               </span>
+              <TriggerEventReceiptBadge />
               <TriggerEventStateBadge event={child} />
               <button
                 type="button"

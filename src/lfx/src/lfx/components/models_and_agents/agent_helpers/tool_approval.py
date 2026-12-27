@@ -46,7 +46,9 @@ class ToolApprovalMixin:
         except Exception:  # noqa: BLE001
             store = None
         store = store or default_checkpoint_store()
-        return JobCheckpointSaver(thread_id, store.save_blob, store.load_blob)
+        # Only a resume continues the stored thread: a Loop body runs this Agent again under the same run id.
+        resume = self._has_candidate_decision(thread_id)
+        return JobCheckpointSaver(thread_id, store.save_blob, store.load_blob, resume=resume)
 
     def _gated_interrupt_on(self) -> dict[str, dict[str, Any]]:
         """Gate connected tools by the decisions selected on each tool's Actions row.

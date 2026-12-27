@@ -66,6 +66,29 @@ describe("useGetConfig", () => {
     },
   );
 
+  it.each([
+    [10, 10 * 1024 * 1024],
+    [undefined, 100 * 1024 * 1024],
+  ])(
+    "stores the public upload limit %p as %p bytes",
+    async (publicLimit, expected) => {
+      mockApiGet.mockResolvedValue({
+        data: {
+          type: "public",
+          max_file_size_upload: 100,
+          public_max_file_size_upload: publicLimit,
+        },
+      });
+
+      renderHook(() => useGetConfig());
+      await act(async () => {
+        await mockQueryFn?.();
+      });
+
+      expect(useUtilityStore.getState().publicMaxFileSizeUpload).toBe(expected);
+    },
+  );
+
   it("stores component-policy and catalog flags from public config", async () => {
     mockApiGet.mockResolvedValue({
       data: {

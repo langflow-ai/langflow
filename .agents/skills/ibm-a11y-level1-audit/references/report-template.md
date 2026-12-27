@@ -40,13 +40,12 @@ For each fixed finding:
 Commands run:
 
 ```bash
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<spec> --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<spec> --project=chromium --workers=5)
 ```
 
 - Specs updated: [list or none]
 - Baselines added/changed: [list or none]
-- HTML report: `coverage/accessibility-reports/index.html` (if generated)
+- HTML report: `src/frontend/coverage/accessibility-reports/index.html` (if generated)
 
 ## Remaining risk
 
