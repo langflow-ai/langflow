@@ -694,6 +694,51 @@ def test_process_flow_grouped_loop_uses_output_proxy_when_internal_edges_are_cyc
     }
 
 
+def test_process_flow_nested_groups_deep_copies_once_and_preserves_input(monkeypatch):
+    import copy
+
+    leaf_node = {
+        "id": "leaf-1",
+        "data": {"id": "leaf-1", "type": "ChatInput", "node": {"template": {}, "outputs": []}},
+    }
+
+    def wrap_group(group_id: str, child_node: dict) -> dict:
+        return {
+            "id": group_id,
+            "data": {
+                "id": group_id,
+                "type": "GroupNode",
+                "node": {
+                    "template": {},
+                    "outputs": [],
+                    "flow": {"data": {"nodes": [child_node], "edges": []}},
+                },
+            },
+        }
+
+    nested_flow = {
+        "nodes": [wrap_group("group-1", wrap_group("group-2", wrap_group("group-3", leaf_node)))],
+        "edges": [],
+    }
+    original_snapshot = copy.deepcopy(nested_flow)
+
+    real_deepcopy = copy.deepcopy
+    deepcopy_calls = 0
+
+    def counting_deepcopy(obj, memo=None):
+        nonlocal deepcopy_calls
+        deepcopy_calls += 1
+        return real_deepcopy(obj, memo)
+
+    monkeypatch.setattr("lfx.graph.graph.utils.copy.deepcopy", counting_deepcopy)
+
+    processed = process_flow(nested_flow)
+
+    assert [node["id"] for node in processed["nodes"]] == ["leaf-1"]
+    assert nested_flow == original_snapshot
+    assert deepcopy_calls == 1
+
+
 def test_add_nodes_and_edges_recomputes_grouped_loop_cycles_after_processing(monkeypatch):
     loop_id = "LoopComponent-loop"
     converter_id = "TypeConverterComponent-converter"
