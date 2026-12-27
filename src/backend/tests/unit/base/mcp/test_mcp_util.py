@@ -3506,6 +3506,64 @@ class TestMCPNumberArguments:
         assert client.run_tool.await_args.kwargs["arguments"]["confirmed"] is False
 
 
+@pytest.mark.parametrize("form", ["anyOf", "type"])
+class TestMCPMixedNumberArguments:
+    @staticmethod
+    def _schema(form, kinds):
+        prop = {form: [{"type": kind} for kind in kinds] if form == "anyOf" else kinds}
+        return util.create_input_schema_from_json_schema(
+            {"type": "object", "properties": {"amount": prop}, "required": ["amount"]}
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "kinds",
+        [
+            ["number", "boolean"],
+            ["boolean", "number"],
+            ["null", "number", "boolean"],
+            ["boolean", "number", "null"],
+        ],
+    )
+    async def test_preserves_both_alternatives(self, form, kinds):
+        from lfx.inputs.inputs import BoolInput, FloatInput
+        from lfx.io.schema import schema_to_langflow_inputs
+
+        schema = self._schema(form, kinds)
+        client = AsyncMock(spec=MCPStdioClient)
+        client.run_tool.return_value = "ok"
+        tool = util.create_tool_coroutine("quote", schema, client)
+        for value in (True, False, 0, 1, -1.25):
+            client.run_tool.reset_mock()
+            await tool(amount=value)
+            client.run_tool.assert_awaited_once_with("quote", arguments={"amount": value})
+            sent = client.run_tool.await_args.kwargs["arguments"]["amount"]
+            if isinstance(value, bool):
+                assert sent is value
+            else:
+                assert isinstance(sent, float)
+
+        alternatives = schema.model_json_schema()["properties"]["amount"]["anyOf"]
+        assert {item["type"] for item in alternatives} == set(kinds)
+        widget = BoolInput if kinds[0] == "boolean" else FloatInput
+        assert isinstance(schema_to_langflow_inputs(schema)[0], widget)
+
+        client.run_tool.reset_mock()
+        with pytest.raises(ValueError, match=r"number.*boolean"):
+            await tool(amount="invalid")
+        client.run_tool.assert_not_called()
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("other", ["null", "string"])
+    async def test_does_not_infer_a_boolean_alternative(self, form, other):
+        schema = self._schema(form, ["number", other])
+        client = AsyncMock(spec=MCPStdioClient)
+        tool = util.create_tool_coroutine("quote", schema, client)
+        with pytest.raises(ValueError, match="expects number"):
+            await tool(amount=True)
+        client.run_tool.assert_not_called()
+
+
 class TestSnakeToCamelConversion:
     """Test the _snake_to_camel function from json_schema module."""
 
