@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-import pytest
 import requests
 from lfx_bettertoken import BetterTokenModelComponent
 from lfx_bettertoken.components.bettertoken.bettertoken import BETTERTOKEN_BASE_URL, DEFAULT_MODELS
