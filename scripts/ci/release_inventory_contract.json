@@ -99,6 +99,7 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-bowmark",
         "lfx-serpingapi",
         "lfx-serply",
         "lfx-valkey"
@@ -249,6 +250,7 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-bowmark",
         "lfx-serpingapi",
         "lfx-serply",
         "lfx-valkey"
@@ -263,6 +265,7 @@
         "lfx-firecrawl",
         "lfx-nextplaid",
         "lfx-paddle",
+        "lfx-bowmark",
         "lfx-serpingapi",
         "lfx-serply",
         "lfx-valkey"
@@ -273,6 +276,7 @@
           "lfx-anthropic",
           "lfx-arxiv",
           "lfx-azure",
+          "lfx-bowmark",
           "lfx-cohere",
           "lfx-confluence",
           "lfx-confluent",
