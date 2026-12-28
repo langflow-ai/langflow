@@ -266,7 +266,6 @@ jobs:
     uses: ./.github/workflows/python_test.yml
     with:
       python-versions: '["3.11", "3.12", "3.13", "3.14"]'
-      run-experimental: false
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:
@@ -338,10 +337,14 @@ jobs:
       nightly_tag: langflowai/langflow:${{ needs.create-nightly-tag.outputs.release_tag }}
     secrets: inherit
 
+  # Temporarily disabled: the webhook in LANGFLOW_ENG_SLACK_WEBHOOK_URL returns 404 (no_service),
+  # which failed this job and marked otherwise good nightlies as failed.
+  # To turn it back on, update that secret and restore this condition:
+  #   if: ${{ github.repository == 'langflow-ai/langflow' && !inputs.skip_slack && always() }}
   slack-notification:
     name: Send Slack Notification
     needs: [validate-inputs, create-nightly-tag, frontend-tests-linux, frontend-tests-windows, backend-unit-tests, stress-tests, release-nightly-build, db-migration-validation]
-    if: ${{ github.repository == 'langflow-ai/langflow' && !inputs.skip_slack && always() }}
+    if: false
     runs-on: ubuntu-latest
     steps:
       - name: Send failure notification to Slack
@@ -486,12 +489,10 @@ jobs:
 
   backend-unit-tests-experimental:
     if: github.repository == 'langflow-ai/langflow' && !inputs.skip_backend_tests
-    name: Run Experimental Python 3.15 Backend Unit Tests
+    name: Run Backend Unit Tests (Python 3.15)
     needs: [resolve-release-branch, create-nightly-tag]
-    uses: ./.github/workflows/python_test.yml
+    uses: ./.github/workflows/python_test_experimental.yml
     with:
-      run-stable: false
-      run-experimental: true
       runs-on: ${{ inputs['runs_on'] || github.event.inputs['runs_on'] || 'ubuntu-latest' }}
       ref: ${{ needs.resolve-release-branch.outputs.branch }}
     secrets:
