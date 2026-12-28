@@ -13,11 +13,13 @@ import i18n, { loadLanguage } from "./i18n";
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach((lang) => {
-      if (i18n.hasResourceBundle(lang, "translation")) {
-        i18n.removeResourceBundle(lang, "translation");
-      }
-    });
+    ["fr", "ja", "ko", "es", "de", "pt", "tr", "vi", "zh-Hans"].forEach(
+      (lang) => {
+        if (i18n.hasResourceBundle(lang, "translation")) {
+          i18n.removeResourceBundle(lang, "translation");
+        }
+      },
+    );
   });
 
   it("does not call addResourceBundle for 'en' (already statically loaded)", async () => {
@@ -83,4 +85,25 @@ describe("Turkish locale", () => {
       expect(document.documentElement.lang).toBe(expected);
     },
   );
+});
+
+describe("Vietnamese locale", () => {
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+  });
+
+  it("loads Vietnamese for a stored regional preference", async () => {
+    localStorage.setItem("languagePreference", "vi-VN");
+    jest.isolateModules(() => {
+      const { detectedLang } = require("./i18n");
+      expect(detectedLang).toBe("vi");
+    });
+    await loadLanguage("vi");
+    expect(i18n.t("settings.saveButton", { lng: "vi" })).toBe("Lưu");
+    for (const count of [1, 3]) {
+      expect(i18n.t("chat.deleteSessionsCount", { lng: "vi", count })).toBe(
+        `Xóa ${count} phiên`,
+      );
+    }
+  });
 });

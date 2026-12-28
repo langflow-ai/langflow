@@ -33,6 +33,7 @@ export const DEFAULT_LOCALES = [
   "ko",
   "pt",
   "tr",
+  "vi",
   "zh-Hans",
 ];
 const PLURAL_SUFFIXES = ["_zero", "_one", "_two", "_few", "_many", "_other"];

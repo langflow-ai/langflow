@@ -9,6 +9,7 @@ import ja from "@/locales/ja.json";
 import ko from "@/locales/ko.json";
 import pt from "@/locales/pt.json";
 import tr from "@/locales/tr.json";
+import vi from "@/locales/vi.json";
 import zh from "@/locales/zh-Hans.json";
 import FlowList from "../FlowList";
 import { Failure } from "../RunCheck";
@@ -25,6 +26,7 @@ const locales = [
   ["ko", ko, "배포: deployment-1 · 트리거: trigger-1"],
   ["pt", pt, "Implantações: deployment-1 · Gatilhos: trigger-1"],
   ["tr", tr, "Dağıtımlar: deployment-1 · Tetikleyiciler: trigger-1"],
+  ["vi", vi, "Bản triển khai: deployment-1 · Trình kích hoạt: trigger-1"],
   ["zh-Hans", zh, "部署：deployment-1 · 触发器：trigger-1"],
 ] as const;
 
