@@ -5,8 +5,10 @@ from twelvelabs import TwelveLabs
 
 
 class TwelveLabsTextEmbeddings(Embeddings):
-    def __init__(self, api_key: str, model: str) -> None:
+    def __init__(self, api_key: str, model: str, *, request_timeout: float | None = None) -> None:
         self.client = TwelveLabs(api_key=api_key)
+        if request_timeout:
+            self.client._client.timeout = request_timeout  # noqa: SLF001
         self.model = model
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
@@ -53,4 +55,4 @@ class TwelveLabsTextEmbeddingsComponent(LCEmbeddingsModel):
     ]
 
     def build_embeddings(self) -> Embeddings:
-        return TwelveLabsTextEmbeddings(api_key=self.api_key, model=self.model)
+        return TwelveLabsTextEmbeddings(api_key=self.api_key, model=self.model, request_timeout=self.request_timeout)

@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 pytest.importorskip("lfx_bundles")
@@ -388,13 +389,25 @@ class TestTwelveLabsEmbeddings:
                 embeddings.embed_query(video)
 
     def test_video_task_that_never_ends_times_out(self, video):
+        clock = SimpleNamespace(now=0.0)
+
+        def spend(seconds):
+            clock.now += seconds
+
+        def slow_answer(**_):
+            assert clock.now < 1200, "polled past the limit"
+            spend(3)
+            return embedding_task("processing")
+
         with (
             patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client,
-            patch("lfx_bundles.twelvelabs.video_embeddings.time.sleep") as sleep,
+            patch(
+                "lfx_bundles.twelvelabs.video_embeddings.time",
+                SimpleNamespace(monotonic=lambda: clock.now, sleep=spend),
+            ),
         ):
-            sleep.side_effect = [None] * 240 + [AssertionError("polled past the limit")]
             client.return_value.embed.task.create.return_value.id = "task-id"
-            client.return_value.embed.task.retrieve.return_value = embedding_task("processing")
+            client.return_value.embed.task.retrieve.side_effect = slow_answer
             embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
 
             with pytest.raises(TimeoutError, match="task-id did not finish within 1200 seconds"):
@@ -426,12 +439,23 @@ class TestTwelveLabsEmbeddings:
             with pytest.raises(ValueError, match="No embeddings were generated"):
                 embeddings.embed_documents([video])
 
-    @pytest.mark.parametrize(("inputs", "expected"), [({"request_timeout": 30}, 30), ({}, None)])
-    def test_request_timeout_reaches_every_request(self, video, inputs, expected):
-        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
-            tasks = client.return_value.embed.task
-            tasks.retrieve.return_value = embedding_task("ready", ("video", [1.0]))
-            TwelveLabsVideoEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query(video)
+    @pytest.mark.parametrize(("inputs", "expected"), [({"request_timeout": 30}, 30), ({}, 600)])
+    def test_request_timeout_reaches_every_request_of_the_sdk(self, video, monkeypatch, inputs, expected):
+        sent = []
 
-        assert tasks.create.call_args.kwargs.get("timeout") == expected
-        assert tasks.retrieve.call_args.kwargs.get("timeout") == expected
+        def answer(_transport, request):
+            sent.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+            embedding = {"segments": [{"embedding_scope": "video", "float": [1.0]}]}
+            task = {"_id": "task-id", "model_name": "marengo3.0", "status": "ready"}
+            return httpx.Response(200, json={**task, "text_embedding": embedding, "video_embedding": embedding})
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+        TwelveLabsTextEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query("a cat")
+        TwelveLabsVideoEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query(video)
+
+        assert sent == [
+            ("POST", "/v1.3/embed", expected),
+            ("POST", "/v1.3/embed/tasks", expected),
+            ("GET", "/v1.3/embed/tasks/task-id", expected),  # create() reads the new task back
+            ("GET", "/v1.3/embed/tasks/task-id", expected),
+        ]

@@ -20,28 +20,30 @@ class TwelveLabsVideoEmbeddings(Embeddings):
         request_timeout: int | None = None,
     ) -> None:
         self.client = TwelveLabs(api_key=api_key)
+        if request_timeout:
+            # Set for the whole client: create() reads the new task back without the timeout it was given.
+            self.client._client.timeout = request_timeout  # noqa: SLF001
         self.model_name = model_name
         self.scope_ids = scope_ids
-        # The SDK takes a timeout per request and has a default of its own.
-        self.request_options: dict[str, Any] = {"timeout": request_timeout} if request_timeout else {}
 
-    def _wait_for_task_completion(self, task_id: str, max_retries: int = 240, sleep_time: int = 5) -> Any:
+    def _wait_for_task_completion(self, task_id: str, timeout: int = 1200, sleep_time: int = 5) -> Any:
         """Wait for task completion with timeout.
 
-        Polls the task status until completion or timeout.
+        Polls the task status until completion or until `timeout` seconds have passed.
         """
-        for _ in range(max_retries):
-            result = self.client.embed.task.retrieve(id=task_id, **self.request_options)
+        deadline = time.monotonic() + timeout
+        while True:
+            result = self.client.embed.task.retrieve(id=task_id)
             if result.status == "ready":
                 return result
             if result.status in {"failed", "error"}:
                 reason = getattr(result.video_embedding, "error_message", None) or "Unknown error"
                 error_msg = f"Video embedding task {task_id} failed: {reason}"
                 raise RuntimeError(error_msg)
+            if time.monotonic() + sleep_time >= deadline:
+                timeout_msg = f"Video embedding task {task_id} did not finish within {timeout} seconds"
+                raise TimeoutError(timeout_msg)
             time.sleep(sleep_time)
-
-        timeout_msg = f"Video embedding task {task_id} did not finish within {max_retries * sleep_time} seconds"
-        raise TimeoutError(timeout_msg)
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
         embeddings: list[list[float]] = []
@@ -81,7 +83,6 @@ class TwelveLabsVideoEmbeddings(Embeddings):
                 model_name=self.model_name,
                 video_file=video_file,
                 video_embedding_scopes=["video", "clip"],
-                **self.request_options,
             )
 
         result = self._wait_for_task_completion(task.id)
