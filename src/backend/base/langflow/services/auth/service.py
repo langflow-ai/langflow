@@ -23,7 +23,12 @@ from lfx.services.settings.constants import DEFAULT_SUPERUSER, LEGACY_DEFAULT_SU
 from sqlalchemy.exc import IntegrityError
 
 from langflow.helpers.user import get_user_by_flow_id_or_endpoint_name
-from langflow.services.auth.constants import AUTO_LOGIN_ERROR, AUTO_LOGIN_SESSION_WARNING, AUTO_LOGIN_WARNING
+from langflow.services.auth.constants import (
+    AUTO_LOGIN_ERROR,
+    AUTO_LOGIN_SESSION_CLAIM,
+    AUTO_LOGIN_SESSION_WARNING,
+    AUTO_LOGIN_WARNING,
+)
 from langflow.services.auth.context import (
     AUTH_METHOD_AUTO_LOGIN,
     AUTH_METHOD_EXTERNAL,
@@ -595,7 +600,11 @@ class AuthService(BaseAuthService):
             msg = "User account is inactive"
             raise InactiveUserError(msg)
 
-        set_current_auth_context(AuthCredentialContext(method=AUTH_METHOD_JWT))
+        set_current_auth_context(
+            AuthCredentialContext(
+                method=AUTH_METHOD_JWT, auto_login_session=payload.get(AUTO_LOGIN_SESSION_CLAIM) is True
+            )
+        )
         return user
 
     async def _authenticate_with_external_token(self, token: str, db: AsyncSession) -> User | None:
@@ -1621,7 +1630,7 @@ class AuthService(BaseAuthService):
         # seamless via refresh, but a leaked token is now bounded by
         # ACCESS_TOKEN_EXPIRE_SECONDS instead of a year.
         logger.warning(AUTO_LOGIN_SESSION_WARNING)
-        tokens = await self.create_user_tokens(user_id=super_user.id, db=db, update_last_login=True)
+        tokens = await self._start_login_session(super_user.id, db, update_last_login=True, auto_login=True)
         return super_user.id, tokens
 
     def create_user_api_key(self, user_id: UUID) -> dict:
@@ -1660,12 +1669,18 @@ class AuthService(BaseAuthService):
             return UUID(int=0)
 
     async def create_user_tokens(self, user_id: UUID, db: AsyncSession, *, update_last_login: bool = False) -> dict:
+        return await self._start_login_session(user_id, db, update_last_login=update_last_login, auto_login=False)
+
+    async def _start_login_session(
+        self, user_id: UUID, db: AsyncSession, *, update_last_login: bool, auto_login: bool
+    ) -> dict:
+        """Register a native login session and issue its first token pair."""
         user = await get_user_by_id(db, user_id)
         if user is None or not user.is_active:
             raise HTTPException(status_code=401, detail="User account is inactive or no longer exists")
         session_version = user.session_version
         session_id = secrets.token_urlsafe(32)
-        tokens = self._create_session_tokens(user_id, session_id, session_version)
+        tokens = self._create_session_tokens(user_id, session_id, session_version, auto_login=auto_login)
         expires_at = datetime.now(timezone.utc) + timedelta(
             seconds=self.settings.auth_settings.REFRESH_TOKEN_EXPIRE_SECONDS
         )
@@ -1677,13 +1692,19 @@ class AuthService(BaseAuthService):
             await update_user_last_login_at(user_id, db)
         return tokens
 
-    def _create_session_tokens(self, user_id: UUID, session_id: str, session_version: str | None) -> dict:
-        """Issue a token pair belonging to one native login session."""
+    def _create_session_tokens(
+        self, user_id: UUID, session_id: str, session_version: str | None, *, auto_login: bool
+    ) -> dict:
+        """Issue a token pair belonging to one native login session.
+
+        Both tokens of an auto-login session say so, because a refresh sees only the refresh token.
+        """
         settings_service = self.settings
+        origin_claims = {AUTO_LOGIN_SESSION_CLAIM: True} if auto_login else {}
 
         access_token_expires = timedelta(seconds=settings_service.auth_settings.ACCESS_TOKEN_EXPIRE_SECONDS)
         access_token = self.create_token(
-            data={"sub": str(user_id), "type": "access", "session_version": session_version},
+            data={"sub": str(user_id), "type": "access", "session_version": session_version, **origin_claims},
             expires_delta=access_token_expires,
         )
 
@@ -1695,6 +1716,7 @@ class AuthService(BaseAuthService):
                 "jti": secrets.token_urlsafe(32),
                 "sid": session_id,
                 "session_version": session_version,
+                **origin_claims,
             },
             expires_delta=refresh_token_expires,
         )
@@ -1746,7 +1768,12 @@ class AuthService(BaseAuthService):
             if payload.get("session_version") != user_exists.session_version:
                 raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
-            tokens = self._create_session_tokens(user_id, session_id, user_exists.session_version)
+            tokens = self._create_session_tokens(
+                user_id,
+                session_id,
+                user_exists.session_version,
+                auto_login=payload.get(AUTO_LOGIN_SESSION_CLAIM) is True,
+            )
             # Compute this upper bound after minting to cover the replacement's
             # full lifetime, including when the configured TTL changes.
             expires_at = max(

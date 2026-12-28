@@ -8,7 +8,7 @@ from fastapi import status
 from httpx import AsyncClient
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
-from langflow.services.deps import session_scope
+from langflow.services.deps import get_settings_service, session_scope
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from sqlmodel import col, select
 
@@ -142,6 +142,46 @@ async def test_should_refuse_a_deletion_request_made_with_an_api_key(client: Asy
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert response.headers["X-Langflow-Error-Code"] == "interactive_login_required"
+
+
+@pytest.mark.usefixtures("feature_on", "active_super_user")
+@pytest.mark.parametrize("refreshed", [False, True], ids=["new-session", "refreshed-session"])
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [("GET", "data-export"), ("POST", "deletion-request"), ("DELETE", "deletion-request")],
+)
+async def test_should_refuse_an_auto_login_session(
+    client: AsyncClient, monkeypatch, method: str, path: str, *, refreshed: bool
+):
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", True)
+    client.cookies.clear()
+    signed_in = await client.get("api/v1/auto_login")
+    assert signed_in.status_code == status.HTTP_200_OK, signed_in.text
+    if refreshed:
+        renewed = await client.post("api/v1/refresh")
+        assert renewed.status_code == status.HTTP_200_OK, renewed.text
+
+    response = await client.request(method, f"api/v1/users/me/{path}")
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert response.headers["X-Langflow-Error-Code"] == "interactive_login_required"
+
+
+@pytest.mark.usefixtures("feature_on")
+async def test_should_accept_a_password_login_while_auto_login_is_on(
+    client: AsyncClient, logged_in_headers_super_user, monkeypatch
+):
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", True)
+    _, headers = await _new_user(client, logged_in_headers_super_user, f"typed-{uuid4().hex[:8]}")
+    client.cookies.clear()
+
+    exported = await client.get("api/v1/users/me/data-export", headers=headers)
+    asked = await client.post("api/v1/users/me/deletion-request", headers=headers)
+    withdrawn = await client.delete("api/v1/users/me/deletion-request", headers=headers)
+
+    assert exported.status_code == status.HTTP_200_OK, exported.text
+    assert asked.status_code == status.HTTP_201_CREATED, asked.text
+    assert withdrawn.status_code == status.HTTP_200_OK, withdrawn.text
 
 
 @pytest.mark.usefixtures("feature_on")

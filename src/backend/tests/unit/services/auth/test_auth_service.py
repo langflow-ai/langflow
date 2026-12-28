@@ -439,6 +439,40 @@ async def test_auto_login_longterm_token_is_short_lived_with_refresh(
 
 
 @pytest.mark.anyio
+@pytest.mark.parametrize("auto_login", [True, False], ids=["auto-login", "password-login"])
+async def test_auth_context_tells_an_auto_login_session_from_a_password_login(
+    auth_service: AuthService, auth_settings: AuthSettings, *, auto_login: bool
+):
+    """Both sessions authenticate as "jwt"; only the auto-login one says that nobody signed in."""
+    auth_settings.AUTO_LOGIN = True
+    auth_settings.SUPERUSER = "admin"
+    superuser = _dummy_user(uuid4())
+    db = _login_session_db()
+
+    try:
+        with (
+            patch("langflow.services.auth.service.get_user_by_username", new=AsyncMock(return_value=superuser)),
+            patch("langflow.services.auth.service.get_user_by_id", new=AsyncMock(return_value=superuser)),
+            patch("langflow.services.auth.service.update_user_last_login_at", new=AsyncMock()),
+            patch("langflow.services.auth.service.register_refresh_session", new=AsyncMock(return_value=True)),
+        ):
+            if auto_login:
+                _, issued = await auth_service.create_user_longterm_token(db)
+            else:
+                issued = await auth_service.create_user_tokens(superuser.id, db)
+            refreshed = await auth_service.create_refresh_token(issued["refresh_token"], db)
+
+            for tokens in (issued, refreshed):
+                clear_current_auth_context()
+                await auth_service.get_current_user_from_access_token(tokens["access_token"], db)
+                context = get_current_auth_context()
+                assert context.method == AUTH_METHOD_JWT
+                assert context.auto_login_session is auto_login
+    finally:
+        clear_current_auth_context()
+
+
+@pytest.mark.anyio
 async def test_authenticate_with_credentials_auto_login_skip_empty_superuser_config_raises():
     """AUTO_LOGIN + skip_auth_auto_login with an empty SUPERUSER config rejects without a DB lookup.
 

@@ -11,3 +11,6 @@ AUTO_LOGIN_SESSION_WARNING = (
     "without credentials. Disable AUTO_LOGIN and create a real superuser for any "
     "non-local or shared deployment."
 )
+# Set on both tokens of a session that /auto_login issued. The JWT signature covers it, and a
+# refresh carries it over, so the session stays distinguishable from one a person signed in to.
+AUTO_LOGIN_SESSION_CLAIM = "auto_login"
