@@ -18,7 +18,7 @@ class MrscraperWebSearch(Component):
     """Search the web through the SDK."""
 
     display_name: str = "MrScraper Web Search"
-    description: str = "Search the web and return ranked results with titles, URLs, descriptions, and sources."
+    description: str = "Search the web and return titles, URLs, descriptions, and sources."
     name = "MrscraperWebSearch"
     icon: str = "MrScraper"
     documentation: str = "https://docs.mrscraper.com"

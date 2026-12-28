@@ -154,7 +154,7 @@ DESCRIPTIONS = {
     ),
     MrscraperScrapeBrand: "Extract a website's colors, typography, logos, and social links as JSON.",
     MrscraperScrapeJson: "Extract structured JSON from a page using a natural-language prompt.",
-    MrscraperWebSearch: "Search the web and return ranked results with titles, URLs, descriptions, and sources.",
+    MrscraperWebSearch: "Search the web and return titles, URLs, descriptions, and sources.",
 }
 
 
