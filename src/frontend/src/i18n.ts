@@ -6,6 +6,7 @@ const SUPPORTED_LANGUAGES = [
   "en",
   "de",
   "es",
+  "fa",
   "fr",
   "ja",
   "ko",
@@ -13,6 +14,9 @@ const SUPPORTED_LANGUAGES = [
   "tr",
   "zh-Hans",
 ] as const;
+
+/** Right-to-left locales that need `dir="rtl"` on the document. */
+const RTL_LANGUAGES: readonly string[] = ["fa"];
 
 const normalizeLanguage = (lang?: string | null): string => {
   if (!lang) return "en";
@@ -73,6 +77,7 @@ console.info = _consoleInfo;
  */
 const syncDocumentLanguage = (lang: string) => {
   document.documentElement.lang = lang;
+  document.documentElement.dir = RTL_LANGUAGES.includes(lang) ? "rtl" : "ltr";
 };
 
 syncDocumentLanguage(detectedLang);

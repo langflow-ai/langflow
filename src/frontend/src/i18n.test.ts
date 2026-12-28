@@ -13,7 +13,7 @@ import i18n, { loadLanguage } from "./i18n";
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach((lang) => {
+    ["fr", "ja", "ko", "es", "de", "pt", "tr", "fa", "zh-Hans"].forEach((lang) => {
       if (i18n.hasResourceBundle(lang, "translation")) {
         i18n.removeResourceBundle(lang, "translation");
       }
@@ -81,6 +81,39 @@ describe("Turkish locale", () => {
         expect(detectedLang).toBe(expected);
       });
       expect(document.documentElement.lang).toBe(expected);
+    },
+  );
+});
+
+describe("Persian locale", () => {
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+  });
+
+  it("loads the Persian bundle with translated strings", async () => {
+    await loadLanguage("fa");
+
+    expect(i18n.hasResourceBundle("fa", "translation")).toBe(true);
+    expect(i18n.t("settings.saveButton", { lng: "fa" })).toBe("ذخیره");
+  });
+
+  // detectedLang is computed once at import, so each case loads a fresh module.
+  it.each([
+    ["fa", "fa", "rtl"],
+    ["fa-IR", "fa", "rtl"],
+    ["fa-AF", "fa", "rtl"],
+    ["far", "en", "ltr"],
+  ])(
+    "maps a stored preference of %s to %s and sets <html lang> and dir",
+    (stored, expected, expectedDir) => {
+      localStorage.setItem("languagePreference", stored);
+
+      jest.isolateModules(() => {
+        const { detectedLang } = require("./i18n");
+        expect(detectedLang).toBe(expected);
+      });
+      expect(document.documentElement.lang).toBe(expected);
+      expect(document.documentElement.dir).toBe(expectedDir);
     },
   );
 });

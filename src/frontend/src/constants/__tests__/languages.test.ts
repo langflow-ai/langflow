@@ -12,6 +12,10 @@ describe("SUPPORTED_LANGUAGES", () => {
     expect(SUPPORTED_LANGUAGES).toContainEqual({ code: "tr", label: "Türkçe" });
   });
 
+  it("offers Persian as فارسی", () => {
+    expect(SUPPORTED_LANGUAGES).toContainEqual({ code: "fa", label: "فارسی" });
+  });
+
   it("lists each language code once", () => {
     const codes = SUPPORTED_LANGUAGES.map((lang) => lang.code);
     expect(new Set(codes).size).toBe(codes.length);
