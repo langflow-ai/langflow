@@ -146,6 +146,7 @@ async def test_an_event_seen_on_both_transports_runs_once(
     try:
         await supervisor.reconcile()
         [socket] = await slack.wait_for_sockets(1)
+        await fx.wait_for_socket_app_ids(trigger_id)
         await socket.deliver(fx.load("message_channel"), envelope_id="env-1")
         assert await socket.wait_for_ack("env-1")
     finally:
@@ -193,6 +194,9 @@ async def test_socket_mode_hears_every_workspace_the_app_is_in_and_the_events_ap
     try:
         await supervisor.reconcile()
         [socket] = await slack.wait_for_sockets(1)
+        # The first request to an app is slow enough to stall the event loop. Let the socket finish
+        # opening first, so that stall can't use up the time the handshake is given.
+        await fx.wait_for_socket_app_ids(socket_mode)
         body = fx.raw(OTHER_WORKSPACE)
         assert (await client.post(URL, content=body, headers=fx.sign(body))).status_code == 202
         await socket.deliver(fx.load(OTHER_WORKSPACE), envelope_id="env-other")
