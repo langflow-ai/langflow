@@ -18,7 +18,7 @@ import {
 } from "@/customization/feature-flags";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
-import useSaveFlow from "@/hooks/flows/use-save-flow";
+import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useDocumentTitle } from "@/hooks/use-document-title";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useWebhookEvents } from "@/hooks/use-webhook-events";
@@ -138,7 +138,9 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
 
   const setOnFlowPage = useFlowStore((state) => state.setOnFlowPage);
   const navigate = useCustomNavigate();
-  const saveFlow = useSaveFlow();
+  // Leaving queues behind a save still in flight: sent alongside it, the leave
+  // save carried the same version token and was refused once that save landed.
+  const autoSaveFlow = useAutoSaveFlow();
 
   const flows = useFlowsManagerStore((state) => state.flows);
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
@@ -179,7 +181,7 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
       return;
     }
     void saveBeforeLeaving({
-      saveFlow,
+      saveFlow: () => autoSaveFlow.enqueue(),
       autoSaving,
       proceed: () => blocker.proceed?.(),
       reset: () => blocker.reset?.(),
