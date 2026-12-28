@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from typing import Any
 
 import pytest
 from lfx.mcp.server import client_scope
@@ -449,8 +451,14 @@ async def test_a_new_model_of_another_provider_starts_without_the_previous_key(
 ) -> None:
     from lfx.mcp.server import configure_component
 
+    refreshes: list[dict] = []
+
+    def refresh(request: Any) -> dict:
+        refreshes.append(deepcopy(request.json))
+        return {"template": deepcopy(request.json["template"])}
+
     fake.on("GET", f"/flows/{FLOW}", _flow_with_model(real_time_refresh=real_time_refresh))
-    fake.on("POST", "/custom_component/update", lambda request: {"template": request.json["template"]})
+    fake.on("POST", "/custom_component/update", refresh)
     fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
     async with client_scope(fake):
         await configure_component(FLOW, "M-1", params)
@@ -458,9 +466,10 @@ async def test_a_new_model_of_another_provider_starts_without_the_previous_key(
     saved = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]
     assert saved["model"]["value"] == params["model"]
     assert saved["api_key"]["value"] == expected
-    for request in fake.sent("POST", "/custom_component/update"):
-        if request.json["field"] == "model" and "api_key" not in params:
-            assert request.json["template"]["api_key"]["value"] == expected
+    model_refreshes = [body for body in refreshes if body["field"] == "model"]
+    assert len(model_refreshes) == int(real_time_refresh)
+    if "api_key" not in params:
+        assert all(body["template"]["api_key"]["value"] == expected for body in model_refreshes)
 
 
 async def test_a_flow_named_like_the_assistant_still_finds_its_own_runs(fake: FakeLangflow) -> None:

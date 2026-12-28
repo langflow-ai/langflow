@@ -5,7 +5,7 @@ from copy import deepcopy
 import pytest
 from lfx.graph.flow_builder import add_component, configure_component, empty_flow
 from lfx.graph.flow_builder.builder import load_local_registry
-from lfx.graph.flow_builder.component import drop_key_of_previous_provider
+from lfx.graph.flow_builder.component import leaves_provider_without_key
 from lfx.mcp.registry import describe_component
 
 
@@ -175,16 +175,29 @@ def test_a_decision_model_change_leaves_the_language_models_key_alone():
 @pytest.mark.parametrize(
     ("previous", "selected", "expected"),
     [
-        ([], OPENAI, "typed-key"),
-        ("gpt-4o", "gpt-4o-mini", "typed-key"),
-        (["gpt-4o"], ["gpt-4o-mini"], "typed-key"),
-        ("gpt-4o", "claude-opus-5", ""),
-        ("gpt-4o", "not-in-the-catalog", ""),
-        ("gpt-4o", '{"provider": "Anthropic", "name": "claude-opus-5"}', ""),
-        ([{"provider": "IBM watsonx.ai", "name": "a"}], [{"provider": "IBM WatsonX", "name": "b"}], "typed-key"),
+        ([], OPENAI, False),
+        ("gpt-4o", "gpt-4o-mini", False),
+        (["gpt-4o"], ["gpt-4o-mini"], False),
+        ("gpt-4o", "claude-opus-5", True),
+        ("gpt-4o", "not-in-the-catalog", True),
+        ("gpt-4o", '{"provider": "Anthropic", "name": "claude-opus-5"}', True),
+        ([{"provider": "IBM watsonx.ai", "name": "a"}], [{"provider": "IBM WatsonX", "name": "b"}], False),
     ],
 )
-def test_the_key_follows_the_provider_a_model_value_names(previous, selected, expected):
+def test_a_model_value_names_its_provider_in_any_accepted_form(previous, selected, expected):
     template = {"model": {"type": "model", "value": previous}, "api_key": {"value": "typed-key"}}
-    drop_key_of_previous_provider(template, {"model": selected})
-    assert template["api_key"]["value"] == expected
+    assert leaves_provider_without_key(template, {"model": selected}) is expected
+    assert template["api_key"]["value"] == "typed-key"
+
+
+def test_a_rejected_change_keeps_the_key_and_the_callers_params():
+    flow, component_id, template = component_flow("Agent")
+    configure_component(flow, component_id, {"model": OPENAI, "api_key": "openai-key"})
+
+    with pytest.raises(ValueError, match="nope"):
+        configure_component(flow, component_id, {"model": ANTHROPIC, "nope": 1})
+    assert template["api_key"]["value"] == "openai-key"
+
+    params = {"model": ANTHROPIC}
+    configure_component(flow, component_id, params)
+    assert list(params) == ["model"]

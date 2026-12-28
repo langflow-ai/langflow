@@ -427,17 +427,16 @@ def _selected_model_provider(selection: Any) -> str | None:
     return _canonical_provider_name(provider) if isinstance(provider, str) and provider else None
 
 
-def drop_key_of_previous_provider(template: dict, params: dict[str, Any]) -> None:
-    """Empty ``api_key`` if ``params`` move its model to another provider and bring no key.
+def leaves_provider_without_key(template: dict, params: dict[str, Any]) -> bool:
+    """Return whether ``params`` move a model to another provider and bring no ``api_key``.
 
-    Every provider's key uses this one field, but a key belongs to the provider
-    it was entered for (LE-3740). Call this before the new values are written: it
-    reads the current model from ``template``. A key entered before the first
-    model stays, and a decision model has no key field of its own.
+    Every provider's key uses that one field, but a key belongs to the provider
+    it was entered for (LE-3740), so the caller empties it. Ask before the new
+    values are written: the current model is read from ``template``. A key entered
+    before the first model stays, and a decision model has no key field of its own.
     """
-    key_field = template.get("api_key")
-    if "api_key" in params or not isinstance(key_field, dict):
-        return
+    if "api_key" in params or not isinstance(template.get("api_key"), dict):
+        return False
     for name, selected in params.items():
         field = template.get(name)
         if not isinstance(field, dict) or field.get("type") != "model" or field.get("model_type") == "decision":
@@ -446,8 +445,8 @@ def drop_key_of_previous_provider(template: dict, params: dict[str, Any]) -> Non
             continue
         previous_provider = _selected_model_provider(field["value"])
         if previous_provider is None or previous_provider != _selected_model_provider(selected):
-            key_field["value"] = ""
-            key_field["load_from_db"] = False
+            return True
+    return False
 
 
 def configure_component(
@@ -567,8 +566,8 @@ def configure_component(
     params.update(normalized_params)
     for key, options in resolved_options.items():
         template[key]["options"] = options
-    if not keep_api_key:
-        drop_key_of_previous_provider(template, normalized_params)
+    if not keep_api_key and leaves_provider_without_key(template, normalized_params):
+        normalized_params["api_key"] = ""
     for key, value in normalized_params.items():
         template[key]["value"] = value
         # Values supplied through the configure API are explicit literals, just
