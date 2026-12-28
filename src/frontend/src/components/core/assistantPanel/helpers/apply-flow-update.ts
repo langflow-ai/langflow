@@ -139,6 +139,23 @@ export function applyFlowUpdate(
             const data = node.data as Record<string, unknown>;
             const innerNode = (data?.node ?? {}) as Record<string, unknown>;
             const tpl = (innerNode?.template ?? {}) as Record<string, unknown>;
+            // A prompt's {variables} add and remove inputs; the backend sends its
+            // resulting template, which already holds the configured values.
+            if (isPlainObject(event.template)) {
+              return {
+                ...node,
+                data: {
+                  ...data,
+                  node: {
+                    ...innerNode,
+                    template: event.template,
+                    ...(isPlainObject(event.custom_fields)
+                      ? { custom_fields: event.custom_fields }
+                      : {}),
+                  },
+                },
+              } as never;
+            }
             return {
               ...node,
               data: {
@@ -165,7 +182,8 @@ export function applyFlowUpdate(
             } as never;
           }),
         );
-        if (Array.isArray(event.outputs)) updateNodeInternals(compId);
+        if (Array.isArray(event.outputs) || isPlainObject(event.template))
+          updateNodeInternals(compId);
       }
       break;
     }

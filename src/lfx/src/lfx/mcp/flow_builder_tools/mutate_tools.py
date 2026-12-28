@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    prompt_fields_to_sync,
     validate_router_mode_update,
 )
 from lfx.graph.flow_builder.component import (
@@ -539,6 +540,7 @@ class ConfigureComponent(Component):
                                 if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
                                 else {}
                             ),
+                            **_prompt_canvas_fields(node, remaining),
                         )
                     except (ValueError, KeyError) as e:
                         logger.warning("configure_component (non-text remainder) failed: %s", e)
@@ -570,12 +572,23 @@ class ConfigureComponent(Component):
                     if node["data"].get("type") == "SmartRouter" and "outputs" in node["data"]["node"]
                     else {}
                 ),
+                **_prompt_canvas_fields(node, params),
             )
             summary = ", ".join(f"{k}={v!r}" for k, v in params.items())
             return Data(data={"text": f"Set {summary} on {self.component_id}", "configured": list(params.keys())})
         except (ValueError, KeyError) as e:
             logger.warning("configure_component failed: %s", e)
             return Data(data={"error": str(e)})
+
+
+def _prompt_canvas_fields(node: dict | None, params: dict) -> dict:
+    """The canvas sets only the configured values, so send the inputs a prompt's variables added or removed."""
+    if node is None:
+        return {}
+    node_data = node["data"]["node"]
+    if not prompt_fields_to_sync(node_data.get("template", {}), params):
+        return {}
+    return {"template": node_data["template"], "custom_fields": node_data.get("custom_fields") or {}}
 
 
 def _mirror_model_value_into_options(flow: dict, component_id: str, params: dict) -> None:

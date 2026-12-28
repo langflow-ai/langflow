@@ -102,6 +102,42 @@ describe("applyFlowUpdate — boundary validation", () => {
       expect(updated[0].data.node.outputs).toEqual(outputs);
       expect(noopUpdateNodeInternals).not.toHaveBeenCalled();
     });
+
+    it("gives a prompt the inputs its template variables need", () => {
+      const template = {
+        template: { type: "prompt", value: "Translate: {text}" },
+        text: { type: "str", input_types: ["Message"], value: "" },
+      };
+      applyFlowUpdate(
+        asEvent({
+          action: "configure",
+          component_id: "prompt",
+          params: { template: "Translate: {text}" },
+          template,
+          custom_fields: { template: ["text"] },
+        }),
+        asInternals(noopUpdateNodeInternals),
+      );
+      const updated = setNodes.mock.calls[0][0]([
+        {
+          id: "prompt",
+          data: {
+            node: {
+              custom_fields: {},
+              template: {
+                template: { type: "prompt", value: "" },
+                old: { type: "str", value: "" },
+              },
+            },
+          },
+        },
+      ]);
+      expect(updated[0].data.node.template).toEqual(template);
+      expect(updated[0].data.node.custom_fields).toEqual({
+        template: ["text"],
+      });
+      expect(noopUpdateNodeInternals).toHaveBeenCalledWith("prompt");
+    });
   });
 
   describe("set_flow", () => {
