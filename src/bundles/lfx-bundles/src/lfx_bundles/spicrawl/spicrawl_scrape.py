@@ -100,8 +100,8 @@ class SpicrawlScrapeComponent(Component):
             return self._error("Spicrawl API returned a scrape response without a status and content.")
         # Spicrawl answers 200 even when the site does not: that body is a block or error page.
         if status >= 400:  # noqa: PLR2004
-            message = f"{url} answered HTTP {status}: the site blocked the request or failed, so there is no content."
-            return self._error(message, url=url, status_code=status)
+            message = f"{url} answered HTTP {status}, so there is no page content."
+            return self._error(message, url=url, status_code=status, credits=body.get("credits"))
 
         page = Data(
             data={

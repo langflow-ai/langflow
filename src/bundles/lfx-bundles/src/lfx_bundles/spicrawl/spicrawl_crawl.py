@@ -68,7 +68,10 @@ class SpicrawlCrawlComponent(Component):
         MessageTextInput(
             name="include_paths",
             display_name="Include Paths",
-            info="Optional. Only crawl URLs whose path matches these patterns, comma-separated, such as /blog/*.",
+            info=(
+                "Optional. Only crawl URLs whose path matches these patterns, comma-separated, such as /blog/*. "
+                "The start URL is always crawled."
+            ),
             advanced=True,
         ),
         MessageTextInput(

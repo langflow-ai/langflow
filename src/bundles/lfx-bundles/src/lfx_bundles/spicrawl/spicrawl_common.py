@@ -114,6 +114,10 @@ def spicrawl_request(
         # The exception text is left out: for a malformed header it quotes the key.
         msg = f"Could not reach the Spicrawl API ({type(exc).__name__})."
         raise SpicrawlAPIError(msg, retryable=True) from exc
+    except ValueError as exc:
+        # A negative timeout, or a key with characters a header cannot carry. The text could quote the key.
+        msg = "Could not send the request: check that the API key was copied correctly and the timeout is positive."
+        raise SpicrawlAPIError(msg) from exc
     if not response.is_success:
         raise _problem(response, key)
     try:

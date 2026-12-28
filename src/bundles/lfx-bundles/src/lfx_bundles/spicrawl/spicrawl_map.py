@@ -54,7 +54,10 @@ class SpicrawlMapComponent(Component):
         MessageTextInput(
             name="include_paths",
             display_name="Include Paths",
-            info="Optional. Only return URLs whose path matches these patterns, comma-separated, such as /blog/*.",
+            info=(
+                "Optional. Only return URLs whose path matches these patterns, comma-separated, such as /blog/*. "
+                "The website URL itself is always returned."
+            ),
             advanced=True,
         ),
         MessageTextInput(

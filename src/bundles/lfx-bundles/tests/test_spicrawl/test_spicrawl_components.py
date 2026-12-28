@@ -127,6 +127,15 @@ class TestSpicrawlScrape:
         assert f"HTTP {target_status}" in data.data["error"]
         assert "Access denied" not in data.text
         assert "markdown" not in data.data
+        assert data.data["credits"] == 1
+
+    @pytest.mark.parametrize("values", [{"timeout": -1}, {"api_key": "clé-secrète"}])
+    def test_unsendable_request_is_an_error(self, values: dict[str, Any]) -> None:
+        # Not mocked: httpx itself refuses these before it opens a connection.
+        data = _make(SpicrawlScrapeComponent, url="https://example.com", **values).scrape_page()
+
+        assert "Could not send the request" in data.data["error"]
+        assert "secrète" not in data.text
 
     def test_bad_key_is_reported_and_redacted(self) -> None:
         response = _problem(401, "ERR::AUTH::INVALID_KEY", f"Unknown key {API_KEY}")
