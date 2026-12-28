@@ -413,10 +413,29 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
+def drop_key_of_previous_provider(template: dict, params: dict[str, Any]) -> None:
+    """Empty ``api_key`` if ``params`` move its model to another provider and bring no key.
+
+    Call it before the new values are written: it reads the current model from
+    ``template``. A decision model has no key field of its own.
+    """
+    if "api_key" in params or not isinstance(template.get("api_key"), dict):
+        return
+    for name, selected in params.items():
+        field = template.get(name)
+        if isinstance(field, dict) and field.get("type") == "model" and field.get("model_type") != "decision":
+            # Imported here: the provider catalog is heavy and only needed for a model change.
+            from lfx.base.models.unified_models import drop_previous_provider_key
+
+            drop_previous_provider_key(template, previous=field.get("value"), selected=_coerce_model_value(selected))
+
+
 def configure_component(
     flow: dict,
     component_id: str,
     params: dict[str, Any],
+    *,
+    keep_api_key: bool = False,
 ) -> None:
     """Set parameters on a component (pure version — no server calls).
 
@@ -436,6 +455,10 @@ def configure_component(
     path is covered. ``params`` is mutated in place so post-configure
     helpers (e.g. ``_mirror_model_value_into_options``) read the
     canonical value.
+
+    A model that moves to another provider takes the previous provider's
+    ``api_key`` out of the component, unless ``params`` set one or the caller
+    already did (``keep_api_key``).
     """
     node = _find_node(flow, component_id)
     if node is None:
@@ -524,6 +547,8 @@ def configure_component(
     params.update(normalized_params)
     for key, options in resolved_options.items():
         template[key]["options"] = options
+    if not keep_api_key:
+        drop_key_of_previous_provider(template, normalized_params)
     for key, value in normalized_params.items():
         template[key]["value"] = value
         # Values supplied through the configure API are explicit literals, just

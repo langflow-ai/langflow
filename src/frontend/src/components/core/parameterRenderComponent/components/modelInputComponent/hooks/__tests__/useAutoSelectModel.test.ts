@@ -62,8 +62,7 @@ describe("useAutoSelectModel", () => {
   });
 
   it("should_never_replace_a_stale_decision_model", () => {
-    // The replacement would be another provider, which would then receive the
-    // flow's messages; the user picks decision models (LE-3129).
+    // The user picks decision models: not even the same provider's (LE-3129).
     const staleDecision = {
       name: "jev-retired",
       provider: "OpenAI",
@@ -75,8 +74,25 @@ describe("useAutoSelectModel", () => {
     ).not.toHaveBeenCalled();
     expect(
       renderAutoSelect({ value: [staleDecision], modelType: "llm" }),
-    ).toHaveBeenCalledWith({ value: [expect.objectContaining(ANTHROPIC)] });
+    ).toHaveBeenCalledWith({ value: [expect.objectContaining(OPENAI)] });
   });
+
+  it.each(["llm", "embeddings"] as const)(
+    "keeps a saved %s model whose provider was disconnected instead of moving to another provider",
+    (modelType) => {
+      const handleOnNewValue = renderAutoSelect({
+        flatOptions: [ANTHROPIC],
+        value: [OPENAI],
+        modelType,
+        providers: [
+          { provider: "Anthropic", is_configured: true, is_enabled: true },
+          { provider: "OpenAI", is_configured: false, is_enabled: false },
+        ] as never,
+      });
+
+      expect(handleOnNewValue).not.toHaveBeenCalled();
+    },
+  );
 
   describe("a decision model its configured provider lists but the field does not offer", () => {
     const JEV = {
@@ -211,9 +227,10 @@ describe("useAutoSelectModel — restricted saved model (LE-1960)", () => {
     expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 
-  it("still replaces a model the user merely deactivated", () => {
+  it("replaces a model the user merely deactivated with one from the same provider", () => {
+    const otherGranite = { ...GRANITE, name: "granite-4-h-tiny" };
     const handleOnNewValue = renderAutoSelect({
-      flatOptions: [ANTHROPIC, OPENAI],
+      flatOptions: [ANTHROPIC, OPENAI, otherGranite],
       value: [GRANITE],
       providers: RESTRICTED_PROVIDERS,
       enabledModels: {
@@ -224,7 +241,21 @@ describe("useAutoSelectModel — restricted saved model (LE-1960)", () => {
 
     expect(handleOnNewValue).toHaveBeenCalledTimes(1);
     expect(handleOnNewValue.mock.calls[0][0].value[0].name).toBe(
-      "claude-opus-5",
+      "granite-4-h-tiny",
     );
+  });
+
+  it("keeps a deactivated model when its provider offers nothing else", () => {
+    const handleOnNewValue = renderAutoSelect({
+      flatOptions: [ANTHROPIC, OPENAI],
+      value: [GRANITE],
+      providers: RESTRICTED_PROVIDERS,
+      enabledModels: {
+        Anthropic: { "claude-opus-5": true },
+        "IBM WatsonX": { "granite-4-h-small": false },
+      },
+    });
+
+    expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 });

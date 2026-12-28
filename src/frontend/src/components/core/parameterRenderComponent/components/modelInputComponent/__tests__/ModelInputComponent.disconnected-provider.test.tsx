@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { BaseInputProps } from "@/components/core/parameterRenderComponent/types";
 import { useGetEnabledModels } from "@/controllers/API/queries/models/use-get-enabled-models";
@@ -290,24 +290,27 @@ describe("ModelInputComponent — provider disconnected after a model was saved"
     ).not.toBeInTheDocument();
   });
 
-  it("should_switch_to_a_valid_model_when_another_provider_gets_connected", async () => {
+  it("should_keep_the_saved_model_and_offer_setup_when_another_provider_is_connected", () => {
+    // Moving to OpenAI would send the flow's messages to a provider nobody
+    // picked, and the change would be saved.
     mockConnectedOpenAiAndDisconnectedAnthropic();
 
     const handleOnNewValue = jest.fn();
     renderWithQueryClient(
       <ModelInputComponent
         {...baseProps}
+        options={[OPENAI_MODEL, STICKY_SAVED_MODEL]}
         handleOnNewValue={handleOnNewValue}
       />,
     );
 
-    await waitFor(() => {
-      expect(handleOnNewValue).toHaveBeenCalled();
-    });
-    expect(handleOnNewValue.mock.calls[0][0].value[0].name).toBe("gpt-5.6-sol");
+    expect(screen.getByRole("combobox")).toHaveTextContent("claude-opus-5");
+    expect(screen.queryByText("gpt-5.6-sol")).not.toBeInTheDocument();
+    expect(screen.getByTestId(`${baseProps.id}-configure`)).toBeInTheDocument();
+    expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 
-  it("should_drop_the_configure_wrench_once_the_valid_model_is_applied", () => {
+  it("should_not_show_the_configure_wrench_for_a_model_of_a_connected_provider", () => {
     mockConnectedOpenAiAndDisconnectedAnthropic();
 
     renderWithQueryClient(

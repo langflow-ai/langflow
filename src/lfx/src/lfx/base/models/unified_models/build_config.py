@@ -11,7 +11,7 @@ from lfx.log.logger import logger
 from lfx.services.deps import get_variable_service, session_scope
 from lfx.utils.async_helpers import run_until_complete
 
-from .provider_queries import _get_all_provider_specific_field_names
+from .provider_queries import _canonical_provider_name, _get_all_provider_specific_field_names
 
 # TTL for the per-user model-options cache inside update_model_options_in_build_config.
 # Short enough to pick up global-variable changes quickly.
@@ -473,6 +473,35 @@ def _is_model_name_only(value: Any) -> bool:
     return isinstance(value, list) and bool(value) and all(isinstance(item, str) for item in value)
 
 
+def _selected_model_provider(selection: Any) -> str | None:
+    """Return the canonical provider of a model field value, or None if it names none."""
+    if _is_model_name_only(selection):
+        from .model_catalog import normalize_model_names_to_dicts
+
+        selection = normalize_model_names_to_dicts(selection)
+    if isinstance(selection, list):
+        selection = selection[0] if selection else None
+    provider = selection.get("provider") if isinstance(selection, dict) else None
+    return _canonical_provider_name(provider) if isinstance(provider, str) and provider else None
+
+
+def drop_previous_provider_key(build_config: dict, *, previous: Any, selected: Any) -> None:
+    """Empty ``api_key`` when a model field moves from ``previous`` to another provider.
+
+    Every provider's key maps to this one field, but a key belongs to the
+    provider it was entered for (LE-3716). A key entered before the first model,
+    or after the switch, is the user's choice and stays.
+    """
+    key_field = build_config.get("api_key")
+    if not previous or not isinstance(key_field, dict):
+        return
+    previous_provider = _selected_model_provider(previous)
+    if previous_provider is not None and previous_provider == _selected_model_provider(selected):
+        return
+    key_field["value"] = ""
+    key_field["load_from_db"] = False
+
+
 def handle_model_input_update(
     component: Any,
     build_config: dict,
@@ -518,6 +547,7 @@ def handle_model_input_update(
         return build_config
 
     selected_provider_before_refresh = _selected_provider()
+    selection_before_refresh = build_config.get(model_field_name, {}).get("value")
 
     # If get_options_func is not provided, derive one from the declarative
     # ``filters`` dict on the ModelInput (e.g. Agent declares
@@ -616,6 +646,10 @@ def handle_model_input_update(
                 # drops a tool-incompatible model for a compatible default).
                 build_config[model_field_name]["value"] = [options[0]] if options else ""
             field_value = build_config[model_field_name]["value"]
+
+        # An editor that stores the pick before asking for this refresh has to
+        # drop the key itself: here the template names the new model already.
+        drop_previous_provider_key(build_config, previous=selection_before_refresh, selected=field_value)
 
     # Step 2: Reset provider-specific visibility without changing values.
     # Step 3 shows and configures the fields for the selected provider while

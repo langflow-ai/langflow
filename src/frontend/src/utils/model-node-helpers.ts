@@ -1,3 +1,8 @@
+import {
+  findSameProviderOption,
+  matchesModelIdentity,
+} from "@/components/core/parameterRenderComponent/components/modelInputComponent/helpers/model-option-identity";
+import { providerNamesMatch } from "@/components/core/parameterRenderComponent/components/modelInputComponent/helpers/provider-identity";
 import type {
   APIClassType,
   APITemplateType,
@@ -63,7 +68,36 @@ export function createUpdatedNode(
   };
 }
 
-/** Validates and corrects model value against available options */
+/** The model field with `option` as its selection. */
+function withSelectedModel(
+  template: APITemplateType,
+  modelFieldKey: string,
+  option: ModelOptionType,
+): APITemplateType {
+  return {
+    ...template,
+    [modelFieldKey]: {
+      ...template[modelFieldKey],
+      value: [
+        {
+          ...(option.id && { id: option.id }),
+          name: option.name,
+          icon: option.icon || "Bot",
+          provider: option.provider || "Unknown",
+          metadata: option.metadata ?? {},
+        },
+      ],
+    },
+  };
+}
+
+/**
+ * Corrects a language or embedding model that the refreshed options no longer
+ * list. A saved model is only ever replaced by one of the same provider, and
+ * stays as saved without one or while its provider is disconnected: this runs
+ * on every flow open, and another provider would receive the flow's messages
+ * without the user having picked it (LE-3716).
+ */
 export function validateModelValue(
   template: APITemplateType,
   modelFieldKey: string,
@@ -77,70 +111,34 @@ export function validateModelValue(
   const kind = modelKindOfField(modelField);
   if (kind === null || isUserOwnedModelKind(kind)) return template;
 
-  const options = modelField.options || [];
-  const currentValue = modelField.value;
-
   // Filter out disabled provider placeholders to get actual available models
-  const availableOptions = options.filter(
+  const availableOptions: ModelOptionType[] = (modelField.options || []).filter(
     (opt: ModelOptionType) => !opt?.metadata?.is_disabled_provider,
   );
+  const currentModel = Array.isArray(modelField.value)
+    ? modelField.value[0]
+    : modelField.value;
 
-  const currentModel = Array.isArray(currentValue)
-    ? currentValue[0]
-    : currentValue;
-  const currentModelName = currentModel?.name;
-  const currentProvider = currentModel?.provider;
-  const currentProviderConfiguration = currentProvider
-    ? providerConfiguration?.get(currentProvider)
-    : undefined;
-
-  // Sticky defaults can be disconnected providers or configured providers
-  // whose valid model is not locally enabled. Reject only an explicitly
-  // disconnected provider, and only when another selectable model exists.
-  const selectableOptions = availableOptions.filter(
-    (opt: ModelOptionType) =>
-      opt?.metadata?.not_enabled_locally !== true &&
-      (!opt.provider || providerConfiguration?.get(opt.provider) !== false),
-  );
-  const optionsForValidation =
-    currentProviderConfiguration === false && selectableOptions.length > 0
-      ? selectableOptions
-      : availableOptions;
-
-  // Check if current model is still available
-  const isCurrentModelValid =
-    currentModelName &&
-    optionsForValidation.some(
-      (opt: ModelOptionType) =>
-        opt.name === currentModelName &&
-        (!currentProvider || opt.provider === currentProvider),
-    );
-
-  if (isCurrentModelValid) {
-    // Current value is valid, no changes needed
+  if (
+    currentModel?.name &&
+    availableOptions.some((opt) => matchesModelIdentity(opt, currentModel))
+  ) {
     return template;
   }
 
-  // Current value is invalid - need to update it
-  if (optionsForValidation.length > 0) {
-    // Select the first available model
-    const firstOption = optionsForValidation[0];
-    const newValue = [
-      {
-        ...(firstOption.id && { id: firstOption.id }),
-        name: firstOption.name,
-        icon: firstOption.icon || "Bot",
-        provider: firstOption.provider || "Unknown",
-        metadata: firstOption.metadata ?? {},
-      },
-    ];
-    return {
-      ...template,
-      [modelFieldKey]: {
-        ...modelField,
-        value: newValue,
-      },
-    };
+  if (currentModel?.name && currentModel.provider) {
+    const replacement =
+      providerConfiguration?.get(currentModel.provider) === false
+        ? undefined
+        : findSameProviderOption(availableOptions, currentModel);
+    return replacement
+      ? withSelectedModel(template, modelFieldKey, replacement)
+      : template;
+  }
+
+  // Nothing names a provider yet: take the first available model.
+  if (availableOptions.length > 0) {
+    return withSelectedModel(template, modelFieldKey, availableOptions[0]);
   }
 
   // No available options - clear the value
@@ -151,4 +149,47 @@ export function validateModelValue(
       value: [],
     },
   };
+}
+
+/** The field every provider's API key maps to (`mapping_field` in the backend). */
+const PROVIDER_KEY_FIELD = "api_key";
+
+/**
+ * Empties the API key when a model field moves to another provider: a key
+ * belongs to the provider it was entered for (LE-3716). Mutates `template`;
+ * call it in the same update as the model so the two are never stored apart. A
+ * key entered before the first model, or after the switch, is the user's
+ * choice and stays.
+ */
+export function dropPreviousProviderKey(
+  template: APITemplateType,
+  fieldName: string,
+  previousValue: unknown,
+): void {
+  const keyField = template[PROVIDER_KEY_FIELD];
+  const modelField = template[fieldName];
+  if (!keyField || modelField?.type !== "model") return;
+  // The key belongs to the language or embedding model, never a decision one.
+  if (isUserOwnedModelKind(modelKindOfField(modelField))) return;
+
+  const previous = selectedModelOf(previousValue);
+  if (!previous) return;
+  const next = selectedModelOf(modelField.value);
+  if (
+    previous.provider &&
+    next?.provider &&
+    providerNamesMatch(previous.provider, next.provider)
+  ) {
+    return;
+  }
+  keyField.value = "";
+  keyField.load_from_db = false;
+}
+
+/** The selection a model field value holds, whatever shape it was saved in. */
+function selectedModelOf(value: unknown): { provider?: string } | null {
+  const selected = Array.isArray(value) ? value[0] : value;
+  if (!selected) return null;
+  // A bare model name says nothing about the provider.
+  return typeof selected === "object" ? selected : {};
 }

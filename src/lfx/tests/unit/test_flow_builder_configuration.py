@@ -130,3 +130,42 @@ def test_conditional_choices_can_require_an_empty_selection():
     assert fields["choices"]["value"] == []
     configure_component(flow, component_id, {"mode": "on", "choices": ["a"]})
     assert fields["choices"]["value"] == ["a"]
+
+
+OPENAI = [{"provider": "OpenAI", "name": "gpt-4o"}]
+ANTHROPIC = [{"provider": "Anthropic", "name": "claude-opus-5"}]
+
+
+@pytest.mark.parametrize("component_type", ["Agent", "LanguageModelComponent", "EmbeddingModel"])
+@pytest.mark.parametrize("load_from_db", [True, False])
+def test_the_previous_providers_key_is_dropped_with_its_model(component_type, load_from_db):
+    flow, component_id, template = component_flow(component_type)
+    configure_component(flow, component_id, {"model": OPENAI})
+    template["api_key"].update(value="OPENAI_API_KEY", load_from_db=load_from_db)
+
+    configure_component(flow, component_id, {"model": [{"provider": "OpenAI", "name": "gpt-4o-mini"}]})
+    assert template["api_key"]["value"] == "OPENAI_API_KEY"
+    assert template["api_key"]["load_from_db"] is load_from_db
+
+    configure_component(flow, component_id, {"model": ANTHROPIC})
+    assert template["api_key"]["value"] == ""
+    assert template["api_key"]["load_from_db"] is False
+
+
+@pytest.mark.parametrize("order", [("model", "api_key"), ("api_key", "model")])
+def test_a_key_set_together_with_the_new_model_is_kept(order):
+    flow, component_id, template = component_flow("Agent")
+    configure_component(flow, component_id, {"model": OPENAI, "api_key": "openai-key"})
+
+    params = {"model": ANTHROPIC, "api_key": "anthropic-key"}  # pragma: allowlist secret
+    configure_component(flow, component_id, {key: params[key] for key in order})
+    assert template["api_key"]["value"] == "anthropic-key"
+
+
+def test_a_decision_model_change_leaves_the_language_models_key_alone():
+    flow, component_id, template = component_flow("GuardrailValidatorV2")
+    template["decision_model"]["value"] = [{"provider": "TypeSafe", "name": "jev-latest"}]
+    template["api_key"].update(value="OPENAI_API_KEY", load_from_db=True)
+
+    configure_component(flow, component_id, {"decision_model": [{"provider": "Perplexity", "name": "other"}]})
+    assert template["api_key"]["value"] == "OPENAI_API_KEY"
