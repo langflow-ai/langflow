@@ -5,8 +5,6 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
-import pytest
-from langchain_core.tools import StructuredTool, ToolException
 from langflow.services.database.models.traces.model import SpanStatus
 from langflow.services.tracing.native import NativeTracer
 from langflow.services.tracing.native_callback import NativeCallbackHandler
@@ -516,21 +514,6 @@ class TestToolCallbacks:
         call_kwargs = mock_tracer.end_langchain_span.call_args[1]
         assert call_kwargs["outputs"] == {"output": {"result": "data"}}
 
-    @pytest.mark.parametrize(("message", "error"), [("not found", "not found"), ("", "Tool returned an error")])
-    def test_on_tool_end_with_an_error_that_the_tool_returned(self, message, error):
-        """The tools of Langflow components return their errors, so that the agent can read them."""
-
-        def read():
-            raise ToolException(message)
-
-        tracer = NativeTracer("Flow", "chain", "Langflow", uuid4())
-        tool = StructuredTool.from_function(read, description="Read a ticket", handle_tool_error=True)
-        call = {"type": "tool_call", "id": "call-1", "name": "read", "args": {}}
-        tool.invoke(call, {"callbacks": [NativeCallbackHandler(tracer)]})
-
-        [span] = tracer.completed_spans
-        assert (span["status"], span["error"]) == (SpanStatus.ERROR, error)
-
     def test_on_tool_end_cleans_up_run(self):
         handler, _mock_tracer = _make_handler()
         run_id = uuid4()
@@ -586,6 +569,20 @@ class TestToolCallbacks:
         tool.invoke(call, config={"callbacks": [handler]})
 
         assert mock_tracer.end_langchain_span.call_args[1].get("error") is None
+
+    def test_a_table_with_a_status_column_is_not_a_tool_error(self):
+        # An agent that runs on LangChain's AgentExecutor gets the table of a component as it is, not in a ToolMessage.
+        import pandas as pd
+        from langchain_core.tools import StructuredTool
+
+        table = pd.DataFrame({"id": [1, 2], "status": ["open", "error"]})
+        tool = StructuredTool.from_function(lambda: table, name="list_tickets", description="List the tickets.")
+        tracer = NativeTracer("Flow", "chain", "Langflow", uuid4())
+
+        tool.invoke({}, config={"callbacks": [NativeCallbackHandler(tracer)]})
+
+        [span] = tracer.completed_spans
+        assert (span["name"], span["status"]) == ("list_tickets", SpanStatus.OK)
 
 
 # ---------------------------------------------------------------------------

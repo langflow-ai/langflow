@@ -103,6 +103,12 @@ class NativeTracer(BaseTracer):
         # first callback that ends the run closes the span, and end_langchain_span ignores the second one.
         self._callback_runs: dict[UUID, dict[str, Any]] = {}
 
+        # The tool calls of each tool span, and the tool calls whose results an agent had for its final answer. A call
+        # is a component build and an id, because some models number their calls from zero in each response. If two
+        # agents share a tool, both of their components report its span.
+        self.tool_calls: dict[str, set[tuple[str | None, str | None]]] = {}
+        self.answered_tool_calls: set[tuple[str | None, str | None]] = set()
+
         # Needed so get_langchain_callback() can set the correct parent span ID.
         self._current_component_id: str | None = None
 
@@ -338,11 +344,11 @@ class NativeTracer(BaseTracer):
             end_time = datetime.now(tz=timezone.utc)
             total_latency_ms = int((end_time - self._start_time).total_seconds() * 1000)
 
-            # Propagate any child span error to the trace so the UI can filter by status, except for a tool call:
-            # an agent reads its error and goes on. A component can have the type "tool" too, and still counts.
+            # Propagate any child span error to the trace so the UI can filter by status. A failed tool call doesn't
+            # count if the agent got its result and still gave a final answer.
             has_span_errors = any(
                 span.get("status") == SpanStatus.ERROR
-                and not (span.get("span_source") == "langchain" and span.get("span_type") == SpanType.TOOL)
+                and self.answered_tool_calls.isdisjoint(self.tool_calls.get(span["id"], ()))
                 for span in self.completed_spans
             )
             trace_status = SpanStatus.ERROR if (error or has_span_errors) else SpanStatus.OK
