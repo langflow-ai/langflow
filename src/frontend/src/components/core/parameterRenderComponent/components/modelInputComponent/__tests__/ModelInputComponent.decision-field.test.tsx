@@ -127,16 +127,18 @@ const props = (
 
 const renderPicker = (
   overrides: Partial<BaseInputProps & ModelInputComponentType> = {},
-) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const picker = () => (
+    <QueryClientProvider client={client}>
       <ModelInputComponent {...props(overrides)} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(picker());
+  return { refresh: () => rerender(picker()) };
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -280,9 +282,15 @@ describe("ModelInputComponent on a decision field (LE-3129)", () => {
     });
 
     it("drops the mark once the model is back on", () => {
-      switchJev(true);
+      switchJev(false);
       const handleOnNewValue = jest.fn();
-      renderPicker({ value: [JEV], handleOnNewValue });
+      const { refresh } = renderPicker({ value: [JEV], handleOnNewValue });
+      expect(
+        screen.getByTestId("decision-model-input-switched-off"),
+      ).toBeInTheDocument();
+
+      switchJev(true);
+      refresh();
       expect(screen.getByRole("combobox")).toHaveTextContent("jev-latest");
       expect(
         screen.queryByTestId("decision-model-input-switched-off"),

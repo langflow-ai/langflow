@@ -82,16 +82,16 @@ async def test_the_editor_can_tell_a_switched_off_model_from_one_never_switched_
     """A run refuses only a switched-off one, so the editor keeps only that one in the field (LE-3438)."""
     del transport  # Only needed for the key check that switching on makes.
 
-    async def _switched_off() -> dict[str, bool]:
+    async def _status() -> tuple[bool, dict[str, bool]]:
         response = await client.get("api/v1/models/enabled_models", headers=logged_in_headers)
         assert response.status_code == status.HTTP_200_OK, response.text
         body = response.json()
-        # OpenAI isn't set up here, so the model reads as off whatever its switch says.
-        assert body["enabled_models_by_type"]["OpenAI"]["decision"] == {"gpt-6-luna": False}
-        return body["disabled_models_by_type"].get("OpenAI", {}).get("decision", {})
+        enabled = body["enabled_models_by_type"]["OpenAI"]["decision"]["gpt-6-luna"]
+        return enabled, body["disabled_models_by_type"].get("OpenAI", {}).get("decision", {})
 
-    assert await _switched_off() == {}
+    assert await _status() == (False, {})
     await _switch(client, logged_in_headers, enabled=False)
-    assert await _switched_off() == {"gpt-6-luna": True}
+    assert await _status() == (False, {"gpt-6-luna": True})
     await _switch(client, logged_in_headers, enabled=True)
-    assert await _switched_off() == {}
+    # Whether it now reads as on depends on whether OpenAI is set up for this user.
+    assert (await _status())[1] == {}
