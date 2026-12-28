@@ -105,7 +105,7 @@ async def initialize_kb(
     if backend_type == BackendType.SQLITE.value:
         return
     if backend_type == BackendType.CHROMA.value:
-        msg = "Chroma is retired. Choose SQLite, pgVector, or OpenSearch."
+        msg = "Chroma is retired. Choose SQLite, pgVector, OpenSearch, or MongoDB Atlas."
         raise BackendProvisioningError(msg)
     backend = create_backend(backend_type, kb_name=kb_name, backend_config=backend_config or {}, user_id=user_id)
     try:

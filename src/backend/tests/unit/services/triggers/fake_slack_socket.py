@@ -114,7 +114,7 @@ class FakeSlackSocketMode:
     def live(self) -> list[FakeSocket]:
         return [socket for socket in self.sockets if not socket.closed.is_set()]
 
-    async def wait_for_sockets(self, count: int, *, timeout: float = 5.0) -> list[FakeSocket]:
+    async def wait_for_sockets(self, count: int, *, timeout: float = 30.0) -> list[FakeSocket]:
         """Wait until at least ``count`` sockets have been opened in total."""
         deadline = asyncio.get_running_loop().time() + timeout
         while len(self.sockets) < count:

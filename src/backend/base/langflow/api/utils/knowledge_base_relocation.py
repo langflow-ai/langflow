@@ -20,23 +20,24 @@ from __future__ import annotations
 
 import asyncio
 import math
-from contextlib import contextmanager, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
 
 from lfx.base.knowledge_bases.backends import BackendType, create_backend, get_backend_class
 from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+from lfx.base.knowledge_bases.backends.mongodb import MongoAtlasSimilarity
 from lfx.log.logger import logger
-from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from sqlmodel import select, update
 
 from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import session_scope
-from langflow.services.knowledge_base_storage.runtime import operation, unfenced_backend
+from langflow.services.knowledge_base_storage.runtime import StorageUnavailableError, operation, unfenced_backend
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import AsyncGenerator, Callable, Iterator
     from uuid import UUID
 
     from lfx.base.knowledge_bases.backends import BaseVectorStoreBackend
@@ -48,6 +49,8 @@ _METRIC_BATCH_SIZE = 100
 _UNIT_NORM_TOLERANCE = 1e-3
 _UNIT_EQUIVALENT_METRICS = {"cosine", "l2", "inner_product"}
 _OPENSEARCH_SPACE_TYPES = {"cosine": "cosinesimil", "l2": "l2", "inner_product": "innerproduct"}
+# The same three metrics as MongoDB Atlas names them, for its ``similarity`` config.
+_MONGODB_SIMILARITIES = {similarity.metric: similarity.value for similarity in MongoAtlasSimilarity}
 
 # What a write or a count raises when the target cannot be reached, by the type
 # each driver has for it.
@@ -56,6 +59,15 @@ with suppress(ImportError):
     from opensearchpy.exceptions import ConnectionError as OpenSearchConnectionError
 
     _UNREACHABLE = (*_UNREACHABLE, OpenSearchConnectionError)
+with suppress(ImportError):
+    # Covers a server selection timeout and a connection dropped mid-write.
+    from pymongo.errors import ConnectionFailure as MongoConnectionFailure
+
+    _UNREACHABLE = (*_UNREACHABLE, MongoConnectionFailure)
+
+# How often a failed move's cleanup tries to hold the knowledge base's name.
+_HOLD_NAME_ATTEMPTS = 3
+_ANY_STATE = ("ready", "migrating", "needs_attention", "detached", "deleting", "deleted")
 
 # Some stores (OpenSearch) count newly written chunks only after a refresh, so
 # the post-copy count is polled briefly before a shortfall is treated as real.
@@ -89,7 +101,7 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
     if target_backend_type == "sqlite":
         msg = (
             "--to sqlite is not a relocation target: knowledge bases are already stored in local SQLite, "
-            "and relocate-kb moves them to a shared store such as postgres or opensearch"
+            "and relocate-kb moves them to a shared store such as postgres, opensearch or mongodb"
         )
         raise ValueError(msg)
     if target_backend_type == "chroma":
@@ -97,6 +109,9 @@ def validate_relocation_target_config(target_backend_type: str, target_backend_c
         raise ValueError(msg)
     if target_backend_type == "opensearch" and target_backend_config.get("index_name"):
         msg = "--target-config cannot set index_name: relocation needs a separate OpenSearch index for each KB"
+        raise ValueError(msg)
+    if target_backend_type == "mongodb" and target_backend_config.get("collection_name"):
+        msg = "--target-config cannot set collection_name: relocation needs a separate MongoDB collection for each KB"
         raise ValueError(msg)
 
 
@@ -189,6 +204,7 @@ async def _relocate_one(
 
     source: BaseVectorStoreBackend | None = None
     target: BaseVectorStoreBackend | None = None
+    created_target = False
     try:
         with _failing_as(result, "kb_backend_missing"):
             get_backend_class(record.backend_type)
@@ -252,6 +268,11 @@ async def _relocate_one(
         # here tells a target that is not set up apart from a write that failed.
         with _failing_as(result, "kb_target_unreachable"):
             await target.ensure_ready()
+            if target.backend_type == BackendType.MONGODB:
+                # An Atlas collection is named from the owner and KB name only. One this run creates
+                # and leaves half-filled would join a later KB of the same name, so it is dropped
+                # again below if the move fails.
+                created_target = await target.read_only_count() is None
         async for batch in source.iter_documents(batch_size=batch_size, include_embeddings=True):
             if any(doc.embedding is None for doc in batch):
                 result.code = "kb_no_vectors"
@@ -295,6 +316,16 @@ async def _relocate_one(
                     "stop ingestion and memory capture, then re-run"
                 )
                 return result
+            # Another run that failed may have dropped this same target since it was counted.
+            with _failing_as(result, "kb_target_unreachable", _UNREACHABLE):
+                target_now = await target.count()
+            if target_now != result.target_count:
+                result.code = "kb_changed"
+                result.reason = (
+                    f"target changed during the copy ({result.target_count} -> {target_now} chunks); "
+                    "check that no other relocate-kb is running, then re-run"
+                )
+                return result
 
             repoint = await _repoint(record, target_backend_type, target_backend_config, result.source_count)
         if repoint == "deleted":
@@ -323,10 +354,43 @@ async def _relocate_one(
             result.reason = _describe(exc)
             await logger.awarning("Relocating knowledge base %s for %s failed: %s", record.name, owner, result.reason)
     finally:
+        if created_target and target is not None and result.status != "relocated":
+            await _drop_partial_target(target, record, result)
         for backend in (source, target):
             if backend is not None:
                 await backend.teardown()
     return result
+
+
+async def _drop_partial_target(
+    target: BaseVectorStoreBackend, record: KnowledgeBaseRecord, result: KBRelocationResult
+) -> None:
+    """Drop a target store this run created when the move did not finish.
+
+    Another run may have created the same store and pointed the row at it, whatever this run
+    failed with. So the drop holds the lock the repoint holds, which refuses a row that no longer
+    routes where ``record`` said. A failure here only adds a warning: the move has already failed
+    for its own reason.
+    """
+    try:
+        if await _row_since_read(record) == "deleted":
+            # A store is named after its owner and KB, so a KB created meanwhile under the same name uses this one.
+            async with _holding_the_name(record):
+                if await _name_was_reused(record, BackendType(target.backend_type)):
+                    result.warnings.append(
+                        f"left the copied target in place: a new knowledge base named {record.name!r} uses it now, "
+                        "and it may hold some of the deleted one's chunks"
+                    )
+                    return
+                # No row is left to point at the store, and a later KB of the same name would inherit it.
+                await target.delete_collection()
+            return
+        async with operation(record):
+            await target.delete_collection()
+    except StorageUnavailableError as exc:
+        result.warnings.append(f"left the copied target in place, as it may be in use: {_describe(exc)}")
+    except Exception as exc:  # noqa: BLE001 - the move's own failure is the one reported
+        result.warnings.append(f"could not remove the partly copied target: {_describe(exc)}")
 
 
 def _storage_not_ready(record: KnowledgeBaseRecord) -> tuple[str, str] | None:
@@ -504,6 +568,16 @@ async def _metric_change(
             "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
             "to accept the change"
         )
+    elif target.backend_type == BackendType.MONGODB and before in _MONGODB_SIMILARITIES:
+        # Like OpenSearch, a new Atlas collection's index takes its metric from the config.
+        similarity = _MONGODB_SIMILARITIES[before]
+        result.target_config = {"similarity": similarity}
+        how = (
+            "For a new target collection, set the source's metric "
+            f'(--target-config \'{{"similarity": "{similarity}"}}\'). '
+            "An existing index's metric cannot be changed by configuration; re-run with --allow-metric-change "
+            "to accept the change"
+        )
     else:
         how = "The target's metric is fixed; re-run with --allow-metric-change to accept the change"
     result.flag = "--allow-metric-change"
@@ -533,6 +607,59 @@ async def _row_since_read(record: KnowledgeBaseRecord) -> Literal["deleted", "ch
     # The columns the repoint needs unchanged.
     routing = ("user_id", "name", "backend_type", "backend_config", "storage_generation", "storage_state")
     return "changed" if any(getattr(row, column) != getattr(record, column) for column in routing) else None
+
+
+@asynccontextmanager
+async def _holding_the_name(record: KnowledgeBaseRecord) -> AsyncGenerator[None]:
+    """Make a create with ``record``'s owner and name wait until this ends.
+
+    A free name is held by a row that is never committed: the unique constraint on owner and name
+    makes the other create wait for it, and rolling it back lets that create go on. A name that a
+    row still has is held by that row's storage lock, which its removal needs.
+    """
+    for _ in range(_HOLD_NAME_ATTEMPTS):
+        async with session_scope() as session:
+            session.add(KnowledgeBaseRecord(user_id=record.user_id, name=record.name))
+            try:
+                await session.flush()
+            except IntegrityError:
+                await session.rollback()
+            else:
+                try:
+                    yield
+                finally:
+                    await session.rollback()
+                return
+            if await session.get(User, record.user_id) is None:
+                yield  # the account is gone, so nobody can create one
+                return
+            query = select(KnowledgeBaseRecord.id).where(
+                KnowledgeBaseRecord.user_id == record.user_id, KnowledgeBaseRecord.name == record.name
+            )
+            holder = (await session.exec(query)).first()
+        if holder is None:
+            continue  # removed just now, so the name is free
+        async with AsyncExitStack() as stack:
+            try:
+                await stack.enter_async_context(operation(holder, allowed_states=_ANY_STATE))
+            except StorageUnavailableError:
+                continue
+            yield
+            return
+    msg = "the knowledge base's name is still in use by another operation"
+    raise StorageUnavailableError(msg)
+
+
+async def _name_was_reused(record: KnowledgeBaseRecord, backend_type: BackendType) -> bool:
+    """Whether another knowledge base on this backend now has the owner and name that ``record`` had."""
+    async with session_scope() as session:
+        query = select(KnowledgeBaseRecord.id).where(
+            KnowledgeBaseRecord.user_id == record.user_id,
+            KnowledgeBaseRecord.name == record.name,
+            KnowledgeBaseRecord.id != record.id,
+            KnowledgeBaseRecord.backend_type == backend_type.value,
+        )
+        return (await session.exec(query)).first() is not None
 
 
 async def _repoint(

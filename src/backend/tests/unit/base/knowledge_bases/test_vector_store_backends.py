@@ -1,6 +1,6 @@
 """Stub-state tests for the disabled DB-connector backends.
 
-The Astra / MongoDB backends ship as stubs in this phase (see each module's
+The Astra backend ships as a stub in this phase (see each module's
 docstring under ``lfx.base.knowledge_bases.backends``). Postgres (pgvector) is
 now a real, registered backend and is covered by ``test_postgres_backend.py``.
 These tests pin the "intentionally disabled" contract so accidental
@@ -24,7 +24,6 @@ import pytest
 from lfx.base.knowledge_bases.backends import (
     AstraBackend,
     BackendType,
-    MongoDBBackend,
     create_backend,
     registered_backends,
 )
@@ -32,10 +31,7 @@ from lfx.base.knowledge_bases.backends import (
 if TYPE_CHECKING:
     from pathlib import Path
 
-_STUBBED_BACKENDS = (
-    (BackendType.ASTRA, AstraBackend),
-    (BackendType.MONGODB, MongoDBBackend),
-)
+_STUBBED_BACKENDS = ((BackendType.ASTRA, AstraBackend),)
 
 
 class TestStubbedBackendsNotRegistered:

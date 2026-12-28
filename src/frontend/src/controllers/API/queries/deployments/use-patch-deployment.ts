@@ -27,6 +27,10 @@ export interface DeploymentUpdateProviderData {
   remove_flows?: string[];
   upsert_tools?: DeploymentUpdateUpsertToolItem[];
   remove_tools?: string[];
+  /** Fly.io: flow versions to load into the deployment. */
+  add_flow_version_ids?: string[];
+  /** Fly.io: flow versions to take out of the deployment. */
+  remove_flow_version_ids?: string[];
 }
 
 export interface DeploymentUpdateRequest {

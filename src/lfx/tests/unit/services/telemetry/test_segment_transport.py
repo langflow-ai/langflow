@@ -14,9 +14,9 @@ from lfx.services.telemetry.service import TelemetryService
 @pytest.mark.asyncio
 async def test_sends_segment_track_event() -> None:
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
     payload = ExceptionPayload(
         exception_type="ValueError",
         exception_message="Test error",
@@ -26,8 +26,8 @@ async def test_sends_segment_track_event() -> None:
 
     await service.send_telemetry_data(payload, "exception")
 
-    service._client.post.assert_awaited_once()
-    call = service._client.post.await_args
+    service.transport.client.post.assert_awaited_once()
+    call = service.transport.client.post.await_args
     assert call.args == ("https://api.segment.test/v1/track",)
     assert call.kwargs["auth"] == ("test-key", "")
     assert call.kwargs["json"]["anonymousId"] == "test-installation"
@@ -67,25 +67,25 @@ async def test_sends_edition_as_product_plan_name(monkeypatch, argument, environ
     service = TelemetryService(
         base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False, edition=argument
     )
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.send_telemetry_data(BasePayload(), "mcp_tool")
 
-    assert service._client.post.await_args.kwargs["json"]["properties"]["productPlanName"] == expected
+    assert service.transport.client.post.await_args.kwargs["json"]["properties"]["productPlanName"] == expected
 
 
 @pytest.mark.asyncio
 async def test_identifies_mcp_events_with_a_sub_product_title() -> None:
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.send_telemetry_data(BasePayload(), "mcp_tool")
 
-    properties = service._client.post.await_args.kwargs["json"]["properties"]
+    properties = service.transport.client.post.await_args.kwargs["json"]["properties"]
     assert properties["subProductTitle"] == "Langflow MCP"
     assert "platform" not in properties
     assert "clientType" not in properties
@@ -94,13 +94,13 @@ async def test_identifies_mcp_events_with_a_sub_product_title() -> None:
 @pytest.mark.asyncio
 async def test_reports_the_version_and_os_with_accepted_names() -> None:
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.send_telemetry_data(BasePayload(), "mcp_tool")
 
-    properties = service._client.post.await_args.kwargs["json"]["properties"]
+    properties = service.transport.client.post.await_args.kwargs["json"]["properties"]
     assert properties["productVersion"] == service._get_version()
     assert "langflow_version" not in properties
     assert properties["osName"] == platform.system().lower()
@@ -110,14 +110,15 @@ async def test_reports_the_version_and_os_with_accepted_names() -> None:
 @pytest.mark.asyncio
 async def test_reports_version_and_os_on_the_version_event() -> None:
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.log_package_version()
-    await service.send_telemetry_data(*await service._queue.get())
+    payload, path, _user_id = await service.transport.queue.get()
+    await service.send_telemetry_data(payload, path)
 
-    properties = service._client.post.await_args.kwargs["json"]["properties"]
+    properties = service.transport.client.post.await_args.kwargs["json"]["properties"]
     assert properties["subProductTitle"] == "Langflow MCP"
     assert properties["productVersion"] == service._get_version()
     assert properties["osName"] == platform.system().lower()
@@ -141,13 +142,13 @@ def test_maps_langflow_events_to_ibm_common_schema(path, expected) -> None:
 @pytest.mark.asyncio
 async def test_adds_ui_interaction_properties() -> None:
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service.anonymous_id = "test-installation"
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.anonymous_id = "test-installation"
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.send_telemetry_data(BasePayload(), "email")
 
-    body = service._client.post.await_args.kwargs["json"]
+    body = service.transport.client.post.await_args.kwargs["json"]
     assert body["event"] == "UI Interaction"
     assert body["properties"]["object"] == "email"
     assert body["properties"]["action"] == "registered"
@@ -161,7 +162,7 @@ async def test_does_not_start_send_or_create_identity_when_opted_out(tmp_path, m
     monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(tmp_path))
     monkeypatch.delenv("LANGFLOW_SEGMENT_WRITE_KEY", raising=False)
     service = TelemetryService(do_not_track=True)
-    service._client = AsyncMock()
+    service.transport.client = AsyncMock()
     payload = ExceptionPayload(
         exception_type="ValueError",
         exception_message="Test error",
@@ -171,23 +172,23 @@ async def test_does_not_start_send_or_create_identity_when_opted_out(tmp_path, m
     service.start()
     await service.send_telemetry_data(payload, "exception")
 
-    assert not service._running
-    assert service.anonymous_id == ""
+    assert not service.transport.running
+    assert service.transport.anonymous_id == ""
     assert not (tmp_path / "telemetry_id").exists()
-    service._client.post.assert_not_awaited()
+    service.transport.client.post.assert_not_awaited()
 
 
 def test_has_no_write_key_in_source_checkout(monkeypatch) -> None:
     monkeypatch.delenv("LANGFLOW_SEGMENT_WRITE_KEY", raising=False)
 
     assert DEFAULT_SEGMENT_WRITE_KEY == ""
-    assert TelemetryService(do_not_track=True).write_key == DEFAULT_SEGMENT_WRITE_KEY
+    assert TelemetryService(do_not_track=True).transport.write_key == DEFAULT_SEGMENT_WRITE_KEY
 
 
 def test_environment_write_key_enables_telemetry(monkeypatch) -> None:
     monkeypatch.setenv("LANGFLOW_SEGMENT_WRITE_KEY", "segment-test-key")
 
-    assert TelemetryService(do_not_track=True).write_key == "segment-test-key"
+    assert TelemetryService(do_not_track=True).transport.write_key == "segment-test-key"
 
 
 def test_anonymous_id_persists_in_config_directory(tmp_path) -> None:
