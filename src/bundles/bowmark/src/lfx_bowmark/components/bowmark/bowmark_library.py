@@ -3,8 +3,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import MessageTextInput, SecretStrInput
 from lfx.schema.message import Message
 from lfx.template.field.base import Output
-
-from . import _client
+from lfx_bowmark.components.bowmark import _client
 
 LIBRARY_ENDPOINT = f"{_client.API_BASE}/v1/library"
 

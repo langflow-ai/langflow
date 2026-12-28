@@ -5,8 +5,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import IntInput, MultilineInput, SecretStrInput
 from lfx.schema.data import Data
 from lfx.template.field.base import Output
-
-from . import _client
+from lfx_bowmark.components.bowmark import _client
 
 RUN_ENDPOINT = f"{_client.API_BASE}/v1/run"
 DEFAULT_TIMEOUT = 180
@@ -53,7 +52,7 @@ class BowmarkRunComponent(Component):
         Output(display_name="Result", name="result", method="bowmark_run"),
     ]
 
-    def _run(self) -> dict:
+    def _post_run(self) -> dict:
         api_key = _client.require_key(self.bowmark_api_key)
         if not (self.script or "").strip():
             msg = "Script is required."
@@ -76,7 +75,7 @@ class BowmarkRunComponent(Component):
     def bowmark_run(self) -> Data:
         """Run the script and return its result, run id and logs."""
         try:
-            payload = self._run()
+            payload = self._post_run()
         except httpx.HTTPStatusError as e:
             return self._error(_client.http_error_message(e))
         except (httpx.HTTPError, ValueError) as e:
