@@ -78,7 +78,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "chroma": [],  # Retired SDK, retained component compatibility alias.
     "clickhouse": ["clickhouse-connect==0.7.19", _LC_COMMUNITY],
     "couchbase": ["couchbase>=4.2.1", _LC_COMMUNITY],
-    "milvus": ["langchain-milvus~=0.3.2"],
+    "milvus": ["langchain-milvus~=0.3.2", "pymilvus>=2.6.19,<3.0.0"],
     "mongodb": [
         "pymongo>=4.18.3,<5.0.0; python_version < '3.11'",
         "pymongo>=4.20.2,<5.0.0; python_version >= '3.11'",
@@ -178,8 +178,10 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "cuga": [
         "cuga>=0.2.20,<0.3.0; sys_platform != 'darwin' and python_version < '3.14'",
         "fastmcp>=3.4.10,<4.0.0; sys_platform != 'darwin' and python_version < '3.14'",
+        "pymilvus>=2.6.19,<3.0.0; sys_platform != 'darwin' and python_version < '3.14'",
         "cuga>=0.2.20,<0.3.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
         "fastmcp>=3.4.10,<4.0.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
+        "pymilvus>=2.6.19,<3.0.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
         # Temporary compatibility valve: newer releases require cryptography<49.
         "langchain-litellm==0.5.1; sys_platform != 'darwin' and python_version < '3.14'",
         "langchain-litellm==0.5.1; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",  # noqa: E501

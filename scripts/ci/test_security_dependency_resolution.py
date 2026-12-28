@@ -100,6 +100,17 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
             assert Version(packages[name]) >= Version(minimum), name
 
 
+def test_only_component_compatibility_dependencies_require_orjson() -> None:
+    packages = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    consumers = {
+        package["name"]
+        for package in packages
+        for group in (package.get("dependencies", []), *package.get("optional-dependencies", {}).values())
+        if any(dependency["name"] == "orjson" for dependency in group)
+    }
+    assert consumers == {"lfx", "langflow-base"}
+
+
 def test_opentelemetry_lock_updates_the_whole_official_release_set() -> None:
     """Keep the stable and instrumentation packages on compatible patched releases."""
     packages = locked_packages({"python_version": "3.14", "python_full_version": "3.14.0", "sys_platform": "linux"})
@@ -159,6 +170,11 @@ def test_published_base_requirements_reject_vulnerable_mako_without_workspace_ov
 @pytest.mark.parametrize(
     ("manifest", "dependency", "affected", "patched"),
     [
+        ("src/lfx/pyproject.toml", "langgraph-sdk", "0.4.15", "0.4.16"),
+        ("src/lfx/pyproject.toml", "langsmith", "0.16.10", "0.16.11"),
+        ("src/backend/base/pyproject.toml", "langsmith", "0.16.10", "0.16.11"),
+        ("src/backend/base/pyproject.toml", "pymilvus", "2.6.18", "2.6.19"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "pymilvus", "2.6.18", "2.6.19"),
         ("src/backend/base/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
         ("src/bundles/toolguard/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
         ("src/bundles/lfx-bundles/pyproject.toml", "litellm", "1.109.0", "1.109.1"),
@@ -309,7 +325,7 @@ def test_cuga_extra_protects_fastmcp_only_where_cuga_is_supported(
         assert "4.1.1" not in requirement.specifier
 
 
-@pytest.mark.parametrize("provider", ["git", "cuga", "nvidia", "lmstudio"])
+@pytest.mark.parametrize("provider", ["git", "cuga", "milvus", "nvidia", "lmstudio"])
 def test_generator_preserves_published_provider_security_requirements(provider: str) -> None:
     """Keep regenerated extras on the same patched ranges as published metadata."""
     generator = runpy.run_path(str(ROOT / "scripts/migrate/consolidate_bundles.py"))

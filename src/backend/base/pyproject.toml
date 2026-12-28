@@ -146,7 +146,7 @@ dependencies = [
     "redis>=7.4.0,<8.0.0",
     "langfuse>=4.7,<5",
     "langwatch~=0.10.0; python_version < '3.14'",
-    "langsmith>=0.3.42,<1.0.0",
+    "langsmith>=0.16.11,<1.0.0",
     "arize-phoenix-otel>=0.6.1",
     "openinference-instrumentation-langchain>=0.1.29",
     "opik>=2.0.0,<3.0.0",
@@ -269,7 +269,7 @@ weaviate = ["weaviate-client>=4.10.2,<5.0.0"]
 chroma = []
 upstash = ["upstash-vector==0.6.0"]
 pinecone = ["langchain-pinecone~=0.2.13; python_version < '3.14'"]
-milvus = ["langchain-milvus~=0.3.2"]
+milvus = ["langchain-milvus~=0.3.2", "pymilvus>=2.6.19,<3.0.0"]
 mongodb-vectors = ["langchain-mongodb>=0.11.0"]
 # astradb graduated to the standalone lfx-datastax bundle (a regular dep of
 # langflow); langchain-astradb lives there now, not in langflow-base.
@@ -299,7 +299,7 @@ ctransformers = ["ctransformers>=0.2.10"]
 # silently no-op. See https://github.com/langflow-ai/langflow/issues/13317.
 langfuse = ["langfuse>=4.7,<5", "pydantic>=2.13.0"]
 langwatch = ["langwatch~=0.10.0; python_version < '3.14'"]
-langsmith = ["langsmith>=0.3.42,<1.0.0"]
+langsmith = ["langsmith>=0.16.11,<1.0.0"]
 arize = ["arize-phoenix-otel>=0.6.1"]
 
 # Individual document loaders
@@ -446,8 +446,10 @@ vlmrun = ["vlmrun[all]>=0.2.0"]
 cuga = [
     "cuga>=0.2.20,<0.3.0; sys_platform != 'darwin' and python_version < '3.14'",
     "fastmcp>=3.4.10,<4.0.0; sys_platform != 'darwin' and python_version < '3.14'",
+    "pymilvus>=2.6.19,<3.0.0; sys_platform != 'darwin' and python_version < '3.14'",
     "cuga>=0.2.20,<0.3.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
     "fastmcp>=3.4.10,<4.0.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
+    "pymilvus>=2.6.19,<3.0.0; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",
     # Temporary compatibility valve: newer langchain-litellm releases require cryptography<49.
     "langchain-litellm==0.5.1; sys_platform != 'darwin' and python_version < '3.14'",
     "langchain-litellm==0.5.1; sys_platform == 'darwin' and platform_machine == 'arm64' and python_version < '3.14'",

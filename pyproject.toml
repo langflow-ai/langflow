@@ -212,7 +212,7 @@ Documentation = "https://docs.langflow.org"
 
 [project.optional-dependencies]
 bundles = [
-    "lfx-bundles[all-no-torch]>=1.3.21,<2.0",
+    "lfx-bundles[all-no-torch]>=1.3.22,<2.0",
     "lfx-arxiv>=0.2.1,<1.0.0",
     "lfx-confluent>=0.3.2,<1.0.0",
     "lfx-duckduckgo>=0.3.0,<1.0.0",
@@ -299,7 +299,7 @@ constraint-dependencies = [
     "datamodel-code-generator>=0.84.0",  # CVE-2026-127208
     "fsspec>=2026.6.0",  # CVE-2026-104851
     "langgraph>=1.2.15",  # GHSA-3fx2-cqw9-xr3c
-    "langgraph-sdk>=0.4.6",  # GHSA-fvww-7h3r-vfhp / CVE-2026-104873, GHSA-3fx2-cqw9-xr3c
+    "langgraph-sdk>=0.4.16",
     # GHSA-2rwg-2wh4-7c4f is fixed in 1.109.1 on the maintenance line that
     # supports Enterprise's filelock floor.
     # Cross-bundle installs also read these constraints on experimental Python 3.15.
