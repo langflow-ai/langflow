@@ -7,14 +7,12 @@ from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
-import numpy as np
 import pytest
 from langchain.agents import AgentState, create_agent
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
-from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import tool
 from langflow.serialization.serialization import serialize
 from langflow.services.database.models.flow.model import Flow
@@ -113,16 +111,17 @@ def _message_counts(steps):
 
 
 def _complete(steps):
-    """Put back what each step left out. It is in the step before it in the same graph."""
+    """Put back what each step left out, as docs/features/agent-messages-in-traces.md says."""
     messages, completed = {}, []
     for graph, inputs in steps:
+        state = inputs
         if isinstance(inputs, dict):
-            state = dict(inputs)
-            earlier = messages.get(graph, [])[: state.pop("messages_in_earlier_steps", 0)]
-            state["messages"] = messages[graph] = earlier + inputs["messages"]
-            completed.append(state)
-        else:
-            completed.append(inputs)
+            earlier = messages.get(graph, [])
+            if inputs.get("messages_in_earlier_steps") == len(earlier):
+                state = {**inputs, "messages": earlier + inputs["messages"]}
+                del state["messages_in_earlier_steps"]
+            messages[graph] = state["messages"]
+        completed.append(state)
     return completed
 
 
@@ -151,15 +150,6 @@ async def test_should_save_the_whole_conversation_that_a_run_continues():
     # The second run gets one new question and has the four messages of the first run from its memory.
     assert _message_counts(steps) == _message_counts(logged) == [(0, 1), (0, 1), (1, 2), (0, 1), (0, 5)]
     assert _complete(steps) == _complete(logged) == given
-
-
-@pytest.mark.usefixtures("client")
-async def test_should_save_all_messages_when_they_cannot_be_compared():
-    # numpy raises an error when a number is compared with a list of two.
-    first = RunnableLambda(lambda _: {"messages": [np.float64(0.5)]})
-    given, steps, logged = await _run_and_save(first | (lambda _: {"messages": [[1, 2]]}) | (lambda state: state))
-
-    assert [inputs for _, inputs in steps] == [inputs for _, inputs in logged] == given
 
 
 def _span(start, *, parent=None, span_id=None, **fields):
@@ -196,6 +186,24 @@ def test_should_only_leave_out_what_the_step_before_in_the_same_graph_has():
     shortened = {**before[0][0], "inputs": {"messages_in_earlier_steps": 2, "messages": []}}
     assert saved == [(shortened, *before[0][1:]), *before[1:]]
     assert spans == before
+
+
+@pytest.mark.parametrize(
+    "whole",
+    [
+        pytest.param({"messages": [True]}, id="only the type changed"),
+        pytest.param({"messages": [1, 2], "messages_in_earlier_steps": 5}, id="has its own count"),
+    ],
+)
+def test_should_save_a_whole_step_and_continue_from_it(whole):
+    graph, first, last = uuid4(), {"messages": [1]}, {"messages": [*whole["messages"], "new"]}
+    steps = [_span(n, parent=graph, inputs=inputs) for n, inputs in enumerate([first, whole, last], 1)]
+
+    _, *saved = leave_out_repeated_messages([_span(0, span_id=graph), *steps])
+
+    shortened = {"messages_in_earlier_steps": len(whole["messages"]), "messages": ["new"]}
+    assert [span["inputs"] for span, _, _ in saved] == [first, whole, shortened]
+    assert _complete([(graph, span["inputs"]) for span, _, _ in saved]) == [first, whole, last]
 
 
 def test_should_keep_the_order_of_steps_that_started_at_the_same_time():

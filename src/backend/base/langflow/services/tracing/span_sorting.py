@@ -8,6 +8,7 @@ Also leaves out the messages that a step of an agent repeats from the step befor
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid5
@@ -128,18 +129,20 @@ def leave_out_repeated_messages(
     LangChain runs an agent as a graph, which has one span and a child span for each step. Most steps get the whole
     conversation as input, and the agent's log has that input once more. If a step's messages start with all the
     messages of the step before it in the same graph, the step keeps only the ones after them, and
-    ``messages_in_earlier_steps`` says how many it left out. Steps that started at the same time are moved one
-    microsecond apart.
+    ``messages_in_earlier_steps`` says how many it left out. A step that already has a key with this name is saved
+    whole. Steps that started at the same time are moved one microsecond apart.
     """
     langchain_ids = {span_uuid for span, span_uuid, _ in resolved if span.get("span_source") == "langchain"}
-    last_messages: dict[UUID | tuple[UUID, str], list] = {}
+    last_messages: dict[UUID | tuple[UUID, str], list[str]] = {}
 
     def shorten(inputs: Any, graph: UUID | tuple[UUID, str]) -> Any:
         match inputs:
             case {"messages": list(messages)}:
+                # Compare the JSON that is saved, because 1 == True in Python.
+                saved = [json.dumps(message) for message in messages]
                 earlier = last_messages.get(graph)
-                last_messages[graph] = messages
-                if earlier and messages[: len(earlier)] == earlier:
+                last_messages[graph] = saved
+                if earlier and saved[: len(earlier)] == earlier and "messages_in_earlier_steps" not in inputs:
                     return {"messages_in_earlier_steps": len(earlier), **inputs, "messages": messages[len(earlier) :]}
         return inputs
 

@@ -375,7 +375,7 @@ class NativeTracer(BaseTracer):
                 try:
                     resolved = leave_out_repeated_messages(resolved)
                 except Exception:  # noqa: BLE001
-                    logger.exception("Could not leave out repeated messages, so the trace is saved with all of them")
+                    logger.exception("Could not leave out repeated messages")
 
                 for span_data, span_uuid, parent_uuid in resolved:
                     span = SpanTable(
