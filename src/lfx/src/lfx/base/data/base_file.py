@@ -1,5 +1,6 @@
 import ast
 import asyncio
+import json
 import shutil
 import tarfile
 import threading
@@ -44,6 +45,7 @@ from lfx.utils.file_path_security import (
     validate_storage_key,
 )
 from lfx.utils.helpers import build_content_type_from_extension
+from lfx.utils.json_decoding import decode_json
 
 _T = TypeVar("_T")
 
@@ -758,10 +760,10 @@ class BaseFileComponent(Component, ABC):
     def parse_string_to_dict(self, s: str) -> dict:
         # Try JSON first (handles true/false/null)
         try:
-            result = orjson.loads(s)
+            result = decode_json(s)
             if isinstance(result, dict):
                 return result
-        except orjson.JSONDecodeError:
+        except json.JSONDecodeError:
             pass
 
         # Fall back to Python literal evaluation
