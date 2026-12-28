@@ -100,6 +100,38 @@ describe("DateTimeComponent", () => {
     }
   });
 
+  it("shows the Persian label in the Gregorian calendar used by the picker", async () => {
+    const user = userEvent.setup();
+    const translations = jest.requireMock("react-i18next");
+    const original = translations.useTranslation();
+    const translate = jest
+      .spyOn(translations, "useTranslation")
+      .mockReturnValue({
+        ...original,
+        i18n: { ...original.i18n, language: "fa", dir: () => "rtl" },
+      });
+    try {
+      render(
+        <DateTimeComponent
+          {...baseProps}
+          value="2026-12-28T18:30"
+          handleOnNewValue={jest.fn()}
+        />,
+      );
+
+      const date = screen.getByTestId("run_at_date");
+      // The Persian calendar would show ۷ دی ۱۴۰۵ for the same date.
+      expect(date).toHaveTextContent("۲۰۲۶");
+      expect(date).not.toHaveTextContent("۱۴۰۵");
+
+      await user.click(date);
+      expect(screen.getByRole("grid")).toHaveAccessibleName(/دسامبر/);
+      expect(document.querySelector(".rdp-root")).toHaveAttribute("dir", "rtl");
+    } finally {
+      translate.mockRestore();
+    }
+  });
+
   it("should_save_once_both_the_date_and_the_time_are_set", async () => {
     const user = userEvent.setup();
     const save = jest.fn();

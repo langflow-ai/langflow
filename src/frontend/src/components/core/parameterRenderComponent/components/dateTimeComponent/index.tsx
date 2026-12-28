@@ -121,6 +121,7 @@ export default function DateTimeComponent({
               {selected
                 ? selected.toLocaleDateString(i18n.language, {
                     dateStyle: "medium",
+                    calendar: "gregory",
                   })
                 : t("timeOfDay.pickDate")}
             </span>

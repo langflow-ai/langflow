@@ -3304,7 +3304,7 @@
   "triggers.fixAria.resume": "از سرگیری {{name}}",
   "triggers.transport.push": "ارسال فشاری",
   "triggers.transport.socket": "سوکت",
-  "triggers.transport.poll": "نظرسنجی",
+  "triggers.transport.poll": "بررسی دوره‌ای",
   "triggers.transport.schedule": "زمان‌بندی",
   "triggers.transport.request": "درخواست امضاشده",
   "triggers.provider.slack": "Slack",
