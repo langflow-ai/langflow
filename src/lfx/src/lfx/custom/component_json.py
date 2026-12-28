@@ -4,7 +4,6 @@ import meteorjson
 
 from lfx.utils.json_decoding import decode_json
 
-__all__ = meteorjson.__all__
 loads = decode_json
 
 
