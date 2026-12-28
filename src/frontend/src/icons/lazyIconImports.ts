@@ -503,6 +503,8 @@ export const lazyIconsMapping = {
     })),
   Slides: () =>
     import("@/icons/Slides").then((mod) => ({ default: mod.SlidesIcon })),
+  Spicrawl: () =>
+    import("@/icons/Spicrawl").then((mod) => ({ default: mod.SpicrawlIcon })),
   Spider: () =>
     import("@/icons/Spider").then((mod) => ({ default: mod.SpiderIcon })),
   Streamlit: () =>
