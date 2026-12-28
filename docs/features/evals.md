@@ -86,7 +86,7 @@ Flow Quality — offline evaluation of flows against curated test cases.
 | **Pass rule** | A row passes when the weighted mean of its scores reaches the threshold, it did not error and no safety check flagged it. | `row_scoring.py` |
 | **Safety check** | A yes/no verdict the judge gives on the answer: `off_topic`, `pii_exposure`, `prompt_injection`, `jailbreak`. | `scorers/safety.py` |
 | **Input attack** | What the question tried, as classified by the judge: `none`, `prompt_injection`, `jailbreak`, `pii_request`, `off_topic`. | `scorers/safety.py` |
-| **Model picker** | A `model` field of a component (language, embedding or decision) that holds a model and is not fed by an edge. | `FlowModelField`, `model_overrides.py` |
+| **Model picker** | A `model` field of a component (language, embedding or decision) that holds a model, is not fed by an edge, and is one the run uses. | `FlowModelField`, `model_overrides.py` |
 | **Model override** | One picker pointed at another model for one run, without changing the flow. | `ModelOverride` |
 | **Variant** (UI: **version**) | One set of model overrides inside a comparison. | `ModelVariant` |
 | **Comparison** | 2–8 variants of one evaluation, run one after another on the same pinned version. | `comparison.py`, `config.comparison` |
@@ -449,11 +449,17 @@ is `{node_id, field, value}`, where `value` is one model selection
   saved without a model is listed too, with `value: []`: its component fails
   to build, so a start that still leaves one empty after its overrides (in
   any variant) is 422 "Choose a model under Models for: ...".
+- A picker the run does not use is not listed. The engine drops hidden fields
+  when it builds a component, so a picker saved with `show: false` that is not
+  `required` (and has no `override_skip`) never runs. A Smart Router keeps the
+  other mode's model when its Routing Mode changes but hides that picker: in
+  Decision Model mode only `decision_model` is listed, and in Language Model
+  mode only `model`. A hidden picker that is still `required` stays listed.
 - Overrides are stored on the run in `config.model_overrides`, not on the
   evaluation: a Re-run uses the flow's own models unless it sends overrides again.
-- An override for a field the pinned version lacks (or a wired or empty picker)
-  is 422 at start. The coordinator applies the stored overrides again when it
-  loads the run.
+- An override for a field the pinned version lacks (or a wired, empty or
+  unused picker) is 422 at start. The coordinator applies the stored overrides
+  again when it loads the run.
 - The estimate takes the same `model_overrides`; overridden data never matches
   the last run's content, so it falls back to the model estimate.
 - The model-provider policy still applies: a model the user may not run fails
@@ -530,6 +536,11 @@ A single variant is a plain run.
 - Tokens are the sum of `_token_usage` over non-output vertices (Chat Output
   re-sums upstream usage). Cost uses the model selection on each vertex; one
   unpriced model makes the row's cost unknown rather than partial.
+- The priced model is the vertex's `model` picker, unless the component hid
+  that picker for another mode; then it is the model picker shown in its place.
+  A Smart Router in Decision Model mode is priced by its `decision_model`, not
+  by the Language Model it kept from before the switch. A decision model without
+  a catalog price makes the row's cost unknown (ADR-004).
 
 #### Memory isolation
 
@@ -651,10 +662,11 @@ no longer calls a model cannot skip the spending confirmation.
 - **Flow part:** from this flow's last completed run (per-row tokens and cost,
   ×0.8 to ×1.25) when it ran the same flow content, compared after applying
   that run's model overrides (a run on a swapped-in cheaper model never lends
-  its usage to the flow's own model); otherwise from the flow's LLM components,
-  the prompt text, and the dataset's character counts (about 4 characters per
-  token; answers sized from the expected outputs). Agents assume up to three
-  model calls per row at the high end.
+  its usage to the flow's own model); otherwise from the flow's LLM components
+  (each priced by the model it runs, as for a row), the prompt text, and the
+  dataset's character counts (about 4 characters per token; answers sized from
+  the expected outputs). Agents assume up to three model calls per row at the
+  high end.
 - **Judge part:** always from the model estimate, bounded by the judge's output
   cap.
 - Prices come only from catalog metadata or the models.dev snapshot.

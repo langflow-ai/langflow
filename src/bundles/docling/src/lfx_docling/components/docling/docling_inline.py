@@ -108,6 +108,7 @@ class DoclingInlineComponent(BaseFileComponent):
     # ------------------------------------------------------------------ #
     _CHILD_SCRIPT: str = textwrap.dedent(r"""
         import json, sys
+        from importlib.util import find_spec
 
         def main():
             cfg = json.loads(sys.stdin.read())
@@ -124,6 +125,18 @@ class DoclingInlineComponent(BaseFileComponent):
                 from docling.document_converter import DocumentConverter, FormatOption, PdfFormatOption
             except ImportError as e:
                 print(json.dumps({"ok": False, "error": f"Docling is not installed: {e}"}))
+                return
+
+            # Without this, each file fails quietly and the output is empty.
+            if ocr_engine == "rapidocr" and pipeline != "vlm" and find_spec("onnxruntime") is None:
+                print(json.dumps({
+                    "ok": False,
+                    "error": (
+                        "The rapidocr OCR engine needs onnxruntime, which is not installed. "
+                        "onnxruntime does not support Python 3.15 yet; choose another OCR engine "
+                        "or use Python 3.11-3.14."
+                    )
+                }))
                 return
 
             # --- build converter ------------------------------------------------
