@@ -203,6 +203,7 @@
   "assistant.action.schedule.otherFlow": "此定时任务属于另一个流程。",
   "assistant.action.schedule.alreadyScheduled": "此流程已有定时任务。请在 Schedule 组件中修改。",
   "assistant.action.schedule.notFound": "此流程已不存在，或你无法打开它。",
+  "assistant.action.schedule.invalid": "Langflow 无法运行此定时任务。请让助手换一个时间。",
   "assistant.action.schedule.failed": "Langflow 无法开启定时任务。请重试。",
   "assistant.action.schedule.changed": "设置定时期间流程已更改。请检查画布上的 Schedule 组件。",
   "assistant.action.schedule.reloadFailed": "已设置定时。重新加载页面即可看到 Schedule 组件。",

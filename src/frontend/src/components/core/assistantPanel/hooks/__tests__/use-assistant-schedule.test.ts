@@ -191,6 +191,7 @@ describe("useAssistantSchedule", () => {
 
   it.each([
     ["not_found", "notFound"],
+    ["invalid_schedule", "invalidSchedule"],
     ["schedule_failed", "failed"],
     ["anything_else", "failed"],
   ])("should_name_a_%s_refusal_%s", async (code, outcome) => {

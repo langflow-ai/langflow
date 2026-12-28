@@ -26,6 +26,8 @@ _SCHEDULE_NODE = "ScheduleTrigger"
 _MAX_LIST = 100
 _NODE_REMOVED = ". The schedule node was removed, so the flow is unchanged"
 _NODE_DROPPED = ". Another edit saved the flow at the same time and dropped this call's schedule node"
+# Langflow's codes for a timing it cannot run; only the server checks a cron's values.
+_TIMING_ERROR_CODES = frozenset({"invalid_cron", "cron_never_matches", "timezone_required", "unknown_timezone"})
 
 
 class ScheduleExistsError(ToolInputError):
@@ -124,7 +126,8 @@ async def schedule_flow(
         armed = await _arm_schedule(flow_id, node_id, params)
     except Exception as exc:
         msg = f"{str(exc).rstrip('.')}{await _remove_schedule_node(flow_id, node_id)}"
-        raise ToolCallError(msg) from exc
+        error = ToolInputError if isinstance(exc, ToolInputError) else ToolCallError
+        raise error(msg) from exc
     summary = _trigger_summary(armed)
     warning = await _concurrent_edit_warning(flow_id, node_id)
     return {**summary, "warning": warning} if warning else summary
@@ -163,6 +166,8 @@ async def _arm_schedule(flow_id: str, node_id: str, params: dict[str, Any]) -> d
         raise ToolCallError(msg)
     if trigger.get("last_error"):
         msg = f"Langflow rejected the schedule: {trigger['last_error']}"
+        if trigger.get("last_error_code") in _TIMING_ERROR_CODES:
+            raise ToolInputError(msg)
         raise ToolCallError(msg)
     return await call_api(_get_client().post(f"/triggers/{trigger['id']}/enable"))
 

@@ -36,6 +36,7 @@ const SCHEDULE_MESSAGES: Record<Exclude<ScheduleOutcome, "done">, string> = {
   changed: "assistant.action.schedule.changed",
   alreadyScheduled: "assistant.action.schedule.alreadyScheduled",
   notFound: "assistant.action.schedule.notFound",
+  invalidSchedule: "assistant.action.schedule.invalid",
   failed: "assistant.action.schedule.failed",
   notSaved: "",
 };

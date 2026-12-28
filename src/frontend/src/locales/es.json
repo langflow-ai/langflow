@@ -203,6 +203,7 @@
   "assistant.action.schedule.otherFlow": "Esta programación es de otro flujo.",
   "assistant.action.schedule.alreadyScheduled": "Este flujo ya tiene una programación. Cámbiala en el componente Schedule.",
   "assistant.action.schedule.notFound": "Este flujo ya no existe o no puedes abrirlo.",
+  "assistant.action.schedule.invalid": "Langflow no puede ejecutar esta programación. Pide otro horario al Asistente.",
   "assistant.action.schedule.failed": "Langflow no pudo activar la programación. Inténtalo de nuevo.",
   "assistant.action.schedule.changed": "El flujo cambió mientras se programaba. Revisa el componente Schedule en el lienzo.",
   "assistant.action.schedule.reloadFailed": "Programado. Recarga la página para ver el componente Schedule.",

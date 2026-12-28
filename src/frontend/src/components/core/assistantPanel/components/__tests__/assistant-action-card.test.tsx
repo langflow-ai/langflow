@@ -415,6 +415,21 @@ describe("AssistantActionCard schedule", () => {
     expect(screen.getByRole("button", { name: /^Schedule$/i })).toBeEnabled();
   });
 
+  it("should_say_when_langflow_cannot_run_the_schedule", async () => {
+    mockSchedule.mockResolvedValue("invalidSchedule");
+    render(
+      <AssistantActionCard proposal={schedule({})} onResolve={jest.fn()} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Schedule$/i }));
+
+    await waitFor(() =>
+      expect(useAlertStore.getState().errorData.title).toBe(
+        "Langflow cannot run this schedule. Ask the Assistant for another time.",
+      ),
+    );
+  });
+
   it("should_count_a_schedule_as_done_when_only_the_canvas_reload_failed", async () => {
     const onResolve = jest.fn();
     mockSchedule.mockResolvedValue("reloadFailed");

@@ -203,6 +203,7 @@
   "assistant.action.schedule.otherFlow": "このスケジュールは別のフローのものです。",
   "assistant.action.schedule.alreadyScheduled": "このフローにはすでにスケジュールがあります。Schedule コンポーネントで変更してください。",
   "assistant.action.schedule.notFound": "このフローは存在しないか、開くことができません。",
+  "assistant.action.schedule.invalid": "Langflow はこのスケジュールを実行できません。アシスタントに別の時刻を依頼してください。",
   "assistant.action.schedule.failed": "Langflow はスケジュールを有効にできませんでした。もう一度お試しください。",
   "assistant.action.schedule.changed": "スケジュール設定中にフローが変更されました。キャンバス上の Schedule コンポーネントを確認してください。",
   "assistant.action.schedule.reloadFailed": "スケジュールしました。Schedule コンポーネントを表示するにはページを再読み込みしてください。",

@@ -169,6 +169,21 @@ async def test_a_rejected_schedule_is_reported_and_never_armed(scheduled: dict[s
     assert ".." not in str(raised.value)
 
 
+@pytest.mark.parametrize("code", ["invalid_cron", "cron_never_matches", "unknown_timezone", "timezone_required"])
+async def test_a_timing_langflow_cannot_run_is_an_input_error(scheduled: dict[str, Any], code: str) -> None:
+    # Only the server validates a cron's values: '99 99 * * *' has five fields, so it passes here.
+    from lfx.mcp.tools.automation import schedule_flow
+
+    trigger = {"id": TRIGGER, "node_id": "ScheduleTrigger-1", "last_error": "Invalid cron.", "last_error_code": code}
+    fake = _fake(trigger=trigger)
+    async with client_scope(fake):
+        with pytest.raises(ToolInputError, match="Invalid cron"):
+            await schedule_flow(FLOW, cron="99 99 * * *")
+
+    assert fake.sent("POST", f"/triggers/{TRIGGER}/enable") == []
+    assert scheduled["removed"] == (FLOW, "ScheduleTrigger-1")
+
+
 async def test_a_failed_schedule_removes_its_node_so_a_retry_works(scheduled: dict[str, Any]) -> None:
     from lfx.mcp.tools.automation import schedule_flow
 

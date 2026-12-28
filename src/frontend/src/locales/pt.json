@@ -203,6 +203,7 @@
   "assistant.action.schedule.otherFlow": "Este agendamento é de outro flow.",
   "assistant.action.schedule.alreadyScheduled": "Este flow já tem um agendamento. Altere no componente Schedule.",
   "assistant.action.schedule.notFound": "Este flow não existe mais, ou você não pode abri-lo.",
+  "assistant.action.schedule.invalid": "O Langflow não consegue executar este agendamento. Peça outro horário ao Assistente.",
   "assistant.action.schedule.failed": "O Langflow não conseguiu ativar o agendamento. Tente de novo.",
   "assistant.action.schedule.changed": "O flow mudou enquanto era agendado. Confira o componente Schedule no canvas.",
   "assistant.action.schedule.reloadFailed": "Agendado. Recarregue a página para ver o componente Schedule.",

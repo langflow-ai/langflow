@@ -82,6 +82,19 @@ async def test_an_invalid_schedule_changes_nothing(client: AsyncClient, logged_i
 
 
 @pytest.mark.usefixtures("in_process_loopback")
+async def test_a_cron_only_the_server_can_refuse_is_an_invalid_schedule(client: AsyncClient, logged_in_headers):
+    flow_id = await _new_flow(client, logged_in_headers)
+
+    response = await client.post(SCHEDULE, json={"flow_id": flow_id, "cron": "99 99 * * *"}, headers=logged_in_headers)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"]["code"] == "invalid_schedule"
+    assert await _schedule_nodes(client, logged_in_headers, flow_id) == []
+    triggers = (await client.get("api/v1/triggers", params={"flow_id": flow_id}, headers=logged_in_headers)).json()
+    assert triggers == []
+
+
+@pytest.mark.usefixtures("in_process_loopback")
 async def test_a_flow_gets_one_schedule(client: AsyncClient, logged_in_headers):
     flow_id = await _new_flow(client, logged_in_headers)
     first = await client.post(SCHEDULE, json={"flow_id": flow_id, "interval_minutes": 5}, headers=logged_in_headers)

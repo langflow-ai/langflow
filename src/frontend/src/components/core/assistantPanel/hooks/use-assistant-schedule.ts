@@ -23,12 +23,14 @@ export type ScheduleOutcome =
   | "changed"
   | "alreadyScheduled"
   | "notFound"
+  | "invalidSchedule"
   | "failed"
   | "notSaved";
 
 const REFUSALS: Record<string, ScheduleOutcome> = {
   already_scheduled: "alreadyScheduled",
   not_found: "notFound",
+  invalid_schedule: "invalidSchedule",
 };
 
 // About half the height of a Schedule component, so its middle lands in the middle of the view.

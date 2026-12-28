@@ -203,6 +203,7 @@
   "assistant.action.schedule.otherFlow": "Cette planification concerne un autre flux.",
   "assistant.action.schedule.alreadyScheduled": "Ce flux a déjà une planification. Modifiez-la dans le composant Schedule.",
   "assistant.action.schedule.notFound": "Ce flux n'existe plus ou vous ne pouvez pas l'ouvrir.",
+  "assistant.action.schedule.invalid": "Langflow ne peut pas exécuter cette planification. Demandez un autre horaire à l'Assistant.",
   "assistant.action.schedule.failed": "Langflow n'a pas pu activer la planification. Réessayez.",
   "assistant.action.schedule.changed": "Le flux a changé pendant sa planification. Vérifiez le composant Schedule sur le canevas.",
   "assistant.action.schedule.reloadFailed": "Planifié. Rechargez la page pour voir le composant Schedule.",
