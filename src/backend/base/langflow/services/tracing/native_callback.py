@@ -345,10 +345,14 @@ class NativeCallbackHandler(BaseCallbackHandler):
         """Called when tool ends running."""
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
+        # A tool built with handle_tool_error reports its failure here, as a ToolMessage with status "error".
+        failed = getattr(output, "status", None) == "error"
+        error = str(getattr(output, "content", "") or "Tool error") if failed else None
 
         self.tracer.end_langchain_span(
             span_id=span_id,
             outputs={"output": str(output) if not isinstance(output, dict) else output},
+            error=error,
             latency_ms=latency_ms,
         )
         self._cleanup_run(run_id)
