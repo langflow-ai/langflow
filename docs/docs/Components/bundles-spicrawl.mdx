@@ -43,7 +43,7 @@ The error output includes the site's `status_code` when Spicrawl reports one.
 |------|------|-------------|
 | Spicrawl API Key (`api_key`) | SecretString | Input parameter. Your Spicrawl API key. |
 | URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page to scrape. |
-| Always Render JavaScript (`render_js`) | Boolean | Input parameter. Always render the page's JavaScript. When disabled, Spicrawl renders only when the page needs it. Default: `false`. |
+| Always Render JavaScript (`render_js`) | Boolean | Input parameter. Turn on for pages that build their content with JavaScript. When disabled, a browser is used only if the plain fetch fails or is blocked, so such pages can come back with content missing. Default: `false`. |
 | Main Content Only (`main_content_only`) | Boolean | Input parameter. Leave out navigation, footers, and sidebars. Default: `true`. |
 | Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Spicrawl to answer. Default: `120`. |
 

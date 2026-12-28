@@ -45,7 +45,11 @@ class SpicrawlScrapeComponent(Component):
         BoolInput(
             name="render_js",
             display_name="Always Render JavaScript",
-            info="Off: Spicrawl renders JavaScript only when the page needs it. On: always render it.",
+            info=(
+                "Turn on for pages that build their content with JavaScript. "
+                "When off, a browser is used only if the plain fetch fails or is blocked, so such pages can come back "
+                "with content missing."
+            ),
             value=False,
             advanced=True,
         ),
