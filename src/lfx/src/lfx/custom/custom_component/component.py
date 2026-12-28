@@ -2577,6 +2577,8 @@ class Component(CustomComponent):
                         self._event_manager.on_message(data=data_dict)
 
             await asyncio.to_thread(_send_event)
+            # A fast worker can return before its call_soon_threadsafe queue write runs on this loop.
+            await asyncio.sleep(0)
 
     def _should_stream_message(self, stored_message: Message, original_message: Message) -> bool:
         from lfx.memory.flow_context import should_persist_messages
