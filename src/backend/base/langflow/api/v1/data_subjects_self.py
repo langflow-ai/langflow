@@ -40,7 +40,7 @@ EXPORTS_PER_HOUR = 5
 def _require_interactive_login(current_user: CurrentActiveUser) -> None:  # noqa: ARG001 - resolves auth first
     """Only a signed-in person may ask; an API key or AUTO_LOGIN session is not that person."""
     context = get_current_auth_context()
-    if context is None or context.method in {AUTH_METHOD_API_KEY, AUTH_METHOD_AUTO_LOGIN}:
+    if context is None or context.auto_login_session or context.method in {AUTH_METHOD_API_KEY, AUTH_METHOD_AUTO_LOGIN}:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Sign in interactively to manage your own data",

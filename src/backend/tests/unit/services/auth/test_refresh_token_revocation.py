@@ -569,8 +569,8 @@ async def test_first_refresh_cannot_revive_session_after_expired_logout(token_st
     issue_tokens = service._create_session_tokens
     minted_tokens = []
 
-    def capture_tokens(*args):
-        tokens = issue_tokens(*args)
+    def capture_tokens(*args, **kwargs):
+        tokens = issue_tokens(*args, **kwargs)
         minted_tokens.append(tokens["refresh_token"])
         return tokens
 
