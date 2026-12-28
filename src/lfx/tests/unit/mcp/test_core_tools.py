@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from copy import deepcopy
+from typing import Any
 
 import pytest
 from lfx.mcp.server import client_scope
@@ -417,6 +419,57 @@ async def test_invalid_use_variable_changes_nothing(fake: FakeLangflow, kwargs: 
             await configure_component(FLOW, "M-1", **kwargs)
 
     assert fake.sent("PATCH", f"/flows/{FLOW}") == []
+
+
+def _flow_with_model(*, real_time_refresh: bool) -> dict:
+    flow = _flow_with_api_key_field()
+    template = flow["data"]["nodes"][0]["data"]["node"]["template"]
+    template["api_key"].update(value="openai-key", real_time_refresh=True)
+    template["model"] = {
+        "type": "model",
+        "value": [{"provider": "OpenAI", "name": "gpt-4o"}],
+        "real_time_refresh": real_time_refresh,
+    }
+    return flow
+
+
+_ANTHROPIC = [{"provider": "Anthropic", "name": "claude-opus-5"}]
+
+
+@pytest.mark.parametrize("real_time_refresh", [True, False])
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"model": _ANTHROPIC}, ""),
+        ({"model": [{"provider": "OpenAI", "name": "gpt-4o-mini"}]}, "openai-key"),
+        ({"api_key": "new-key", "model": _ANTHROPIC}, "new-key"),  # pragma: allowlist secret
+        ({"model": _ANTHROPIC, "api_key": "new-key"}, "new-key"),  # pragma: allowlist secret
+    ],
+)
+async def test_a_new_model_of_another_provider_starts_without_the_previous_key(
+    fake: FakeLangflow, params: dict, expected: str, *, real_time_refresh: bool
+) -> None:
+    from lfx.mcp.server import configure_component
+
+    refreshes: list[dict] = []
+
+    def refresh(request: Any) -> dict:
+        refreshes.append(deepcopy(request.json))
+        return {"template": deepcopy(request.json["template"])}
+
+    fake.on("GET", f"/flows/{FLOW}", _flow_with_model(real_time_refresh=real_time_refresh))
+    fake.on("POST", "/custom_component/update", refresh)
+    fake.on("PATCH", f"/flows/{FLOW}", lambda request: request.json)
+    async with client_scope(fake):
+        await configure_component(FLOW, "M-1", params)
+
+    saved = fake.sent("PATCH", f"/flows/{FLOW}")[0].json["data"]["nodes"][0]["data"]["node"]["template"]
+    assert saved["model"]["value"] == params["model"]
+    assert saved["api_key"]["value"] == expected
+    model_refreshes = [body for body in refreshes if body["field"] == "model"]
+    assert len(model_refreshes) == int(real_time_refresh)
+    if "api_key" not in params:
+        assert all(body["template"]["api_key"]["value"] == expected for body in model_refreshes)
 
 
 async def test_a_flow_named_like_the_assistant_still_finds_its_own_runs(fake: FakeLangflow) -> None:

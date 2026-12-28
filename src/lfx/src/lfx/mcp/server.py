@@ -62,7 +62,7 @@ from lfx.graph.flow_builder import (
 from lfx.graph.flow_builder import (
     remove_connection as fb_remove_connection,
 )
-from lfx.graph.flow_builder.component import _keep_row_ids
+from lfx.graph.flow_builder.component import _keep_row_ids, leaves_provider_without_key
 from lfx.graph.flow_builder.spec import validate_spec_references
 from lfx.log.logger import logger
 from lfx.mcp.client import LangflowClient
@@ -894,6 +894,9 @@ async def configure_component(
     bindings: dict[str, str] = {}
     if use_variable:
         bindings = await check_variable_bindings(template, use_variable, set(params))
+    # Before any value is written: the server refresh below sees only the new model.
+    if leaves_provider_without_key(template, params):
+        template["api_key"].update(value="", load_from_db=False)
 
     # Separate dynamic fields from static ones
     static_params = {}
@@ -979,7 +982,8 @@ async def configure_component(
 
     # Apply static params
     if static_params:
-        fb_configure(flow, component_id, static_params)
+        # The previous provider's key is gone already; what is there now was set above.
+        fb_configure(flow, component_id, static_params, keep_api_key=True)
     if bindings:
         apply_variable_bindings(node["data"]["node"]["template"], bindings)
 

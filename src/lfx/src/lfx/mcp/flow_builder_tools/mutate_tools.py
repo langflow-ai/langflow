@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    leaves_provider_without_key,
     validate_router_mode_update,
 )
 from lfx.graph.flow_builder.component import (
@@ -526,6 +527,7 @@ class ConfigureComponent(Component):
                 remaining = {k: v for k, v in params.items() if k not in proposed}
                 if remaining:
                     try:
+                        remaining = _with_emptied_key(flow, self.component_id, remaining)
                         fb_configure(flow, self.component_id, remaining)
                         _fill_missing_model_names(flow, self.component_id, remaining)
                         _mirror_model_value_into_options(flow, self.component_id, remaining)
@@ -553,6 +555,7 @@ class ConfigureComponent(Component):
                     )
 
         try:
+            params = _with_emptied_key(flow, self.component_id, params)
             # fb_configure normalizes the model spec (JSON/YAML/dict/list) in place;
             # the fill + mirror steps below then read the canonical list[dict].
             fb_configure(flow, self.component_id, params)
@@ -576,6 +579,17 @@ class ConfigureComponent(Component):
         except (ValueError, KeyError) as e:
             logger.warning("configure_component failed: %s", e)
             return Data(data={"error": str(e)})
+
+
+def _with_emptied_key(flow: dict, component_id: str, params: dict) -> dict:
+    """Add an empty ``api_key`` to ``params`` if they leave the key of another provider behind.
+
+    ``fb_configure`` empties it in the working flow anyway. Naming it here puts
+    it in the ``configure`` event too: the canvas applies only the fields in it.
+    """
+    node = _find_node(flow, component_id)
+    template = node["data"]["node"].get("template", {}) if node else {}
+    return {**params, "api_key": ""} if leaves_provider_without_key(template, params) else params
 
 
 def _mirror_model_value_into_options(flow: dict, component_id: str, params: dict) -> None:
