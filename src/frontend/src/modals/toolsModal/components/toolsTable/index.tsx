@@ -144,7 +144,7 @@ export default function ToolsTable({
             "no_blank",
             "lowercase",
           ]);
-          const display_name = parseString(row.display_name, [
+          const display_name = parseString(row.display_name || "", [
             "snake_case",
             "no_blank",
             "lowercase",
@@ -202,12 +202,9 @@ export default function ToolsTable({
       flex: 1,
       valueGetter: (params) =>
         !isAction
-          ? parseString(
-              params.data.display_name !== ""
-                ? params.data.display_name
-                : params.data.name,
-              ["space_case"],
-            )
+          ? parseString(params.data.display_name || params.data.name || "", [
+              "space_case",
+            ])
           : params.data.display_name,
     },
     {
@@ -402,6 +399,11 @@ export default function ToolsTable({
             value={searchQuery}
             onChange={handleSearchChange}
           />
+          {!isAction && (
+            <p className="pt-2 text-xs text-muted-foreground">
+              {t("toolsModal.actionOffHelp")}
+            </p>
+          )}
         </div>
         <div className="flex-1 overflow-auto">
           <TableComponent

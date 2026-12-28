@@ -90,6 +90,16 @@ export const PROTECTED_TWEAK_FIELDS_BY_COMPONENT: Readonly<
 };
 
 /**
+ * Field types refused on every component. Mirrors the type check in
+ * `is_protected_tweak_field`: a tool_catalog row becomes a model tool, so a
+ * tweak could attach any registry component to an Agent.
+ */
+export const REFUSED_TWEAK_FIELD_TYPES: ReadonlySet<string> = new Set([
+  "code",
+  "tool_catalog",
+]);
+
+/**
  * True when the backend would refuse a tweak on this field, so the UI must
  * not advertise it as an API input.
  */
@@ -98,7 +108,9 @@ export const isBackendRefusedField = (
   fieldName: string,
   fieldType: string | undefined,
 ): boolean => {
-  if (fieldType === "code" || fieldName === "code") return true;
+  if (REFUSED_TWEAK_FIELD_TYPES.has(fieldType ?? "") || fieldName === "code") {
+    return true;
+  }
   if (
     componentType !== undefined &&
     CODE_EXECUTION_COMPONENT_TYPES.has(componentType) &&

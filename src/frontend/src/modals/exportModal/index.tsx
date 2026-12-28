@@ -2,6 +2,7 @@ import { forwardRef, type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { track } from "@/customization/utils/analytics";
 import useFlowStore from "@/stores/flowStore";
+import { useTypesStore } from "@/stores/typesStore";
 import type { FlowType } from "@/types/flow";
 import IconComponent from "../../components/common/genericIconComponent";
 import EditFlowSettings from "../../components/core/editFlowSettingsComponent";
@@ -27,6 +28,7 @@ const ExportModal = forwardRef(
     const setErrorData = useAlertStore((state) => state.setErrorData);
     const setNoticeData = useAlertStore((state) => state.setNoticeData);
     const [checked, setChecked] = useState(false);
+    const templates = useTypesStore((state) => state.templates);
     const currentFlowOnPage = useFlowStore((state) => state.currentFlow);
     const currentFlow = props.flowData ?? currentFlowOnPage;
     const isBuilding = useFlowStore((state) => state.isBuilding);
@@ -76,7 +78,7 @@ const ExportModal = forwardRef(
               track("Flow Exported", { flowId: currentFlow!.id });
             } else {
               await downloadFlow(
-                removeApiKeys(flowToExport),
+                removeApiKeys(flowToExport, templates),
                 name!,
                 description,
               );

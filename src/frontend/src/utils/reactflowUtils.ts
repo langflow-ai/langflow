@@ -27,6 +27,8 @@ import {
   getLeftHandleId,
   getRightHandleId,
 } from "@/CustomNodes/utils/get-handle-id";
+import { removeCatalogSecrets } from "@/components/core/parameterRenderComponent/components/toolCatalogComponent/helpers/remove-secrets";
+import { TOOL_CATALOG_FIELD } from "@/components/core/parameterRenderComponent/components/toolCatalogComponent/tool-catalog.constants";
 import { customDownloadNodeJson } from "@/customization/utils/custom-download-json";
 import { customDownloadFlow } from "@/customization/utils/custom-reactFlowUtils";
 import useFlowStore from "@/stores/flowStore";
@@ -583,7 +585,15 @@ export function isValidConnection(
   return false;
 }
 
-export function removeApiKeys(flow: FlowType): FlowType {
+/**
+ * Clears literal secrets before a flow leaves the app. Pass the component
+ * templates so tool catalog rows keep their non-secret settings; without them
+ * every string setting of a catalog row is cleared.
+ */
+export function removeApiKeys(
+  flow: FlowType,
+  templates: Record<string, APIClassType> = {},
+): FlowType {
   const cleanFlow = cloneDeep(flow);
   cleanFlow.data!.nodes.forEach((node) => {
     if (node.type !== "genericNode") return;
@@ -598,6 +608,10 @@ export function removeApiKeys(flow: FlowType): FlowType {
       ) {
         field.value = "";
         field.load_from_db = false;
+      }
+
+      if (key === TOOL_CATALOG_FIELD && Array.isArray(field.value)) {
+        field.value = removeCatalogSecrets(field.value, templates);
       }
 
       // Handle MCP server configurations

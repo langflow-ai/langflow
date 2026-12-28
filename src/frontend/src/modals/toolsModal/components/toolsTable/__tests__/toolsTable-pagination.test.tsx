@@ -1,21 +1,27 @@
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
-import React from "react";
+import { render, screen } from "@testing-library/react";
+import React, { type ComponentProps, type ReactNode } from "react";
 import ToolsTable from "../index";
 
 // Mock dependencies
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,
-  default: ({ name }: any) => <span data-testid={`icon-${name}`}>{name}</span>,
+  default: ({ name }: { name: string }) => (
+    <span data-testid={`icon-${name}`}>{name}</span>
+  ),
 }));
 
 jest.mock("@/components/common/shadTooltipComponent", () => ({
   __esModule: true,
-  default: ({ children }: any) => <div>{children}</div>,
+  default: ({ children }: { children?: ReactNode }) => <div>{children}</div>,
 }));
 
 jest.mock("@/components/ui/input", () => ({
-  Input: ({ value, onChange, placeholder, icon }: any) => (
+  Input: ({
+    value,
+    onChange,
+    placeholder,
+    icon,
+  }: ComponentProps<"input"> & { icon?: string }) => (
     <input
       data-testid="search-input"
       value={value}
@@ -27,7 +33,11 @@ jest.mock("@/components/ui/input", () => ({
 }));
 
 jest.mock("@/components/ui/button", () => ({
-  Button: ({ children, onClick, ...props }: any) => (
+  Button: ({
+    children,
+    onClick,
+    ...props
+  }: ComponentProps<"button"> & { "data-testid"?: string }) => (
     <button onClick={onClick} data-testid={props["data-testid"]}>
       {children}
     </button>
@@ -35,7 +45,7 @@ jest.mock("@/components/ui/button", () => ({
 }));
 
 jest.mock("@/components/ui/textarea", () => ({
-  Textarea: ({ value, onChange }: any) => (
+  Textarea: ({ value, onChange }: ComponentProps<"textarea">) => (
     <textarea data-testid="textarea" value={value} onChange={onChange} />
   ),
 }));
@@ -45,11 +55,21 @@ jest.mock("@/components/ui/separator", () => ({
 }));
 
 jest.mock("@/components/ui/sidebar", () => ({
-  Sidebar: ({ children }: any) => <div data-testid="sidebar">{children}</div>,
-  SidebarContent: ({ children }: any) => <div>{children}</div>,
-  SidebarFooter: ({ children }: any) => <div>{children}</div>,
-  SidebarGroup: ({ children }: any) => <div>{children}</div>,
-  SidebarGroupContent: ({ children }: any) => <div>{children}</div>,
+  Sidebar: ({ children }: { children?: ReactNode }) => (
+    <div data-testid="sidebar">{children}</div>
+  ),
+  SidebarContent: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SidebarFooter: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SidebarGroup: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
+  SidebarGroupContent: ({ children }: { children?: ReactNode }) => (
+    <div>{children}</div>
+  ),
   useSidebar: () => ({ setOpen: jest.fn() }),
 }));
 
@@ -58,7 +78,15 @@ jest.mock(
   "@/components/core/parameterRenderComponent/components/tableComponent",
   () => ({
     __esModule: true,
-    default: React.forwardRef((props: any, ref: any) => (
+    default: React.forwardRef<
+      HTMLDivElement,
+      {
+        pagination?: boolean;
+        paginationPageSize?: number;
+        paginationPageSizeSelector?: number[];
+        rowData: unknown[];
+      }
+    >((props, _ref) => (
       <div data-testid="table-component">
         <div data-testid="pagination-enabled">{String(props.pagination)}</div>
         <div data-testid="pagination-page-size">{props.paginationPageSize}</div>
@@ -237,5 +265,28 @@ describe("ToolsTable - Pagination Tests", () => {
 
     const pageSize = screen.getByTestId("pagination-page-size");
     expect(pageSize.textContent).toBe("50");
+  });
+});
+
+describe("ToolsTable - run impact help (LE-3684)", () => {
+  const help =
+    "Turning an action off also blocks it in runs already in progress, including API runs of this flow.";
+  const props = {
+    rows: [],
+    data: [],
+    setData: jest.fn(),
+    placeholder: "",
+    open: true,
+    handleOnNewValue: jest.fn(),
+  };
+
+  it("should_warn_that_switching_a_tool_action_off_reaches_running_flows", () => {
+    render(<ToolsTable {...props} isAction={false} />);
+    expect(screen.getByText(help)).toBeInTheDocument();
+  });
+
+  it("should_not_show_the_warning_for_mcp_server_actions", () => {
+    render(<ToolsTable {...props} isAction={true} />);
+    expect(screen.queryByText(help)).not.toBeInTheDocument();
   });
 });

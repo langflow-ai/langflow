@@ -32,8 +32,9 @@ export function getDefaultDisplay(
     return { text: (min + max - clamped).toFixed(2) };
   }
   if (Array.isArray(value)) {
+    // The Agent's Tool Catalog sits beside the Tools handle, which says Empty.
     return value.length === 0
-      ? { token: "none" }
+      ? { token: field?.type === "tool_catalog" ? "empty" : "none" }
       : { text: truncate(value.join(", ")) };
   }
   if (typeof value === "object") {
