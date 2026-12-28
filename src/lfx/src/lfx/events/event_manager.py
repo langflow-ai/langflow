@@ -152,6 +152,12 @@ class _TokenCallback:
         self.manager.send_event(event_type="token", data=data)
 
 
+async def wait_for_scheduled_events() -> None:
+    events_enqueued = asyncio.Event()
+    asyncio.get_running_loop().call_soon(events_enqueued.set)
+    await events_enqueued.wait()
+
+
 async def emit_token(callback: OnTokenFunctionType | PartialEventCallback, *, data: dict) -> None:
     """Emit built-in tokens on the loop and run custom callbacks in a worker thread."""
     if not isinstance(callback, _TokenCallback):

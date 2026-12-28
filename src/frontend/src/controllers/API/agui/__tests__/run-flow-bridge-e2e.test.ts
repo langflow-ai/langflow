@@ -8,8 +8,13 @@
  * alert store on RUN_ERROR).
  */
 
+import { waitFor } from "@testing-library/react";
 import { BuildStatus } from "@/constants/enums";
 import { queryClient } from "@/contexts";
+import {
+  createRunJsonPreviews,
+  useJsonPreviews,
+} from "@/controllers/API/agui/json-previews";
 import { runFlowAGUI } from "@/controllers/API/agui/run-flow-bridge";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
@@ -62,7 +67,7 @@ beforeEach(() => {
 // Minimal fake Response sufficient for `runHttpRequest`'s SSE decoder.
 // Lifted from the pattern in `run-agent.test.ts` so the bridge sees
 // exactly what the wire produces.
-function sseResponse(events: object[]): unknown {
+function sseResponse(events: object[], { keepOpen = false } = {}): unknown {
   const encoder = new (
     globalThis as { TextEncoder: typeof TextEncoder }
   ).TextEncoder();
@@ -84,6 +89,7 @@ function sseResponse(events: object[]): unknown {
       getReader() {
         return {
           async read() {
+            if (delivered && keepOpen) return new Promise(() => {});
             if (delivered) return { done: true, value: undefined };
             delivered = true;
             return { done: false, value: payload };
@@ -98,7 +104,118 @@ function sseResponse(events: object[]): unknown {
   };
 }
 
+const messageEvent = (eventType: string, data: object) => ({
+  type: "CUSTOM",
+  name: "langflow.event",
+  value: { event_type: eventType, data: { id: "msg-1", ...data } },
+});
+
+const partialMessage = messageEvent("add_message", {
+  flow_id: "flow-1",
+  session_id: "thread-1",
+  sender: "Machine",
+  text: "",
+  properties: { state: "partial" },
+});
+
+describe("run-scoped JSON previews", () => {
+  it.each(["add_message", "error", "remove_message"])(
+    "releases the snapshot on terminal %s without waiting for the run to finish",
+    (event) => {
+      const run = createRunJsonPreviews();
+      run.update("token", { id: "msg-1", json_preview: "[1]" });
+      expect(useJsonPreviews.getState().has("msg-1")).toBe(true);
+      run.update(event, { id: "msg-1", properties: { state: "complete" } });
+      expect(useJsonPreviews.getState().has("msg-1")).toBe(false);
+    },
+  );
+
+  it("does not clear a newer run's preview for the same message", () => {
+    const first = createRunJsonPreviews();
+    const second = createRunJsonPreviews();
+    first.update("token", { id: "msg-1", json_preview: "[1]" });
+    second.update("token", { id: "msg-1", json_preview: "[2]" });
+    first.clear();
+    expect(useJsonPreviews.getState().get("msg-1")?.text).toBe("[2]");
+    second.clear();
+  });
+});
+
 describe("runFlowAGUI end-to-end", () => {
+  it("clears the current JSON preview when a stream is aborted", async () => {
+    const controller = new AbortController();
+    const response = sseResponse(
+      [
+        { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+        partialMessage,
+        messageEvent("token", { chunk: "[1", json_preview: "[1]" }),
+      ],
+      { keepOpen: true },
+    );
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(response as Response);
+    try {
+      const run = runFlowAGUI({
+        flowId: "flow-1",
+        message: "hi",
+        signal: controller.signal,
+      });
+      await waitFor(() => {
+        expect(useJsonPreviews.getState().get("msg-1")?.text).toBe("[1]");
+      });
+      controller.abort();
+      await run;
+      expect(useJsonPreviews.getState().has("msg-1")).toBe(false);
+    } finally {
+      controller.abort();
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("keeps previews out of both message caches and clears only the finished run", async () => {
+    const queryKey = [
+      "useGetMessagesQuery",
+      { id: "flow-1", session_id: "thread-1" },
+    ];
+    queryClient.setQueryData(queryKey, []);
+    const other = createRunJsonPreviews();
+    other.update("token", { id: "other", json_preview: "[0]" });
+    const updates: (string | undefined)[] = [];
+    const unsubscribe = useJsonPreviews.subscribe((previews) => {
+      updates.push(previews.get("msg-1")?.text);
+    });
+    const fetchSpy = jest
+      .spyOn(global, "fetch")
+      .mockResolvedValue(
+        sseResponse([
+          { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+          partialMessage,
+          messageEvent("token", { chunk: "[1", json_preview: "[1]" }),
+          messageEvent("token", { chunk: "," }),
+          messageEvent("token", { chunk: "2", json_preview: "[1, 2]" }),
+          { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-1" },
+        ]) as Response,
+      );
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hi" });
+
+      expect(updates).toEqual(["[1]", "[1, 2]", undefined]);
+      expect(useJsonPreviews.getState().get("other")?.text).toBe("[0]");
+      for (const message of [
+        queryClient.getQueryData<Message[]>(queryKey)?.[0],
+        useMessagesStore.getState().messages[0],
+      ]) {
+        expect(message).toMatchObject({ id: "msg-1", text: "[1,2" });
+        expect(message).not.toHaveProperty("json_preview");
+      }
+    } finally {
+      fetchSpy.mockRestore();
+      unsubscribe();
+      other.clear();
+    }
+  });
+
   it("keeps a substitution notice visible when the workflow succeeds", async () => {
     const message =
       "Custom components are disabled (LANGFLOW_ALLOW_CUSTOM_COMPONENTS=false). This run uses the server's Agent code. The saved flow is unchanged.";

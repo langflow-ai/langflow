@@ -28,7 +28,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 
 from lfx.cli.common import execute_graph_with_capture
 from lfx.cli.runtime_variables import apply_global_vars_to_graph, build_request_variables_from_global_vars
-from lfx.events.event_manager import create_stream_tokens_event_manager
+from lfx.events.event_manager import create_stream_tokens_event_manager, wait_for_scheduled_events
 from lfx.observability import execution_protocol
 from lfx.processing.process import run_graph_internal
 from lfx.run._defaults import apply_run_defaults
@@ -393,11 +393,7 @@ async def stream_workflow_frames(
                     event_manager=event_manager,
                     user_id=user_id,
                 )
-            # Component threads schedule queue writes with call_soon_threadsafe.
-            # Let those callbacks enqueue their events before we enqueue the end.
-            events_enqueued = asyncio.Event()
-            asyncio.get_running_loop().call_soon(events_enqueued.set)
-            await events_enqueued.wait()
+            await wait_for_scheduled_events()
             # lfx's async_start does not emit a terminal ``end`` event (the
             # langflow build loop does). Emit one so the adapter closes the run
             # cleanly: the agui adapter rides RUN_FINISHED on translating ``end``,

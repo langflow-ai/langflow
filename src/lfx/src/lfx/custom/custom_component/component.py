@@ -32,7 +32,7 @@ from lfx.custom.annotation_validation import (
 )
 from lfx.custom.custom_component.input_names import ensure_inputs_not_shadowed_by_methods
 from lfx.custom.tree_visitor import RequiredInputsVisitor
-from lfx.events.event_manager import emit_token
+from lfx.events.event_manager import emit_token, wait_for_scheduled_events
 from lfx.exceptions.component import StreamingError
 from lfx.field_typing import Tool  # noqa: TC001
 
@@ -2577,6 +2577,7 @@ class Component(CustomComponent):
                         self._event_manager.on_message(data=data_dict)
 
             await asyncio.to_thread(_send_event)
+            await wait_for_scheduled_events()
 
     def _should_stream_message(self, stored_message: Message, original_message: Message) -> bool:
         from lfx.memory.flow_context import should_persist_messages

@@ -224,6 +224,11 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Streaming message order (2026-12-28).** When a component streams text from
+  a synchronous or asynchronous iterator, the event queue now receives the
+  partial `add_message` before the first `token`. Component signatures are
+  unchanged, so `BUNDLE_API_VERSION` remains `1`.
+
 - **Rejected token on a credential lease (2026-12-07).**
   `CredentialLease.get_token_after_auth_error()` now reports the token named in
   `rejected_token` to the resolver. It reported the lease's cached token before,

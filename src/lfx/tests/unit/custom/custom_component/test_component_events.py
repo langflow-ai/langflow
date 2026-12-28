@@ -1,10 +1,13 @@
 import asyncio
+import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import uuid4
 
 import pytest
+from langchain_core.messages import AIMessageChunk
 from lfx.custom.custom_component.component import Component
 from lfx.events.event_manager import EventManager, create_default_event_manager
 from lfx.schema.content_block import ContentBlock
@@ -431,6 +434,24 @@ async def test_component_logging():
 
     assert "Test log message" in event
     assert event_id.startswith("info-")
+
+
+@pytest.mark.asyncio
+async def test_partial_message_precedes_first_token_when_worker_finishes_immediately(monkeypatch):
+    queue = asyncio.Queue()
+    component = ComponentForTesting()
+    component.set_event_manager(create_default_event_manager(queue))
+    message = Message(id=uuid4(), text="", sender="Machine")
+
+    async def completed_worker(callback, *args, **kwargs):
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            return worker.submit(callback, *args, **kwargs).result(timeout=5)
+
+    monkeypatch.setattr(asyncio, "to_thread", completed_worker)
+    await component._stream_message(iter([AIMessageChunk(content="hello")]), message)
+
+    assert json.loads(queue.get_nowait()[1])["event"] == "add_message"
+    assert json.loads(queue.get_nowait()[1])["event"] == "token"
 
 
 @pytest.mark.asyncio
