@@ -1519,7 +1519,7 @@
     {
       "bare_class_name": "HubrisComponent",
       "target": "ext:hubris:HubrisComponent@official",
-      "added_in": "1.14.0"
+      "added_in": "1.15.0"
     },
     {
       "bare_class_name": "PopNowComponent",
