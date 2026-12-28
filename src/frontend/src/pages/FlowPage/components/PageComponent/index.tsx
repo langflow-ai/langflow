@@ -44,6 +44,7 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import { useGetBuildsQuery } from "@/controllers/API/queries/_builds";
 import CustomLoader from "@/customization/components/custom-loader";
 import { track } from "@/customization/utils/analytics";
+import { mayRepaintAgentChange } from "@/hooks/flows/agent-repaint-guard";
 import { useAgentLiveRefresh } from "@/hooks/flows/use-agent-live-refresh";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
@@ -271,11 +272,16 @@ export default function Page({
 
       const controller = new AbortController();
 
-      api
-        .get<FlowType>(`${getURL("FLOWS")}/${targetFlowId}`, {
-          signal: controller.signal,
-        })
+      mayRepaintAgentChange(targetFlowId)
+        .then((mayRepaint) =>
+          mayRepaint && !controller.signal.aborted
+            ? api.get<FlowType>(`${getURL("FLOWS")}/${targetFlowId}`, {
+                signal: controller.signal,
+              })
+            : null,
+        )
         .then((response) => {
+          if (!response) return;
           // Verify we're still on the same flow
           if (useFlowsManagerStore.getState().currentFlowId !== targetFlowId) {
             return;

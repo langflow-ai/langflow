@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
+import { mayRepaintAgentChange } from "@/hooks/flows/agent-repaint-guard";
 import { agentTouchedNodeIds } from "@/hooks/flows/agent-touched-nodes";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import { useAgentActivityStore } from "@/stores/agentActivityStore";
@@ -12,8 +13,8 @@ import type { FlowEvent } from "@/types/flow-events";
 /**
  * Paints each edit an outside agent saves while it works, instead of waiting
  * for the work to settle, and marks the components it changed. The canvas is
- * locked for the whole run, so a reload cannot overwrite edits of the person
- * watching.
+ * locked for the whole run, and work the person had not saved when it began
+ * is never painted over: see mayRepaintAgentChange.
  */
 export function useAgentLiveRefresh(
   flowId: string | undefined,
@@ -38,12 +39,16 @@ export function useAgentLiveRefresh(
     // Aborted by the next change, so an older response never repaints over a
     // newer one, and by the end of the run, when the settle reload takes over.
     const controller = new AbortController();
-    api
-      .get<FlowType>(`${getURL("FLOWS")}/${flowId}`, {
-        signal: controller.signal,
-      })
+    mayRepaintAgentChange(flowId)
+      .then((mayRepaint) =>
+        mayRepaint && !controller.signal.aborted
+          ? api.get<FlowType>(`${getURL("FLOWS")}/${flowId}`, {
+              signal: controller.signal,
+            })
+          : null,
+      )
       .then((response) => {
-        if (controller.signal.aborted) return;
+        if (!response || controller.signal.aborted) return;
         if (useFlowsManagerStore.getState().currentFlowId !== flowId) return;
         const { nodes, edges } = useFlowStore.getState();
         applyFlowToCanvas(response.data, {

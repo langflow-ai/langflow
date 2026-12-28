@@ -3,7 +3,12 @@ import type { FlowEvent } from "@/types/flow-events";
 
 const apiGetMock = jest.fn();
 const applyFlowToCanvasMock = jest.fn();
+const mayRepaintMock = jest.fn();
 let currentFlowId = "flow-1";
+
+jest.mock("@/hooks/flows/agent-repaint-guard", () => ({
+  mayRepaintAgentChange: (...args: unknown[]) => mayRepaintMock(...args),
+}));
 
 jest.mock("@/controllers/API/api", () => ({
   api: { get: (...args: unknown[]) => apiGetMock(...args) },
@@ -78,6 +83,7 @@ describe("useAgentLiveRefresh", () => {
     jest.clearAllMocks();
     currentFlowId = "flow-1";
     apiGetMock.mockResolvedValue(flowResponse("v1"));
+    mayRepaintMock.mockResolvedValue(true);
     mockCanvas = { nodes: [], edges: [] };
     useAgentActivityStore.getState().clearTouched();
   });
@@ -109,6 +115,20 @@ describe("useAgentLiveRefresh", () => {
     hook.rerender({ flowId: "flow-2", isAgentWorking: false, events: [] });
 
     expect(useAgentActivityStore.getState().touchedNodeIds).toEqual({});
+  });
+
+  it("leaves the canvas alone while it holds work the person has not saved", async () => {
+    mayRepaintMock.mockResolvedValue(false);
+    mount({
+      flowId: "flow-1",
+      isAgentWorking: true,
+      events: [event("component_configured", "Attached file a.txt")],
+    });
+    await act(async () => {});
+
+    expect(mayRepaintMock).toHaveBeenCalledWith("flow-1");
+    expect(apiGetMock).not.toHaveBeenCalled();
+    expect(applyFlowToCanvasMock).not.toHaveBeenCalled();
   });
 
   it("applies the saved flow to the canvas as soon as the agent changes it", async () => {
