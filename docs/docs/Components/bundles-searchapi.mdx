@@ -21,6 +21,21 @@ This component calls the SearchApi API to run Google, Bing, and DuckDuckGo web s
 
 It returns a list of search results as a [`Table`](/data-types#table).
 
+### Include a Google AI Overview
+
+For Google searches, enable **Include Google AI Overview** in the advanced settings to return the overview as the first row when Google provides one.
+The row counts toward **Max Results**. For example, with a limit of five, you can get one overview and up to four organic results.
+
+The `text` field contains the full Markdown answer. **Max Snippet Length** limits only the preview in `snippet`.
+Use `result_type` to distinguish `ai_overview` from `organic` rows.
+To trace a citation, match the `reference_indexes` in `text_blocks` to the `index` values in `reference_links`.
+Organic rows have empty lists in both fields.
+
+If Google defers the answer, the component makes one additional [SearchApi request](https://www.searchapi.io/docs/google-ai-overview-api) using the short-lived page token.
+If the token expires, the lookup fails, or a citation has no matching source, the component skips the overview and keeps the full result limit available for organic results.
+An overview without citations can still appear when Google provides an answer without sources.
+Leave this setting off to keep the original table columns and avoid additional requests.
+
 ### SearchApi web search parameters
 
 <PartialParams />
@@ -30,6 +45,7 @@ It returns a list of search results as a [`Table`](/data-types#table).
 | engine | String | Input parameter. The search engine to use. Default: `google`. |
 | api_key | SecretString | Input parameter. The API key for authenticating with SearchApi. |
 | input_value | String | Input parameter. The search query or input for the API call. |
+| include_ai_overview | Boolean | Input parameter. Include the AI Overview for Google searches. Default: `false`. |
 | max_results | Integer | Input parameter. The maximum number of search results to return. Default: `5`. |
 | max_snippet_length | Integer | Input parameter. The maximum length of the snippet to return. Default: `100`. |
 | search_params | Dict | Input parameter. Additional key-value pairs to customize the request. |
