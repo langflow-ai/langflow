@@ -9,7 +9,7 @@ if TYPE_CHECKING:
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
-from sqlalchemy import update
+from sqlalchemy import func, update
 from sqlmodel import col, or_, select
 
 from langflow.services.database.models.jobs.model import Job, JobStatus
@@ -106,16 +106,17 @@ async def get_latest_jobs_by_asset_ids(db: AsyncSession, asset_ids: Sequence[UUI
     if not asset_ids:
         return {}
 
-    # Query all jobs for the given asset IDs, ordered by created_timestamp descending
-    statement = select(Job).where(col(Job.asset_id).in_(asset_ids)).order_by(col(Job.created_timestamp).desc())
-
+    # Rank only IDs so historical job payloads stay in the database.
+    rank = func.row_number().over(
+        partition_by=col(Job.asset_id),
+        order_by=(col(Job.created_timestamp).desc(), col(Job.job_id).desc()),
+    )
+    ranked = select(col(Job.job_id), rank.label("position")).where(col(Job.asset_id).in_(asset_ids)).subquery()
+    statement = (
+        select(Job)
+        .join(ranked, col(Job.job_id) == ranked.c.job_id)
+        .where(ranked.c.position == 1)
+        .order_by(col(Job.created_timestamp).desc())
+    )
     result = await db.exec(statement)
-    all_jobs = result.all()
-
-    # Build a dictionary with the latest job per asset_id
-    latest_jobs: dict[UUID, Job] = {}
-    for job in all_jobs:
-        if job.asset_id and job.asset_id not in latest_jobs:
-            latest_jobs[job.asset_id] = job
-
-    return latest_jobs
+    return {job.asset_id: job for job in result.all() if job.asset_id is not None}
