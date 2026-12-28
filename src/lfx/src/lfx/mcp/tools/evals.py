@@ -31,7 +31,9 @@ _MAX_ITEMS = 200
 _MAX_PAGE = 100_000
 _TEXT_LIMIT = 300
 _FINISHED = {"completed", "failed", "cancelled", "canceled", "error"}
-_HINTS = {404: "Not found, or evals are turned off on this server (LANGFLOW_FEATURE_EVALS)"}
+_EVALS_OFF = "Not found, or evals are turned off on this server (LANGFLOW_FEATURE_EVALS)"
+# A Langflow that serves its UI answers a POST to a route it did not mount with 405, not 404.
+_HINTS = {404: _EVALS_OFF, 405: _EVALS_OFF}
 
 Scorer = Literal["exact_match", "contains", "similarity", "llm_judge"]
 

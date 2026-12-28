@@ -104,6 +104,19 @@ async def test_a_missing_run_mentions_the_evals_flag() -> None:
             await get_evaluation_results(RUN)
 
 
+async def test_a_write_after_evals_are_turned_off_mentions_the_evals_flag() -> None:
+    # A Langflow that serves its UI answers 405 to a POST on a route it did not mount.
+    from lfx.mcp.tools.evals import DatasetItem, create_dataset, run_evaluation
+
+    fake = FakeLangflow().on("POST", "/datasets/", api_error(405, "Method Not Allowed"))
+    fake.on("POST", "/evaluations", api_error(405, "Method Not Allowed"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="evals are turned off"):
+            await create_dataset("qa", [DatasetItem(input="x")])
+        with pytest.raises(ToolCallError, match="evals are turned off"):
+            await run_evaluation(FLOW, DATASET, scorers=["contains"])
+
+
 @pytest.mark.parametrize(
     ("config", "hidden"),
     [
