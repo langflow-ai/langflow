@@ -431,16 +431,28 @@ class TestFlushToDatabase:
         assert mock_session.merge.call_count >= 1
 
     @pytest.mark.asyncio
-    @pytest.mark.parametrize(("error", "status"), [(ValueError("boom"), SpanStatus.ERROR), (None, SpanStatus.OK)])
-    async def test_flush_status_follows_the_components_not_their_steps(self, error, status):
+    @pytest.mark.parametrize(
+        ("failed_step", "component_error", "status"),
+        [
+            ("tool", None, SpanStatus.OK),
+            ("tool", ValueError("boom"), SpanStatus.ERROR),
+            ("llm", None, SpanStatus.ERROR),
+        ],
+    )
+    async def test_flush_error_status_unless_only_a_tool_call_failed(self, failed_step, component_error, status):
         flow_id = str(uuid4())
         tracer = _make_tracer(flow_id=flow_id)
-        tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {})
+        # A component can have the type "tool" too, and its error always counts.
+        tracer.add_trace("comp-1", "Comp (comp-1)", "tool", {})
         run_id = uuid4()
         callback = tracer.get_langchain_callback()
-        callback.on_tool_start({"name": "read"}, "", run_id=run_id)
-        callback.on_tool_error(ValueError("refused"), run_id=run_id)
-        tracer.end_trace("comp-1", "Comp", error=error)
+        if failed_step == "tool":
+            callback.on_tool_start({"name": "read"}, "", run_id=run_id)
+            callback.on_tool_error(ValueError("refused"), run_id=run_id)
+        else:
+            callback.on_llm_start({"name": "model"}, ["hi"], run_id=run_id)
+            callback.on_llm_error(ValueError("no connection"), run_id=run_id)
+        tracer.end_trace("comp-1", "Comp", error=component_error)
 
         captured_traces = []
 
