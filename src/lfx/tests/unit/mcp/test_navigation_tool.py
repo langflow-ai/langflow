@@ -88,6 +88,14 @@ async def test_open_page_explains_a_langflow_that_cannot_open_pages(fake: FakeLa
             await navigation.open_page("settings")
 
 
+async def test_open_page_explains_an_older_langflow_that_serves_its_ui(fake: FakeLangflow) -> None:
+    # Its UI route answers a POST it does not know with 405, not 404.
+    fake.on("POST", NAVIGATION, api_error(405, "Method Not Allowed"))
+    async with client_scope(fake):
+        with pytest.raises(ToolCallError, match="cannot open pages in the browser"):
+            await navigation.open_page("settings")
+
+
 async def test_open_page_says_when_the_flow_does_not_exist(fake: FakeLangflow) -> None:
     fake.on("POST", NAVIGATION, api_error(404, "Flow not found"))
     async with client_scope(fake):
