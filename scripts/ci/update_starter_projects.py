@@ -1,9 +1,12 @@
-"""Script to update Langflow starter projects with the latest component versions."""
+"""Script to update Langflow starter projects and Assistant flows with the latest component versions."""
 
 import asyncio
 import os
 
+import anyio
 import langflow.main  # noqa: F401
+import orjson
+from langflow.agentic.services.flow_types import FLOWS_BASE_PATH
 from langflow.initial_setup.setup import (
     get_project_data,
     load_starter_projects,
@@ -26,6 +29,9 @@ async def main():
     all_types_dict = await get_and_cache_all_types_dict(get_settings_service())
 
     starter_projects = await load_starter_projects()
+    # The Assistant's shipped flows embed component code too, so they drift the same way.
+    async for flow_path in anyio.Path(FLOWS_BASE_PATH).glob("*.json"):
+        starter_projects.append((flow_path, orjson.loads(await flow_path.read_text(encoding="utf-8"))))
     for project_path, project in starter_projects:
         _, _, _, _, project_data, _, _, _, _ = get_project_data(project)
         do_update_starter_projects = os.environ.get("LANGFLOW_UPDATE_STARTER_PROJECTS", "true").lower() == "true"
