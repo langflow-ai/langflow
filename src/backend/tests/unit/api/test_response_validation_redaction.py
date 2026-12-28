@@ -138,14 +138,14 @@ async def test_response_validation_telemetry_names_locations_not_values(app_clie
     # carries the error types, their locations and the route, not str(exc).
     queued: list[Any] = []
 
-    async def record(event: Any) -> None:
-        queued.append(event)
+    async def record(payload: Any, path: str | None) -> None:
+        queued.append((payload, path))
 
     monkeypatch.setattr(get_telemetry_service(), "_queue_event", record)
 
     await app_client.get(VARIABLE_PROBE)
 
-    payloads = [event[1] for event in queued if isinstance(event[1], ExceptionPayload)]
+    payloads = [payload for payload, _path in queued if isinstance(payload, ExceptionPayload)]
     assert len(payloads) == 1
     payload = payloads[0]
     assert payload.exception_type == "ResponseValidationError"

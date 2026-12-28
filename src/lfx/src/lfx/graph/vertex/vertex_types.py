@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import yaml
 from langchain_core.messages import AIMessage, AIMessageChunk
 
+from lfx.graph.edge.field_mapping import apply_field_mapping
 from lfx.graph.schema import CHAT_COMPONENTS, RECORDS_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, log_vertex_build, rewrite_file_path
 from lfx.graph.vertex.base import Vertex
@@ -161,6 +162,10 @@ class ComponentVertex(Vertex):
                 raise ValueError(msg)
             msg = f"Result not found for {edge.source_handle.name} in {edge}"
             raise ValueError(msg)
+        if getattr(edge, "field_mapping", None) is not None:
+            # Read the mapped field from this run's live value. The conditionally
+            # excluded default above is the target's own value and is never mapped.
+            result = apply_field_mapping(result, edge, source=self, target=requester)
         return result
 
     def extract_messages_from_artifacts(self, artifacts: dict[str, Any]) -> list[dict]:

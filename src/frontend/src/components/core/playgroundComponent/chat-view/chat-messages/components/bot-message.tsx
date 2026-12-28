@@ -6,6 +6,10 @@ import IconComponent, {
 } from "@/components/common/genericIconComponent";
 import MessageMetadata from "@/components/common/messageMetadataComponent";
 import { ContentBlockDisplay } from "@/components/core/chatComponents/ContentBlockDisplay";
+import {
+  ContextEventDisplay,
+  visibleContextEvents,
+} from "@/components/core/chatComponents/ContextEventDisplay";
 import HumanInputCard from "@/components/core/chatComponents/HumanInputCard";
 import { findHumanInputContent } from "@/controllers/API/agui/human-input-card";
 import { useUpdateMessage } from "@/controllers/API/queries/messages";
@@ -14,6 +18,7 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { chatMessagePropsType } from "@/types/components";
+import { ChatStreamingContext } from "@/utils/markdownMathPlugins";
 import { cn } from "@/utils/utils";
 import { useMessageDuration } from "../hooks/use-message-duration";
 import { useStreamingMessage } from "../hooks/use-streaming-message";
@@ -59,13 +64,19 @@ export const BotMessage = memo(
       ),
     );
     // A paused agent leaves a "partial" bubble with empty/"[]" text and no tool_use content yet;
-    // hide it unless it has tool content, the HITL card, files/audio, or is the building message.
+    // hide it unless it has tool content, a context event, the HITL card, files/audio, or is the
+    // building message.
+    const contextEvents = visibleContextEvents(
+      chat.properties?.context_events,
+      isStreaming || (isBuilding && lastMessage),
+    );
     const isContentlessText =
       chatMessage.trim() === "" || chatMessage.trim() === "[]";
     const isBlankPlaceholder =
       chat.properties?.state === "partial" &&
       isContentlessText &&
       !hasRenderableContent &&
+      contextEvents.length === 0 &&
       !humanInputContent &&
       !isAudioMessage &&
       (chat.files?.length ?? 0) === 0 &&
@@ -179,7 +190,14 @@ export const BotMessage = memo(
     if (isBlankPlaceholder) return null;
 
     return (
-      <>
+      <ChatStreamingContext.Provider
+        value={
+          isStreaming ||
+          Boolean(
+            isBuilding && lastMessage && chat.properties?.state === "partial",
+          )
+        }
+      >
         <div className="w-full word-break-break-word mt-2">
           <div
             className={cn(
@@ -241,6 +259,14 @@ export const BotMessage = memo(
                     ) : null}
                   </span>
                 </div>
+
+                {contextEvents.length > 0 && (
+                  <div className="mt-2 flex flex-col gap-1">
+                    {contextEvents.map((event) => (
+                      <ContextEventDisplay key={event.id} event={event} />
+                    ))}
+                  </div>
+                )}
 
                 {humanInputContent && (
                   <div className="mt-2">
@@ -332,7 +358,7 @@ export const BotMessage = memo(
           </div>
         </div>
         <div id={lastMessage ? "last-chat-message" : undefined} />
-      </>
+      </ChatStreamingContext.Provider>
     );
   },
 );

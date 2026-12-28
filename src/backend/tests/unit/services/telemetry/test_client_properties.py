@@ -41,7 +41,7 @@ async def _sent_properties(tmp_path, payload, path) -> dict:
         return httpx.Response(200)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service.client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, path)
 
     assert len(requests) == 1

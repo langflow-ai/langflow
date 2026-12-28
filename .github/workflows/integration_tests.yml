@@ -7,6 +7,11 @@ on:
         description: "(Optional) ref to checkout"
         required: false
         type: string
+      run-experimental:
+        description: "Run non-blocking experimental Python 3.15 preview job"
+        required: false
+        type: boolean
+        default: true
   workflow_call:
     inputs:
       python-versions:
@@ -18,6 +23,11 @@ on:
         description: "(Optional) ref to checkout"
         required: false
         type: string
+      run-experimental:
+        description: "Run non-blocking experimental Python 3.15 preview job"
+        required: false
+        type: boolean
+        default: true
 
 env:
   POETRY_VERSION: "1.8.2"
@@ -49,6 +59,40 @@ jobs:
           python-version: ${{ matrix.python-version }}
           prune-cache: false
 
+      - name: Run integration tests with api keys
+        timeout-minutes: 20
+        run: |
+          make integration_tests_api_keys
+
+  integration-tests-experimental:
+    name: Experimental / Run Integration Tests - Python 3.15
+    needs: [integration-tests]
+    if: always() && !cancelled() && inputs.run-experimental != false
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    env:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ASTRA_DB_API_ENDPOINT: ${{ secrets.ASTRA_DB_API_ENDPOINT }}
+      ASTRA_DB_APPLICATION_TOKEN: ${{ secrets.ASTRA_DB_APPLICATION_TOKEN }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.15"
+          prune-cache: false
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
       - name: Run integration tests with api keys
         timeout-minutes: 20
         run: |

@@ -51,8 +51,8 @@ import { formatFileSize } from "../utils";
  *
  * Only providers with UI-entered config need validation here (OpenSearch's
  * index name) — see ``DBProviderInput`` for the UI side. Postgres (pgvector)
- * is environment-driven with no UI fields, so it needs no client validation;
- * remaining stubbed providers (mongodb / astra) are rejected up front by the
+ * and MongoDB Atlas are environment-driven with no UI fields, so they need no
+ * client validation; the stubbed astra provider is rejected up front by the
  * server schema validator.
  */
 function validateBackendConfig(
