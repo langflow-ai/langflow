@@ -14,7 +14,11 @@ const agents: { id: AgentTab; title: string; icon: string }[] = [
   { id: "claude-code", title: "Claude Code", icon: "Terminal" },
 ];
 
-function buildMcpJson(serverUrl: string): string {
+// The server's own default: building and core workspace tools, without API keys
+// or schedules. Shown so people see where to turn on more groups.
+const TOOLSETS = "default";
+
+export function buildMcpJson(serverUrl: string): string {
   return JSON.stringify(
     {
       mcpServers: {
@@ -24,6 +28,7 @@ function buildMcpJson(serverUrl: string): string {
           env: {
             LANGFLOW_SERVER_URL: serverUrl,
             LANGFLOW_API_KEY: "YOUR_API_KEY", // pragma: allowlist secret
+            LANGFLOW_MCP_TOOLSETS: TOOLSETS,
           },
         },
       },
@@ -33,7 +38,7 @@ function buildMcpJson(serverUrl: string): string {
   );
 }
 
-function getAgentInstructions(
+export function getAgentInstructions(
   agent: AgentTab,
   t: (key: string) => string,
 ): {
@@ -43,7 +48,8 @@ function getAgentInstructions(
   switch (agent) {
     case "bob":
       return {
-        configPath: "~/.bob/settings/mcp_settings.json",
+        // Bob 2.0 moved its global MCP settings here from mcp_settings.json.
+        configPath: "~/.bob/settings/mcp.json",
         steps: [
           t("settings.mcpClient.bob.step1"),
           t("settings.mcpClient.bob.step2"),
@@ -61,10 +67,14 @@ function getAgentInstructions(
   }
 }
 
-function getClaudeCodeCommand(serverUrl: string): string {
-  return `claude mcp add langflow -- uvx --from lfx lfx-mcp \\
+// `claude mcp add` reads its options before `--`; everything after it is the
+// server's own command line, so the variables go first.
+export function getClaudeCodeCommand(serverUrl: string): string {
+  return `claude mcp add langflow \\
   -e LANGFLOW_SERVER_URL=${serverUrl} \\
-  -e LANGFLOW_API_KEY=YOUR_API_KEY`;
+  -e LANGFLOW_API_KEY=YOUR_API_KEY \\
+  -e LANGFLOW_MCP_TOOLSETS=${TOOLSETS} \\
+  -- uvx --from lfx lfx-mcp`;
 }
 
 export default function McpClientPage() {

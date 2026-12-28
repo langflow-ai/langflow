@@ -3,27 +3,24 @@
 from __future__ import annotations
 
 import asyncio
-from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock
 
 import pytest
-from langflow.services.background_execution import executor as executor_module
 from langflow.services.background_execution.executor import InProcessExecutor
 
 # Only stops a deadlocked test. A loaded CI runner can take seconds over a step that is instant locally.
 _HANG_GUARD_S = 30
 
 
-@asynccontextmanager
-async def _admit_every_job(*_args, **_kwargs):
-    yield None
+@pytest.fixture(autouse=True)
+def unpaused_database(monkeypatch):
+    # These tests own the worker pool, not an application database. Keep admission
+    # explicit so a global database left by another test cannot hold their jobs.
+    monkeypatch.setattr("langflow.api.utils.migration_pause._database_pause_status", AsyncMock(return_value=False))
 
 
 @pytest.fixture
-async def executor(monkeypatch):
-    # Before a worker starts a job it asks whether changes are paused, which reads the database service
-    # of this process. An earlier test can leave one behind whose database has no tables. The read then
-    # fails, and the worker holds the job back. These tests cover the pool only, so no job is held back.
-    monkeypatch.setattr(executor_module, "write_admission", _admit_every_job)
+async def executor():
     ex = InProcessExecutor(max_concurrency=2)
     await ex.start()
     yield ex

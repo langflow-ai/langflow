@@ -38,10 +38,12 @@ from ._state import (
     emit_tool_start,
     get_working_flow,
     init_working_flow,
+    is_canvas_read_only,
     isolate_flow_run_context,
     node_existed_at_start,
     reset_working_flow,
     set_apply_edits_live,
+    set_canvas_read_only,
     set_propose_existing_edits,
     set_tool_start_listener,
     should_apply_edits_live,
@@ -67,6 +69,7 @@ from .run_tools import (
     RunFlow,
 )
 from .template_tools import ListTemplates, UseTemplate
+from .workspace_tools import GetFlowTrace, GetKnowledgeBase, ListFiles, ListFlowVersions, ListModels
 
 __all__ = [
     "AddComponent",
@@ -77,6 +80,11 @@ __all__ = [
     "DescribeFlowIO",
     "GenerateComponent",
     "GetFieldValue",
+    "GetFlowTrace",
+    "GetKnowledgeBase",
+    "ListFiles",
+    "ListFlowVersions",
+    "ListModels",
     "ListTemplates",
     "ProposeFieldEdit",
     "ProposePlan",
@@ -88,10 +96,12 @@ __all__ = [
     "emit_tool_start",
     "get_working_flow",
     "init_working_flow",
+    "is_canvas_read_only",
     "isolate_flow_run_context",
     "node_existed_at_start",
     "reset_working_flow",
     "set_apply_edits_live",
+    "set_canvas_read_only",
     "set_propose_existing_edits",
     "set_tool_start_listener",
     "should_apply_edits_live",
