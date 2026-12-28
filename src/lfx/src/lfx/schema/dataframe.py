@@ -34,9 +34,17 @@ def replace_column_value(column: pd.Series, value: object, replacement: object) 
     if not pd.api.types.is_integer_dtype(column.dtype):
         return column.replace(value, replacement)
 
-    matches = column.eq(value).fillna(value=False)
+    # Series.replace distinguishes booleans from 0 and 1, unlike equality.
+    if value is None or pd.api.types.is_bool(value):
+        return column
+
+    matches = column.isna() if pd.isna(value) else column.eq(value).fillna(value=False)
     if not matches.any():
         return column
+
+    # pandas cannot promote signed columns to hold Python integers beyond int64.
+    if isinstance(replacement, int) and replacement >= 2**63 and pd.api.types.is_signed_integer_dtype(column.dtype):
+        return column.astype(object).mask(matches, replacement)
 
     try:
         result = column.replace(value, replacement)
@@ -44,7 +52,7 @@ def replace_column_value(column: pd.Series, value: object, replacement: object) 
         # Nullable integers reject fractions and text instead of widening automatically.
         result = column.astype("Float64" if pd.api.types.is_float(replacement) else object).mask(matches, replacement)
 
-    if pd.api.types.is_integer_dtype(result.dtype):
+    if pd.api.types.is_integer_dtype(result.dtype) and not pd.isna(replacement):
         # Nullable integer assignment can silently wrap an out-of-range replacement.
         if int(result.iloc[matches.argmax()]) != replacement:
             return column.astype(object).mask(matches, replacement)

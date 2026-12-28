@@ -912,11 +912,38 @@ class TestReplaceValueTableOperation:
 )
 class TestIntegerReplaceValue:
     @pytest.mark.parametrize(
+        ("value", "replacement", "expected"),
+        [
+            (True, "2", [0, 1, pd.NA]),
+            (False, "2", [0, 1, pd.NA]),
+            (None, "2", [0, 1, pd.NA]),
+            (float("nan"), "2", [0, 1, 2]),
+            ("NaN", "2", [0, 1, pd.NA]),
+            ("1", None, [0, pd.NA, pd.NA]),
+            ("0", float("nan"), [pd.NA, 1, pd.NA]),
+        ],
+    )
+    def test_nullable_integer_scalar_inputs(self, component_class, output_method, value, replacement, expected):
+        original = pd.Series([0, 1, pd.NA], dtype="Int64", name="score")
+        component = component_class(
+            df=DataFrame(pd.DataFrame({"score": original})),
+            operation=[{"name": "Replace Value"}],
+            column_name="score",
+            replace_value=value,
+            replacement_value=replacement,
+        )
+
+        result = getattr(component, output_method)()
+
+        pd.testing.assert_series_equal(result["score"], pd.Series(expected, dtype="Int64", name="score"))
+
+    @pytest.mark.parametrize(
         ("dtype", "untouched", "replacement", "expected_value"),
         [
             ("UInt8", 10, "-1", -1),
             ("Int8", 10, "300", 300),
             ("Int64", 10, str(2**63 + 1), 2**63 + 1),
+            ("int64", 10, 2**63 + 1, 2**63 + 1),
             ("int64", 2**53 + 1, "2.5", 2.5),
             ("uint64", 2**63 + 1, "-1", -1),
         ],
