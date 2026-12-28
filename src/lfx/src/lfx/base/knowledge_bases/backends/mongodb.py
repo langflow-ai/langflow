@@ -32,6 +32,7 @@ Layout (one class per job)::
      ├── MongoAtlasChunkReader         reads chunks back
      ├── MongoAtlasVectorSearcher      runs $vectorSearch
      │    └── MongoAtlasFilter         turns a metadata filter into safe MongoDB queries
+     ├── MongoAtlasMerger              moves chunks between collections inside Atlas ($merge)
      └── MongoAtlasErrors              turns a failure into a message for the user
 
 Every class name starts with "MongoAtlas", so it can't be mixed up with any future MongoDB
@@ -51,7 +52,7 @@ import re
 import time
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Self, TypeVar
+from typing import TYPE_CHECKING, Any, Self, TypeVar, cast
 from urllib.parse import parse_qsl
 
 from lfx.base.knowledge_bases.backends.base import (
@@ -60,6 +61,7 @@ from lfx.base.knowledge_bases.backends.base import (
     BackendType,
     BaseVectorStoreBackend,
     IngestedDocument,
+    MissingDataError,
     TestConnectionResult,
 )
 from lfx.base.knowledge_bases.backends.destination_policy import enforce_kb_destination
@@ -68,7 +70,7 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_hostname_for_ssrf
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator, AsyncIterator
+    from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable
 
     from langchain_core.documents import Document
     from langchain_core.vectorstores import VectorStore
@@ -82,6 +84,8 @@ SERVER_SELECTION_TIMEOUT_MS = 5_000
 # a search or an upload. Long server-side work (``$merge``) sets its own, longer limit.
 SOCKET_TIMEOUT_MS = 120_000
 # Both are only defaults: the same option in the connection string wins (see MongoAtlasConnection).
+# A ``$merge`` moves a whole KB inside Atlas before it answers. Allow it this long.
+MERGE_TIMEOUT_S = 1_800
 
 INDEX_NAME = "lf_vector_index"
 EMBEDDING_FIELD = "embedding"
@@ -91,6 +95,10 @@ FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 # How long to wait for Atlas to forget the index of a deleted KB that had the same name. The upload
 # holds the KB's storage lock meanwhile, and other calls give up on that after 30 seconds.
 LEFTOVER_INDEX_TIMEOUT_S = 20
+INDEX_FAILED_MESSAGE = (
+    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
+    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
+)
 # A host as a user may write it. Anything else, such as "#", can mean one host to the allow list and
 # another to pymongo.
 PLAIN_HOST = re.compile(r"[a-z0-9._:\[\]-]+")
@@ -120,6 +128,11 @@ def read_mongodb_uri_from_env() -> str | None:
         isn't set up on this server.
     """
     return os.getenv(DEFAULT_URI_VARIABLE, "").strip() or None
+
+
+def mongodb_env_configured() -> bool:
+    """Return True when MongoDB Atlas is provisioned via env (an auto-default trigger)."""
+    return bool(read_mongodb_uri_from_env())
 
 
 def mongodb_hosts(uri: str) -> list[str]:
@@ -416,6 +429,10 @@ class MongoAtlasConnection:
             await client.close()
 
 
+class IndexBuildFailedError(RuntimeError):
+    """Atlas gave up building the index, so the KB can't be searched until someone repairs it."""
+
+
 class MongoAtlasSimilarity(str, Enum):
     """The similarities an Atlas vector index can have. A new one needs only its line here.
 
@@ -501,11 +518,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if for_upload and index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = (
-                    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
-                    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
-                )
-                raise BackendConfigurationError(msg)
+                raise BackendConfigurationError(INDEX_FAILED_MESSAGE)
             if for_upload and index.get("status") == "DELETING":
                 # Someone deleted it to repair the KB. Not permanent: the ingestion helper retries.
                 msg = "MongoDB Atlas is still deleting this knowledge base's old search index. Try again in a minute."
@@ -636,8 +649,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log."
-                raise RuntimeError(msg)
+                raise IndexBuildFailedError(INDEX_FAILED_MESSAGE)
             if not index.get("queryable"):
                 msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
                 raise RuntimeError(msg)
@@ -933,6 +945,119 @@ class MongoAtlasVectorSearcher:
         return await (await self._collection.aggregate(pipeline)).to_list()
 
 
+class MongoAtlasMerger:
+    """Moves chunks into a knowledge base's live collection inside Atlas, with ``$merge``.
+
+    ``$merge`` runs on the cluster, so no chunk passes through Langflow. It upserts by
+    ``_id``, so running it again after a cut is safe. Used by deploys, which stage chunks
+    in a hidden collection first and then move them live.
+    """
+
+    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[Any]]) -> None:
+        """Create a merger into one live collection.
+
+        Args:
+            db_name: The database of the live collection.
+            collection_name: The live collection's name.
+            ensure_index: The backend's ``ensure_index``. It builds the live index on a first
+                deploy, and refuses vectors of another dimension.
+        """
+        self._into = {"db": db_name, "coll": collection_name}
+        self._ensure_index = ensure_index
+
+    async def merge_from(self, source: Any, match: dict[str, Any] | None = None) -> bool:
+        """Upsert ``source``'s chunks into the live collection.
+
+        Args:
+            source: Any collection on the same cluster, in any database.
+            match: A query that picks which chunks to move, or None for all of them.
+
+        Returns:
+            True when chunks were moved, False (writing nothing) when ``source`` is empty.
+
+        Raises:
+            BackendConfigurationError: The chunks' dimension doesn't match the live index, or
+                they don't all have the same one.
+        """
+        first = await source.find_one({}, {EMBEDDING_FIELD: 1}, sort=[("_id", 1)])
+        if first is None:
+            return False
+        dimension = len(first[EMBEDDING_FIELD])
+        # Atlas silently leaves a vector of another size out of the index, so its chunk would go live
+        # but never be found. Checked before the index, which a refused merge must not build.
+        other = await self.find_other_width(source, dimension, match)
+        if other is not None:
+            raise MongoAtlasErrors.mixed_dimensions(dimension, len(other.get(EMBEDDING_FIELD) or []))
+        await self._ensure_index(dimension)
+        merge = {"into": self._into, "on": "_id", "whenMatched": "replace", "whenNotMatched": "insert"}
+        pipeline = [{"$match": match}] if match is not None else []
+        await self.run(source, [*pipeline, {"$merge": merge}])
+        return True
+
+    async def move_staging(self, staging: Any, limit: int | None) -> int:
+        """Move a deploy's staged chunks live, and drop the staging collection once it is empty.
+
+        Args:
+            staging: The deploy's hidden staging collection.
+            limit: Move only this many chunks (the lowest ids), or None to move them all in
+                one step. Moved chunks leave staging, so calling again continues.
+
+        Returns:
+            How many chunks moved. 0 when nothing was staged, or an earlier run moved it all.
+        """
+        ids: list[Any] = []
+        if limit is not None:
+            ids = [d["_id"] async for d in staging.find({}, {"_id": 1}, sort=[("_id", 1)], limit=limit)]
+        if not await self.merge_from(staging, {"_id": {"$in": ids}} if limit is not None else None):
+            await staging.drop()
+            return 0
+        if limit is None:
+            moved = await staging.count_documents({})
+            await staging.drop()
+            return moved
+        # Merge before delete: a cut between the two leaves chunks in both, and the rerun re-upserts them.
+        await staging.delete_many({"_id": {"$in": ids}})
+        if await staging.find_one({}, {"_id": 1}) is None:
+            await staging.drop()
+        return len(ids)
+
+    @staticmethod
+    async def find_other_width(source: Any, dimension: int, match: dict[str, Any] | None) -> dict[str, Any] | None:
+        """Find a chunk about to move whose vector isn't ``dimension`` long.
+
+        No index answers this, so Atlas reads every chunk: it gets the merge's time limit.
+
+        Args:
+            source: The collection the chunks are read from.
+            dimension: The length every vector should have.
+            match: The same query the merge uses, or None for all chunks.
+
+        Returns:
+            One such chunk, or None when all of them fit.
+        """
+        import pymongo
+
+        wrong_width = {EMBEDDING_FIELD: {"$not": {"$size": dimension}}}
+        with pymongo.timeout(MERGE_TIMEOUT_S):
+            return await source.find_one({**(match or {}), **wrong_width}, {EMBEDDING_FIELD: 1})
+
+    @staticmethod
+    async def run(source: Any, pipeline: list[dict[str, Any]]) -> None:
+        """Run a ``$merge`` pipeline under its own, longer time limit.
+
+        Atlas answers only when the whole move is done, which for a large KB can take longer
+        than ``SOCKET_TIMEOUT_MS`` allows any reply.
+
+        Args:
+            source: The collection the pipeline reads.
+            pipeline: The aggregation stages, ending with ``$merge``.
+        """
+        import pymongo
+
+        with pymongo.timeout(MERGE_TIMEOUT_S):
+            await (await source.aggregate(pipeline)).to_list()
+
+
 class MongoAtlasErrors:
     """Turns a failure into a message that is safe to show and says what to fix.
 
@@ -1112,6 +1237,19 @@ class MongoAtlasErrors:
         return BackendConfigurationError(msg)
 
     @staticmethod
+    def data_missing() -> MissingDataError:
+        """Build the error for a KB whose chunks aren't on the connected database.
+
+        Returns:
+            The error to raise. It points at the two settings that most likely moved.
+        """
+        return MissingDataError(
+            "Langflow has chunks on record for this knowledge base, but the connected MongoDB Atlas database "
+            "has none of them. Check that MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME still point to the "
+            "cluster and database where it was created."
+        )
+
+    @staticmethod
     def query_dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
         """Build the error for a search query whose embedding size doesn't match the KB.
 
@@ -1142,6 +1280,22 @@ class MongoAtlasErrors:
         return BackendConfigurationError(
             f"Knowledge base {kb_name!r} was built with {stored}-dimension embeddings, but the current "
             f"model makes {current}. Use the original embedding model or a new knowledge base."
+        )
+
+    @staticmethod
+    def mixed_dimensions(first: int, other: int) -> BackendConfigurationError:
+        """Build the error for a merge whose chunks don't all have vectors of one size.
+
+        Args:
+            first: The dimension of the first chunk.
+            other: The dimension of a chunk that differs.
+
+        Returns:
+            The error to raise.
+        """
+        return BackendConfigurationError(
+            f"The chunks to merge mix {first}-dimension and {other}-dimension embeddings. "
+            "Embed them all with one model, then try again."
         )
 
 
@@ -1210,6 +1364,8 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
     """
 
     backend_type = BackendType.MONGODB
+    # A deploy stages chunks in a hidden collection of its own (collection_name reads staging_token).
+    supports_staging = True
     # Both are set by _resolve_secrets, which ensure_ready runs before any other method.
     _settings: MongoAtlasSettings
     _connection: MongoAtlasConnection
@@ -1225,8 +1381,12 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             ValueError: No connection string is set, or it is invalid.
             SSRFProtectionError: The connection string points somewhere it must not.
         """
-        self._settings = await MongoAtlasSettingsReader(self).read()
+        self._settings = await self._settings_reader().read()
         self._connection = MongoAtlasConnection(self._settings)
+
+    def _settings_reader(self) -> MongoAtlasSettingsReader:
+        """Return the reader that finds this backend's settings. Tests replace it."""
+        return MongoAtlasSettingsReader(self)
 
     @property
     def store_location(self) -> tuple[Any, ...]:
@@ -1310,10 +1470,16 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         """
         if self._index_dimension == dimension:
             return
+        if self.staging_token:
+            # Nothing searches a staging collection, so it gets no index: an index there would
+            # only use up the tier's index quota. The collection appears on the first write.
+            self._index_dimension = dimension
+            return
         await self.ensure_ready()
         indexes = self._indexes()
         vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
+            await self._ensure_data_is_here()  # else this upload would start a second copy elsewhere
             # The index may be missing while the chunks are still there. One of another size would fit none of them.
             stored = await MongoAtlasChunkReader(self._collection()).vector_size()
             if stored not in (None, dimension):
@@ -1393,8 +1559,40 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 write failed for good.
         """
         MongoAtlasChunkWriter.check_vectors(docs)
-        await self.ensure_index(len(docs[0].embedding or ()))
-        self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        from pymongo.errors import OperationFailure
+
+        first = await self._prepare_to_write(len(docs[0].embedding or ()))
+        try:
+            self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        except (OperationFailure, BackendConfigurationError):
+            # Atlas refused it, so don't claim chunks: on another cluster this KB would look like a moved
+            # one. After a lost connection the write may still land, so the record keeps saying it has some.
+            if first and self.mark_has_chunks:
+                with contextlib.suppress(Exception):  # the refusal is the error to report
+                    if await self._collection().find_one({}, {"_id": 1}) is None:
+                        await self.mark_has_chunks(False)  # noqa: FBT003 - the callback takes only this
+                        self.recorded_chunks = 0
+            raise
+
+    async def _prepare_to_write(self, dimension: int) -> bool:
+        """Create the collection and index, then say on Langflow's record that the KB has chunks.
+
+        In that order and before any chunk is written: an upload cut off later has its chunks on
+        record, so an erase can't miss them, and one cut off earlier has left nothing to erase.
+        Asked on every write, because another upload's rollback may have cleared the record.
+
+        Args:
+            dimension: Length of the vectors about to be written.
+
+        Returns:
+            True when the record said until now that the KB has no chunks.
+        """
+        await self.ensure_index(dimension)
+        if self.staging_token or not self.mark_has_chunks:
+            return False
+        first = await self.mark_has_chunks(True)  # noqa: FBT003 - the callback takes only this
+        self.recorded_chunks = self.recorded_chunks or 1
+        return first
 
     def normalize_score(self, score: float) -> float:
         """Return Atlas's score unchanged: ``vectorSearchScore`` is already higher-is-better.
@@ -1436,9 +1634,21 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             msg = "An embedding function is required to search MongoDB Atlas."
             raise ValueError(msg)
         MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
-        vector_field = await self._indexes().queryable_vector_field()
-        if vector_field is None or k < 1:
-            return []  # nothing uploaded yet, so there's no index and nothing to find
+        try:
+            vector_field = await self._indexes().queryable_vector_field()
+        except IndexBuildFailedError:
+            # The build failed after the upload had said it worked, so this is the first sign of it.
+            if self.mark_failed and not self.staging_token:
+                await self.mark_failed(INDEX_FAILED_MESSAGE, True)  # noqa: FBT003 - see BaseVectorStoreBackend
+            raise
+        if vector_field is None:
+            await self._ensure_data_is_here()  # an empty KB, or one whose chunks are elsewhere
+            return []
+        if self.mark_failed and self.recorded_failure == INDEX_FAILED_MESSAGE and not self.staging_token:
+            # Repaired since. A memory base has no upload page that would say so.
+            await self.mark_failed(INDEX_FAILED_MESSAGE, False)  # noqa: FBT003
+        if k < 1:
+            return []
         k = min(k, MAX_CANDIDATES)  # Atlas returns at most 10,000 results; a larger k would be refused
         query_vector = await self.embedding_function.aembed_query(query)
         if len(query_vector) != vector_field["numDimensions"]:
@@ -1585,12 +1795,126 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             Lists of chunks, in ``_id`` order.
         """
         await self.ensure_ready()
+        await self._ensure_data_is_here()
         reader = MongoAtlasChunkReader(self._collection())
         async with contextlib.aclosing(
             reader.stream(query, batch_size=batch_size, include_embeddings=include_embeddings)
         ) as batches:
             async for batch in batches:
                 yield batch
+
+    def staging(self, token: str) -> MongoAtlasBackend:
+        """Return the base class's staging copy of this backend, typed as this class.
+
+        Args:
+            token: The deploy's staging token.
+
+        Returns:
+            A backend that reads and writes the deploy's hidden staging collection.
+        """
+        return cast("MongoAtlasBackend", super().staging(token))
+
+    async def merge_staging(self, token: str, *, limit: int | None = None) -> int:
+        """Move one deploy's staged chunks into this live collection, then drop staging.
+
+        Args:
+            token: The deploy's staging token.
+            limit: Move at most this many chunks per call, or None to move them all at once.
+
+        Returns:
+            How many chunks moved.
+
+        Raises:
+            ValueError: ``limit`` is less than 1.
+            BackendConfigurationError: The staged chunks' dimension doesn't match the live index.
+        """
+        if limit is not None and limit < 1:
+            msg = f"limit must be at least 1, got {limit}"
+            raise ValueError(msg)
+        await self.ensure_ready()
+        staging = self._database()[self.staging(token).collection_name]
+        return await self._merger().move_staging(staging, limit)
+
+    async def copy_from(self, source: BaseVectorStoreBackend, *, batch_size: int = WRITE_BATCH_SIZE) -> int:
+        """Copy every chunk of another KB, with its vector, into this one.
+
+        Two paths, chosen here:
+
+        * Same Atlas cluster and same connection string: one ``$merge`` inside Atlas, so no
+          chunk passes through Langflow. This KB's user runs it, so it must be able to read
+          the source database; an identical connection string guarantees that.
+        * Anything else (another cluster, other credentials, another backend type): stream
+          the source's chunks in ``batch_size`` batches and upsert each one. Memory holds one
+          batch at a time.
+
+        Both upsert by chunk id, so rerunning a copy that stopped halfway never duplicates.
+
+        Args:
+            source: The KB to copy from, on any backend.
+            batch_size: How many chunks each batch of the streaming path holds.
+
+        Returns:
+            How many chunks were copied.
+
+        Raises:
+            BackendConfigurationError: The source's vectors don't fit this KB's index.
+        """
+        await self.ensure_ready()
+        await source.ensure_ready()
+        if isinstance(source, MongoAtlasBackend) and source._settings.uri == self._settings.uri:  # noqa: SLF001
+            if source.store_location == self.store_location:
+                return await self.count()  # copying a KB onto itself changes nothing
+            await source._ensure_data_is_here()  # noqa: SLF001 - iter_documents does this for the other path
+            source_collection = source._collection()  # noqa: SLF001 - same class
+            await self._merger().merge_from(source_collection)
+            return await source_collection.count_documents({})
+        copied = 0
+        # Every backend's iter_documents is an async generator; aclosing ends its read cursor on failure.
+        reader = source.iter_documents(batch_size=batch_size, include_embeddings=True)
+        batches = cast("AsyncGenerator[list[IngestedDocument], None]", reader)
+        async with contextlib.aclosing(batches):
+            async for batch in batches:
+                await self.add_embedded_documents(batch)
+                copied += len(batch)
+        return copied
+
+    async def missing_data_error(self) -> MissingDataError | None:
+        """Say whether Langflow has chunks on record for this KB but its collection doesn't exist.
+
+        That is what changing ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` after the KB was
+        created looks like. A cluster that was moved with its data still passes, because the
+        collection is there. The check is for the collection, not for chunks in it: deleting a
+        KB's last chunks leaves the collection, and the record's count catches up later.
+
+        Returns:
+            The error to raise, or None. None for a deploy's staging copy too, because the record
+            counts the live chunks.
+        """
+        if self.staging_token or not self.recorded_chunks:
+            return None
+        await self.ensure_ready()
+        if await self._database().list_collection_names(filter={"name": self.collection_name}):
+            return None
+        logger.error(
+            "KB %s records %s chunks but its MongoDB collection %s doesn't exist",
+            self.kb_name,
+            self.recorded_chunks,
+            self.collection_name,
+        )
+        return MongoAtlasErrors.data_missing()
+
+    async def _ensure_data_is_here(self) -> None:
+        """Refuse a search, read or upload that would treat a KB on another cluster as an empty one.
+
+        Raises:
+            BackendConfigurationError: See ``missing_data_error``.
+        """
+        if error := await self.missing_data_error():
+            raise error
+
+    def _merger(self) -> MongoAtlasMerger:
+        """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
+        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self._prepare_to_write)
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.

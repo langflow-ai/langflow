@@ -13,27 +13,42 @@ import inspect
 import os
 from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from filelock import FileLock, Timeout
 from lfx.base.knowledge_bases.backends import BackendType, create_backend
-from lfx.base.knowledge_bases.backends.base import BackendConfigurationError, BaseVectorStoreBackend, IngestedDocument
+from lfx.base.knowledge_bases.backends.base import (
+    BackendConfigurationError,
+    BaseVectorStoreBackend,
+    IngestedDocument,
+    MissingDataError,
+)
 from lfx.base.knowledge_bases.backends.sqlite import SQLiteBackend, SQLiteStorageContext
+from lfx.log.logger import logger
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import create_async_engine
-from sqlmodel import select
+from sqlmodel import col, select, update
 
+from langflow.services.database.models.data_subject_request.model import DataSubjectRequest
+from langflow.services.database.models.data_subject_request.schemas import OPEN_STATUSES, DataSubjectType
 from langflow.services.database.models.jobs.model import Job, JobStatus
-from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord
+from langflow.services.database.models.knowledge_base import KnowledgeBaseRecord, KnowledgeBaseStatus
 from langflow.services.database.models.knowledge_base_storage_migration import KnowledgeBaseStorageMigration
+from langflow.services.deletion_hooks import VIA_ERASE, VIA_REQUEST
 from langflow.services.deps import get_db_service, get_settings_service, session_scope
 
 _held_locks: dict[tuple[int, object, UUID], _OperationLease] = {}
 _pg_transactions: dict[tuple[int, object, str], _PostgresTransaction] = {}
 _coordination_engines: dict[tuple[int, str, object], Any] = {}
 LOCK_TIMEOUT_SECONDS = 30.0
+# Ways to delete that the deletion hooks don't know: some of a KB's chunks, and an admin's retry.
+PARTIAL = "partial"
+RETRY = "retry"
 _READ_METHODS = frozenset(
     {
         "similarity_search",
@@ -431,7 +446,7 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
             ),
             "create": create,
         }
-    return create_backend(
+    backend = create_backend(
         backend_type=BackendType(record.backend_type),
         kb_name=record.name,
         kb_path=None,
@@ -440,6 +455,68 @@ def _raw_backend(record, *, embedding_function=None, create=False, credential_us
         user_id=credential_user_id or record.user_id,
         **kwargs,
     )
+    backend.recorded_chunks = record.chunks
+    if record.backend_type == BackendType.MONGODB.value:
+        backend.mark_has_chunks = partial(_mark_has_chunks, record.id)
+        backend.mark_failed = partial(_mark_failed, record.id)
+        if record.status == KnowledgeBaseStatus.FAILED.value:
+            backend.recorded_failure = record.failure_reason
+    return backend
+
+
+async def _mark_has_chunks(kb_id: UUID, has_chunks: bool) -> bool:  # noqa: FBT001 - see BaseVectorStoreBackend
+    """Count one chunk for a KB recorded as empty, or none again. Returns whether the record changed.
+
+    One, because the real count is not known yet and nothing may read this as a complete one.
+    """
+    async with session_scope() as session:
+        row = await session.get(KnowledgeBaseRecord, kb_id)
+        if row is None or bool(row.chunks) == has_chunks:
+            return False
+        row.chunks = int(has_chunks)
+        await session.commit()
+        return True
+
+
+async def _mark_failed(kb_id: UUID, reason: str, failed: bool) -> None:  # noqa: FBT001 - see BaseVectorStoreBackend
+    """Show a ready KB as failed for ``reason``, or one that failed for it as ready again.
+
+    One that is ingesting is left alone, because that run sets its own result. A search calls this
+    while it holds the KB's shared lock, so it can't use ``update_status``, which waits for the
+    exclusive one.
+    """
+    ready, broken = (KnowledgeBaseStatus.READY.value, None), (KnowledgeBaseStatus.FAILED.value, reason)
+    before, after = (ready, broken) if failed else (broken, ready)
+    query = update(KnowledgeBaseRecord).where(
+        col(KnowledgeBaseRecord.id) == kb_id, col(KnowledgeBaseRecord.status) == before[0]
+    )
+    if not failed:
+        query = query.where(col(KnowledgeBaseRecord.failure_reason) == reason)
+    try:
+        async with session_scope() as session:
+            await session.exec(
+                query.values(status=after[0], failure_reason=after[1], updated_at=datetime.now(timezone.utc))
+            )
+            await session.commit()
+    except SQLAlchemyError as exc:
+        await logger.awarning("Could not update the status of knowledge base %s: %s", kb_id, exc)
+
+
+async def chunks_to_record(record, chunks: int | None) -> int | None:
+    """Check a count of 0 against the store before it is saved. Call it with the KB's lock held.
+
+    The count may be older than chunks another upload has written since, and a MongoDB Atlas KB with
+    chunks but none on record would be erased without a trace after its connection moved. None means
+    "leave the record as it is".
+    """
+    if chunks != 0 or record.backend_type != BackendType.MONGODB.value:
+        return chunks
+    backend = _raw_backend(record)
+    try:
+        await backend.ensure_ready()
+        return None if await backend.missing_data_error() else await backend.count()
+    finally:
+        await backend.teardown()
 
 
 def unfenced_backend(record) -> BaseVectorStoreBackend:
@@ -448,6 +525,49 @@ def unfenced_backend(record) -> BaseVectorStoreBackend:
     For an offline tool that does its own routing checks, such as ``langflow relocate-kb``.
     """
     return _raw_backend(record)
+
+
+async def _owner_is_being_erased(user_id: UUID) -> bool:
+    """Whether an account erase for this user is still open."""
+    async with session_scope() as session:
+        query = select(DataSubjectRequest.id).where(
+            DataSubjectRequest.subject_type == DataSubjectType.BUILDER.value,
+            DataSubjectRequest.subject_user_id == user_id,
+            col(DataSubjectRequest.status).in_([status.value for status in OPEN_STATUSES]),
+        )
+        return (await session.exec(query)).first() is not None
+
+
+async def check_data_is_here(record, backend, *, via: str, data_is_gone: bool = False) -> None:
+    """Decide what a delete does when the store doesn't have the chunks Langflow recorded.
+
+    Every delete of a live store passes here, because deleting nothing would look finished while
+    the chunks are still where the store was. An erase, a partial delete and an admin's retry are
+    refused. Deleting a whole KB goes on, or one whose store is gone could never be removed, unless
+    its owner's account is being erased: the row is what tells the erase that chunks are left.
+    ``data_is_gone`` is the admin saying so for a retry.
+    """
+    backend.recorded_chunks = record.chunks  # as it is now: another upload may have started since it was built
+    error = await backend.missing_data_error()
+    if error is None:
+        return
+    if via == RETRY and not data_is_gone:
+        msg = (
+            f"{error} If its data is gone for good, or an earlier delete was interrupted after dropping it, "
+            "retry with data_is_gone set to true."
+        )
+        raise StorageUnavailableError(msg)
+    if via in (VIA_ERASE, PARTIAL):
+        raise error
+    if via != RETRY and await _owner_is_being_erased(record.user_id):
+        msg = f"{error} This account is being erased, so the knowledge base can't be removed before its data."
+        raise StorageUnavailableError(msg)
+    await logger.awarning(
+        "Deleting knowledge base %s (%s) without its %s recorded chunks: the connected store doesn't have them.",
+        record.name,
+        record.id,
+        record.chunks,
+    )
 
 
 class _GuardedMethods:
@@ -556,7 +676,8 @@ class _GuardedMethods:
                         IngestedDocument(doc.page_content, doc.metadata, vector, id=doc.id)
                         for doc, vector in zip(documents, vectors, strict=True)
                     ]
-                    async with operation(self._record):
+                    async with operation(self._record) as current:
+                        self._target.recorded_chunks = current.chunks  # another upload may have finished meanwhile
                         if self._before_write is not None:
                             await self._before_write()
                         width = len(embedded[0].embedding or ())
@@ -571,7 +692,9 @@ class _GuardedMethods:
                 read_only = name in _READ_METHODS or (
                     name == "ensure_ready" and not getattr(self._target, "_create", False)
                 )
-                async with operation(self._record, shared=read_only):
+                async with operation(self._record, shared=read_only) as current:
+                    if name == "delete_by" and isinstance(self._target, BaseVectorStoreBackend):
+                        await check_data_is_here(current, self._target, via=PARTIAL)
                     if self._before_write is not None and name in ("add_documents", "add_embedded_documents"):
                         await self._before_write()
                     if name == "add_documents" and self._preserve_existing_documents:
@@ -644,7 +767,7 @@ async def _erase_retired_sqlite_generations(record) -> None:
             await backend.teardown()
 
 
-async def delete_storage_for_record(record) -> None:
+async def delete_storage_for_record(record, *, via: str = VIA_REQUEST, data_is_gone: bool = False) -> None:
     """Drain old operations, persist the deletion fence, then tombstone the store.
 
     The caller may remove the metadata row afterwards. Failures remain deleting
@@ -672,8 +795,15 @@ async def delete_storage_for_record(record) -> None:
         try:
             if current.backend_type != "sqlite":
                 await backend.ensure_ready()
-        except BaseException:
+            await check_data_is_here(current, backend, via=via, data_is_gone=data_is_gone)
+        except BaseException as exc:
             await backend.teardown()
+            if via == VIA_ERASE and isinstance(exc, MissingDataError):
+                # Listed as a pending cleanup, where an admin can confirm that the data is gone for good.
+                async with session_scope() as session:
+                    if (row := await session.get(KnowledgeBaseRecord, current.id)) is not None:
+                        row.storage_state = "deleting"
+                    await session.commit()
             raise
         async with session_scope() as session:
             row = await session.get(KnowledgeBaseRecord, current.id)

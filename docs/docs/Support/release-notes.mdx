@@ -59,6 +59,8 @@ To avoid the impact of potential breaking changes and test new versions, the Lan
 
     This name is now reserved for MongoDB Atlas knowledge bases, so a flow field that gets its value from that environment variable, such as **MongoDB Atlas Cluster URI** in the **MongoDB Atlas** component, is now empty. Create a [global variable](/configuration-global-variables) with another name, such as `MY_ATLAS_URI`, and then select it in the field. A flow that uses a global variable named `MONGODB_ATLAS_URI`, rather than the environment variable, keeps working.
 
+    If `MONGODB_ATLAS_URI` is set and Postgres pgvector and OpenSearch aren't, new knowledge bases and memory bases use MongoDB Atlas by default instead of SQLite. To keep SQLite as the default, unset `MONGODB_ATLAS_URI`.
+
 ## 1.14.x
 
 Highlights of this release include the following changes. For all changes, see the [Changelog](https://github.com/langflow-ai/langflow/releases/latest).

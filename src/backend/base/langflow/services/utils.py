@@ -823,6 +823,9 @@ def register_builtin_adapters() -> None:
     except ModuleNotFoundError as exc:
         logger.info("Skipping Watsonx Orchestrate adapter registration: %s", exc)
 
+    # The Fly.io adapter only needs httpx, so it does not depend on the IBM SDKs.
+    import_module("langflow.services.adapters.deployment.fly.register")
+
 
 def register_builtin_deployment_mappers() -> None:
     """Import built-in deployment mapper modules so registration side effects fire."""
@@ -834,6 +837,8 @@ def register_builtin_deployment_mappers() -> None:
         import_module("langflow.api.v1.mappers.deployments.watsonx_orchestrate")
     except ModuleNotFoundError as exc:
         logger.info("Skipping Watsonx Orchestrate deployment mapper registration: %s", exc)
+
+    import_module("langflow.api.v1.mappers.deployments.fly")
 
 
 async def hydrate_catalog_policy() -> None:

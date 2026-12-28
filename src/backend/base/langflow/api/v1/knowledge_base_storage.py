@@ -156,6 +156,11 @@ class CleanupRetryRequest(BaseModel):
     expected_generation: int = Field(gt=0, strict=True)
 
 
+class PendingCleanupRequest(CleanupRetryRequest):
+    # Confirms that the store no longer has the recorded chunks because they are gone, not moved.
+    data_is_gone: bool = Field(default=False, strict=True)
+
+
 @router.get("/inventory")
 async def get_inventory(_admin: Annotated[User, Depends(get_current_active_superuser)]):
     """Report whether legacy storage discovery completed and requires recovery."""
@@ -221,12 +226,14 @@ async def pending_cleanup(
 @router.post("/pending-cleanup/{kb_id}/retry")
 async def retry_cleanup(
     kb_id: UUID,
-    request: CleanupRetryRequest,
+    request: PendingCleanupRequest,
     _admin: Annotated[User, Depends(get_current_active_superuser)],
 ):
     """Retry deletion only for the UUID and generation confirmed by the administrator."""
     try:
-        removed = await retry_pending_cleanup(kb_id, expected_generation=request.expected_generation)
+        removed = await retry_pending_cleanup(
+            kb_id, expected_generation=request.expected_generation, data_is_gone=request.data_is_gone
+        )
     except StorageUnavailableError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:

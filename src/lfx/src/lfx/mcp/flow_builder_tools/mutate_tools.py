@@ -16,6 +16,7 @@ from lfx.graph.flow_builder.component import (
     CUSTOM_COMPONENT_CANVAS_TYPE,
     FLOW_BUILDER_REGISTRY_TYPE_KEY,
     FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY,
+    leaves_provider_without_key,
     prepare_prompt_inputs,
     validate_router_mode_update,
 )
@@ -561,6 +562,7 @@ class ConfigureComponent(Component):
                 remaining = {k: v for k, v in params.items() if k not in proposed}
                 if remaining:
                     try:
+                        remaining = _with_emptied_key(flow, self.component_id, remaining)
                         self._configure_live(flow, remaining)
                     except (ValueError, KeyError) as e:
                         logger.warning("configure_component (non-text remainder) failed: %s", e)
@@ -575,12 +577,24 @@ class ConfigureComponent(Component):
                     )
 
         try:
+            params = _with_emptied_key(flow, self.component_id, params)
             self._configure_live(flow, params)
             summary = ", ".join(f"{k}={v!r}" for k, v in params.items())
             return Data(data={"text": f"Set {summary} on {self.component_id}", "configured": list(params.keys())})
         except (ValueError, KeyError) as e:
             logger.warning("configure_component failed: %s", e)
             return Data(data={"error": str(e)})
+
+
+def _with_emptied_key(flow: dict, component_id: str, params: dict) -> dict:
+    """Add an empty ``api_key`` to ``params`` if they leave the key of another provider behind.
+
+    ``fb_configure`` empties it in the working flow anyway. Naming it here puts
+    it in the ``configure`` event too: the canvas applies only the fields in it.
+    """
+    node = _find_node(flow, component_id)
+    template = node["data"]["node"].get("template", {}) if node else {}
+    return {**params, "api_key": ""} if leaves_provider_without_key(template, params) else params
 
 
 def _mirror_model_value_into_options(flow: dict, component_id: str, params: dict) -> None:

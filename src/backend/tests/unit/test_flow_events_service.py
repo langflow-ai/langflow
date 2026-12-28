@@ -1,6 +1,9 @@
 import multiprocessing
+import sqlite3
 import time
 
+import pytest
+from langflow.services.flow_events import service as service_module
 from langflow.services.flow_events.service import FlowEventsService
 
 
@@ -238,3 +241,201 @@ def test_multi_process_visibility(tmp_path):
     events, _ = reader.get_since("flow-mp", 0.0)
     assert len(events) == 1
     assert events[0].summary == "from-other-process"
+
+
+def test_finished_when_the_agent_says_it_is_done(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
+    done = svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+
+    finished, cursor = svc.finished_since("user-1", 0.0)
+
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
+    assert cursor <= time.time() - svc.CURSOR_GRACE_SECONDS
+
+
+class _Clock:
+    def __init__(self, now: float) -> None:
+        self.now = now
+
+    def time(self) -> float:
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    fake = _Clock(1_000.0)
+    monkeypatch.setattr(service_module, "time", fake)
+    return fake
+
+
+def test_finished_after_the_agent_goes_quiet(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    last = svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
+
+    clock.now += svc.NOTICE_QUIET_SECONDS - 1
+    still_working, _ = svc.finished_since("user-1", 0.0)
+    clock.now += 1
+    finished, _ = svc.finished_since("user-1", 0.0)
+
+    assert still_working == []
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", last.timestamp + svc.NOTICE_QUIET_SECONDS)]
+
+
+def test_a_pause_that_settles_the_canvas_is_not_yet_an_end(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "component_added", "Added OpenAI", user_id="user-1")
+
+    clock.now += svc.SETTLE_TIMEOUT + 1
+    _, settled = svc.get_since("flow-1", 0.0)
+    finished, _ = svc.finished_since("user-1", 0.0)
+
+    assert settled is True
+    assert finished == []
+
+
+def test_an_end_written_late_is_still_reported(tmp_path, clock):
+    # A worker stamps its event, then waits for the write lock while another
+    # worker answers a poll. The event commits with a time before that poll.
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    _, cursor = svc.finished_since("user-1", 0.0)
+    clock.now -= 2
+    done = svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    clock.now += 2
+
+    finished, _ = svc.finished_since("user-1", cursor)
+
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
+
+
+def test_new_edits_after_an_end_start_a_new_run(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    _, cursor = svc.finished_since("user-1", 0.0)
+    svc.append("flow-1", "component_added", "Added Prompt", user_id="user-1")
+
+    working, _ = svc.finished_since("user-1", cursor)
+    done = svc.append("flow-1", "flow_settled", "Done again", user_id="user-1")
+    finished, _ = svc.finished_since("user-1", cursor)
+
+    assert working == []
+    assert [(f.flow_id, f.finished_at) for f in finished] == [("flow-1", done.timestamp)]
+
+
+def test_finished_only_lists_the_users_own_work(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-2")
+    svc.append("flow-2", "flow_settled", "Done")
+
+    finished, _ = svc.finished_since("user-1", 0.0)
+
+    assert finished == []
+
+
+def test_finished_works_on_a_store_written_by_an_older_version(tmp_path):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    legacy = sqlite3.connect(str(cache / "flow_events.sqlite"))
+    legacy.executescript(
+        """
+        CREATE TABLE flow_events (
+            flow_id TEXT NOT NULL, ts REAL NOT NULL, type TEXT NOT NULL,
+            summary TEXT NOT NULL DEFAULT '', expires_at REAL NOT NULL
+        );
+        """
+    )
+    legacy.execute(
+        "INSERT INTO flow_events VALUES (?, ?, ?, ?, ?)",
+        ("flow-old", time.time(), "flow_settled", "", time.time() + 60),
+    )
+    legacy.commit()
+    legacy.close()
+
+    svc = FlowEventsService(cache_dir=cache)
+    svc.append("flow-1", "flow_settled", "Done", user_id="user-1")
+    finished, _ = svc.finished_since("user-1", 0.0)
+    events, _ = svc.get_since("flow-old", 0.0)
+
+    assert [f.flow_id for f in finished] == ["flow-1"]
+    assert len(events) == 1
+
+
+def test_two_workers_can_upgrade_the_same_store(tmp_path):
+    class LateWorker(FlowEventsService):
+        # Both workers read the old schema before either one adds the column.
+        def _has_user_column(self) -> bool:
+            return False
+
+    cache = tmp_path / "cache"
+    first = FlowEventsService(cache_dir=cache)
+    second = LateWorker(cache_dir=cache)
+    second.append("flow-1", "flow_settled", "Done", user_id="user-1")
+
+    finished, _ = first.finished_since("user-1", 0.0)
+    assert [f.flow_id for f in finished] == ["flow-1"]
+
+
+def test_open_flows_lists_the_flow_the_person_has_open(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+
+    assert [(f.flow_id, f.on_screen) for f in svc.open_flows("user-1")] == [("flow-1", True)]
+
+
+def test_the_flow_on_screen_comes_before_one_in_a_hidden_tab(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-1", "on-screen", on_screen=True)
+    clock.now += 1
+    svc.mark_viewed("user-1", "hidden-tab", on_screen=False)
+
+    assert [f.flow_id for f in svc.open_flows("user-1")] == ["on-screen", "hidden-tab"]
+
+
+def test_a_flow_closed_a_while_ago_is_not_open(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+
+    clock.now += svc.OPEN_WINDOW_SECONDS + 1
+
+    assert svc.open_flows("user-1") == []
+
+
+def test_open_flows_are_per_user(tmp_path):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-2", "flow-1", on_screen=True)
+
+    assert svc.open_flows("user-1") == []
+
+
+def test_a_steady_poll_writes_at_most_every_few_seconds(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+    first_seen = clock.now
+    clock.now += 1
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+
+    assert [f.seen_at for f in svc.open_flows("user-1")] == [first_seen]
+
+    clock.now += svc.VIEW_WRITE_INTERVAL
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+    assert [f.seen_at for f in svc.open_flows("user-1")] == [clock.now]
+
+
+def test_a_tab_that_comes_into_view_is_written_at_once(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc.mark_viewed("user-1", "flow-1", on_screen=False)
+    clock.now += 1
+    svc.mark_viewed("user-1", "flow-1", on_screen=True)
+
+    assert [f.on_screen for f in svc.open_flows("user-1")] == [True]
+
+
+def test_the_poll_memory_forgets_old_tabs(tmp_path, clock):
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc._VIEW_CACHE_LIMIT = 2
+    svc.mark_viewed("user-1", "old-1", on_screen=True)
+    svc.mark_viewed("user-1", "old-2", on_screen=True)
+    clock.now += svc.TTL_SECONDS + 1
+    svc.mark_viewed("user-1", "new", on_screen=True)
+
+    assert list(svc._last_view_writes) == [("user-1", "new")]
