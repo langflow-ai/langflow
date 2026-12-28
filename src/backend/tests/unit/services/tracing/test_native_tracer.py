@@ -9,9 +9,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from langchain_core.tools import StructuredTool
 from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.native import NativeTracer
 from langflow.services.tracing.span_sorting import resolve_span_uuids, topological_sort_spans
+from langgraph.graph import START, StateGraph
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -642,6 +644,21 @@ class TestGetLangchainCallback:
         assert callback is not None
         assert isinstance(callback, NativeCallbackHandler)
         assert callback.parent_span_id is None
+
+    def test_agent_called_as_a_tool_records_each_step_once(self):
+        """An agent that is a tool of another agent brings its own callback into the call."""
+        tracer = _make_tracer()
+        outer, inner = tracer.get_langchain_callback(), tracer.get_langchain_callback()
+        helper = StateGraph(dict).add_node("think", lambda state: state).add_edge(START, "think").compile(name="helper")
+        ask = StructuredTool.from_function(
+            func=lambda: helper.invoke({"go": 1}, {"callbacks": [inner]}), name="ask", description="Ask the helper"
+        )
+        ask.invoke({}, {"callbacks": [outer]})
+
+        node, graph, tool = tracer.completed_spans
+        assert tool["span_type"] == SpanType.TOOL
+        assert str(graph["parent_span_id"]) == tool["id"]
+        assert str(node["parent_span_id"]) == graph["id"]
 
 
 # ---------------------------------------------------------------------------

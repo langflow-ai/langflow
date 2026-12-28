@@ -45,6 +45,7 @@ from langflow.services.database.revision import (
     sqlite_database_target,
 )
 from langflow.services.database.session import NoopSession
+from langflow.services.database.sqlite_connection import connect_sqlite
 from langflow.services.database.utils import Result, TableResults
 from langflow.services.deps import get_settings_service
 
@@ -446,7 +447,7 @@ class DatabaseService(Service):
 
         return create_async_engine(
             self.database_url,
-            connect_args=self._get_connect_args(),
+            connect_args=self.get_async_connect_args(),
             **kwargs,
         )
 
@@ -473,6 +474,13 @@ class DatabaseService(Service):
         if settings.database_url and settings.database_url.startswith(("postgresql", "postgres")):
             return {"options": "-c timezone=utc", "prepare_threshold": None}
         return {}
+
+    def get_async_connect_args(self) -> dict:
+        """The connect arguments for an async engine on this database."""
+        connect_args = dict(self._get_connect_args())
+        if self.database_url.startswith("sqlite"):
+            connect_args.setdefault("async_creator_fn", connect_sqlite)
+        return connect_args
 
     def on_connection(self, dbapi_connection, _connection_record) -> None:
         if isinstance(dbapi_connection, sqlite3.Connection | dialect_sqlite.aiosqlite.AsyncAdapt_aiosqlite_connection):
@@ -549,7 +557,7 @@ class DatabaseService(Service):
         kwargs: dict = {}
         if not self.database_url.startswith("sqlite"):
             kwargs = {"pool_size": 3, "max_overflow": 7, "pool_timeout": 5, "pool_pre_ping": True}
-        return create_async_engine(self.database_url, connect_args=self._get_connect_args(), **kwargs)
+        return create_async_engine(self.database_url, connect_args=self.get_async_connect_args(), **kwargs)
 
     async def _heartbeat_maker(self) -> async_sessionmaker:
         """Lazily build (once) the session maker bound to the dedicated heartbeat engine."""

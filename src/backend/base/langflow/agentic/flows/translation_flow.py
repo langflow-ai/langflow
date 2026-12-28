@@ -65,6 +65,16 @@ Intent Classification:
   Examples: "create a markdown file with the docs of my flow", "save this as report.md",
   "write the flow documentation to FLOW_DOCS.md", "read the contents of NOTES.md",
   "edit README.md and add a usage section", "save the summary as summary.txt".
+- "workspace": User wants to INSPECT or ACT ON their Langflow workspace around the flow, without
+  editing the open canvas: why a run failed or what it did (run trace), list or restore saved
+  versions of this flow, which models are available, which files they uploaded, a knowledge
+  base's status, create a NEW separate flow (not on this canvas), create a Langflow API key, or
+  schedule this flow to run on its own (every N minutes, or on days and times).
+  Examples: "why did the last run fail?", "show me the trace of the last run", "list the versions
+  of this flow", "restore the previous version", "which models can I use?", "what files did I
+  upload?", "is my knowledge base ready?", "create a new separate flow that echoes the input",
+  "create an API key to call my flow from a script", "schedule this flow to run every hour",
+  "run this flow every Monday at 9am".
 - "question": User is ASKING A QUESTION about Langflow, seeking help with Langflow, wants \
 information about Langflow features/components/flows, OR is just being conversational \
 (a greeting, a thank-you, an acknowledgement, a goodbye — in ANY language).
@@ -105,6 +115,11 @@ IMPORTANT rules:
   "thanks", "obrigado", "merci", "gracias", "danke", "ありがとう", "谢谢", "hi", "oi", "bom dia",
   "ok", "got it", "bye" → question. The assistant answers these briefly in the user's language.
 - If unsure whether it's about Langflow, classify as "question" (not off_topic)
+- "why did the last run fail" / "list this flow's versions" / "restore the previous version" /
+  "create a Langflow API key" / "create a NEW separate flow" = workspace (acting on the user's
+  Langflow workspace; a Langflow API key is always on-topic, never off_topic)
+- "schedule this flow to run every hour" = workspace (Langflow schedules flows itself; never a question)
+- "create a flow" / "build a flow" with no "new"/"separate" = build_flow (builds on the open canvas)
 
 Session context (CRITICAL for multi-turn correctness):
 - The user message may be preceded by a "[Session context ...]" block holding
@@ -142,7 +157,7 @@ Explicit model extraction (CRITICAL for "use model X" requests):
 
 Output format (a single line of JSON only, no markdown):
 {{"translation": "<en>",
-"intent": "<generate_component|build_flow|run_flow|component_then_flow|manage_files|question|off_topic>",
+"intent": "<generate_component|build_flow|run_flow|component_then_flow|manage_files|workspace|question|off_topic>",
 "requested_model": "<exact model name the user named, or empty>",
 "requested_provider": "<canonical provider of that model, or empty>"}}
 
@@ -238,6 +253,22 @@ Output: {{"translation": "add a second agent to evaluate the response", "intent"
 
 Input: "how do I save a file in Langflow?"
 Output: {{"translation": "how do I save a file in Langflow?", "intent": "question"}}
+
+Input: "por que o último run falhou?"
+Output: {{"translation": "why did the last run fail?", "intent": "workspace"}}
+
+Input: "crie uma API key do Langflow para eu chamar meus flows"
+Output: {{"translation": "create a Langflow API key so I can call my flows", "intent": "workspace"}}
+
+Input: "list the saved versions of this flow and restore the previous one"
+Output: {{"translation": "list the saved versions of this flow and restore the previous one", \
+"intent": "workspace"}}
+
+Input: "agende esse flow para rodar toda segunda às 9h"
+Output: {{"translation": "schedule this flow to run every Monday at 9am", "intent": "workspace"}}
+
+Input: "crie um flow novo, separado, que responda o input"
+Output: {{"translation": "create a new separate flow that answers the input", "intent": "workspace"}}
 
 Input: "rode o flow e me diga o resultado"
 Output: {{"translation": "run the flow and tell me the result", "intent": "run_flow"}}
