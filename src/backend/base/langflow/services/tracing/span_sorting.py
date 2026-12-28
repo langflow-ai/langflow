@@ -150,7 +150,7 @@ def leave_out_repeated_messages(
     # Shorten copies, because the tracer still holds the original spans.
     rows = [(dict(span), span_uuid, parent_uuid) for span, span_uuid, parent_uuid in resolved]
     for span, span_uuid, parent_uuid in sorted(rows, key=lambda row: row[0]["start_time"]):
-        if span["span_type"] == SpanType.CHAIN and parent_uuid in langchain_ids:
+        if span["span_type"] == SpanType.CHAIN and parent_uuid is not None and parent_uuid in langchain_ids:
             span["inputs"] = shorten(span["inputs"], parent_uuid)
         match span["outputs"]:
             case {"logs": list(logs)}:
