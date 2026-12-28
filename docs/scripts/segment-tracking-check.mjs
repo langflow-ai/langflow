@@ -15,7 +15,11 @@ const LEGACY_USER_ID = "IBMid-ANONYMOUS";
 const START_PATH = "/get-started-installation";
 const NEXT_PATH = "/get-started-quickstart";
 const SUPPORT_PATH = "/contributing-github-issues";
+const QUICK_PATHS = ["/concepts-overview", "/agents", "/mcp-client"];
+const QUICK_CLICK_GAP_MS = 200;
+const SITE_TITLE = "Langflow Documentation";
 const FRAME_DELAY_MS = 100;
+const TITLE_HOLD_MS = 500;
 
 const PRODUCT = {
   productTitle: "Langflow",
@@ -55,6 +59,12 @@ const check = (ok, message) => {
 const matches = (actual, expected) =>
   Object.entries(expected).every(([key, value]) => actual?.[key] === value);
 
+// Title the build wrote for a path. None of the titles checked needs HTML unescaping.
+async function titleInHtml(path) {
+  const html = await (await fetch(`${BASE_URL}${path}`)).text();
+  return /<title[^>]*>([^<]*)<\/title>/.exec(html)?.[1];
+}
+
 async function runScenario(browser, { name, returningVisitor = false }) {
   const scenarioCheck = (ok, message) => check(ok, `[${name}] ${message}`);
   const { origin, hostname } = new URL(BASE_URL);
@@ -85,6 +95,33 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     };
     window.cancelAnimationFrame = (id) => scheduled.delete(id);
   }, FRAME_DELAY_MS);
+  // Show the site title for a while before each page's own title, as a frame that
+  // runs while the page still renders does. A page view sent meanwhile carries it.
+  await context.addInitScript(
+    ([siteTitle, hold]) => {
+      document.addEventListener("DOMContentLoaded", () => {
+        let pageTitle;
+        let release;
+        const titleElement = document.querySelector("title");
+        const watch = () => observer.observe(titleElement, { childList: true, characterData: true, subtree: true });
+        const withhold = () => {
+          if (document.title === siteTitle) return;
+          pageTitle = document.title;
+          document.title = siteTitle;
+          clearTimeout(release);
+          release = setTimeout(() => {
+            observer.disconnect();
+            document.title = pageTitle;
+            watch();
+          }, hold);
+        };
+        const observer = new MutationObserver(withhold);
+        watch();
+        withhold();
+      });
+    },
+    [SITE_TITLE, TITLE_HOLD_MS]
+  );
   const page = await context.newPage();
   const sent = [];
   // Segment retries a failed request with the same messageId.
@@ -124,6 +161,10 @@ async function runScenario(browser, { name, returningVisitor = false }) {
 
   const landing = await waitForEvent((e) => e.type === "page" && e.properties?.path === START_PATH);
   scenarioCheck(Boolean(landing), "landing page view sent");
+  scenarioCheck(
+    landing?.properties?.title === (await titleInHtml(START_PATH)),
+    "landing page view carries the title of the page"
+  );
 
   await page.locator(`nav.menu a[href="${NEXT_PATH}"]`).first().click();
   const next = await waitForEvent((e) => e.type === "page" && e.properties?.path === NEXT_PATH);
@@ -164,6 +205,39 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     "support page view carries the title of the page it opens"
   );
 
+  // Sidebar links clicked in quick succession: each page is left while it still renders.
+  await page.evaluate(() =>
+    document.querySelectorAll('nav.menu a.menu__link--sublist[aria-expanded="false"]').forEach((category) => category.click())
+  );
+  await page.locator(`nav.menu a[href="${QUICK_PATHS.at(-1)}"]`).waitFor({ state: "attached" });
+  await page.evaluate(
+    ([paths, gap]) =>
+      new Promise((done) => {
+        paths.forEach((path, i) =>
+          setTimeout(() => {
+            document.querySelector(`nav.menu a[href="${path}"]`).click();
+            if (i === paths.length - 1) done();
+          }, i * gap)
+        );
+      }),
+    [QUICK_PATHS, QUICK_CLICK_GAP_MS]
+  );
+  const lastPath = QUICK_PATHS.at(-1);
+  const lastPage = await waitForEvent((e) => e.type === "page" && e.properties?.path === lastPath);
+  scenarioCheck(Boolean(lastPage), "page view sent after quick successive clicks");
+  const quickTitles = await Promise.all(QUICK_PATHS.map(titleInHtml));
+  scenarioCheck(
+    lastPage?.properties?.title === quickTitles.at(-1),
+    "last page opened by quick successive clicks carries its title"
+  );
+  // A page left before its title is written is sent with the site title.
+  scenarioCheck(
+    sent
+      .filter((e) => e.type === "page" && QUICK_PATHS.includes(e.properties.path))
+      .every((e) => [quickTitles[QUICK_PATHS.indexOf(e.properties.path)], SITE_TITLE].includes(e.properties.title)),
+    "no page view carries the title of another page after quick successive clicks"
+  );
+
   for (const [label, event] of [["header link", social], ["page feedback", feedback], ["support link", support]]) {
     scenarioCheck(
       matches(event?.properties, { path: NEXT_PATH, url, pageTitle: title }),
@@ -173,7 +247,7 @@ async function runScenario(browser, { name, returningVisitor = false }) {
 
   await page.waitForTimeout(1_000);
   scenarioCheck(
-    [START_PATH, NEXT_PATH, SUPPORT_PATH].every(
+    [START_PATH, NEXT_PATH, SUPPORT_PATH, ...QUICK_PATHS].every(
       (path) =>
         new Set(sent.filter((e) => e.type === "page" && e.properties?.path === path).map((e) => e.messageId)).size === 1
     ),
