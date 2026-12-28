@@ -22,6 +22,7 @@ from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.base import BaseTracer
 from langflow.services.tracing.span_sorting import (
     LANGFLOW_SPAN_NAMESPACE,
+    leave_out_repeated_messages,
     resolve_span_uuid,
     resolve_span_uuids,
     topological_sort_spans,
@@ -371,6 +372,10 @@ class NativeTracer(BaseTracer):
                 # (required by PostgreSQL's immediate FK enforcement on span.parent_span_id → span.id).
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
+                try:
+                    resolved = leave_out_repeated_messages(resolved)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Could not leave out repeated messages, so the trace is saved with all of them")
 
                 for span_data, span_uuid, parent_uuid in resolved:
                     span = SpanTable(
