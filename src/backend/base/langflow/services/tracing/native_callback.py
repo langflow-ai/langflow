@@ -42,6 +42,7 @@ class NativeCallbackHandler(BaseCallbackHandler):
         parent_span_id: UUID | None = None,
         *,
         component_span_id: str | None = None,
+        runs: dict[UUID, dict[str, Any]] | None = None,
     ) -> None:
         """Initialize the callback handler.
 
@@ -49,13 +50,14 @@ class NativeCallbackHandler(BaseCallbackHandler):
             tracer: The NativeTracer instance to report spans to.
             parent_span_id: Optional parent span ID for nested operations.
             component_span_id: Component build that owns this callback.
+            runs: Runs in progress, shared by the handlers of one trace.
         """
         super().__init__()
         self.tracer = tracer
         self.parent_span_id = parent_span_id
         self.component_span_id = component_span_id
         # Keyed by LangChain run_id so on_*_end callbacks can look up the matching on_*_start data.
-        self._spans: dict[UUID, dict[str, Any]] = {}
+        self._spans: dict[UUID, dict[str, Any]] = {} if runs is None else runs
 
     def _resolve_parent_span_id(self, parent_run_id: UUID | None) -> UUID | None:
         """Return the correct parent span ID so nested LangChain calls form a proper tree."""
@@ -65,15 +67,14 @@ class NativeCallbackHandler(BaseCallbackHandler):
 
     def _get_span_id(self, run_id: UUID) -> UUID:
         """Return a stable span ID for a run, creating one on first access so on_*_end always finds it."""
-        if run_id not in self._spans:
-            self._spans[run_id] = {"span_id": uuid4(), "start_time": datetime.now(timezone.utc)}
-        return self._spans[run_id]["span_id"]
+        # In one operation, because LangChain can call the handlers that share the runs from two threads at once.
+        run = self._spans.setdefault(run_id, {"span_id": uuid4(), "start_time": datetime.now(timezone.utc)})
+        return run["span_id"]
 
     def _get_start_time(self, run_id: UUID) -> datetime:
         """Return the recorded start time for latency calculation, falling back to now if the run is unknown."""
-        if run_id in self._spans:
-            return self._spans[run_id]["start_time"]
-        return datetime.now(timezone.utc)
+        run = self._spans.get(run_id)
+        return run["start_time"] if run else datetime.now(timezone.utc)
 
     def _calculate_latency(self, run_id: UUID) -> int:
         """Compute wall-clock latency in milliseconds so spans have accurate duration data."""

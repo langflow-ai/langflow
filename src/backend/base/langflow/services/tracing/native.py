@@ -99,6 +99,10 @@ class NativeTracer(BaseTracer):
         # Keyed by LangChain run_id so on_*_end can look up the matching on_*_start data.
         self.langchain_spans: dict[UUID, dict[str, Any]] = {}
 
+        # An agent inside another one has the callbacks of both. They share this, so that a run is one span: the
+        # first callback that ends the run closes the span, and end_langchain_span ignores the second one.
+        self._callback_runs: dict[UUID, dict[str, Any]] = {}
+
         # Needed so get_langchain_callback() can set the correct parent span ID.
         self._current_component_id: str | None = None
 
@@ -412,7 +416,9 @@ class NativeTracer(BaseTracer):
             component_span_id = component_context.native_span_id or component_context.trace_id
         parent_span_id = resolve_span_uuid(component_span_id, self.trace_id) if component_span_id else None
 
-        return NativeCallbackHandler(self, parent_span_id=parent_span_id, component_span_id=component_span_id)
+        return NativeCallbackHandler(
+            self, parent_span_id=parent_span_id, component_span_id=component_span_id, runs=self._callback_runs
+        )
 
     def add_langchain_span(
         self,
