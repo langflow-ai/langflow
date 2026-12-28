@@ -601,9 +601,7 @@ class AuthService(BaseAuthService):
             raise InactiveUserError(msg)
 
         set_current_auth_context(
-            AuthCredentialContext(
-                method=AUTH_METHOD_JWT, auto_login_session=payload.get(AUTO_LOGIN_SESSION_CLAIM) is True
-            )
+            AuthCredentialContext(method=AUTH_METHOD_JWT, auto_login_session=self._is_auto_login_session(payload))
         )
         return user
 
@@ -1697,14 +1695,18 @@ class AuthService(BaseAuthService):
     ) -> dict:
         """Issue a token pair belonging to one native login session.
 
-        Both tokens of an auto-login session say so, because a refresh sees only the refresh token.
+        Both tokens say how the session started, because a refresh sees only the refresh token.
         """
         settings_service = self.settings
-        origin_claims = {AUTO_LOGIN_SESSION_CLAIM: True} if auto_login else {}
 
         access_token_expires = timedelta(seconds=settings_service.auth_settings.ACCESS_TOKEN_EXPIRE_SECONDS)
         access_token = self.create_token(
-            data={"sub": str(user_id), "type": "access", "session_version": session_version, **origin_claims},
+            data={
+                "sub": str(user_id),
+                "type": "access",
+                "session_version": session_version,
+                AUTO_LOGIN_SESSION_CLAIM: auto_login,
+            },
             expires_delta=access_token_expires,
         )
 
@@ -1716,7 +1718,7 @@ class AuthService(BaseAuthService):
                 "jti": secrets.token_urlsafe(32),
                 "sid": session_id,
                 "session_version": session_version,
-                **origin_claims,
+                AUTO_LOGIN_SESSION_CLAIM: auto_login,
             },
             expires_delta=refresh_token_expires,
         )
@@ -1726,6 +1728,15 @@ class AuthService(BaseAuthService):
             "refresh_token": refresh_token,
             "token_type": "bearer",
         }
+
+    def _is_auto_login_session(self, payload: Mapping[str, object]) -> bool:
+        """Return whether a verified native token belongs to a session that /auto_login issued.
+
+        A token from an older release has no claim, and an older worker drops it on a refresh
+        during a rolling upgrade. While AUTO_LOGIN is on, such a session may be an auto-login one,
+        so treat it as one. Signing in with a password again gives a session with the claim.
+        """
+        return bool(payload.get(AUTO_LOGIN_SESSION_CLAIM, self.settings.auth_settings.AUTO_LOGIN))
 
     async def create_refresh_token(self, refresh_token: str, db: AsyncSession):
         from langflow.services.auth.utils import get_jwt_verification_key
@@ -1772,7 +1783,7 @@ class AuthService(BaseAuthService):
                 user_id,
                 session_id,
                 user_exists.session_version,
-                auto_login=payload.get(AUTO_LOGIN_SESSION_CLAIM) is True,
+                auto_login=self._is_auto_login_session(payload),
             )
             # Compute this upper bound after minting to cover the replacement's
             # full lifetime, including when the configured TTL changes.

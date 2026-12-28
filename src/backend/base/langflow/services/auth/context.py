@@ -36,7 +36,7 @@ class AuthCredentialContext:
     api_key_restricted: bool = False
     api_key_permissions: dict[str, Any] | None = None
     # A session from /auto_login authenticates with the same kind of JWT as a password login,
-    # so ``method`` is "jwt" for both. This says that nobody signed in to get it.
+    # so ``method`` is "jwt" for both. This says that nobody is known to have signed in to get it.
     auto_login_session: bool = False
 
     @classmethod

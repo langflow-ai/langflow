@@ -1,14 +1,17 @@
 import io
 import json
 import zipfile
+from datetime import timedelta
 from uuid import UUID, uuid4
 
+import jwt
 import pytest
 from fastapi import status
 from httpx import AsyncClient
+from langflow.services.auth.constants import AUTO_LOGIN_SESSION_CLAIM
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
-from langflow.services.deps import get_settings_service, session_scope
+from langflow.services.deps import get_auth_service, get_settings_service, session_scope
 from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from sqlmodel import col, select
 
@@ -165,6 +168,27 @@ async def test_should_refuse_an_auto_login_session(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
     assert response.headers["X-Langflow-Error-Code"] == "interactive_login_required"
+
+
+@pytest.mark.usefixtures("feature_on")
+@pytest.mark.parametrize(
+    ("auto_login", "expected"), [(True, status.HTTP_403_FORBIDDEN), (False, status.HTTP_200_OK)], ids=["on", "off"]
+)
+async def test_should_refuse_a_session_without_an_origin_only_while_auto_login_is_on(
+    client: AsyncClient, logged_in_headers_super_user, monkeypatch, *, auto_login: bool, expected: int
+):
+    """An older release issues tokens that don't say how the session started, also during a rolling upgrade."""
+    _, headers = await _new_user(client, logged_in_headers_super_user, f"older-{uuid4().hex[:8]}")
+    auth = get_auth_service()
+    claims = jwt.decode(headers["Authorization"].removeprefix("Bearer "), options={"verify_signature": False})
+    del claims[AUTO_LOGIN_SESSION_CLAIM]
+    older_token = auth.create_token(claims, timedelta(minutes=5))
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", auto_login)
+    client.cookies.clear()
+
+    response = await client.get("api/v1/users/me/data-export", headers={"Authorization": f"Bearer {older_token}"})
+
+    assert response.status_code == expected, response.text
 
 
 @pytest.mark.usefixtures("feature_on")
