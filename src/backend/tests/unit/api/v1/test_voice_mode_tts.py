@@ -436,3 +436,83 @@ async def test_flow_tts_elevenlabs_only_uses_openai_for_transcription(voice_turn
     assert generate.call_args.kwargs["voice"] == "selected"
     assert generate.call_args.kwargs["text"] == FLOW_RESULT
     assert voice_turn.received[-1] == {"type": "response.audio.delta", "delta": "AgA="}
+
+
+def account_voices(*voice_ids):
+    generate = Mock(return_value=[b"\x02\x00"])
+    voices = [SimpleNamespace(voice_id=voice_id, name=voice_id) for voice_id in voice_ids]
+    client = SimpleNamespace(
+        generate=generate, voices=SimpleNamespace(get_all=Mock(return_value=SimpleNamespace(voices=voices)))
+    )
+    return client, generate
+
+
+async def test_flow_tts_elevenlabs_without_voice_speaks_with_an_account_voice(voice_turn, monkeypatch):
+    client, generate = account_voices("account-voice", "other-voice")
+    monkeypatch.setattr(voice_mode, "get_or_create_elevenlabs_client", AsyncMock(return_value=client))
+    await voice_turn.run({"type": "langflow.elevenlabs.config", "enabled": True})
+    voice_turn.connect.assert_called_once()
+    assert generate.call_args.kwargs["voice"] == "account-voice"
+    assert voice_turn.received[-1] == {"type": "response.audio.delta", "delta": "AgA="}
+
+
+async def test_flow_tts_elevenlabs_without_any_voice_speaks_with_openai(voice_turn, monkeypatch):
+    client, generate = account_voices()
+    monkeypatch.setattr(voice_mode, "get_or_create_elevenlabs_client", AsyncMock(return_value=client))
+    voice_turn.speech.recv.side_effect = [
+        json.dumps({"type": "response.output_audio.delta", "delta": "AQA="}),
+        json.dumps({"type": "response.output_audio_transcript.done", "transcript": FLOW_RESULT}),
+        json.dumps({"type": "response.done", "response": {"status": "completed"}}),
+    ]
+    await voice_turn.run({"type": "langflow.elevenlabs.config", "enabled": True})
+    generate.assert_not_called()
+    assert voice_turn.connect.call_count == 2
+    assert voice_turn.received[-1] == {"type": "response.audio.delta", "delta": "AQA="}
+
+
+@pytest.mark.parametrize(
+    ("voice_ids", "voice", "modalities"),
+    [
+        (["account-voice", "other-voice"], "account-voice", ["text"]),
+        ([], None, ["audio", "text"]),
+    ],
+)
+async def test_voice_mode_elevenlabs_without_voice_keeps_the_session_audible(monkeypatch, voice_ids, voice, modalities):
+    user = SimpleNamespace(id=uuid4())
+    flow = SimpleNamespace(id=uuid4(), folder_id=uuid4(), workspace_id=uuid4(), description="Answer questions")
+    monkeypatch.setattr(voice_mode, "get_current_user_for_websocket", AsyncMock(return_value=user))
+    monkeypatch.setattr(voice_mode, "_get_authorized_voice_flow", AsyncMock(return_value=flow))
+    monkeypatch.setattr(voice_mode, "authenticate_and_get_openai_key", AsyncMock(return_value=(user, "test-key")))
+    monkeypatch.setattr(voice_mode, "voice_config_cache", {})
+    client, _ = account_voices(*voice_ids)
+    lookup = AsyncMock(return_value=client)
+    monkeypatch.setattr(voice_mode, "get_or_create_elevenlabs_client", lookup)
+
+    sent_to_openai = []
+
+    async def openai_send(payload):
+        sent_to_openai.append(json.loads(payload))
+
+    async def openai_recv():
+        raise WebSocketDisconnect
+
+    realtime = MagicMock()
+    realtime.__aenter__.return_value = SimpleNamespace(send=openai_send, recv=openai_recv, close=AsyncMock())
+    monkeypatch.setattr(voice_mode.websockets, "connect", Mock(return_value=realtime))
+    messages = iter([{"type": "langflow.elevenlabs.config", "enabled": True}])
+
+    async def receive_text():
+        if message := next(messages, None):
+            return json.dumps(message)
+        raise WebSocketDisconnect
+
+    browser = AsyncMock(receive_text=receive_text)
+    async with asyncio.timeout(5):
+        await voice_mode.flow_as_tool_websocket(browser, str(flow.id), BackgroundTasks(), AsyncMock(), "session")
+
+    config = voice_mode.voice_config_cache[(user.id, "session")]
+    assert config.elevenlabs_voice == voice
+    assert config.use_elevenlabs is (voice is not None)
+    lookup.assert_awaited_once_with(user.id)
+    assert sent_to_openai[-1]["type"] == "session.update"
+    assert sent_to_openai[-1]["session"]["modalities"] == modalities

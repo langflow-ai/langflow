@@ -145,3 +145,139 @@ def test_get_tts_config_scoped_by_user(monkeypatch):
     assert a is not b
     assert b.openai_voice == "echo"
     assert vm.get_tts_config("shared-session", user_id=user_id).openai_voice == "sage"
+
+
+RETIRING_GEORGE = "JBFqnCBsd6RMkjVDRZzb"
+USER_ID = uuid4()
+CONFIG_TYPES = [vm.VoiceConfig, vm.TTSConfig]
+
+
+class FakeVoiceCatalog:
+    """Stands in for an ElevenLabs client: records which user it was built for and how often voices were listed."""
+
+    def __init__(self, voice_ids=(), error: Exception | None = None):
+        self.voice_ids = list(voice_ids)
+        self.error = error
+        self.list_calls = 0
+        self.voices = SimpleNamespace(get_all=self._get_all)
+
+    def _get_all(self):
+        self.list_calls += 1
+        if self.error is not None:
+            raise self.error
+        return SimpleNamespace(voices=[SimpleNamespace(voice_id=v, name=v) for v in self.voice_ids])
+
+
+def use_catalog(monkeypatch, catalog: FakeVoiceCatalog | None) -> list:
+    owners: list = []
+
+    async def lookup(user_id=None):
+        owners.append(user_id)
+        return catalog
+
+    monkeypatch.setattr(vm, "get_or_create_elevenlabs_client", lookup)
+    return owners
+
+
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+def test_fresh_config_has_no_hardcoded_elevenlabs_voice(config_type):
+    config = config_type("session")
+
+    assert config.elevenlabs_voice is None
+    assert config.elevenlabs_voice != RETIRING_GEORGE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+async def test_enabling_elevenlabs_without_voice_uses_first_account_voice(monkeypatch, config_type):
+    catalog = FakeVoiceCatalog(["account-voice-1", "account-voice-2"])
+    owners = use_catalog(monkeypatch, catalog)
+    config = config_type("session")
+
+    await vm.apply_elevenlabs_config(config, {"type": "langflow.elevenlabs.config", "enabled": True}, USER_ID)
+
+    assert config.use_elevenlabs is True
+    assert config.elevenlabs_voice == "account-voice-1"
+    assert owners == [USER_ID]
+    assert catalog.list_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+@pytest.mark.parametrize("toggle_voice", [{}, {"voice_id": ""}, {"voice_id": None}])
+async def test_explicit_voice_survives_toggles_without_voice_id(monkeypatch, config_type, toggle_voice):
+    catalog = FakeVoiceCatalog(["account-voice-1"])
+    use_catalog(monkeypatch, catalog)
+    config = config_type("session")
+
+    await vm.apply_elevenlabs_config(config, {"enabled": True, "voice_id": "chosen_id"}, USER_ID)
+    await vm.apply_elevenlabs_config(config, {"enabled": False, **toggle_voice}, USER_ID)
+    assert config.use_elevenlabs is False
+    assert config.elevenlabs_voice == "chosen_id"
+
+    await vm.apply_elevenlabs_config(config, {"enabled": True, **toggle_voice}, USER_ID)
+    assert config.use_elevenlabs is True
+    assert config.elevenlabs_voice == "chosen_id"
+    assert catalog.list_calls == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+async def test_resolved_voice_is_kept_for_the_session(monkeypatch, config_type):
+    catalog = FakeVoiceCatalog(["account-voice-1"])
+    use_catalog(monkeypatch, catalog)
+    config = config_type("session")
+
+    await vm.apply_elevenlabs_config(config, {"enabled": True}, USER_ID)
+    await vm.apply_elevenlabs_config(config, {"enabled": False}, USER_ID)
+    await vm.apply_elevenlabs_config(config, {"enabled": True}, USER_ID)
+
+    assert config.elevenlabs_voice == "account-voice-1"
+    assert catalog.list_calls == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+@pytest.mark.parametrize(
+    "catalog",
+    [
+        pytest.param(None, id="no-elevenlabs-key"),
+        pytest.param(FakeVoiceCatalog([]), id="empty-voice-list"),
+        pytest.param(FakeVoiceCatalog(error=RuntimeError("401 invalid_api_key")), id="provider-error"),
+    ],
+)
+async def test_no_account_voice_turns_elevenlabs_off(monkeypatch, config_type, catalog):
+    use_catalog(monkeypatch, catalog)
+    config = config_type("session")
+
+    await vm.apply_elevenlabs_config(config, {"enabled": True}, USER_ID)
+
+    assert config.use_elevenlabs is False
+    assert config.elevenlabs_voice is None
+
+
+@pytest.mark.asyncio
+async def test_missing_enabled_flag_still_raises(monkeypatch):
+    use_catalog(monkeypatch, FakeVoiceCatalog(["account-voice-1"]))
+
+    with pytest.raises(KeyError):
+        await vm.apply_elevenlabs_config(vm.TTSConfig("session"), {"voice_id": "chosen_id"}, USER_ID)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("config_type", CONFIG_TYPES)
+async def test_config_never_shows_elevenlabs_on_without_a_voice_while_resolving(monkeypatch, config_type):
+    config = config_type("session")
+    seen_while_resolving = []
+
+    class SlowCatalog(FakeVoiceCatalog):
+        def _get_all(self):
+            seen_while_resolving.append((config.use_elevenlabs, config.elevenlabs_voice))
+            return super()._get_all()
+
+    use_catalog(monkeypatch, SlowCatalog(["account-voice-1"]))
+
+    await vm.apply_elevenlabs_config(config, {"enabled": True}, USER_ID)
+
+    assert seen_while_resolving == [(False, None)]
+    assert (config.use_elevenlabs, config.elevenlabs_voice) == (True, "account-voice-1")

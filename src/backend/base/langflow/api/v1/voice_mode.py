@@ -179,7 +179,7 @@ class VoiceConfig:
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.use_elevenlabs = False
-        self.elevenlabs_voice = "JBFqnCBsd6RMkjVDRZzb"
+        self.elevenlabs_voice: str | None = None
         self.elevenlabs_model = "eleven_multilingual_v2"
         self.elevenlabs_client = None
         self.elevenlabs_key = None
@@ -233,7 +233,7 @@ class TTSConfig:
     def __init__(self, session_id: str):
         self.session_id = session_id
         self.use_elevenlabs = False
-        self.elevenlabs_voice = "JBFqnCBsd6RMkjVDRZzb"
+        self.elevenlabs_voice: str | None = None
         self.elevenlabs_model = "eleven_multilingual_v2"
         self.openai_voice = "echo"
 
@@ -692,6 +692,36 @@ async def get_or_create_elevenlabs_client(user_id=None):
     return ElevenLabs(api_key=api_key)
 
 
+async def _first_account_voice(user_id: UUID) -> str | None:
+    try:
+        elevenlabs_client = await get_or_create_elevenlabs_client(user_id)
+        if elevenlabs_client is None:
+            return None
+        voices = (await asyncio.to_thread(elevenlabs_client.voices.get_all)).voices
+    except Exception as e:  # noqa: BLE001
+        await logger.awarning(f"Could not list ElevenLabs voices: {e}")
+        return None
+    return voices[0].voice_id if voices else None
+
+
+async def apply_elevenlabs_config(config: VoiceConfig | TTSConfig, message: dict[str, Any], user_id: UUID) -> None:
+    """Apply a langflow.elevenlabs.config message.
+
+    Only a non-empty voice_id replaces the selection, so toggling ElevenLabs keeps the chosen voice.
+    Without a voice, use the first one the user's account lists: a fixed provider voice can be retired.
+    """
+    enabled = message["enabled"]
+    voice = message.get("voice_id") or config.elevenlabs_voice
+    if enabled and not voice:
+        voice = await _first_account_voice(user_id)
+        if not voice:
+            await logger.awarning("ElevenLabs is enabled but no voice is available; using OpenAI audio")
+            enabled = False
+    # Set both only once resolved: the audio tasks read them while the voice list loads.
+    config.use_elevenlabs = enabled
+    config.elevenlabs_voice = voice
+
+
 def pcm16_to_float_array(pcm_data):
     values = np.frombuffer(pcm_data, dtype=np.int16).astype(np.float32)
     return values / 32768.0
@@ -1129,8 +1159,7 @@ async def flow_as_tool_websocket(
                             voice_config.progress_enabled = msg.get("progress_enabled", True)
                         elif msg.get("type") == "langflow.elevenlabs.config":
                             await logger.ainfo(f"langflow.elevenlabs.config {msg}")
-                            voice_config.use_elevenlabs = msg["enabled"]
-                            voice_config.elevenlabs_voice = msg.get("voice_id", voice_config.elevenlabs_voice)
+                            await apply_elevenlabs_config(voice_config, msg, current_user.id)
 
                             # Update modalities based on TTS choice
                             modalities = ["text"] if voice_config.use_elevenlabs else ["audio", "text"]
@@ -1387,8 +1416,7 @@ async def flow_tts_websocket(
                             await openai_send(event)
                         elif event.get("type") == "langflow.elevenlabs.config":
                             await logger.ainfo(f"langflow.elevenlabs.config {event}")
-                            tts_config.use_elevenlabs = event["enabled"]
-                            tts_config.elevenlabs_voice = event.get("voice_id", tts_config.elevenlabs_voice)
+                            await apply_elevenlabs_config(tts_config, event, current_user.id)
                         elif event.get("type") == "voice.settings":
                             # Store the voice setting
                             if event.get("voice"):
