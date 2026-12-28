@@ -2,7 +2,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-import orjson
+import meteorjson
 from fastapi.encoders import jsonable_encoder
 from langchain_core.documents import Document
 
@@ -36,8 +36,7 @@ def _serialize_data(data: Data) -> str:
     """Serialize Data object to JSON string."""
     # Convert data.data to JSON-serializable format
     serializable_data = jsonable_encoder(data.data, custom_encoder=NUMPY_ENCODERS)
-    # Serialize with orjson, enabling pretty printing with indentation
-    json_bytes = orjson.dumps(serializable_data, option=orjson.OPT_INDENT_2)
+    json_bytes = meteorjson.dumps(serializable_data, option=meteorjson.OPT_INDENT_2)
     # Convert bytes to string and wrap in Markdown code blocks
     return "```json\n" + json_bytes.decode("utf-8") + "\n```"
 

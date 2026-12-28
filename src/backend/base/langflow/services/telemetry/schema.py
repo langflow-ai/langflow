@@ -110,10 +110,10 @@ class ComponentInputsPayload(BasePayload):
 
     def _calculate_payload_size(self) -> int:
         """Return the UTF-8 byte size of the serialized JSON payload."""
-        import orjson
+        import meteorjson
 
         payload_dict = self.model_dump(by_alias=True, exclude_none=True, exclude_unset=True)
-        return len(orjson.dumps(payload_dict))
+        return len(meteorjson.dumps(payload_dict))
 
     def _truncate_value_to_fit(self, key: str, value: Any, max_payload_size: int) -> Any:
         """Truncate a value using binary search to fit within max_payload_size.
