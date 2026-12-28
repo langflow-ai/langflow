@@ -234,6 +234,17 @@ def test_cli_wheel_gate_checks_published_base() -> None:
     assert "langflow-core" not in cli_job
 
 
+@pytest.mark.parametrize(
+    ("workflow", "job_name"),
+    [("python_test.yml", "test-cli"), ("python_test_experimental.yml", "test-cli-experimental")],
+)
+def test_cli_installs_the_lfx_wheel_from_the_checkout(workflow: str, job_name: str) -> None:
+    job = yaml.safe_load((WORKFLOWS_DIR / workflow).read_text(encoding="utf-8"))["jobs"][job_name]
+    commands = "\n".join(step.get("run", "") for step in job["steps"])
+    install = commands.index("uv pip install dist/*.whl")
+    assert "uv build --package lfx --wheel --out-dir dist" in commands[:install]
+
+
 def test_dry_run_accepts_non_tag_refs_and_disables_external_writes() -> None:
     workflow = WORKFLOW_PATH.read_text(encoding="utf-8")
     validation = _job_block(WORKFLOW_PATH, "validate-tag", "validate-tag-format")
