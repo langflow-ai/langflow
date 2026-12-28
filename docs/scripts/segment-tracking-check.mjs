@@ -17,6 +17,7 @@ const NEXT_PATH = "/get-started-quickstart";
 const SUPPORT_PATH = "/contributing-github-issues";
 const QUICK_PATHS = ["/concepts-overview", "/agents", "/mcp-client"];
 const QUICK_CLICK_GAP_MS = 200;
+const RUSHED_PATHS = ["/concepts-flows", "/concepts-playground"];
 const SITE_TITLE = "Langflow Documentation";
 const FRAME_DELAY_MS = 100;
 const TITLE_HOLD_MS = 500;
@@ -230,11 +231,34 @@ async function runScenario(browser, { name, returningVisitor = false }) {
     lastPage?.properties?.title === quickTitles.at(-1),
     "last page opened by quick successive clicks carries its title"
   );
+
+  // A second click as soon as the first page renders: its title is never written.
+  await page.waitForFunction((expected) => document.title === expected, quickTitles.at(-1));
+  await page.evaluate(
+    ([first, second]) =>
+      new Promise((done) => {
+        document.querySelector(`nav.menu a[href="${first}"]`).click();
+        const timer = setInterval(() => {
+          if (document.querySelector('nav.menu a[aria-current="page"]')?.getAttribute("href") !== first) return;
+          clearInterval(timer);
+          document.querySelector(`nav.menu a[href="${second}"]`).click();
+          done();
+        }, 5);
+      }),
+    RUSHED_PATHS
+  );
+  const rushedTitles = await Promise.all(RUSHED_PATHS.map(titleInHtml));
+  const rushedPage = await waitForEvent((e) => e.type === "page" && e.properties?.path === RUSHED_PATHS.at(-1));
+  scenarioCheck(
+    rushedPage?.properties?.title === rushedTitles.at(-1),
+    "page opened right after another one renders carries its title"
+  );
   // A page left before its title is written is sent with the site title.
+  const ownTitle = Object.fromEntries([...QUICK_PATHS, ...RUSHED_PATHS].map((path, i) => [path, [...quickTitles, ...rushedTitles][i]]));
   scenarioCheck(
     sent
-      .filter((e) => e.type === "page" && QUICK_PATHS.includes(e.properties.path))
-      .every((e) => [quickTitles[QUICK_PATHS.indexOf(e.properties.path)], SITE_TITLE].includes(e.properties.title)),
+      .filter((e) => e.type === "page" && e.properties.path in ownTitle)
+      .every((e) => [ownTitle[e.properties.path], SITE_TITLE].includes(e.properties.title)),
     "no page view carries the title of another page after quick successive clicks"
   );
 
@@ -247,7 +271,7 @@ async function runScenario(browser, { name, returningVisitor = false }) {
 
   await page.waitForTimeout(1_000);
   scenarioCheck(
-    [START_PATH, NEXT_PATH, SUPPORT_PATH, ...QUICK_PATHS].every(
+    [START_PATH, NEXT_PATH, SUPPORT_PATH, ...QUICK_PATHS, ...RUSHED_PATHS].every(
       (path) =>
         new Set(sent.filter((e) => e.type === "page" && e.properties?.path === path).map((e) => e.messageId)).size === 1
     ),

@@ -72,8 +72,10 @@ export function onRouteDidUpdate({location, previousLocation}) {
   // or it would pick up the title of the page being opened.
   sendPendingPageView();
 
+  const isNavigation = Boolean(previousLocation);
+  const previousTitle = document.title;
   let sent = false;
-  const sendPageView = () => {
+  const sendPageView = (title = document.title) => {
     if (sent) {
       return;
     }
@@ -84,7 +86,7 @@ export function onRouteDidUpdate({location, previousLocation}) {
       path: location.pathname,
       url: window.location.origin + location.pathname + location.search + location.hash,
       search: location.search,
-      title: document.title,
+      title,
     };
 
     whenAnalyticsReady(() => {
@@ -93,6 +95,9 @@ export function onRouteDidUpdate({location, previousLocation}) {
     });
   };
 
-  sendPendingPageView = sendPageView;
-  afterTitleUpdate(Boolean(previousLocation), sendPageView);
+  // Sent ahead of time after a navigation, the document may still show the
+  // previous page's title. The site title stands in for the one never written.
+  sendPendingPageView = () =>
+    sendPageView(isNavigation && document.title === previousTitle ? siteConfig.title : document.title);
+  afterTitleUpdate(isNavigation, () => sendPageView());
 }
