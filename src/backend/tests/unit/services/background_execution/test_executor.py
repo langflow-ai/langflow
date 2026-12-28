@@ -3,9 +3,17 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 import pytest
 from langflow.services.background_execution.executor import InProcessExecutor
+
+
+@pytest.fixture(autouse=True)
+def unpaused_database(monkeypatch):
+    # These tests own the worker pool, not an application database. Keep admission
+    # explicit so a global database left by another test cannot hold their jobs.
+    monkeypatch.setattr("langflow.api.utils.migration_pause._database_pause_status", AsyncMock(return_value=False))
 
 
 @pytest.fixture
