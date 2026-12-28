@@ -69,7 +69,36 @@ def test_should_cap_text_blocks_together_and_keep_the_block_order():
     first, second, third, fourth = capped.content
     # Text, image A, text, image B: each text stays before the image it describes.
     assert (first["text"][0], second, third["text"][0], fourth) == ("a", image_a, "b", image_b)
-    assert estimate_tokens(first["text"]) + estimate_tokens(third["text"]) <= 1_000 + 60  # the cap plus two markers
+    assert estimate_tokens(first["text"]) + estimate_tokens(third["text"]) <= 1_000
+    assert "cut here" in first["text"]
+
+
+def test_should_keep_short_search_hits_within_the_tool_result_cap():
+    # A search tool returns one text block per hit. Each has five tokens and gets a share of four.
+    hits = [f"ID{i:04d}:aaaaaaaaa:END" for i in range(512)]
+    message = ToolMessage(content=[{"type": "text", "text": hit} for hit in hits], tool_call_id="call_1")
+    capped = ToolResultCapMiddleware(max_tokens=2_048)._cap(message)
+
+    assert sum(estimate_tokens(block["text"]) for block in capped.content) <= 2_048
+    for hit, block in zip(hits, capped.content, strict=True):
+        assert block["text"].startswith(hit[:7])
+        assert block["text"].endswith(":END")
+    assert message.content == [{"type": "text", "text": hit} for hit in hits]
+
+
+def test_should_budget_for_short_labels_alongside_a_long_result():
+    blocks = ["a", "b", "c", {"type": "text", "text": "x" * 256}]
+    message = ToolMessage(content=blocks, tool_call_id="call_1")
+    capped = ToolResultCapMiddleware(max_tokens=8)._cap(message)
+    assert capped.content[:3] == ["a", "b", "c"]
+    assert estimate_tokens(capped.content[3]["text"]) <= 5
+
+
+def test_should_keep_both_ends_of_a_block_with_a_one_token_share():
+    message = ToolMessage(content=["12345678", "abcdefgh"], tool_call_id="call_1")
+    capped = ToolResultCapMiddleware(max_tokens=2)._cap(message)
+    assert capped.content == ["1…8", "a…h"]
+    assert message.content == ["12345678", "abcdefgh"]
 
 
 def test_cap_text_returns_same_object_inside_the_cap():

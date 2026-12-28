@@ -15,7 +15,7 @@ from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 
-from lfx.base.memory.context_budget import TOOL_RESULT_CAP_TOKENS, cap_text, estimate_tokens
+from lfx.base.memory.context_budget import CHARS_PER_TOKEN, TOOL_RESULT_CAP_TOKENS, cap_text, estimate_tokens
 from lfx.log.logger import logger
 
 
@@ -61,23 +61,41 @@ class ToolResultCapMiddleware(AgentMiddleware):
     def _cap_blocks(self, blocks: list) -> list:
         """Cap the text blocks together, each in its place. Other blocks, such as images, pass unchanged.
 
-        Each text block gets a share of the cap in proportion to its size, so the order of text and
-        images stays the same.
+        Keep at least one token per nonempty text block, even if there are more blocks than tokens.
+        Split the remaining budget in proportion to the remaining sizes.
         """
         texts = [b if isinstance(b, str) else b["text"] for b in blocks if _is_text_block(b)]
         total = sum(estimate_tokens(t) for t in texts)
         if total <= self.max_tokens:
             return blocks
+        # Reserve the minimum first so short labels don't take extra tokens on top of a long result's share.
+        reserved = sum(bool(text) for text in texts)
+        remaining = max(0, self.max_tokens - reserved)
         capped: list = []
         for block in blocks:
             if not _is_text_block(block):
                 capped.append(block)
                 continue
             text = block if isinstance(block, str) else block["text"]
-            share = max(1, self.max_tokens * estimate_tokens(text) // total)
-            cut = cap_text(text, share)
+            share = 1
+            if remaining and text:
+                share += remaining * (estimate_tokens(text) - 1) // (total - reserved)
+            cut = _cap_block_text(text, share)
             capped.append(cut if isinstance(block, str) else {**block, "text": cut})
         return capped
+
+
+def _cap_block_text(text: str, share: int) -> str:
+    """Include the cut marker in a block's share so hundreds of small blocks cannot grow the result."""
+    if estimate_tokens(text) <= share:
+        return text
+    # A zero cap gives the marker for cutting all the text, an upper bound on its size.
+    marker_tokens = estimate_tokens(cap_text(text, 0))
+    if marker_tokens <= share // 2:
+        return cap_text(text, share - marker_tokens)
+    # Keep at least half the share for content, even when a block gets only one token.
+    half = (share * CHARS_PER_TOKEN - 1) // 2
+    return f"{text[:half]}…{text[-half:]}"
 
 
 def _is_text_block(block: Any) -> bool:
