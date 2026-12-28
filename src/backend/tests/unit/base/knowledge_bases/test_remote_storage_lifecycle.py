@@ -23,6 +23,7 @@ async def test_remote_initialization_failure_retains_deletion_identity(database,
     backend = SimpleNamespace(
         ensure_ready=AsyncMock(side_effect=OSError("credential resolution failed")),
         delete_collection=AsyncMock(),
+        missing_data_error=AsyncMock(return_value=None),
         teardown=AsyncMock(),
     )
     monkeypatch.setattr(runtime, "_raw_backend", lambda _row: backend)

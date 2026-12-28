@@ -29,6 +29,18 @@ export function isModelEnabledForType(
   return enabledModelsOfProvider(data, provider, modelType)[modelName] === true;
 }
 
+/** The models of one kind the user switched off, by provider. */
+export function getSwitchedOffModelsForType(
+  data: EnabledModelsResponse,
+  modelType: ModelType,
+): Record<string, Record<string, boolean>> {
+  return Object.fromEntries(
+    Object.entries(data.disabled_models_by_type ?? {}).map(
+      ([provider, modelsByType]) => [provider, modelsByType[modelType] ?? {}],
+    ),
+  );
+}
+
 export function getEnabledModelsForType(
   data: EnabledModelsResponse,
   modelType: ModelType,

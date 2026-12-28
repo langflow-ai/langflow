@@ -78,13 +78,13 @@ def test_contract_case_populates_every_field(path):
 async def send(path: str, monkeypatch, tmp_path) -> dict:
     monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(tmp_path))
     service = TelemetryService(base_url="https://api.segment.test/v1/track", write_key="test-key", do_not_track=False)
-    service._client = AsyncMock()
-    service._client.post.return_value.status_code = 200
+    service.transport.client = AsyncMock()
+    service.transport.client.post.return_value.status_code = 200
 
     await service.send_telemetry_data(PAYLOADS[path], None if path == "version" else path)
 
-    service._client.post.assert_awaited_once()
-    return service._client.post.await_args.kwargs["json"]
+    service.transport.client.post.assert_awaited_once()
+    return service.transport.client.post.await_args.kwargs["json"]
 
 
 @pytest.mark.asyncio

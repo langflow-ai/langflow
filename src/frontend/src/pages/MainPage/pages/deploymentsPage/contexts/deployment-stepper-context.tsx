@@ -10,11 +10,16 @@ import {
 } from "react";
 import type { ProviderAccountCreateRequest } from "@/controllers/API/queries/deployment-provider-accounts/use-post-provider-account";
 import type { DeploymentUpdateRequest } from "@/controllers/API/queries/deployments/use-patch-deployment";
-import type { DeploymentCreateRequest } from "@/controllers/API/queries/deployments/use-post-deployment";
+import type {
+  DeploymentCreateRequest,
+  FlyDeploymentCreateRequest,
+} from "@/controllers/API/queries/deployments/use-post-deployment";
 import { type StepperStepConfig, useStepperState } from "@/modals/stepperModal";
 import {
   buildDeploymentPayload as buildDeploymentPayloadValue,
   buildDeploymentUpdatePayload as buildDeploymentUpdatePayloadValue,
+  buildFlyDeploymentPayload as buildFlyDeploymentPayloadValue,
+  buildFlyDeploymentUpdatePayload as buildFlyDeploymentUpdatePayloadValue,
   buildProviderAccountPayload as buildProviderAccountPayloadValue,
 } from "../helpers/deployment-payload-builders";
 import { normalizeSelectedFlowVersions } from "../helpers/version-scope";
@@ -27,7 +32,11 @@ import type {
   ProviderCredentials,
   SelectedFlowVersion,
 } from "../types";
-import { getDeploymentDisplayName, getSelectedFlowVersionKey } from "../types";
+import {
+  getDeploymentDisplayName,
+  getSelectedFlowVersionKey,
+  isFlyDeploymentTarget,
+} from "../types";
 
 interface DeploymentStepperInitialState {
   projectId?: string;
@@ -83,6 +92,9 @@ interface DeploymentStepperContextType {
   isDeploymentNameValid: boolean;
   hasDeploymentNameFormatError: boolean;
   deploymentDescription: string;
+  /** Fly.io only: region code for a new deployment. Blank means the default. */
+  flyRegion: string;
+  setFlyRegion: (region: string) => void;
   setDeploymentDescription: (description: string) => void;
   selectedLlm: string;
   setSelectedLlm: (llm: string) => void;
@@ -114,8 +126,12 @@ interface DeploymentStepperContextType {
   // Deploy / Update
   needsProviderAccountCreation: boolean;
   buildProviderAccountPayload: () => ProviderAccountCreateRequest | null;
+  /** True when the deployment is being created on Fly.io. */
+  isFlyProvider: boolean;
   buildDeploymentPayload: (providerId: string) => DeploymentCreateRequest;
+  buildFlyDeploymentPayload: (providerId: string) => FlyDeploymentCreateRequest;
   buildDeploymentUpdatePayload: () => DeploymentUpdateRequest;
+  buildFlyDeploymentUpdatePayload: () => DeploymentUpdateRequest;
 }
 
 const DeploymentStepperContext =
@@ -154,6 +170,7 @@ export function DeploymentStepperProvider({
   const [deploymentDescription, setDeploymentDescription] = useState(
     editingDeployment?.description ?? "",
   );
+  const [flyRegion, setFlyRegion] = useState("");
   const [selectedLlm, setSelectedLlm] = useState(
     initialState?.initialLlm ?? "",
   );
@@ -233,18 +250,45 @@ export function DeploymentStepperProvider({
     [preExistingFlowIds, selectedVersionByFlow],
   );
 
-  const handleUndoRemoveFlow = useCallback((attachmentKey: string) => {
-    setRemovedFlowIds((prev) => {
-      const next = new Set(prev);
-      next.delete(attachmentKey);
-      return next;
-    });
-  }, []);
+  const isFlyProvider = isFlyDeploymentTarget(
+    selectedProvider,
+    selectedInstance,
+  );
 
+  const handleUndoRemoveFlow = useCallback(
+    (attachmentKey: string) => {
+      setRemovedFlowIds((prev) => {
+        const next = new Set(prev);
+        next.delete(attachmentKey);
+        return next;
+      });
+      if (!isFlyProvider) return;
+      // Fly.io serves one version of a flow: restoring this one drops the
+      // version that was picked to replace it.
+      const restored = selectedVersionByFlow.get(attachmentKey);
+      if (!restored) return;
+      setSelectedVersionByFlow((prev) => {
+        const next = new Map(prev);
+        for (const entry of Array.from(prev.values())) {
+          if (
+            entry.flowId === restored.flowId &&
+            entry.key !== attachmentKey &&
+            !preExistingFlowIds.has(entry.key)
+          ) {
+            next.delete(entry.key);
+          }
+        }
+        return next;
+      });
+    },
+    [isFlyProvider, preExistingFlowIds, selectedVersionByFlow],
+  );
+
+  // Fly.io needs a token only; watsonx Orchestrate also needs its instance URL.
   const hasValidCredentials =
     credentials.name.trim() !== "" &&
     credentials.api_key.trim() !== "" &&
-    credentials.url.trim() !== "";
+    (isFlyProvider || credentials.url.trim() !== "");
 
   // Navigation runs on the shared stepper primitive. Conditional steps are
   // the computed-list model: edit mode omits the Provider step entirely
@@ -262,7 +306,8 @@ export function DeploymentStepperProvider({
     };
     const type: StepperStepConfig = {
       id: "type",
-      canNext: () => isDeploymentNameValid && selectedLlm.trim() !== "",
+      canNext: () =>
+        isDeploymentNameValid && (isFlyProvider || selectedLlm.trim() !== ""),
     };
     const flows: StepperStepConfig = {
       id: "flows",
@@ -277,6 +322,7 @@ export function DeploymentStepperProvider({
     selectedInstance,
     hasValidCredentials,
     isDeploymentNameValid,
+    isFlyProvider,
     selectedLlm,
     selectedVersionByFlow,
   ]);
@@ -312,9 +358,33 @@ export function DeploymentStepperProvider({
       versionTag,
       wxoEligibilityIssue,
     }: SelectFlowVersionParams) => {
+      const key = getSelectedFlowVersionKey(flowId, versionId);
+      if (isFlyProvider) {
+        // A Fly.io deployment serves one version of a flow, so picking a
+        // version replaces the one that was attached before.
+        const replaced = Array.from(selectedVersionByFlow.values())
+          .filter((entry) => entry.flowId === flowId && entry.key !== key)
+          .map((entry) => entry.key);
+        setRemovedFlowIds((prev) => {
+          const next = new Set(prev);
+          next.delete(key);
+          for (const other of replaced) {
+            if (preExistingFlowIds.has(other)) next.add(other);
+          }
+          return next;
+        });
+        setSelectedVersionByFlow((prev) => {
+          const next = new Map(prev);
+          for (const other of replaced) {
+            if (!preExistingFlowIds.has(other)) next.delete(other);
+          }
+          next.set(key, { key, flowId, flowName, versionId, versionTag });
+          return next;
+        });
+        return;
+      }
       setSelectedVersionByFlow((prev) => {
         const next = new Map(prev);
-        const key = getSelectedFlowVersionKey(flowId, versionId);
         next.set(key, {
           key,
           flowId,
@@ -326,7 +396,7 @@ export function DeploymentStepperProvider({
         return next;
       });
     },
-    [],
+    [isFlyProvider, preExistingFlowIds, selectedVersionByFlow],
   );
 
   const needsProviderAccountCreation =
@@ -337,8 +407,9 @@ export function DeploymentStepperProvider({
       buildProviderAccountPayloadValue({
         credentials,
         hasValidCredentials,
+        providerType: selectedProvider?.type,
       }),
-    [credentials, hasValidCredentials],
+    [credentials, hasValidCredentials, selectedProvider],
   );
 
   const buildDeploymentPayload = useCallback(
@@ -371,6 +442,52 @@ export function DeploymentStepperProvider({
       toolNameByFlow,
     ],
   );
+
+  const buildFlyDeploymentPayload = useCallback(
+    (providerId: string): FlyDeploymentCreateRequest =>
+      buildFlyDeploymentPayloadValue({
+        deploymentDescription,
+        deploymentName,
+        deploymentType,
+        isDeploymentNameValid,
+        projectId: initialState?.projectId,
+        providerId,
+        region: flyRegion,
+        removedFlowIds,
+        selectedVersionByFlow,
+      }),
+    [
+      deploymentDescription,
+      deploymentName,
+      deploymentType,
+      flyRegion,
+      initialState?.projectId,
+      isDeploymentNameValid,
+      removedFlowIds,
+      selectedVersionByFlow,
+    ],
+  );
+
+  const buildFlyDeploymentUpdatePayload =
+    useCallback((): DeploymentUpdateRequest => {
+      return buildFlyDeploymentUpdatePayloadValue({
+        deploymentDescription,
+        deploymentName,
+        editingDeployment,
+        initialVersionByFlow,
+        isDeploymentNameValid,
+        removedFlowIds,
+        selectedVersionByFlow,
+      });
+    }, [
+      deploymentDescription,
+      deploymentName,
+      editingDeployment,
+      initialVersionByFlow,
+      isDeploymentNameValid,
+      removedFlowIds,
+      selectedVersionByFlow,
+    ]);
 
   const buildDeploymentUpdatePayload =
     useCallback((): DeploymentUpdateRequest => {
@@ -430,6 +547,8 @@ export function DeploymentStepperProvider({
       hasDeploymentNameFormatError,
       deploymentDescription,
       setDeploymentDescription,
+      flyRegion,
+      setFlyRegion,
       selectedLlm,
       setSelectedLlm,
       initialFlowId: initialState?.initialFlowId ?? null,
@@ -449,9 +568,12 @@ export function DeploymentStepperProvider({
       hasToolNameErrors,
       setHasToolNameErrors,
       needsProviderAccountCreation,
+      isFlyProvider,
       buildProviderAccountPayload,
       buildDeploymentPayload,
+      buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
+      buildFlyDeploymentUpdatePayload,
     }),
     [
       isEditMode,
@@ -471,6 +593,7 @@ export function DeploymentStepperProvider({
       isDeploymentNameValid,
       hasDeploymentNameFormatError,
       deploymentDescription,
+      flyRegion,
       selectedLlm,
       connections,
       selectedVersionByFlow,
@@ -484,9 +607,12 @@ export function DeploymentStepperProvider({
       handleUndoRemoveFlow,
       hasToolNameErrors,
       needsProviderAccountCreation,
+      isFlyProvider,
       buildProviderAccountPayload,
       buildDeploymentPayload,
+      buildFlyDeploymentPayload,
       buildDeploymentUpdatePayload,
+      buildFlyDeploymentUpdatePayload,
     ],
   );
 

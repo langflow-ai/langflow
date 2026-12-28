@@ -15,6 +15,7 @@ from langflow.services.telemetry.schema import (
 )
 from langflow.services.telemetry.service import TelemetryService
 from lfx.services.telemetry.identity import get_installation_user_id
+from lfx.services.telemetry.transport import SegmentTransport
 
 
 class TestExceptionTelemetry:
@@ -46,16 +47,17 @@ class TestExceptionTelemetry:
         """Test the log_exception method creates proper payload."""
         # Create a minimal telemetry service for testing
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.do_not_track = False
-        telemetry_service._stopping = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.do_not_track = False
+        telemetry_service.transport.stopping = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
+        telemetry_service.transport.edition = "opensource"
 
         # Mock the _queue_event method to capture calls
         captured_events = []
 
-        async def mock_queue_event(event_tuple):
-            captured_events.append(event_tuple)
+        async def mock_queue_event(payload, path):
+            captured_events.append((payload, path))
 
         telemetry_service._queue_event = mock_queue_event
 
@@ -68,7 +70,7 @@ class TestExceptionTelemetry:
         # Verify event was queued
         assert len(captured_events) == 1
 
-        _func, payload, path = captured_events[0]
+        payload, path = captured_events[0]
 
         # Verify payload
         assert isinstance(payload, ExceptionPayload)
@@ -86,13 +88,14 @@ class TestExceptionTelemetry:
         """Test successful telemetry data sending."""
         # Create minimal service
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://api.segment.test/v1/track"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "test-installation"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://api.segment.test/v1/track"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "test-installation"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
             "productVersion": "1.0.0",
             "osName": "linux",
         }
@@ -102,7 +105,7 @@ class TestExceptionTelemetry:
         mock_response.status_code = 200
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_response
-        telemetry_service.client = mock_client
+        telemetry_service.transport.client = mock_client
 
         payload = ExceptionPayload(
             exception_type="ValueError",
@@ -150,25 +153,26 @@ class TestExceptionTelemetry:
     @pytest.mark.asyncio
     async def test_named_user_id_is_scoped_to_installation(self):
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://api.segment.test/v1/track"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "installation-a"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://api.segment.test/v1/track"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "installation-a"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {}
-        telemetry_service.client = AsyncMock()
-        telemetry_service.client.post.return_value.status_code = 200
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {}
+        telemetry_service.transport.client = AsyncMock()
+        telemetry_service.transport.client.post.return_value.status_code = 200
         payload = RunPayload(run_seconds=1, run_success=True)
         database_user_id = uuid4()
         opaque_user_id = get_installation_user_id(database_user_id, "installation-a")
 
         await telemetry_service.send_telemetry_data(payload, "run", opaque_user_id)
-        first_user_id = telemetry_service.client.post.call_args.kwargs["json"]["userId"]
-        telemetry_service.anonymous_id = "installation-b"
+        first_user_id = telemetry_service.transport.client.post.call_args.kwargs["json"]["userId"]
+        telemetry_service.transport.anonymous_id = "installation-b"
         second_opaque_user_id = get_installation_user_id(database_user_id, "installation-b")
         await telemetry_service.send_telemetry_data(payload, "run", second_opaque_user_id)
-        second_user_id = telemetry_service.client.post.call_args.kwargs["json"]["userId"]
+        second_user_id = telemetry_service.transport.client.post.call_args.kwargs["json"]["userId"]
 
         assert first_user_id == opaque_user_id
         assert second_user_id == second_opaque_user_id
@@ -233,19 +237,20 @@ class TestExceptionTelemetry:
     )
     async def test_send_telemetry_data_removes_free_form_error_text(self, payload, path, message_field, retained_field):
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://api.segment.test/v1/track"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "test-installation"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://api.segment.test/v1/track"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "test-installation"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {}
-        telemetry_service.client = AsyncMock()
-        telemetry_service.client.post.return_value.status_code = 200
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {}
+        telemetry_service.transport.client = AsyncMock()
+        telemetry_service.transport.client.post.return_value.status_code = 200
 
         await telemetry_service.send_telemetry_data(payload, path)
 
-        properties = telemetry_service.client.post.call_args.kwargs["json"]["properties"]
+        properties = telemetry_service.transport.client.post.call_args.kwargs["json"]["properties"]
         assert message_field not in properties
         assert retained_field in properties
 
@@ -254,18 +259,19 @@ class TestExceptionTelemetry:
         """Test that do_not_track setting prevents telemetry."""
         # Create service with do_not_track enabled
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://mock-telemetry.example.com"
-        telemetry_service.do_not_track = True
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://mock-telemetry.example.com"
+        telemetry_service.transport.do_not_track = True
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
             "productVersion": "1.0.0",
             "osName": "linux",
         }
 
         # Mock HTTP client
         mock_client = AsyncMock()
-        telemetry_service.client = mock_client
+        telemetry_service.transport.client = mock_client
 
         payload = ExceptionPayload(
             exception_type="ValueError",
@@ -283,9 +289,11 @@ class TestExceptionTelemetry:
     @pytest.mark.asyncio
     async def test_send_telemetry_data_requires_segment_write_key(self):
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.segment_write_key = None
-        telemetry_service.do_not_track = False
-        telemetry_service.client = AsyncMock()
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.client_type = "oss"
+        telemetry_service.transport.write_key = None
+        telemetry_service.transport.do_not_track = False
+        telemetry_service.transport.client = AsyncMock()
 
         payload = ExceptionPayload(
             exception_type="ValueError",
@@ -296,7 +304,7 @@ class TestExceptionTelemetry:
 
         await telemetry_service.send_telemetry_data(payload, "exception")
 
-        telemetry_service.client.post.assert_not_called()
+        telemetry_service.transport.client.post.assert_not_called()
 
     def test_stack_trace_hash_consistency(self):
         """Test that same exceptions produce same hash."""
@@ -326,13 +334,14 @@ class TestExceptionTelemetry:
     @pytest.mark.asyncio
     async def test_sensitive_error_text_is_not_exported(self):
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://mock-telemetry.example.com"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "test-installation"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://mock-telemetry.example.com"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "test-installation"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.edition = "opensource"
-        telemetry_service.common_telemetry_fields = {
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
             "productVersion": "1.0.0",
             "osName": "linux",
         }
@@ -348,7 +357,7 @@ class TestExceptionTelemetry:
 
         mock_client = AsyncMock()
         mock_client.post.return_value.status_code = 200
-        telemetry_service.client = mock_client
+        telemetry_service.transport.client = mock_client
 
         await telemetry_service.send_telemetry_data(payload, "exception")
 

@@ -172,6 +172,7 @@ include_evals_routers(router_v1)
 
 # Agentic flow execution - lazy import to avoid circular dependency
 def _include_agentic_router():
+    from langflow.agentic.api.actions_router import router as agentic_actions_router
     from langflow.agentic.api.deps import require_agentic_experience
     from langflow.agentic.api.files_router import router as agentic_files_router
     from langflow.agentic.api.router import router as agentic_router
@@ -186,6 +187,7 @@ def _include_agentic_router():
     router_v1.include_router(agentic_router)
     router_v1.include_router(agentic_files_router, dependencies=agentic_gate)
     router_v1.include_router(agentic_sessions_router, dependencies=agentic_gate)
+    router_v1.include_router(agentic_actions_router, dependencies=agentic_gate)
     router_v1.include_router(agentic_mcp_router)
 
 
