@@ -97,7 +97,7 @@ The `text` is a one-line summary.
 |------|------|-------------|
 | Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
 | Business ID (`business_id`) | String | Input parameter. The ID of the business, from the **Grades.com Businesses** component. |
-| From Date (`from_date`) | String | Input parameter. First day of the period, such as `2026-12-01`. If empty, 30 days before **To Date**. |
+| From Date (`from_date`) | String | Input parameter. First day of the period, such as `2026-12-01`. If empty, the 30-day period ending on **To Date**, inclusive. |
 | To Date (`to_date`) | String | Input parameter. Last day of the period, included, such as `2026-12-31`. If empty, today. |
 | Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
 

@@ -99,7 +99,14 @@ class GradesReviewRequestComponent(Component):
         try:
             business = uuid_param(self.business_id, "Business ID")
             address = str(self.email or "").strip()
-            if address.count("@") != 1 or any(char.isspace() for char in address) or len(address) > MAX_EMAIL_LENGTH:
+            local, _, domain = address.partition("@")
+            if (
+                address.count("@") != 1
+                or not local
+                or not domain
+                or any(char.isspace() for char in address)
+                or len(address) > MAX_EMAIL_LENGTH
+            ):
                 msg = "Enter the customer's email address, such as anna@example.com."
                 raise GradesAPIError(msg)
             contact = {"email": address}
@@ -131,7 +138,8 @@ class GradesReviewRequestComponent(Component):
         existing = bool(meta.get("existing"))
         status = data.get("status")
         line = (
-            f"A request with this reference was already sent to {address}; nothing new was sent."
+            f"A request with this reference already exists for {address} ({status or 'status unknown'}); "
+            "nothing new was sent."
             if existing
             else f"Review request for {address}: {status or 'accepted'}."
         )

@@ -358,12 +358,16 @@ class TestReviewRequest:
             ).send_review_request()
         assert _call(request)[2]["json"] == {"contact": {"email": "anna@example.com"}, "channels": ["email"]}
         assert result.data["existing"] is True
+        assert "already exists for anna@example.com (sent)" in result.text
         assert "nothing new was sent" in result.text
 
     @pytest.mark.parametrize(
         ("values", "message"),
         [
             ({"email": "not an email"}, "Enter the customer's email address"),
+            ({"email": "@"}, "Enter the customer's email address"),
+            ({"email": "anna@"}, "Enter the customer's email address"),
+            ({"email": "@example.com"}, "Enter the customer's email address"),
             ({"email": ""}, "Enter the customer's email address"),
             ({"email": "a@b.example", "external_ref": "x" * 101}, "at most 100 characters"),
             ({"email": "a@b.example", "delay_minutes": 50000}, "Delay (minutes) must be a whole number"),

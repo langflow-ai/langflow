@@ -54,7 +54,10 @@ class GradesReviewSummaryComponent(Component):
         MessageTextInput(
             name="from_date",
             display_name="From Date",
-            info=f"First day of the period, such as 2026-12-01. Empty: {DEFAULT_PERIOD_DAYS} days before To Date.",
+            info=(
+                f"First day of the period, such as 2026-12-01. "
+                f"Empty: the {DEFAULT_PERIOD_DAYS} days ending on To Date, inclusive."
+            ),
             tool_mode=True,
         ),
         MessageTextInput(
