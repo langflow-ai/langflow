@@ -88,6 +88,10 @@ class TestDecisionModelComponent(ComponentTestBaseWithoutClient):
         url, request = provider_http.pop()
         assert url == ENDPOINTS[provider]
         assert request["headers"]["Authorization"] == "Bearer tenant-key"
+        if provider == "Perplexity":
+            assert request["headers"]["X-Pplx-Integration"] == "langflow"
+        else:
+            assert "X-Pplx-Integration" not in request["headers"]
         assert request["follow_redirects"] is False
         assert result["provider"] == provider
         assert result["probabilities"] == {"a": 0.3, "b": 0.7}
