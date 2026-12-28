@@ -1,3 +1,4 @@
+import base64
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
@@ -5,12 +6,16 @@ from uuid import uuid4
 import pytest
 from langflow.api.utils.core import extract_global_variables_from_headers
 from langflow.api.v1 import mcp_utils
+from langflow.api.v1.mcp import server as global_mcp_server
+from langflow.api.v1.mcp_projects import ProjectMCPServer
 from langflow.helpers import flow as flow_helpers
 from langflow.services.database.models import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.user.model import User
 from lfx.interface.components import component_cache
 from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
+from mcp.shared.memory import create_connected_server_and_client_session
+from pydantic import AnyUrl
 from sqlalchemy import text
 
 
@@ -337,10 +342,38 @@ async def test_handle_read_resource_allows_user_level_bucket(monkeypatch):
     finally:
         mcp_utils.current_user_ctx.reset(token)
 
-    # handle_read_resource returns base64-encoded bytes.
-    import base64
+    assert [item.content for item in result] == [b"mine"]
 
-    assert base64.b64decode(result) == b"mine"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("project_scoped", [False, True])
+async def test_read_resource_reaches_client_encoded_once_with_mime_type(monkeypatch, project_scoped):
+    """An MCP client must get the file's own bytes after a single base64 decode, with the file's MIME type."""
+    user_id = uuid4()
+    flow_id = uuid4()
+    project_id = uuid4()
+    file_name = "report.pdf"
+    file_bytes = b"%PDF-1.7\n\x00\xff\xfe"
+    flow = SimpleNamespace(id=flow_id, user_id=user_id, folder_id=project_id, workspace_id=None, name="Flow")
+    storage_service = FakeStorageService({}, {f"flow-{flow_id}/{file_name}": file_bytes})
+    monkeypatch.setattr(
+        mcp_utils, "session_scope", lambda: FakeSessionContext(FakeSession(flows=[flow], user_files=[]))
+    )
+    monkeypatch.setattr(mcp_utils, "get_storage_service", lambda: storage_service)
+    server = ProjectMCPServer(project_id).server if project_scoped else global_mcp_server
+
+    token = mcp_utils.current_user_ctx.set(SimpleNamespace(id=user_id))
+    caller_token = mcp_utils.authenticated_caller_ctx.set(user_id)
+    try:
+        async with create_connected_server_and_client_session(server) as client:
+            result = await client.read_resource(AnyUrl(f"http://host/api/v1/files/download/{flow_id}/{file_name}"))
+    finally:
+        mcp_utils.authenticated_caller_ctx.reset(caller_token)
+        mcp_utils.current_user_ctx.reset(token)
+
+    [content] = result.contents
+    assert base64.b64decode(content.blob) == file_bytes
+    assert content.mimeType == "application/pdf"
 
 
 @pytest.mark.asyncio
@@ -405,9 +438,7 @@ async def test_handle_read_resource_project_scope_binds_flow_id_as_uuid(monkeypa
         mcp_utils.authenticated_caller_ctx.reset(caller_token)
         mcp_utils.current_user_ctx.reset(token)
 
-    import base64
-
-    assert base64.b64decode(result) == b"project file contents"
+    assert [item.content for item in result] == [b"project file contents"]
 
 
 @pytest.mark.asyncio
@@ -481,8 +512,6 @@ async def test_handle_read_resource_respects_project_flow_visibility(
     monkeypatch, async_session, project_scoped, mcp_enabled
 ):
     """Project reads require MCP exposure while global reads retain access to the owner's flows."""
-    import base64
-
     user = User(username="mcp-resource-reader", password=str(uuid4()))
     project = Folder(name="Resource visibility project", user_id=user.id)
     flow = Flow(name="Resource flow", user_id=user.id, folder_id=project.id, mcp_enabled=mcp_enabled)
@@ -509,7 +538,7 @@ async def test_handle_read_resource_respects_project_flow_visibility(
                 await mcp_utils.handle_read_resource(uri, project_id=project.id)
         else:
             result = await mcp_utils.handle_read_resource(uri, project_id=project.id if project_scoped else None)
-            assert base64.b64decode(result) == b"resource contents"
+            assert [item.content for item in result] == [b"resource contents"]
     finally:
         mcp_utils.authenticated_caller_ctx.reset(caller_token)
         mcp_utils.current_user_ctx.reset(token)
@@ -518,7 +547,6 @@ async def test_handle_read_resource_respects_project_flow_visibility(
 @pytest.mark.asyncio
 async def test_handle_read_resource_authorizes_legacy_flow_inside_open_session(monkeypatch):
     """The legacy-flow ownership check must run before the session closes."""
-    import base64
 
     class ClosingSession(FakeSession):
         closed = False
@@ -547,7 +575,7 @@ async def test_handle_read_resource_authorizes_legacy_flow_inside_open_session(m
     finally:
         mcp_utils.current_user_ctx.reset(token)
 
-    assert base64.b64decode(result) == b"legacy contents"
+    assert [item.content for item in result] == [b"legacy contents"]
 
 
 @pytest.mark.asyncio

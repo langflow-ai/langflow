@@ -4,7 +4,6 @@ This module serves as the single source of truth for MCP functionality.
 """
 
 import asyncio
-import base64
 from collections.abc import Awaitable, Callable
 from contextvars import ContextVar
 from functools import wraps
@@ -26,6 +25,7 @@ from lfx.utils.flow_validation import (
 )
 from lfx.utils.helpers import build_content_type_from_extension
 from mcp import types
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from sqlmodel import SQLModel, select
 
 from langflow.api.utils.core import strip_secret_field_values
@@ -452,7 +452,7 @@ async def handle_list_resources(project_id=None):
     return resources
 
 
-async def handle_read_resource(uri: str, project_id: UUID | str | None = None) -> bytes:
+async def handle_read_resource(uri: str, project_id: UUID | str | None = None) -> list[ReadResourceContents]:
     """Handle resource read requests.
 
     Args:
@@ -577,10 +577,11 @@ async def handle_read_resource(uri: str, project_id: UUID | str | None = None) -
             msg = f"File {filename} not found in flow {namespace_id}"
             raise ValueError(msg)
 
-        # Ensure content is base64 encoded
         if isinstance(content, str):
             content = content.encode()
-        return base64.b64encode(content)
+        # The MCP SDK base64-encodes bytes for the wire, so return them as stored.
+        mime_type = build_content_type_from_extension(Path(filename).suffix.lstrip("."))
+        return [ReadResourceContents(content=content, mime_type=mime_type)]
     except Exception as e:
         msg = f"Error reading resource {uri}: {e!s}"
         await logger.aexception(msg)
