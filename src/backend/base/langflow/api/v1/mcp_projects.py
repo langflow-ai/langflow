@@ -30,6 +30,7 @@ from lfx.services.mcp_composer.service import (
 from lfx.services.schema import ServiceType
 from mcp import types
 from mcp.server import NotificationOptions, Server
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from sqlalchemy.orm import selectinload
@@ -1555,7 +1556,7 @@ class ProjectMCPServer:
             return await handle_list_resources(project_id=self.project_id)
 
         @self.server.read_resource()
-        async def handle_read_project_resource(uri: str) -> bytes:
+        async def handle_read_project_resource(uri: str) -> list[ReadResourceContents]:
             """Handle resource read requests for this specific project."""
             return await handle_read_resource(uri=uri, project_id=self.project_id)
 

@@ -10,6 +10,7 @@ from mcp import types
 from mcp.server import NotificationOptions, Server
 from mcp.server.auth.middleware.bearer_auth import AuthenticatedUser
 from mcp.server.auth.provider import AccessToken
+from mcp.server.lowlevel.helper_types import ReadResourceContents
 from mcp.server.sse import SseServerTransport
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
@@ -121,7 +122,7 @@ async def handle_global_resources():
 
 
 @server.read_resource()
-async def handle_global_read_resource(uri: str) -> bytes:
+async def handle_global_read_resource(uri: str) -> list[ReadResourceContents]:
     """Handle resource read requests for global MCP server."""
     return await handle_read_resource(uri)
 
