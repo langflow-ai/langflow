@@ -1031,6 +1031,19 @@ async def _save_model_list_variable(
         ) from e
 
 
+def _only_named_models(
+    status: dict[str, dict[str, dict[str, bool]]], model_names: list[str]
+) -> dict[str, dict[str, dict[str, bool]]]:
+    """Keep the given models in a provider -> type -> model map, without the entries left empty."""
+    named: dict[str, dict[str, dict[str, bool]]] = {}
+    for provider, models_by_type in status.items():
+        for model_type, models_dict in models_by_type.items():
+            models = {m: v for m, v in models_dict.items() if m in model_names}
+            if models:
+                named.setdefault(provider, {})[model_type] = models
+    return named
+
+
 async def _get_enabled_models_result(
     *,
     session: DbSession,
@@ -1156,22 +1169,10 @@ async def _get_enabled_models_result(
             if filtered_models:
                 filtered_enabled[provider] = filtered_models
 
-        def _filter_by_type(status: dict[str, dict[str, dict[str, bool]]]) -> dict[str, dict[str, dict[str, bool]]]:
-            filtered_status: dict[str, dict[str, dict[str, bool]]] = {}
-            for provider, models_by_type in status.items():
-                filtered_models_by_type: dict[str, dict[str, bool]] = {}
-                for model_type, models_dict in models_by_type.items():
-                    filtered_models = {m: v for m, v in models_dict.items() if m in model_names}
-                    if filtered_models:
-                        filtered_models_by_type[model_type] = filtered_models
-                if filtered_models_by_type:
-                    filtered_status[provider] = filtered_models_by_type
-            return filtered_status
-
         return {
             "enabled_models": filtered_enabled,
-            "enabled_models_by_type": _filter_by_type(enabled_models_by_type),
-            "disabled_models_by_type": _filter_by_type(disabled_models_by_type),
+            "enabled_models_by_type": _only_named_models(enabled_models_by_type, model_names),
+            "disabled_models_by_type": _only_named_models(disabled_models_by_type, model_names),
         }
 
     return result
