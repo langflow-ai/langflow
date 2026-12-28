@@ -166,6 +166,8 @@ def create_function(code, function_name):
         ast.TypeIgnore = TypeIgnore
 
     module = ast.parse(code)
+    if "orjson" in code:
+        _redirect_component_json_imports(module)
     exec_globals = globals().copy()
 
     for node in module.body:
@@ -267,6 +269,18 @@ def _future_annotations_import() -> ast.ImportFrom:
     )
 
 
+def _redirect_component_json_imports(module: ast.Module) -> None:
+    codec = "lfx.custom.component_json"
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.name == "orjson":
+                    alias.asname = alias.asname or alias.name
+                    alias.name = codec
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "orjson":
+            node.module = codec
+
+
 def create_class(code, class_name):
     """Dynamically create a class from a string of code and a specified class name.
 
@@ -327,6 +341,8 @@ def create_class(code, class_name):
         # compilation, or component construction can execute it. The result
         # depends only on the source text, so it is computed once per source.
         validate_source_return_annotations(code, module)
+        if "orjson" in code:
+            _redirect_component_json_imports(module)
         if not any(
             isinstance(node, ast.ImportFrom)
             and node.module == "__future__"

@@ -6,18 +6,18 @@ import hashlib
 import sys
 from pathlib import Path
 
-import orjson
+import meteorjson
 
 
 def update_component_index_version(index_path: str | Path, version: str) -> None:
     """Update an index version without changing its component payload."""
     filepath = Path(index_path)
-    index = orjson.loads(filepath.read_bytes())
+    index = meteorjson.loads(filepath.read_bytes())
     index["version"] = version
     index.pop("sha256", None)
-    payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+    payload = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS)
     index["sha256"] = hashlib.sha256(payload).hexdigest()
-    json_bytes = orjson.dumps(index, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2)
+    json_bytes = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS | meteorjson.OPT_INDENT_2)
     filepath.write_bytes(json_bytes + b"\n")
 
 

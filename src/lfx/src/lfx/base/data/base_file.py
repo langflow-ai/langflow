@@ -12,7 +12,7 @@ from tempfile import TemporaryDirectory
 from typing import Any, TypeVar
 from zipfile import ZipFile, is_zipfile
 
-import orjson
+import meteorjson
 import pandas as pd
 
 from lfx.base.data.storage_utils import (
@@ -650,7 +650,7 @@ class BaseFileComponent(Component, ABC):
                     part = str(data_text)
                 elif isinstance(d.data, dict):
                     # convert the data dict to a readable string
-                    part = orjson.dumps(d.data, option=orjson.OPT_INDENT_2, default=str).decode()
+                    part = meteorjson.dumps(d.data, option=meteorjson.OPT_INDENT_2, default=str).decode()
                 else:
                     part = str(d)
             except Exception:  # noqa: BLE001

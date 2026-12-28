@@ -1,7 +1,12 @@
 import ast
+import sys
+from importlib.resources import files
 from textwrap import dedent
 
+import meteorjson
+import orjson
 import pytest
+from lfx.custom.dependency_analyzer import analyze_dependencies
 from lfx.custom.eval import eval_custom_component_code
 from lfx.custom.validate import (
     _get_module_fallbacks,
@@ -12,6 +17,54 @@ from lfx.custom.validate import (
     extract_class_name,
     prepare_global_scope,
 )
+from lfx.utils.json_decoding import decode_json
+
+
+def test_saved_component_redirects_only_runtime_json_imports():
+    code = dedent("""
+        from lfx.custom import Component
+        import orjson
+        import orjson as codec
+        from orjson import dumps as encode
+
+        class SavedComponent(Component):
+            def codecs(self):
+                from orjson import loads
+                return orjson.dumps, codec.loads, encode, loads
+
+            def render(self):
+                import orjson
+                return orjson.dumps(orjson.loads(b'{"source":"import orjson"}'), option=orjson.OPT_INDENT_2)
+    """)
+    component = eval_custom_component_code(code)()
+
+    assert component.codecs() == (meteorjson.dumps, decode_json, meteorjson.dumps, decode_json)
+    assert component.render() == b'{\n  "source": "import orjson"\n}'
+    assert sys.modules["orjson"] is orjson
+    assert orjson.dumps is not meteorjson.dumps
+    dependencies = {entry["name"] for entry in analyze_dependencies(code, resolve_versions=False)}
+    assert "orjson" in dependencies
+    assert "meteorjson" not in dependencies
+
+
+def test_shipped_chat_output_uses_patched_encoder_when_evaluated():
+    code = files("lfx").joinpath("components/input_output/chat_output.py").read_text(encoding="utf-8")
+    chat_output = eval_custom_component_code(code, reuse_class=True)
+
+    assert chat_output._serialize_data.__globals__["orjson"].dumps is meteorjson.dumps
+
+
+def test_saved_function_redirects_runtime_json_imports():
+    code = dedent("""
+        from orjson import loads as decode
+
+        def codecs():
+            import orjson
+            return decode, orjson.dumps
+    """)
+
+    assert create_function(code, "codecs")() == (decode_json, meteorjson.dumps)
+    assert sys.modules["orjson"] is orjson
 
 
 @pytest.mark.asyncio
