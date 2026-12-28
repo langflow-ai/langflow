@@ -23,6 +23,7 @@ from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
 from lfx.graph.graph.cycle_control import check_cycles_are_controlled
+from lfx.graph.graph.edge_index import EdgeIndex, EdgeList
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
@@ -247,7 +248,7 @@ class Graph:
         self.conditionally_excluded_vertices: set = set()  # Vertices excluded by conditional routing
         self.conditional_exclusion_sources: dict[str, set[str]] = {}  # Maps source vertex -> excluded vertices
         self.conditional_exclusion_outputs: dict[str, set[str]] = {}  # Maps source vertex -> excluded outputs
-        self.edges: list[CycleEdge] = []
+        self.edges = []
         self.vertices: list[Vertex] = []
         self.run_manager = RunnableVerticesManager()
         self._vertices: list[NodeData] = []
@@ -302,6 +303,20 @@ class Graph:
         if (start is not None and end is None) or (start is None and end is not None):
             msg = "You must provide both input and output components"
             raise ValueError(msg)
+
+    @property
+    def edges(self) -> list[CycleEdge]:
+        """The edges of the graph.
+
+        The list can be changed in place. Assigning a list copies it, so later changes to
+        the assigned list do not reach the graph.
+        """
+        return self._edge_list
+
+    @edges.setter
+    def edges(self, edges: Iterable[CycleEdge]) -> None:
+        self._edge_list = EdgeList(edges)
+        self._edge_index: EdgeIndex | None = None
 
     @property
     def lock(self):
@@ -1785,7 +1800,7 @@ class Graph:
         return {
             "_snapshot_history_limit": self._snapshot_history_limit,
             "vertices": self.vertices,
-            "edges": self.edges,
+            "edges": list(self.edges),
             "flow_id": self.flow_id,
             "source_flow_id": self.source_flow_id,
             "runs_stored_flow": self.runs_stored_flow,
@@ -1986,6 +2001,8 @@ class Graph:
         else:
             state["run_manager"] = RunnableVerticesManager.from_dict(run_manager)
         self.__dict__.update(state)
+        # ``edges`` is a property, so the saved list has to go through its setter.
+        self.edges = self.__dict__.pop("edges")
         self.__dict__.setdefault("_snapshots", [])
         self.__dict__.setdefault("_call_order", [])
         # Never part of the saved state: a span belongs to the run that opened it.
@@ -2696,11 +2713,14 @@ class Graph:
         is_source: bool | None = None,
     ) -> list[CycleEdge]:
         """Returns a list of edges for a given vertex."""
+        edge_index = self._edge_index
+        if edge_index is None or not edge_index.is_current(self._edge_list):
+            edge_index = self._edge_index = EdgeIndex(self._edge_list)
         # The idea here is to return the edges that have the vertex_id as source or target
         # or both
         return [
             edge
-            for edge in self.edges
+            for edge in edge_index.candidates(vertex_id)
             if (edge.source_id == vertex_id and is_source is not False)
             or (edge.target_id == vertex_id and is_target is not False)
         ]
