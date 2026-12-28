@@ -129,10 +129,16 @@ class TestSpicrawlScrape:
         assert "markdown" not in data.data
         assert data.data["credits"] == 1
 
-    @pytest.mark.parametrize("values", [{"timeout": -1}, {"api_key": "clé-secrète"}])
-    def test_unsendable_request_is_an_error(self, values: dict[str, Any]) -> None:
-        # Not mocked: httpx itself refuses these before it opens a connection.
-        data = _make(SpicrawlScrapeComponent, url="https://example.com", **values).scrape_page()
+    def test_negative_timeout_makes_no_request(self) -> None:
+        with patch("httpx.Client.request") as request:
+            data = _make(SpicrawlScrapeComponent, url="https://example.com", timeout=-1).scrape_page()
+
+        request.assert_not_called()
+        assert "timeout greater than 0" in data.data["error"]
+
+    def test_key_that_cannot_be_a_header_is_an_error(self) -> None:
+        # Not mocked: httpx refuses the header while building the request, before any connection.
+        data = _make(SpicrawlScrapeComponent, url="https://example.com", api_key="clé-secrète").scrape_page()
 
         assert "Could not send the request" in data.data["error"]
         assert "secrète" not in data.text
@@ -263,18 +269,37 @@ class TestSpicrawlCrawl:
         responses = [
             _response(202, json_body={"id": "c1"}),
             _crawl("running"),
-            _crawl("running"),
             _crawl("cancelled"),
             _pages("https://example.com/a"),
         ]
         component = _make(SpicrawlCrawlComponent, url="https://example.com", wait_seconds=5)
-        with patch("httpx.Client.request", side_effect=responses) as request:
+        with (
+            patch("httpx.Client.request", side_effect=responses) as request,
+            patch.object(spicrawl_crawl, "spicrawl_request", wraps=spicrawl_crawl.spicrawl_request) as call,
+        ):
             data = component.crawl()
 
         assert ("POST", "/v1/crawl/c1/cancel") in _calls(request)
         assert len(data) == 1
         assert component.status == "Crawl cancelled: 1 pages."
         assert no_sleep[0] == 5
+        # The poll at second 3 may only use the 2 seconds left, not the full request timeout.
+        assert call.call_args_list[1].kwargs["timeout"] == 2
+
+    def test_pages_are_returned_when_cancel_and_status_both_fail(self, no_sleep: list[float]) -> None:
+        responses = [
+            _response(202, json_body={"id": "c1"}),
+            _problem(503, "ERR::SERVER::UNAVAILABLE", "Try later.", retryable=True),
+            _problem(503, "ERR::SERVER::UNAVAILABLE", "Try later.", retryable=True),
+            _pages("https://example.com/a"),
+        ]
+        component = _make(SpicrawlCrawlComponent, url="https://example.com", wait_seconds=2)
+        with patch("httpx.Client.request", side_effect=responses):
+            data = component.crawl()
+
+        assert data[0].data["url"] == "https://example.com/a"
+        assert "may still be running" in component.status
+        assert no_sleep[0] == 2
 
     def test_retryable_poll_error_keeps_polling(self, no_sleep: list[float]) -> None:
         responses = [

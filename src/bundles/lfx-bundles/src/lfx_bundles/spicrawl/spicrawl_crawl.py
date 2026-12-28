@@ -103,9 +103,9 @@ class SpicrawlCrawlComponent(Component):
         Output(display_name="Table", name="dataframe", method="crawl_dataframe"),
     ]
 
-    def _request(self, method: str, path: str, **kwargs) -> dict:
+    def _request(self, method: str, path: str, *, timeout: float = DEFAULT_TIMEOUT_SECONDS, **kwargs) -> dict:
         """Call the Spicrawl API with this component's key."""
-        return spicrawl_request(method, path, api_key=self.api_key, timeout=DEFAULT_TIMEOUT_SECONDS, **kwargs)
+        return spicrawl_request(method, path, api_key=self.api_key, timeout=timeout, **kwargs)
 
     def _payload(self) -> dict[str, object]:
         max_depth = DEFAULT_MAX_DEPTH if self.max_depth is None else int(self.max_depth)
@@ -134,17 +134,28 @@ class SpicrawlCrawlComponent(Component):
         """Poll until the crawl ends or Max Wait passes, and return the last crawl object."""
         deadline = time.monotonic() + float(self.wait_seconds or DEFAULT_WAIT_SECONDS)
         crawl: dict = {"status": "running"}
-        while crawl.get("status") == "running" and time.monotonic() < deadline:
+        while crawl.get("status") == "running":
             time.sleep(min(POLL_INTERVAL_SECONDS, max(deadline - time.monotonic(), 0)))
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
             try:
-                crawl = self._request("GET", f"/v1/crawl/{crawl_id}")
+                # A slow answer must not hold up the cancel past Max Wait.
+                crawl = self._request("GET", f"/v1/crawl/{crawl_id}", timeout=min(DEFAULT_TIMEOUT_SECONDS, remaining))
             except SpicrawlAPIError as exc:
                 if not exc.retryable:
                     self._cancel(crawl_id)
                     raise
         if crawl.get("status") == "running":
-            # A crawl that ended just now refuses the cancel (409), so read it again.
-            crawl = self._cancel(crawl_id) or self._request("GET", f"/v1/crawl/{crawl_id}")
+            cancelled = self._cancel(crawl_id)
+            if cancelled:
+                return cancelled
+            try:
+                # A crawl that ended just now refuses the cancel (409), so read it again.
+                crawl = self._request("GET", f"/v1/crawl/{crawl_id}")
+            except SpicrawlAPIError as exc:
+                # Keep the last known state, so the pages done by now are still returned.
+                logger.warning(f"Could not read Spicrawl crawl {crawl_id}: {exc}")
         return crawl
 
     def _done_pages(self, crawl_id: str) -> list[dict]:
@@ -203,7 +214,7 @@ class SpicrawlCrawlComponent(Component):
         ]
         status = f"Crawl {state}: {len(data)} pages."
         if state == "running":
-            status += f" Crawl {crawl_id} could not be cancelled and is still running."
+            status += f" Crawl {crawl_id} could not be cancelled and may still be running."
         if reason:
             status += f" {reason}"
         self.status = status

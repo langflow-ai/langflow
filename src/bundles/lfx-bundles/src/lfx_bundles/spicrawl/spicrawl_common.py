@@ -103,6 +103,9 @@ def spicrawl_request(
     if not key:
         msg = f"Enter a Spicrawl API key. Create one at {KEYS_URL}."
         raise SpicrawlAPIError(msg)
+    if timeout <= 0:
+        msg = "Enter a timeout greater than 0 seconds."
+        raise SpicrawlAPIError(msg)
     headers = {"Authorization": f"Bearer {key}"}
     try:
         with httpx.Client(timeout=timeout) as client:
@@ -115,8 +118,8 @@ def spicrawl_request(
         msg = f"Could not reach the Spicrawl API ({type(exc).__name__})."
         raise SpicrawlAPIError(msg, retryable=True) from exc
     except ValueError as exc:
-        # A negative timeout, or a key with characters a header cannot carry. The text could quote the key.
-        msg = "Could not send the request: check that the API key was copied correctly and the timeout is positive."
+        # A key with characters a header cannot carry. The exception text could quote the key.
+        msg = "Could not send the request: check that the API key was copied correctly."
         raise SpicrawlAPIError(msg) from exc
     if not response.is_success:
         raise _problem(response, key)
