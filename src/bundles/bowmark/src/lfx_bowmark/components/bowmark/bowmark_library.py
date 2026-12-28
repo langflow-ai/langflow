@@ -61,4 +61,4 @@ class BowmarkLibraryComponent(Component):
         except (httpx.HTTPError, ValueError) as e:
             text = str(e)
         self.status = text
-        return Message(text=text)
+        return Message(text=text)  # ty: ignore[pydantic-discarded-extra-argument]

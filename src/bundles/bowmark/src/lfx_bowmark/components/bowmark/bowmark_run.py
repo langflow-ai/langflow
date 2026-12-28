@@ -68,7 +68,7 @@ class BowmarkRunComponent(Component):
         return response.json()
 
     def _error(self, message: str) -> Data:
-        data = Data(text=message, data={"error": message})
+        data = Data(text=message, data={"error": message})  # ty: ignore[pydantic-discarded-extra-argument]
         self.status = data
         return data
 
@@ -89,7 +89,7 @@ class BowmarkRunComponent(Component):
             handoff = (payload.get("meta") or {}).get("handoff") or {}
             url = handoff.get("url")
             needs = payload.get("needs") or []
-            data = Data(
+            data = Data(  # ty: ignore[pydantic-discarded-extra-argument]
                 text=f"Sign-in needed to continue. Open {url}, sign in, then run again.",
                 data={
                     "status": "needs_user",
@@ -111,7 +111,7 @@ class BowmarkRunComponent(Component):
         if payload.get("status") == "partial":
             # Some legs failed; say so instead of presenting the result as complete.
             text = f"Partial result (some steps failed, see logs): {text}"
-        data = Data(
+        data = Data(  # ty: ignore[pydantic-discarded-extra-argument]
             text=text,
             data={
                 "result": result,
