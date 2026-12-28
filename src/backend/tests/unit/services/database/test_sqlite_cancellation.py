@@ -121,3 +121,18 @@ async def test_interrupting_a_connection_close_leaves_no_task_waiting(tmp_path, 
             task.cancel()
         await service.teardown()
         event.remove(Engine, "connect", service.on_connection)
+
+
+async def test_driver_settings_still_accept_aiosqlite_options(tmp_path):
+    """``iter_chunk_size`` belongs to aiosqlite. ``sqlite3.connect()`` refuses it."""
+    settings = Settings.model_construct(
+        database_url=f"sqlite+aiosqlite:///{tmp_path / 'langflow.db'}",
+        config_dir=str(tmp_path),
+        db_driver_connection_settings={"iter_chunk_size": 128, "timeout": 5},
+    )
+    service = DatabaseService(SimpleNamespace(settings=settings))
+    try:
+        async with service.engine.connect() as connection:
+            assert (await connection.exec_driver_sql("SELECT 1")).scalar() == 1
+    finally:
+        await service.engine.dispose()

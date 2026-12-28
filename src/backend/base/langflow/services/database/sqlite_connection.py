@@ -27,9 +27,12 @@ class StopOnceConnection(aiosqlite.Connection):
         return super().stop() if self._running else None
 
 
-def connect_sqlite(database: str, **kwargs: Any) -> StopOnceConnection:
-    """Open a connection for SQLAlchemy, as its ``async_creator_fn``."""
-    connection = StopOnceConnection(lambda: sqlite3.connect(database, **kwargs), iter_chunk_size=64)
+def connect_sqlite(database: str, *, iter_chunk_size: int = 64, **kwargs: Any) -> StopOnceConnection:
+    """Open a connection for SQLAlchemy, as its ``async_creator_fn``.
+
+    ``iter_chunk_size`` is aiosqlite's own option, with its default. The rest go to ``sqlite3``.
+    """
+    connection = StopOnceConnection(lambda: sqlite3.connect(database, **kwargs), iter_chunk_size=iter_chunk_size)
     # SQLAlchemy does this only for the connections it creates itself. Before aiosqlite 0.22 the
     # connection was the thread.
     thread = connection if isinstance(connection, Thread) else connection._thread  # noqa: SLF001
