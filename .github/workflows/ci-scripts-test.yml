@@ -13,6 +13,7 @@ on:
       - ".github/workflows/integration_tests.yml"
       - ".github/workflows/lint-py.yml"
       - ".github/workflows/nightly_build.yml"
+      - ".github/workflows/nightly_rerun.yml"
       - ".github/workflows/release-lfx.yml"
       - ".github/workflows/release-inventory-gate.yml"
       - ".github/workflows/sqlite-runtime.yml"

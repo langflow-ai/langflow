@@ -157,7 +157,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: backend-results-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g${{ matrix.group }}
+          name: backend-results-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g${{ matrix.group }}-a${{ github.run_attempt }}
           path: |
             test-results/
             coverage.xml
@@ -192,6 +192,14 @@ jobs:
         with:
           pattern: backend-results-${{ needs.plan.outputs.namespace }}-py${{ matrix.python-version }}-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g*
           path: results
+      # A re-run uploads only the groups it ran again, next to the first attempt's results. The name says
+      # which is newer. Artifact IDs don't, because they don't always increase with time.
+      - name: Keep the newest attempt of each group
+        run: |
+          for dir in results/*-a*; do
+            newest=$(printf '%s\n' "${dir%-a*}"-a* | sort -V | tail -n1)
+            [ "$dir" = "$newest" ] || rm -rf "$dir"
+          done
       - uses: astral-sh/setup-uv@v10.0.0
         with:
           version: latest-known
