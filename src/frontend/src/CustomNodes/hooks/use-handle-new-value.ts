@@ -10,7 +10,6 @@ import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { APIClassType, InputFieldType } from "@/types/api";
 import type { AllNodeType } from "@/types/flow";
-import { dropPreviousProviderKey } from "@/utils/model-node-helpers";
 import { mutateTemplate } from "../helpers/mutate-template";
 
 const DEBOUNCE_TIME_1_SECOND = 1000;
@@ -147,13 +146,9 @@ const useHandleOnNewValue = ({
 
       if (!options?.skipSnapshot) takeSnapshot();
 
-      const previousValue = parameter.value;
       Object.entries(changes).forEach(([key, value]) => {
         if (value !== undefined) parameter[key] = value;
       });
-      if (changes.value !== undefined) {
-        dropPreviousProviderKey(template, name, previousValue);
-      }
 
       // When Data Operations "operations" list is cleared, optimistically hide operation-specific fields
       // so the UI updates immediately without waiting for the debounced API response

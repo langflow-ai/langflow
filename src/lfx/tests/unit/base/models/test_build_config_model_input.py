@@ -13,8 +13,7 @@ just never called here.
 
 from __future__ import annotations
 
-import pytest
-from lfx.base.models.unified_models.build_config import drop_previous_provider_key, handle_model_input_update
+from lfx.base.models.unified_models.build_config import handle_model_input_update
 
 
 class _Comp:
@@ -78,77 +77,3 @@ class TestHandleModelInputUpdateStringValue:
 
         # Empty stays empty (reset), NOT [{"name": ""}].
         assert result["model"]["value"] in ("", [])
-
-
-OPENAI = {"name": "gpt-4o", "provider": "OpenAI", "metadata": {}}
-ANTHROPIC = {"name": "claude-opus-5", "provider": "Anthropic", "metadata": {}}
-WATSONX = {"name": "granite", "provider": "IBM WatsonX", "metadata": {}}
-KEYS = [
-    pytest.param({"value": "typed-key", "load_from_db": False}, id="typed-key"),
-    pytest.param({"value": "OPENAI_API_KEY", "load_from_db": True}, id="global-variable"),
-]
-
-
-class TestKeyOfThePreviousProvider:
-    """An API key belongs to the provider it was entered for (LE-3716)."""
-
-    @staticmethod
-    def _update(saved, selected, key, *, field_name="model"):
-        build_config = {
-            "model": {"value": saved, "options": []},
-            "api_key": {"show": True, "_input_type": "SecretStrInput", **key},
-            "project_id": {"show": True, "value": "my-project"},
-        }
-        component = _Comp()
-        component.cache = {}
-        return handle_model_input_update(
-            component=component,
-            build_config=build_config,
-            field_value=selected,
-            field_name=field_name,
-            get_options_func=lambda user_id=None: [OPENAI, ANTHROPIC, WATSONX],  # noqa: ARG005
-        )
-
-    @pytest.mark.parametrize("key", KEYS)
-    def test_is_dropped_when_another_provider_is_picked(self, key):
-        result = self._update([OPENAI], [ANTHROPIC], key)
-
-        assert result["api_key"]["show"] is True
-        assert result["api_key"]["value"] == ""
-        assert result["api_key"]["load_from_db"] is False
-        assert result["project_id"]["value"] == "my-project"
-
-    @pytest.mark.parametrize("key", KEYS)
-    def test_is_kept_for_another_model_of_the_same_provider(self, key):
-        result = self._update([{**OPENAI, "name": "gpt-4o-mini"}], [OPENAI], key)
-
-        assert result["api_key"]["value"] == key["value"]
-        assert result["api_key"]["load_from_db"] is key["load_from_db"]
-
-    def test_is_kept_across_the_two_names_of_one_provider(self):
-        saved = {**WATSONX, "provider": "IBM watsonx.ai"}
-        result = self._update([saved], [WATSONX], {"value": "typed-key", "load_from_db": False})
-
-        assert result["api_key"]["value"] == "typed-key"
-
-    @pytest.mark.parametrize("previous", ["", [], None])
-    def test_a_key_entered_before_the_first_model_is_kept(self, previous):
-        build_config = {"api_key": {"value": "typed-key", "load_from_db": False}}
-        drop_previous_provider_key(build_config, previous=previous, selected=[OPENAI])
-
-        assert build_config["api_key"]["value"] == "typed-key"
-
-    @pytest.mark.parametrize(
-        ("selected", "expected"), [("gpt-4o-mini", "typed-key"), ("claude-opus-5", ""), ("not-in-the-catalog", "")]
-    )
-    def test_a_bare_model_name_is_resolved_to_its_provider(self, selected, expected):
-        build_config = {"api_key": {"value": "typed-key", "load_from_db": False}}
-        drop_previous_provider_key(build_config, previous="gpt-4o", selected=selected)
-
-        assert build_config["api_key"]["value"] == expected
-
-    def test_a_key_entered_after_the_switch_is_kept(self):
-        build_key = {"value": "typed-key", "load_from_db": False}
-        result = self._update([ANTHROPIC], "typed-key", build_key, field_name="api_key")
-
-        assert result["api_key"]["value"] == "typed-key"

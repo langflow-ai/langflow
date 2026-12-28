@@ -15,19 +15,3 @@ export const matchesModelIdentity = (
   option.name === saved.name &&
   (!saved.provider ||
     (!!option.provider && providerNamesMatch(option.provider, saved.provider)));
-
-/**
- * The option that may stand in for a saved model that can no longer be used:
- * only one from the same provider. Any other provider would receive the flow's
- * messages without the user having picked it (LE-3716).
- */
-export const findSameProviderOption = <T extends { provider?: string }>(
-  options: T[],
-  saved: { provider?: string },
-): T | undefined =>
-  options.find(
-    (option) =>
-      !!option.provider &&
-      !!saved.provider &&
-      providerNamesMatch(option.provider, saved.provider),
-  );

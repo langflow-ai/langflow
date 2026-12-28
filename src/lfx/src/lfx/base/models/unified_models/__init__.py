@@ -8,7 +8,6 @@ from .build_config import (
     _MODEL_OPTIONS_CACHE_TTL_SECONDS,
     _get_all_provider_mapped_fields,
     apply_provider_variable_config_to_build_config,
-    drop_previous_provider_key,
     handle_model_input_update,
     update_model_options_in_build_config,
 )
@@ -59,7 +58,6 @@ __all__ = [
     "_MODEL_OPTIONS_CACHE_TTL_SECONDS",
     "_get_all_provider_mapped_fields",
     "apply_provider_variable_config_to_build_config",
-    "drop_previous_provider_key",
     "get_all_variables_for_provider",
     "get_api_key_for_provider",
     "get_decision_model_options",

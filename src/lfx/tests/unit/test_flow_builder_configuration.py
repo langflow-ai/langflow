@@ -5,6 +5,7 @@ from copy import deepcopy
 import pytest
 from lfx.graph.flow_builder import add_component, configure_component, empty_flow
 from lfx.graph.flow_builder.builder import load_local_registry
+from lfx.graph.flow_builder.component import drop_key_of_previous_provider
 from lfx.mcp.registry import describe_component
 
 
@@ -169,3 +170,21 @@ def test_a_decision_model_change_leaves_the_language_models_key_alone():
 
     configure_component(flow, component_id, {"decision_model": [{"provider": "Perplexity", "name": "other"}]})
     assert template["api_key"]["value"] == "OPENAI_API_KEY"
+
+
+@pytest.mark.parametrize(
+    ("previous", "selected", "expected"),
+    [
+        ([], OPENAI, "typed-key"),
+        ("gpt-4o", "gpt-4o-mini", "typed-key"),
+        (["gpt-4o"], ["gpt-4o-mini"], "typed-key"),
+        ("gpt-4o", "claude-opus-5", ""),
+        ("gpt-4o", "not-in-the-catalog", ""),
+        ("gpt-4o", '{"provider": "Anthropic", "name": "claude-opus-5"}', ""),
+        ([{"provider": "IBM watsonx.ai", "name": "a"}], [{"provider": "IBM WatsonX", "name": "b"}], "typed-key"),
+    ],
+)
+def test_the_key_follows_the_provider_a_model_value_names(previous, selected, expected):
+    template = {"model": {"type": "model", "value": previous}, "api_key": {"value": "typed-key"}}
+    drop_key_of_previous_provider(template, {"model": selected})
+    assert template["api_key"]["value"] == expected

@@ -37,64 +37,12 @@ describe("validateModelValue", () => {
     expect(validateModelValue(template, "decision_model")).toBe(template);
   });
 
-  describe.each(["language", "embedding"])("a saved %s model", (kind) => {
-    it("is never replaced with another provider's model", () => {
-      const template = templateWith(kind, [openAiOption]);
-      expect(validateModelValue(template, "decision_model")).toBe(template);
-    });
-
-    it("is kept when nothing is offered", () => {
-      const template = templateWith(kind, []);
-      expect(validateModelValue(template, "decision_model")).toBe(template);
-    });
-
-    it("is replaced with a model its own provider still offers", () => {
-      const result = validateModelValue(
-        templateWith(kind, [
-          openAiOption,
-          { name: "jev-next", provider: "TypeSafe", icon: "Bot" },
-        ]),
-        "decision_model",
-        new Map([["TypeSafe", true]]),
-      );
-      expect(result.decision_model.value).toEqual([
-        expect.objectContaining({ name: "jev-next", provider: "TypeSafe" }),
-      ]);
-    });
-
-    it("is kept when its provider is disconnected, whatever is offered", () => {
-      const template = templateWith(kind, [
-        openAiOption,
-        { name: "jev-next", provider: "TypeSafe", icon: "Bot" },
-      ]);
-      expect(
-        validateModelValue(
-          template,
-          "decision_model",
-          new Map([["TypeSafe", false]]),
-        ),
-      ).toBe(template);
-    });
-  });
-
-  it("matches a saved provider by its older name", () => {
-    const template = templateWith("language", [
-      openAiOption,
-      { name: "granite", provider: "IBM watsonx.ai", icon: "Bot" },
-    ]);
-    template.decision_model.value = [
-      { name: "granite", provider: "IBM WatsonX", icon: "Bot" },
-    ];
-    expect(validateModelValue(template, "decision_model")).toBe(template);
-  });
-
-  it("still fills an empty language field with the first option", () => {
-    const template = templateWith("language", [openAiOption]);
-    template.decision_model.value = [];
-    expect(
-      validateModelValue(template, "decision_model").decision_model.value[0]
-        .name,
-    ).toBe("gpt-6-luna");
+  it("still replaces an unavailable language model with the first option", () => {
+    const result = validateModelValue(
+      templateWith("language", [openAiOption]),
+      "decision_model",
+    );
+    expect(result.decision_model.value[0].name).toBe("gpt-6-luna");
   });
 });
 

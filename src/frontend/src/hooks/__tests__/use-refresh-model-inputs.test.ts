@@ -1011,38 +1011,59 @@ describe("refreshAllModelInputs — disconnected provider", () => {
     return (updated as any).data.node.template.model.value;
   }
 
-  it.each([
-    ["before", () => [STICKY_ANTHROPIC_OPTION, OPENAI_OPTION]],
-    ["after", () => [OPENAI_OPTION, STICKY_ANTHROPIC_OPTION]],
-  ])(
-    "should keep the saved model of a disconnected provider listed %s another provider's",
-    async (_position, options) => {
-      mockNodes = [
-        createMockModelNodeWithValue("node-1", ANTHROPIC_SAVED_VALUE),
-      ];
+  it("should replace the saved model when its provider was disconnected", async () => {
+    mockNodes = [createMockModelNodeWithValue("node-1", ANTHROPIC_SAVED_VALUE)];
 
-      (api.post as jest.Mock).mockResolvedValue({
-        data: {
-          template: {
-            model: {
-              type: "model",
-              value: ANTHROPIC_SAVED_VALUE,
-              options: options(),
-              required: true,
-              list: false,
-              show: true,
-              readonly: false,
-            },
+    (api.post as jest.Mock).mockResolvedValue({
+      data: {
+        template: {
+          model: {
+            type: "model",
+            value: ANTHROPIC_SAVED_VALUE,
+            options: [OPENAI_OPTION, STICKY_ANTHROPIC_OPTION],
+            required: true,
+            list: false,
+            show: true,
+            readonly: false,
           },
         },
-      });
+      },
+    });
 
-      // biome-ignore lint/suspicious/noExplicitAny: legacy
-      await refreshAllModelInputs(mockQueryClient as any, { silent: true });
+    // biome-ignore lint/suspicious/noExplicitAny: legacy
+    await refreshAllModelInputs(mockQueryClient as any, { silent: true });
 
-      expect(getRefreshedModelValue()).toEqual(ANTHROPIC_SAVED_VALUE);
-    },
-  );
+    expect(getRefreshedModelValue()).toEqual([
+      expect.objectContaining({ name: "gpt-5.6", provider: "OpenAI" }),
+    ]);
+  });
+
+  it("should not fall back to a sticky option that is listed first", async () => {
+    mockNodes = [createMockModelNodeWithValue("node-1", ANTHROPIC_SAVED_VALUE)];
+
+    (api.post as jest.Mock).mockResolvedValue({
+      data: {
+        template: {
+          model: {
+            type: "model",
+            value: ANTHROPIC_SAVED_VALUE,
+            options: [STICKY_ANTHROPIC_OPTION, OPENAI_OPTION],
+            required: true,
+            list: false,
+            show: true,
+            readonly: false,
+          },
+        },
+      },
+    });
+
+    // biome-ignore lint/suspicious/noExplicitAny: legacy
+    await refreshAllModelInputs(mockQueryClient as any, { silent: true });
+
+    expect(getRefreshedModelValue()).toEqual([
+      expect.objectContaining({ name: "gpt-5.6", provider: "OpenAI" }),
+    ]);
+  });
 
   it("should keep the saved model when no selectable option remains", async () => {
     mockNodes = [createMockModelNodeWithValue("node-1", ANTHROPIC_SAVED_VALUE)];
@@ -1431,7 +1452,7 @@ describe("refreshAllModelInputs — disconnected provider", () => {
     expect(getRefreshedModelValue()).toEqual(ANTHROPIC_SAVED_VALUE);
   });
 
-  it("should not move a disconnected selection to another provider's model of the same name", async () => {
+  it("should match provider and model name when replacing a disconnected selection", async () => {
     const azureSavedValue = [
       {
         name: "gpt-4o",
@@ -1485,7 +1506,9 @@ describe("refreshAllModelInputs — disconnected provider", () => {
     // biome-ignore lint/suspicious/noExplicitAny: test query-client double
     await refreshAllModelInputs(mockQueryClient as any, { silent: true });
 
-    expect(getRefreshedModelValue()).toEqual(azureSavedValue);
+    expect(getRefreshedModelValue()).toEqual([
+      expect.objectContaining({ name: "gpt-4o", provider: "OpenAI" }),
+    ]);
   });
 
   it("should retain name-only matching for legacy saved values without a provider", async () => {

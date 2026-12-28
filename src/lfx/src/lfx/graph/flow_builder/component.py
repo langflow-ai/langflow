@@ -413,21 +413,41 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
+def _selected_model_provider(selection: Any) -> str | None:
+    """Return the canonical provider a model value names, or None if it names none."""
+    # Imported here: the provider catalog is heavy and only needed for a model change.
+    from lfx.base.models.unified_models import normalize_model_names_to_dicts
+    from lfx.base.models.unified_models.provider_queries import _canonical_provider_name
+
+    selection = _coerce_model_value(selection)
+    first = selection[0] if isinstance(selection, list) and selection else selection
+    if isinstance(first, str) and first:
+        first = normalize_model_names_to_dicts(first)[0]
+    provider = first.get("provider") if isinstance(first, dict) else None
+    return _canonical_provider_name(provider) if isinstance(provider, str) and provider else None
+
+
 def drop_key_of_previous_provider(template: dict, params: dict[str, Any]) -> None:
     """Empty ``api_key`` if ``params`` move its model to another provider and bring no key.
 
-    Call it before the new values are written: it reads the current model from
-    ``template``. A decision model has no key field of its own.
+    Every provider's key uses this one field, but a key belongs to the provider
+    it was entered for (LE-3740). Call this before the new values are written: it
+    reads the current model from ``template``. A key entered before the first
+    model stays, and a decision model has no key field of its own.
     """
-    if "api_key" in params or not isinstance(template.get("api_key"), dict):
+    key_field = template.get("api_key")
+    if "api_key" in params or not isinstance(key_field, dict):
         return
     for name, selected in params.items():
         field = template.get(name)
-        if isinstance(field, dict) and field.get("type") == "model" and field.get("model_type") != "decision":
-            # Imported here: the provider catalog is heavy and only needed for a model change.
-            from lfx.base.models.unified_models import drop_previous_provider_key
-
-            drop_previous_provider_key(template, previous=field.get("value"), selected=_coerce_model_value(selected))
+        if not isinstance(field, dict) or field.get("type") != "model" or field.get("model_type") == "decision":
+            continue
+        if not field.get("value"):
+            continue
+        previous_provider = _selected_model_provider(field["value"])
+        if previous_provider is None or previous_provider != _selected_model_provider(selected):
+            key_field["value"] = ""
+            key_field["load_from_db"] = False
 
 
 def configure_component(

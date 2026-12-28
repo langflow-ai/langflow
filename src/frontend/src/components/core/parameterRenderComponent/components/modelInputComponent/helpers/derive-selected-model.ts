@@ -2,10 +2,7 @@ import type { ModelProviderWithStatus } from "@/controllers/API/queries/models/u
 import type { ModelType } from "@/types/models";
 import { isUserOwnedModelKind } from "@/utils/model-kind";
 import type { ModelOption, SelectedModel } from "../types";
-import {
-  findSameProviderOption,
-  matchesModelIdentity,
-} from "./model-option-identity";
+import { matchesModelIdentity } from "./model-option-identity";
 import { providerNamesMatch } from "./provider-identity";
 import { recoverModelOption } from "./recover-model-option";
 import { isSavedModelUnavailable } from "./saved-model-availability";
@@ -107,28 +104,25 @@ export function deriveSelectedModel({
     return savedSelection(saved, { ...savedMetadata, unavailable: true });
   }
 
-  const savedProviderConfigured = providerStatusIsReliable
-    ? providers?.some(
-        (p) =>
-          providerNamesMatch(p.provider, saved.provider) && p.is_configured,
-      )
-    : undefined;
-  const isUserOwned = isUserOwnedModelKind(modelType ?? null);
-  // A language or embedding field shows the option auto-select is about to
-  // write, which is only ever the same provider's. Otherwise the field keeps
-  // its own model, so showing another option would present a model it is not
-  // set to.
-  const replacement =
-    savedProviderConfigured && !isUserOwned
-      ? findSameProviderOption(flatOptions, saved)
+  if (saved) {
+    const savedProviderConfigured = providerStatusIsReliable
+      ? providers?.some(
+          (p) =>
+            providerNamesMatch(p.provider, saved.provider) && p.is_configured,
+        )
       : undefined;
-  return (
-    replacement ??
-    savedSelection(saved, {
-      ...(saved.metadata ?? {}),
-      not_enabled_locally: true,
-      // Its provider is set up, so the user switched this model off.
-      ...(savedProviderConfigured && isUserOwned && { switched_off: true }),
-    })
-  );
+    // A language or embedding field shows the option auto-select is about to
+    // write. A decision field is never rewritten, so showing another option
+    // would present a model it is not set to: it names its own, switched off.
+    if (!savedProviderConfigured || isUserOwnedModelKind(modelType ?? null)) {
+      return savedSelection(saved, {
+        ...(saved.metadata ?? {}),
+        not_enabled_locally: true,
+        // Its provider is set up, so the user switched this model off.
+        ...(savedProviderConfigured && { switched_off: true }),
+      });
+    }
+  }
+
+  return flatOptions.length > 0 ? flatOptions[0] : null;
 }
