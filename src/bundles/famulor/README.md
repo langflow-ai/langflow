@@ -23,7 +23,7 @@ The bundle is not part of the default `pip install langflow` install. It is incl
 
 ## Configure
 
-Set **Famulor API Key** to a workspace key (`fam_...`) from **Settings, API & MCP** at [app.famulor.io](https://app.famulor.io). The components do nothing until a key is supplied.
+Set **Famulor API Key** to a workspace key (`fam_...`) from **Settings, API & MCP** at [app.famulor.io](https://app.famulor.io). The components do nothing until a key is supplied. The workspace also needs API Access through its plan or a recurring add-on; without it, requests return `403 api_access_required`.
 
 In tool mode, each component exposes one tool: `famulor_make_call`, `famulor_get_call`, `famulor_list_assistants`, or `famulor_list_campaigns`. The API key stays on the component and is not a tool argument.
 

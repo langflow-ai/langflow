@@ -415,3 +415,36 @@ def test_make_call_tool_invokes_with_tool_arguments():
     assert mock_request.call_args.kwargs["json"]["to_number"] == "+4930123456"
     assert mock_request.call_args.kwargs["json"]["variables"] == {"customer_name": "Ada"}
     assert CALL_ID in str(output)
+
+
+def test_make_call_outputs_share_one_request_per_build(make_call):
+    """The call and message outputs reuse a single POST within one build."""
+    payload = {"data": {"id": CALL_ID, "status": "queued"}}
+    mock_request = _mock_request("POST", "/calls", payload, status_code=201)
+    with patch(REQUEST_PATCH, mock_request):
+        make_call._pre_run_setup()
+        result = make_call.famulor_make_call()
+        message = make_call.famulor_make_call_message()
+        assert mock_request.call_count == 1
+        assert message.text == result.text
+        assert make_call.status is result
+
+        make_call._pre_run_setup()
+        make_call.famulor_make_call()
+        assert mock_request.call_count == 2
+
+        make_call.phone_number = "+4930123457"
+        make_call.famulor_make_call()
+        assert mock_request.call_count == 3
+
+
+def test_make_call_tool_invocations_are_independent(make_call):
+    """Repeated agent tool invocations each place their own call."""
+    payload = {"data": {"id": CALL_ID, "status": "queued"}}
+    mock_request = _mock_request("POST", "/calls", payload, status_code=201)
+    with patch(REQUEST_PATCH, mock_request):
+        make_call.famulor_make_call()
+        make_call.set_current_output("component_as_tool")
+        make_call.famulor_make_call()
+        make_call.famulor_make_call()
+    assert mock_request.call_count == 3

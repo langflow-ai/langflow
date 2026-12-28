@@ -1,3 +1,5 @@
+import hashlib
+
 from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import MessageTextInput, NestedDictInput
 from lfx.schema.data import Data
@@ -84,12 +86,37 @@ class FamulorMakeCallComponent(Component):
             raise TypeError(msg)
         return text_data(call_text(call), call)
 
+    def _pre_run_setup(self) -> None:
+        """Start each build without a result from a previous build."""
+        super()._pre_run_setup()
+        self.__dict__.pop("_famulor_call_cache", None)
+
     def famulor_make_call(self) -> Data:
         """Place the call and return the created call record."""
-        result = guard(self._create_call)
+        # Each agent tool invocation is an independent request.
+        if self.__dict__.get("_current_output") == "component_as_tool":
+            result = guard(self._create_call)
+            self.status = result
+            return result
+
+        key = repr(
+            (
+                self.assistant_id,
+                self.phone_number,
+                self.call_variables,
+                self.phone_number_id,
+                hashlib.sha256(str(self.famulor_api_key or "").encode()).hexdigest(),
+            )
+        )
+        cached = self.__dict__.get("_famulor_call_cache")
+        if cached is not None and cached[0] == key:
+            result = cached[1]
+        else:
+            result = guard(self._create_call)
+            self.__dict__["_famulor_call_cache"] = (key, result)
         self.status = result
         return result
 
     def famulor_make_call_message(self) -> Message:
-        """Place the call and return a short status message."""
+        """Return a short status message for the call made in this build."""
         return error_message(self.famulor_make_call())
