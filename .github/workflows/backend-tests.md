@@ -80,7 +80,10 @@ database initializer directly always execute the real initializer.
 
 ## Retry policy
 
-There is no whole-shard retry, and ordinary tests have zero retries. A known
+There is no whole-shard retry in CI, and ordinary tests have zero retries. The one
+exception is the scheduled nightly: when a test job that gates the publish fails,
+`nightly_rerun.yml` re-runs the failed jobs once. It never re-runs a nightly that
+started publishing, and it lists the jobs that failed so they can be fixed. A known
 flake may receive one retry with a tracked issue:
 
 ```python
