@@ -19,6 +19,12 @@ GPT56_RESPONSES_API_ERROR = RuntimeError(
     "To use function tools, use /v1/responses or set reasoning_effort to 'none'."
 )
 
+# The wording reported in GH-17247 for newer OpenAI models.
+DEFAULT_REASONING_EFFORT_ERROR = RuntimeError(
+    "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. "
+    "For reasoning across tool turns, check whether /v1/responses supports your model and settings."
+)
+
 
 class ChatOpenAI(FakeListChatModel):
     """Dependency-free ChatOpenAI stand-in for the isolated LFX test suite."""
@@ -114,7 +120,8 @@ async def test_message_response_runs_when_connected_model_source_is_missing():
     assert mocked_run_agent.await_count == 1
 
 
-async def test_message_response_remediates_responses_api_error_and_remembers():
+@pytest.mark.parametrize("error", [GPT56_RESPONSES_API_ERROR, DEFAULT_REASONING_EFFORT_ERROR])
+async def test_message_response_remediates_responses_api_error_and_remembers(error):
     from lfx.base.models import model_remediation
     from lfx.components.models_and_agents.agent import AgentComponent
 
@@ -125,7 +132,7 @@ async def test_message_response_remediates_responses_api_error_and_remembers():
         agent.system_prompt = ""
         agent.tools = []
 
-        run_agent = AsyncMock(side_effect=[GPT56_RESPONSES_API_ERROR, Message(text="ok")])
+        run_agent = AsyncMock(side_effect=[error, Message(text="ok")])
 
         with (
             patch.object(
