@@ -46,5 +46,10 @@ before a trace is saved. It compares the messages, so it leaves out only what an
 earlier step of the same trace has. If it raises an error, the trace is saved
 with all the messages in each step.
 
+In a saved trace, only the start time tells which step came before. A coarse
+clock, such as the one that Python 3.12 or earlier uses on Windows, can give two
+steps the same start time. The later step is then saved with a start time that
+is one microsecond later.
+
 `test_native_repeated_messages.py` runs an agent, puts the messages back, and
 compares them with the input that LangChain gave to each step.

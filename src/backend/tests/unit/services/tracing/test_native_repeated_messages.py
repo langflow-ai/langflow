@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -90,6 +91,7 @@ async def _run_and_save(agent, *, runs=1, **config):
     log = AgentAsyncHandler(lambda message, name=None: logs.append(Log(name=name, message=message, type="object")))
     for _ in range(runs):
         await agent.ainvoke(QUESTION, config={"callbacks": [given, log, tracer.get_langchain_callback()], **config})
+        await asyncio.sleep(0.02)  # The next run has to start later, also with a coarse clock.
     tracer.end_trace("Agent-1", "Agent", logs=logs)
     await tracer._flush_to_database()
 
@@ -161,12 +163,14 @@ async def test_should_save_all_messages_when_they_cannot_be_compared():
 
 
 def _span(start, *, parent=None, span_id=None, **fields):
+    time = datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=start)
     span = {
         "span_source": "langchain",
         "span_type": SpanType.CHAIN,
         "inputs": {"messages": ["a", "b"]},
         "outputs": None,
-        "start_time": datetime(2026, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=start),
+        "start_time": time,
+        "end_time": time + timedelta(seconds=1),
         **fields,
     }
     return span, span_id or uuid4(), parent
@@ -192,6 +196,21 @@ def test_should_only_leave_out_what_the_step_before_in_the_same_graph_has():
     shortened = {**before[0][0], "inputs": {"messages_in_earlier_steps": 2, "messages": []}}
     assert saved == [(shortened, *before[0][1:]), *before[1:]]
     assert spans == before
+
+
+def test_should_keep_the_order_of_steps_that_started_at_the_same_time():
+    graph = uuid4()
+    states = [{"messages": ["a"]}, {"messages": ["a", "b"]}, {"messages": ["a", "b", "c"]}]
+    others = [_span(0, span_id=graph), _span(0, parent=graph, span_type=SpanType.LLM)]
+    time = others[0][0]["start_time"]
+    steps = [_span(0, parent=graph, inputs=state, end_time=time) for state in states]
+
+    saved = leave_out_repeated_messages([*others, *steps])
+
+    assert saved[:2] == others
+    times = [time + timedelta(microseconds=n) for n in range(3)]
+    assert [(span["start_time"], span["end_time"]) for span, _, _ in saved[2:]] == [(t, t) for t in times]
+    assert _complete([(graph, span["inputs"]) for span, _, _ in saved[2:]]) == states
 
 
 def test_should_only_shorten_the_starts_of_steps_in_a_log():

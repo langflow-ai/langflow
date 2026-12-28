@@ -8,6 +8,7 @@ Also leaves out the messages that a step of an agent repeats from the step befor
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid5
 
@@ -127,7 +128,8 @@ def leave_out_repeated_messages(
     LangChain runs an agent as a graph, which has one span and a child span for each step. Most steps get the whole
     conversation as input, and the agent's log has that input once more. If a step's messages start with all the
     messages of the step before it in the same graph, the step keeps only the ones after them, and
-    ``messages_in_earlier_steps`` says how many it left out.
+    ``messages_in_earlier_steps`` says how many it left out. Steps that started at the same time are moved one
+    microsecond apart.
     """
     langchain_ids = {span_uuid for span, span_uuid, _ in resolved if span.get("span_source") == "langchain"}
     last_messages: dict[UUID | tuple[UUID, str], list] = {}
@@ -149,8 +151,12 @@ def leave_out_repeated_messages(
 
     # Shorten copies, because the tracer still holds the original spans.
     rows = [(dict(span), span_uuid, parent_uuid) for span, span_uuid, parent_uuid in resolved]
+    last_start = datetime.min.replace(tzinfo=timezone.utc)
     for span, span_uuid, parent_uuid in sorted(rows, key=lambda row: row[0]["start_time"]):
         if span["span_type"] == SpanType.CHAIN and parent_uuid is not None and parent_uuid in langchain_ids:
+            # A reader finds the step before by its start time, so no two steps may have the same one.
+            span["start_time"] = last_start = max(span["start_time"], last_start + timedelta(microseconds=1))
+            span["end_time"] = max(span["end_time"], last_start)
             span["inputs"] = shorten(span["inputs"], parent_uuid)
         match span["outputs"]:
             case {"logs": list(logs)}:
