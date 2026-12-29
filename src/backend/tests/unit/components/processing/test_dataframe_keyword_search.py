@@ -4,11 +4,15 @@ from lfx.components.processing.dataframe_keyword_search import DataFrameKeywordS
 from lfx.schema.dataframe import DataFrame
 
 
-def _search(keywords, *, match_type: str = "any", number_candidates: int = 10) -> pd.DataFrame:
+def _search(
+    keywords, *, match_type: str = "any", number_candidates: int = 10, dataframe: DataFrame | None = None
+) -> pd.DataFrame:
     component = DataFrameKeywordSearch()
     component.set_attributes(
         {
-            "dataframe": DataFrame(
+            "dataframe": dataframe
+            if dataframe is not None
+            else DataFrame(
                 pd.DataFrame(
                     {
                         "file_path": ["agent.py", "chat_input.py", "openai.py"],
@@ -56,3 +60,41 @@ def test_an_unknown_match_type_is_refused() -> None:
 def test_a_negative_candidate_limit_is_refused(keywords: list[str]) -> None:
     with pytest.raises(ValueError, match="Number of Candidates"):
         _search(keywords, number_candidates=-1)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "values", "keywords"),
+    [
+        ("category", ["FOO", None, "Foo Bar", "Bar"], ["foo", "bar"]),
+        ("Int64", [1, None, 12, 2], ["1", "2"]),
+        ("boolean", [True, None, False, True], ["true", "rue"]),
+        ("string", ["FOO", None, "Foo Bar", "Bar"], ["foo", "bar"]),
+        ("object", ["FOO", None, "Foo Bar", "Bar"], ["foo", "bar"]),
+    ],
+)
+@pytest.mark.parametrize("match_type", ["any", "all", "coverage"])
+def test_missing_values_in_search_column(dtype, values, keywords, match_type) -> None:
+    data = DataFrame(pd.DataFrame({"text": pd.Series(values, dtype=dtype), "row": range(len(values))}))
+    original = data.copy(deep=True)
+    scores = {
+        index: sum(keyword in str(value).lower() for keyword in keywords) / len(keywords)
+        for index, value in enumerate(values)
+        if value is not None
+    }
+    expected = [index for index, score in scores.items() if score == 1 or (match_type != "all" and score > 0)]
+    if match_type == "coverage":
+        expected.sort(key=scores.get, reverse=True)
+
+    result = _search(keywords, dataframe=data, match_type=match_type)
+    assert list(result["row"]) == expected
+    assert result["text"].dtype == data["text"].dtype
+    if match_type == "coverage":
+        assert list(result["_score"]) == [scores[index] for index in expected]
+    pd.testing.assert_frame_equal(data, original)
+
+
+@pytest.mark.parametrize("keyword", ["nan", "<NA>", "None"])
+def test_missing_values_do_not_match_string_representations(keyword: str) -> None:
+    data = DataFrame(pd.DataFrame({"text": pd.Series([None, pd.NA, float("nan"), keyword], dtype="category")}))
+    result = _search([keyword], dataframe=data)
+    assert list(result["text"]) == [keyword]

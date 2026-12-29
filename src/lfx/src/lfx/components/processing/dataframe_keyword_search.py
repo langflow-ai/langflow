@@ -80,7 +80,8 @@ class DataFrameKeywordSearch(Component):
         if not keywords:
             return DataFrame(df.reset_index(drop=True)).head(self.number_candidates)
 
-        text_series = df[column].fillna("").astype(str)
+        # Convert to a nullable string dtype before filling missing categorical or numeric cells.
+        text_series = df[column].astype("string").fillna("")
 
         if not self.case_sensitive:
             text_series = text_series.str.lower()
