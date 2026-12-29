@@ -136,6 +136,34 @@ def strip_secret_field_values(flow_data: dict | None) -> dict | None:
     return strip_secret_field_values_in_place(deepcopy(flow_data))
 
 
+def strip_public_flow_values(flow_data: dict | None) -> dict | None:
+    """Keep request header names on the public canvas without exposing their values."""
+    public_data = strip_secret_field_values(flow_data)
+    if not public_data or not isinstance(public_data.get("nodes"), list):
+        return public_data
+    for template, _ in iter_node_templates(public_data):
+        for key in ("headers", "api_headers", "default_headers", "curl_input"):
+            field = template.get(key)
+            if not isinstance(field, dict) or "value" not in field:
+                continue
+            value = field["value"]
+            if key == "curl_input":
+                # A pasted command can still contain the original headers.
+                field["value"] = None
+            elif isinstance(value, dict):
+                field["value"] = dict.fromkeys(value)
+            elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
+                for row in value:
+                    if "value" in row and row.keys() & {"key", "name", "header"}:
+                        row["value"] = None
+                    else:
+                        # A list-valued DictInput also saves one mapping per header.
+                        row.update(dict.fromkeys(row))
+            else:
+                field["value"] = None
+    return public_data
+
+
 def restore_redacted_flow_values(incoming_data: dict, stored_data: dict | None) -> dict:
     """Restore hidden values in a shared editor's detached graph for save or run.
 
@@ -1512,6 +1540,7 @@ __all__ = [
     "remove_api_keys",
     "restore_request_variable_references",
     "strip_flow_secrets",
+    "strip_public_flow_values",
     "strip_secret_field_values",
     "strip_secret_field_values_in_place",
 ]
