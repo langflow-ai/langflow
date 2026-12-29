@@ -94,13 +94,17 @@ class _FakePaginator:
     def __init__(self, pages):
         self._pages = pages
         self.prefixes: list[str] = []
+        self.page_sizes: list[int | None] = []
+        self.pages_read = 0
 
     def paginate(self, **kwargs):
         self.prefixes.append(kwargs["Prefix"])
+        self.page_sizes.append(kwargs.get("PaginationConfig", {}).get("PageSize"))
         pages = self._pages
 
         async def _iterate():
             for page in pages:
+                self.pages_read += 1
                 yield page
 
         return _iterate()
@@ -125,7 +129,7 @@ def _s3_service(tmp_path, client):
     service = S3StorageService(Mock(), _settings(tmp_path))
 
     @asynccontextmanager
-    async def _client():
+    async def _client(**_kwargs):
         yield client
 
     service._get_client = _client
@@ -145,6 +149,22 @@ class TestS3DeleteNamespace:
         assert await service.namespace_in_use(namespace) is occupied
         assert client.paginator.prefixes == [prefix]
         assert client.deleted == []
+
+    async def test_namespace_check_stops_at_first_file_but_listing_reads_all_pages(self, tmp_path):
+        namespace = str(uuid4())
+        prefix = f"files/{namespace}/"
+        pages = [
+            {"Contents": [{"Key": prefix}, {"Key": f"{prefix}nested/a.txt"}]},
+            {"Contents": [{"Key": f"{prefix}b.txt"}]},
+        ]
+        client = _FakeS3Client(pages)
+        service = _s3_service(tmp_path, client)
+
+        assert await service.namespace_in_use(namespace.upper())
+        assert client.paginator.pages_read == 1
+        assert await service.list_files(namespace) == ["nested/a.txt", "b.txt"]
+        assert client.paginator.prefixes == [prefix, prefix]
+        assert client.paginator.page_sizes == [2, None]
 
     async def test_should_delete_every_page_when_keys_are_nested(self, tmp_path):
         namespace = str(uuid4())
@@ -177,4 +197,6 @@ class TestS3DeleteNamespace:
 
         with pytest.raises(ValueError, match="UUID"):
             await service.delete_namespace(namespace)
+        with pytest.raises(ValueError, match="UUID"):
+            await service.namespace_in_use(namespace)
         assert client.paginator.prefixes == []
