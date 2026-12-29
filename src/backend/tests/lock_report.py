@@ -20,13 +20,15 @@ logger = logging.getLogger(__name__)
 _WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "BEGIN IMMEDIATE", "BEGIN EXCLUSIVE", "CREATE", "ALTER", "DROP")
 
 
-@dataclass(frozen=True)
+@dataclass
 class OpenWrite:
     database: str | None
     task: str
     # Without its parameters, which can hold credentials.
     statement: str
     since: float
+    # SQLite answered, so the connection holds the lock. Until then it may only be waiting for it.
+    answered: bool = False
 
 
 _open_writes: dict[int, OpenWrite] = {}
@@ -67,6 +69,12 @@ def _note_write(conn, _cursor, statement, _parameters, _context, _executemany) -
         _open_writes[key] = OpenWrite(conn.engine.url.database, _current_task(), first_line, time.monotonic())
 
 
+def _note_answer(conn, *_args) -> None:
+    key = _key(conn)
+    if key in _open_writes:
+        _open_writes[key].answered = True
+
+
 def _forget_transaction(conn) -> None:
     key = _key(conn)
     if key is not None:
@@ -81,17 +89,20 @@ def _report(context) -> None:
     if context.connection is None or not is_database_lock_error(context.original_exception):
         return
     waiting = _key(context.connection)
+    if waiting in _open_writes and not _open_writes[waiting].answered:  # Refused, so it holds nothing.
+        _open_writes.pop(waiting, None)
     database = context.engine.url.database
     now = time.monotonic()
-    holders = [
-        f"open for {now - write.since:.1f}s by {write.task}: {write.statement}"
+    writes = [
+        f"{'open' if write.answered else 'waiting or running'} for {now - write.since:.1f}s "
+        f"by {write.task}: {write.statement}"
         for key, write in list(_open_writes.items())
         if key != waiting and write.database == database
     ]
     logger.error(
-        "SQLite lock error in %s. Other open writes:\n  %s\nTasks:\n  %s",
+        "SQLite lock error in %s. Other writes:\n  %s\nTasks:\n  %s",
         _current_task(),
-        "\n  ".join(holders) or "none through SQLAlchemy",
+        "\n  ".join(writes) or "none through SQLAlchemy",
         "\n  ".join(_describe(task) for task in _running_tasks()) or "none",
     )
 
@@ -101,6 +112,7 @@ def install() -> None:
     if event.contains(Engine, "handle_error", _report):
         return
     event.listen(Engine, "before_cursor_execute", _note_write)
+    event.listen(Engine, "after_cursor_execute", _note_answer)
     event.listen(Engine, "commit", _forget_transaction)
     event.listen(Engine, "rollback", _forget_transaction)
     event.listen(Pool, "reset", _forget_connection)
