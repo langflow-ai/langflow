@@ -61,6 +61,7 @@ from lfx.base.knowledge_bases.backends.base import (
     BackendType,
     BaseVectorStoreBackend,
     IngestedDocument,
+    MissingDataError,
     TestConnectionResult,
 )
 from lfx.base.knowledge_bases.backends.destination_policy import enforce_kb_destination
@@ -94,6 +95,10 @@ FILTER_FIELDS = (METADATA_KEY_JOB_ID, "session_id", "end_user_id", "flow_id")
 # How long to wait for Atlas to forget the index of a deleted KB that had the same name. The upload
 # holds the KB's storage lock meanwhile, and other calls give up on that after 30 seconds.
 LEFTOVER_INDEX_TIMEOUT_S = 20
+INDEX_FAILED_MESSAGE = (
+    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
+    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
+)
 # A host as a user may write it. Anything else, such as "#", can mean one host to the allow list and
 # another to pymongo.
 PLAIN_HOST = re.compile(r"[a-z0-9._:\[\]-]+")
@@ -424,6 +429,10 @@ class MongoAtlasConnection:
             await client.close()
 
 
+class IndexBuildFailedError(RuntimeError):
+    """Atlas gave up building the index, so the KB can't be searched until someone repairs it."""
+
+
 class MongoAtlasSimilarity(str, Enum):
     """The similarities an Atlas vector index can have. A new one needs only its line here.
 
@@ -509,11 +518,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if for_upload and index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = (
-                    "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log, "
-                    f"delete the index {INDEX_NAME} in Atlas, then upload again to rebuild it."
-                )
-                raise BackendConfigurationError(msg)
+                raise BackendConfigurationError(INDEX_FAILED_MESSAGE)
             if for_upload and index.get("status") == "DELETING":
                 # Someone deleted it to repair the KB. Not permanent: the ingestion helper retries.
                 msg = "MongoDB Atlas is still deleting this knowledge base's old search index. Try again in a minute."
@@ -644,8 +649,7 @@ class MongoAtlasIndexManager:
         for index in await self.search_indexes():
             if index.get("status") == "FAILED":
                 logger.error("MongoDB Atlas failed to build the index of KB %s: %s", self._kb_name, index)
-                msg = "MongoDB Atlas could not build this knowledge base's search index. See the Langflow server log."
-                raise RuntimeError(msg)
+                raise IndexBuildFailedError(INDEX_FAILED_MESSAGE)
             if not index.get("queryable"):
                 msg = "MongoDB Atlas is still indexing this knowledge base. Try the search again in a minute."
                 raise RuntimeError(msg)
@@ -949,7 +953,7 @@ class MongoAtlasMerger:
     in a hidden collection first and then move them live.
     """
 
-    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[None]]) -> None:
+    def __init__(self, db_name: str, collection_name: str, ensure_index: Callable[[int], Awaitable[Any]]) -> None:
         """Create a merger into one live collection.
 
         Args:
@@ -1233,6 +1237,19 @@ class MongoAtlasErrors:
         return BackendConfigurationError(msg)
 
     @staticmethod
+    def data_missing() -> MissingDataError:
+        """Build the error for a KB whose chunks aren't on the connected database.
+
+        Returns:
+            The error to raise. It points at the two settings that most likely moved.
+        """
+        return MissingDataError(
+            "Langflow has chunks on record for this knowledge base, but the connected MongoDB Atlas database "
+            "has none of them. Check that MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME still point to the "
+            "cluster and database where it was created."
+        )
+
+    @staticmethod
     def query_dimension_mismatch(kb_name: str, stored: int, current: int) -> BackendConfigurationError:
         """Build the error for a search query whose embedding size doesn't match the KB.
 
@@ -1462,6 +1479,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         indexes = self._indexes()
         vector = await indexes.vector_field(for_upload=True)
         if vector is None or await indexes.is_unfinished():
+            await self._ensure_data_is_here()  # else this upload would start a second copy elsewhere
             # The index may be missing while the chunks are still there. One of another size would fit none of them.
             stored = await MongoAtlasChunkReader(self._collection()).vector_size()
             if stored not in (None, dimension):
@@ -1541,8 +1559,40 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 write failed for good.
         """
         MongoAtlasChunkWriter.check_vectors(docs)
-        await self.ensure_index(len(docs[0].embedding or ()))
-        self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        from pymongo.errors import OperationFailure
+
+        first = await self._prepare_to_write(len(docs[0].embedding or ()))
+        try:
+            self._last_upserted = await MongoAtlasChunkWriter(self._collection(), self.kb_name).write(ids, docs)
+        except (OperationFailure, BackendConfigurationError):
+            # Atlas refused it, so don't claim chunks: on another cluster this KB would look like a moved
+            # one. After a lost connection the write may still land, so the record keeps saying it has some.
+            if first and self.mark_has_chunks:
+                with contextlib.suppress(Exception):  # the refusal is the error to report
+                    if await self._collection().find_one({}, {"_id": 1}) is None:
+                        await self.mark_has_chunks(False)  # noqa: FBT003 - the callback takes only this
+                        self.recorded_chunks = 0
+            raise
+
+    async def _prepare_to_write(self, dimension: int) -> bool:
+        """Create the collection and index, then say on Langflow's record that the KB has chunks.
+
+        In that order and before any chunk is written: an upload cut off later has its chunks on
+        record, so an erase can't miss them, and one cut off earlier has left nothing to erase.
+        Asked on every write, because another upload's rollback may have cleared the record.
+
+        Args:
+            dimension: Length of the vectors about to be written.
+
+        Returns:
+            True when the record said until now that the KB has no chunks.
+        """
+        await self.ensure_index(dimension)
+        if self.staging_token or not self.mark_has_chunks:
+            return False
+        first = await self.mark_has_chunks(True)  # noqa: FBT003 - the callback takes only this
+        self.recorded_chunks = self.recorded_chunks or 1
+        return first
 
     def normalize_score(self, score: float) -> float:
         """Return Atlas's score unchanged: ``vectorSearchScore`` is already higher-is-better.
@@ -1584,9 +1634,21 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             msg = "An embedding function is required to search MongoDB Atlas."
             raise ValueError(msg)
         MongoAtlasFilter.split(filter or {})  # reject a bad filter before the slower calls below
-        vector_field = await self._indexes().queryable_vector_field()
-        if vector_field is None or k < 1:
-            return []  # nothing uploaded yet, so there's no index and nothing to find
+        try:
+            vector_field = await self._indexes().queryable_vector_field()
+        except IndexBuildFailedError:
+            # The build failed after the upload had said it worked, so this is the first sign of it.
+            if self.mark_failed and not self.staging_token:
+                await self.mark_failed(INDEX_FAILED_MESSAGE, True)  # noqa: FBT003 - see BaseVectorStoreBackend
+            raise
+        if vector_field is None:
+            await self._ensure_data_is_here()  # an empty KB, or one whose chunks are elsewhere
+            return []
+        if self.mark_failed and self.recorded_failure == INDEX_FAILED_MESSAGE and not self.staging_token:
+            # Repaired since. A memory base has no upload page that would say so.
+            await self.mark_failed(INDEX_FAILED_MESSAGE, False)  # noqa: FBT003
+        if k < 1:
+            return []
         k = min(k, MAX_CANDIDATES)  # Atlas returns at most 10,000 results; a larger k would be refused
         query_vector = await self.embedding_function.aembed_query(query)
         if len(query_vector) != vector_field["numDimensions"]:
@@ -1733,6 +1795,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
             Lists of chunks, in ``_id`` order.
         """
         await self.ensure_ready()
+        await self._ensure_data_is_here()
         reader = MongoAtlasChunkReader(self._collection())
         async with contextlib.aclosing(
             reader.stream(query, batch_size=batch_size, include_embeddings=include_embeddings)
@@ -1801,6 +1864,7 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
         if isinstance(source, MongoAtlasBackend) and source._settings.uri == self._settings.uri:  # noqa: SLF001
             if source.store_location == self.store_location:
                 return await self.count()  # copying a KB onto itself changes nothing
+            await source._ensure_data_is_here()  # noqa: SLF001 - iter_documents does this for the other path
             source_collection = source._collection()  # noqa: SLF001 - same class
             await self._merger().merge_from(source_collection)
             return await source_collection.count_documents({})
@@ -1814,9 +1878,43 @@ class MongoAtlasBackend(BaseVectorStoreBackend):
                 copied += len(batch)
         return copied
 
+    async def missing_data_error(self) -> MissingDataError | None:
+        """Say whether Langflow has chunks on record for this KB but its collection doesn't exist.
+
+        That is what changing ``MONGODB_ATLAS_URI`` or ``MONGODB_ATLAS_DB_NAME`` after the KB was
+        created looks like. A cluster that was moved with its data still passes, because the
+        collection is there. The check is for the collection, not for chunks in it: deleting a
+        KB's last chunks leaves the collection, and the record's count catches up later.
+
+        Returns:
+            The error to raise, or None. None for a deploy's staging copy too, because the record
+            counts the live chunks.
+        """
+        if self.staging_token or not self.recorded_chunks:
+            return None
+        await self.ensure_ready()
+        if await self._database().list_collection_names(filter={"name": self.collection_name}):
+            return None
+        logger.error(
+            "KB %s records %s chunks but its MongoDB collection %s doesn't exist",
+            self.kb_name,
+            self.recorded_chunks,
+            self.collection_name,
+        )
+        return MongoAtlasErrors.data_missing()
+
+    async def _ensure_data_is_here(self) -> None:
+        """Refuse a search, read or upload that would treat a KB on another cluster as an empty one.
+
+        Raises:
+            BackendConfigurationError: See ``missing_data_error``.
+        """
+        if error := await self.missing_data_error():
+            raise error
+
     def _merger(self) -> MongoAtlasMerger:
         """Return a merger into this KB's live collection. Call ``ensure_ready`` first."""
-        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self.ensure_index)
+        return MongoAtlasMerger(self._settings.db_name, self.collection_name, self._prepare_to_write)
 
     async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
         """Read chunks by id. Ingestion uses this to skip chunks it already stored.
