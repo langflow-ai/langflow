@@ -423,6 +423,11 @@ class TestScanCodeSecurityDangerousAttrCalls:
     def test_should_allow_locally_shadowed_wildcard_names(self, code):
         assert scan_code_security(code).is_safe is True
 
+    @pytest.mark.parametrize("name", ["_execvpe", "_spawnvef"])
+    def test_os_wildcard_preserves_private_local_helpers(self, name):
+        code = f"def {name}():\n    return 42\nfrom os import *\n{name}()"
+        assert scan_code_security(code).is_safe
+
     def test_should_detect_wildcard_import_overwriting_local_name(self):
         code = "def write(value):\n    return value\nfrom os import *\nwrite(1, b'x')"
         assert scan_code_security(code).is_safe is False
