@@ -1,5 +1,7 @@
 <!-- markdownlint-disable MD030 -->
 
+[English](./README.md) | [简体中文](./README.zh-CN.md)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/static/img/langflow-logo-color-blue-bg.svg">
   <img src="./docs/static/img/langflow-logo-color-black-solid.svg" alt="Langflow logo">
