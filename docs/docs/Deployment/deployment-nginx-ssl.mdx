@@ -142,7 +142,7 @@ Replace **DOMAIN_NAME** with your actual domain name, such as `langflow.example.
 
         location / {
             proxy_pass http://127.0.0.1:7860/;
-            proxy_set_header Host $host;
+            proxy_set_header Host $http_host;
             proxy_set_header X-Real-IP $remote_addr;
             proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
             proxy_set_header X-Forwarded-Proto $scheme;
@@ -197,11 +197,15 @@ Older images that only use `LANGFLOW_ROOT_PATH` for the API must be upgraded fir
 
 ### Build and start from source
 
+In the following commands, replace `https://example.com` with your public origin. Keep the prefix in `LANGFLOW_ROOT_PATH` only.
+
 From the repository root, run the following commands after installing the [development dependencies](/contributing-how-to-contribute).
 
 ```bash
 npm --prefix src/frontend ci
 npm --prefix src/frontend run build
+LANGFLOW_CORS_ORIGINS=https://example.com \
+LANGFLOW_CORS_ALLOW_CREDENTIALS=true \
 LANGFLOW_ROOT_PATH=/langflow uv run langflow run \
   --host 127.0.0.1 \
   --port 7860 \
@@ -219,6 +223,8 @@ docker build -f docker/build_and_push.Dockerfile \
   -t langflow:local .
 
 docker run --rm -p 127.0.0.1:7860:7860 \
+  -e LANGFLOW_CORS_ORIGINS=https://example.com \
+  -e LANGFLOW_CORS_ALLOW_CREDENTIALS=true \
   -e LANGFLOW_ROOT_PATH=/langflow \
   langflow:local
 ```
@@ -245,7 +251,7 @@ location = /langflow {
 
 location /langflow/ {
     proxy_pass http://127.0.0.1:7860/;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;
     proxy_set_header X-Real-IP $remote_addr;
     proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header X-Forwarded-Proto $scheme;
@@ -307,8 +313,15 @@ Install the Certbot client on your server to manage certificates, and install th
     source langflow-venv/bin/activate
     ```
 
-    b. Start Langflow in the background.
+    b. Set the public HTTPS origin and start Langflow in the background.
+    Nginx terminates TLS and forwards requests to Langflow over HTTP.
+    Langflow uses the configured origin to check writes that carry session cookies when the browser omits `Sec-Fetch-Site`.
+    Replace `DOMAIN_NAME` with your public hostname and include the port if it differs from 443.
+    Omit any path prefix and trailing slash.
+
     ```bash
+    LANGFLOW_CORS_ORIGINS=https://DOMAIN_NAME \
+    LANGFLOW_CORS_ALLOW_CREDENTIALS=true \
     uv run langflow run --host 127.0.0.1 --port 7860 &
     ```
 
