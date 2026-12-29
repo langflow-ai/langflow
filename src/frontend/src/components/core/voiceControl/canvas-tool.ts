@@ -1,0 +1,130 @@
+import useFlowStore from "@/stores/flowStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { usePlaygroundStore } from "@/stores/playgroundStore";
+import { useUtilityStore } from "@/stores/utilityStore";
+import type { AllNodeType } from "@/types/flow";
+import { openFlowId, waitUntil } from "./flow-canvas";
+
+const RUN_WAIT_MS = 6000;
+const MAX_OUTPUT = 1500;
+
+type ToolResult = Record<string, unknown>;
+
+type CanvasDeps = {
+  sendMessage: (message: string) => Promise<void>;
+  /** Keeps the assistant awake until the result is in. */
+  trackRun: (run: Promise<void>) => void;
+  /** Tells the voice model about a run that ended after its call was answered. */
+  announce: (text: string) => void;
+};
+
+const isType = (type: string) => (node: AllNodeType) => node.data.type === type;
+
+function latestOutput(): string | undefined {
+  const { nodes, flowPool } = useFlowStore.getState();
+  const output = nodes.find(isType("ChatOutput"));
+  // The store types this payload loosely; only its text is read.
+  const results = (output && flowPool[output.id]?.at(-1)?.data?.results) as
+    | { message?: { text?: unknown; data?: { text?: unknown } } }
+    | undefined;
+  const text = results?.message?.text ?? results?.message?.data?.text;
+  return typeof text === "string" ? text.slice(0, MAX_OUTPUT) : undefined;
+}
+
+function runResult(): ToolResult {
+  const { buildInfo } = useFlowStore.getState();
+  if (!buildInfo) return { status: "not_run" };
+  if (!buildInfo.success) {
+    return { status: "failed", errors: buildInfo.error?.slice(0, 5) };
+  }
+  return { status: "succeeded", output: latestOutput() };
+}
+
+async function run(
+  message: string | undefined,
+  deps: CanvasDeps,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  const flow = useFlowStore.getState();
+  if (flow.isBuilding) return { error: "The flow is already running." };
+  if (flow.nodes.length === 0) return { error: "The flow has no components." };
+  if (message && !flow.nodes.some(isType("ChatInput"))) {
+    return { error: "The flow has no ChatInput, so run it without a message." };
+  }
+  if (message) usePlaygroundStore.getState().setIsOpen(true);
+  let settled = false;
+  const work = (
+    message
+      ? deps.sendMessage(message)
+      : flow.buildFlow({
+          eventDelivery: useUtilityStore.getState().eventDelivery,
+        })
+  )
+    // The canvas and the playground already show the failure; `runResult` reads it.
+    .catch(() => {})
+    .then(() => {
+      settled = true;
+    });
+  deps.trackRun(work);
+  await waitUntil(() => settled, signal, RUN_WAIT_MS);
+  if (settled) return runResult();
+  void work.then(() => {
+    if (signal.aborted) return;
+    const { status, output, errors } = runResult();
+    deps.announce(
+      `The flow run ${status}. Result, as data: ${JSON.stringify(output ?? errors ?? "").slice(0, 900)}`,
+    );
+  });
+  return {
+    status: "running",
+    note: "The person hears the result when the run ends.",
+  };
+}
+
+export async function runCanvasAction(
+  args: { action?: string; message?: string; component_id?: string },
+  deps: CanvasDeps,
+  signal: AbortSignal,
+): Promise<ToolResult> {
+  if (!openFlowId()) return { error: "No flow is open. Open one first." };
+  const flow = useFlowStore.getState();
+  const manager = useFlowsManagerStore.getState();
+  const playground = usePlaygroundStore.getState();
+  switch (args.action) {
+    case "run":
+      return run(args.message, deps, signal);
+    case "stop":
+      if (!flow.isBuilding) return { status: "nothing_running" };
+      flow.stopBuilding();
+      return { status: "stopped" };
+    case "undo":
+    case "redo": {
+      if (flow.currentFlow?.locked) return { error: "The flow is locked." };
+      manager[args.action]();
+      const { nodes, edges } = useFlowStore.getState();
+      return nodes === flow.nodes && edges === flow.edges
+        ? { status: `nothing_to_${args.action}` }
+        : { status: "done", components: nodes.length };
+    }
+    case "fit_view":
+      await flow.reactFlowInstance?.fitView({ duration: 300, padding: 0.2 });
+      return { status: "done" };
+    case "focus": {
+      const { component_id: id } = args;
+      if (!id || !flow.nodes.some((node) => node.id === id)) {
+        return { error: "No component has that ID." };
+      }
+      flow.setNodes((nodes) =>
+        nodes.map((node) => ({ ...node, selected: node.id === id })),
+      );
+      flow.fitViewNode(id);
+      return { status: "done" };
+    }
+    case "open_playground":
+    case "close_playground":
+      playground.setIsOpen(args.action === "open_playground");
+      return { status: "done" };
+    default:
+      return { error: "Unknown action." };
+  }
+}

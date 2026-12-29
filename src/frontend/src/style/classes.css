@@ -586,3 +586,57 @@ input[type="search"]::-webkit-search-cancel-button {
     hsl(var(--accent-assistant-purple))
   );
 }
+
+/* Voice assistant: the sphere glows while awake and rests dimmed while asleep. */
+.voice-orb {
+  box-shadow:
+    0 0 24px hsl(var(--accent-assistant-purple) / 0.45),
+    0 0 48px hsl(var(--accent-assistant-brand) / 0.3);
+  transition:
+    transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 400ms ease-out,
+    filter 400ms ease-out,
+    box-shadow 400ms ease-out;
+}
+
+.voice-orb-asleep {
+  transform: scale(0.72);
+  transform-origin: bottom right;
+  opacity: 0.7;
+  filter: saturate(0.5);
+  box-shadow: 0 0 0 1px hsl(var(--accent-assistant-purple) / 0.5);
+}
+
+.voice-orb-connecting {
+  transform: scale(0.86);
+  transform-origin: bottom right;
+  box-shadow: 0 0 16px hsl(var(--accent-assistant-purple) / 0.3);
+}
+
+.voice-orb-asleep:hover,
+.voice-orb-asleep:focus-visible {
+  opacity: 1;
+  filter: none;
+}
+
+.voice-review {
+  box-shadow:
+    0 0 15px hsl(var(--accent-assistant-purple) / 0.18),
+    0 0 30px hsl(var(--accent-assistant-brand) / 0.12);
+  animation: voice-review-in 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes voice-review-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb,
+  .voice-review {
+    transition: none;
+    animation: none;
+  }
+}

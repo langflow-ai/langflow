@@ -4,6 +4,7 @@ import AlertDropdown from "@/alerts/alertDropDown";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ModelProviderCount from "@/components/common/modelProviderCountComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
+import { VoiceHeaderButton } from "@/components/core/voiceControl/VoiceHeaderButton";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
@@ -83,6 +84,7 @@ export default function AppHeader(): JSX.Element {
       >
         {false && <ModelProviderCount />}
         <CustomLangflowCounts />
+        <VoiceHeaderButton />
         <AlertDropdown
           notificationRef={notificationContentRef}
           onClose={() => setActiveState(null)}

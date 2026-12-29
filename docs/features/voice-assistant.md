@@ -1,0 +1,98 @@
+# Voice assistant
+
+The voice assistant controls the Langflow UI by speech.
+It is a separate feature from the playground's voice mode, which talks to a flow.
+
+## Turn it on
+
+The assistant needs both of these. If either is missing, the page has no orb, and with the flag off every route returns `404`.
+
+- The operator sets `LANGFLOW_VOICE_CONTROLL=true`. The default is `false`.
+- The user turns on a model with the **voice assistant** tag in **Settings** > **Model Providers**.
+
+## Architecture
+
+```mermaid
+sequenceDiagram
+  participant B as Browser
+  participant L as Langflow server
+  participant O as OpenAI
+  B->>L: POST /api/v1/voice-control/sessions (WebRTC offer, screen context, history)
+  L->>O: POST /live/sessions (offer, instructions, tools, API key)
+  O-->>L: WebRTC answer
+  L-->>B: WebRTC answer
+  B<<->>O: Audio and events over WebRTC
+  O->>B: Function call
+  B->>B: Screen tool (open page, click, type, canvas)
+  B->>L: Flow tool: POST /api/v1/voice-control/tools/{name}
+  L-->>B: Result
+  B->>O: Function result
+```
+
+- `gpt-live-1.2` holds the conversation in full duplex. It delegates every action to `gpt-6.1-terra`, which picks the tools.
+- The API key stays on the server. The server only trades the WebRTC offer for the answer, so audio doesn't pass through Langflow and no replica holds a session.
+- Flow tools reuse the `lfx` MCP toolkit with the user's own access. Screen tools run in the tab.
+- Before a server-side edit, the browser saves the open flow. If that save conflicts, the tool refuses. After the edit, the canvas shows the new version, with an undo snapshot.
+
+| Part | Location |
+| --- | --- |
+| Catalog and credentials | `src/lfx/src/lfx/base/models/voice_constants.py`, `voice_provider.py` |
+| Prompts, tools, session | `src/backend/base/langflow/voice_control/` |
+| Routes | `src/backend/base/langflow/api/v1/voice_control.py` |
+| Orb, session, wake phrase | `src/frontend/src/components/core/voiceControl/` |
+| State | `src/frontend/src/stores/voiceControlStore.ts` |
+
+## Behavior
+
+### States
+
+| State | Orb | Provider session |
+| --- | --- | --- |
+| Asleep | Small and dimmed | None |
+| Connecting | Closed petals, light circling the glass | Opening |
+| Awake | Open and lit, moves with the voice | Open and billed |
+
+The orb has no text. A screen reader gets the state from a visually hidden status region.
+
+### Wake phrase
+
+- The browser's `SpeechRecognition` listens for "hey assistant" while the assistant sleeps, the tab is visible, and the microphone is allowed. Langflow asks for the microphone once.
+- Recognizers write the phrase in the user's language, so the match accepts forms such as `ei assistente`. See `wake-phrase.ts`.
+- What follows the phrase in the same sentence becomes the first request.
+- One window listens at a time, through a Web Lock, so two windows don't both open a session.
+- The listener asks for on-device recognition only in Google Chrome. In Chromium builds without that service, `SpeechRecognition.available()` terminates the tab.
+
+### Ending a session
+
+- Five seconds with no speech from either side ends the session.
+- Work, a running flow, or a pending confirmation keeps it open for up to two minutes without any sign of life. A forgotten session therefore stops billing.
+- The last 12 turns go into the next session as text, so the conversation continues. They are cleared when the page unloads.
+
+### Confirmation
+
+- The server marks destructive tools and returns `409 review_required` until the call carries the approval. Component removal is exempt, because the canvas can undo it.
+- In the browser, a click on a control whose test ID or style is destructive also waits for approval.
+- The model can't approve on its own. An approval by voice counts only if the person spoke after the confirmation appeared.
+
+### Secrets
+
+The screen reader leaves out the values of password, key, and token fields, and text that looks like a key. The assistant refuses to type into those fields.
+
+## Decisions
+
+- **Browser holds the WebRTC call.** A server relay would add latency and tie a conversation to one replica.
+- **Wake phrase in the browser.** Listening through the voice model would bill every idle minute.
+- **Only full-duplex models qualify.** Turn-based speech models can't listen while a tool runs. The catalog is a list, so another provider's full-duplex model can join it.
+
+## Limits
+
+- `/api/v1/voice-control` isn't in the OpenAPI schema. Any client that authenticates and speaks WebRTC can use it for flow tools. Screen tools need the UI.
+- Desktop webviews may lack a working `SpeechRecognition`. There, a click starts the assistant.
+
+## Tests
+
+- `src/backend/tests/unit/api/v1/test_voice_control.py`
+- `src/backend/tests/unit/test_voice_control_tools.py`
+- `src/lfx/tests/unit/base/models/test_voice_models.py`
+- `src/frontend/src/components/core/voiceControl/__tests__/`
+- `src/frontend/tests/core/features/voice-control.spec.ts` runs the full client over a real WebRTC channel against a fake provider in the page, so it bills nothing.

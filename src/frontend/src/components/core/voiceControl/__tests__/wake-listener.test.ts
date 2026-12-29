@@ -1,0 +1,131 @@
+import { WakeListener } from "../wake-listener";
+import { afterWakePhrase } from "../wake-phrase";
+
+type Fake = {
+  start: jest.Mock;
+  abort: jest.Mock;
+  onresult: (event: unknown) => void;
+  onerror: (event: unknown) => void;
+  onend: () => void;
+};
+
+describe("afterWakePhrase", () => {
+  it.each([
+    ["Hey assistant", ""],
+    ["hey, Assistant. Open the settings", "Open the settings"],
+    ["ei assistente, abre as configurações", "abre as configurações"],
+    ["e aí assistente roda o fluxo", "roda o fluxo"],
+    ["hola asistente crea un flujo", "crea un flujo"],
+    ["hé assistant ouvre les paramètres", "ouvre les paramètres"],
+    ["ヘイ、アシスタント、設定を開いて", "設定を開いて"],
+    ["헤이 어시스턴트 설정 열어", "설정 열어"],
+    ["嘿助手，打开设置", "打开设置"],
+    ["Rei assistant abre as configurações", "abre as configurações"],
+    ["Ei assiste", ""],
+  ])("hears the phrase in %s", (said, command) => {
+    expect(afterWakePhrase(said)).toBe(command);
+  });
+
+  it.each([
+    "",
+    "the assistant is nice",
+    "hey, can you assist me",
+    "they assistants",
+    "abre o assistente",
+    "hey Assisi",
+  ])("ignores %s", (said) => {
+    expect(afterWakePhrase(said)).toBeNull();
+  });
+});
+
+describe("WakeListener", () => {
+  const heard: Fake[] = [];
+  const say = (transcript: string) =>
+    heard.at(-1)?.onresult({ results: [[{ transcript }]] });
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    heard.length = 0;
+    (window as unknown as { SpeechRecognition: unknown }).SpeechRecognition =
+      class {
+        start = jest.fn();
+        abort = jest.fn();
+        constructor() {
+          heard.push(this as unknown as Fake);
+        }
+      };
+  });
+
+  afterEach(() => jest.useRealTimers());
+
+  it("wakes once and hands over the command after a pause", async () => {
+    const onWake = jest.fn();
+    const listener = new WakeListener(onWake);
+    await listener.start();
+    say("we were talking");
+    expect(onWake).not.toHaveBeenCalled();
+
+    say("hey assistant");
+    const command = listener.handOver();
+    await jest.advanceTimersByTimeAsync(400);
+    say("hey assistant open");
+    await jest.advanceTimersByTimeAsync(400);
+    say("hey assistant open the settings");
+    await jest.advanceTimersByTimeAsync(1000);
+
+    await expect(command).resolves.toBe("open the settings");
+    expect(onWake).toHaveBeenCalledTimes(1);
+    expect(heard[0].abort).toHaveBeenCalled();
+  });
+
+  it("listens again when the browser ends recognition", async () => {
+    await new WakeListener(jest.fn()).start();
+    heard[0].onend();
+    await jest.advanceTimersByTimeAsync(400);
+    expect(heard).toHaveLength(2);
+  });
+
+  it("asks for on-device speech only in Google Chrome", async () => {
+    const available = jest.fn().mockResolvedValue("available");
+    const speech = window as unknown as {
+      SpeechRecognition: { available: unknown };
+    };
+    speech.SpeechRecognition.available = available;
+    await new WakeListener(jest.fn()).start();
+    expect(available).not.toHaveBeenCalled();
+
+    Object.defineProperty(navigator, "userAgentData", {
+      configurable: true,
+      value: { brands: [{ brand: "Google Chrome" }] },
+    });
+    await new WakeListener(jest.fn()).start();
+    expect(heard.at(-1)).toMatchObject({ processLocally: true });
+    Reflect.deleteProperty(navigator, "userAgentData");
+  });
+
+  it("stays quiet when it was stopped while the browser answered", async () => {
+    const listener = new WakeListener(jest.fn());
+    const starting = listener.start();
+    listener.stop();
+    await starting;
+    expect(heard).toHaveLength(0);
+  });
+
+  it("gives up when the browser refuses", async () => {
+    await new WakeListener(jest.fn()).start();
+    heard[0].onerror({ error: "not-allowed" });
+    heard[0].onend();
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(heard).toHaveLength(1);
+  });
+
+  it("backs off and stops when the speech service keeps failing", async () => {
+    await new WakeListener(jest.fn()).start();
+    for (let tries = 0; tries < 10; tries += 1) {
+      heard.at(-1)?.onerror({ error: "network" });
+      heard.at(-1)?.onend();
+      await jest.advanceTimersByTimeAsync(30_000);
+    }
+    expect(heard).toHaveLength(5);
+  });
+});

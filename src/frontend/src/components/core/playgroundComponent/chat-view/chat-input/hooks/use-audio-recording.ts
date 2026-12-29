@@ -1,32 +1,12 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-
-interface SpeechRecognitionEvent extends Event {
-  resultIndex: number;
-  results: SpeechRecognitionResultList;
-}
-
-interface SpeechRecognitionErrorEvent extends Event {
-  error: string;
-  message: string;
-}
-
-interface SpeechRecognition extends EventTarget {
-  continuous: boolean;
-  interimResults: boolean;
-  lang: string;
-  onstart: ((this: SpeechRecognition, ev: Event) => void) | null;
-  onend: ((this: SpeechRecognition, ev: Event) => void) | null;
-  onerror:
-    | ((this: SpeechRecognition, ev: SpeechRecognitionErrorEvent) => void)
-    | null;
-  onresult:
-    | ((this: SpeechRecognition, ev: SpeechRecognitionEvent) => void)
-    | null;
-  start(): void;
-  stop(): void;
-  abort(): void;
-}
+import { useVoiceControlStore } from "@/stores/voiceControlStore";
+import {
+  getSpeechRecognition,
+  type SpeechRecognition,
+  type SpeechRecognitionErrorEvent,
+  type SpeechRecognitionEvent,
+} from "@/utils/speech-recognition";
 
 export type AudioRecordingState = "idle" | "recording" | "processing";
 
@@ -44,20 +24,6 @@ interface UseAudioRecordingReturn {
   isSupported: boolean;
 }
 
-// Check if the browser supports speech recognition
-const getSpeechRecognition = (): (new () => SpeechRecognition) | undefined => {
-  if (typeof window === "undefined") return undefined;
-  return (
-    (window as Window & { SpeechRecognition?: new () => SpeechRecognition })
-      .SpeechRecognition ||
-    (
-      window as Window & {
-        webkitSpeechRecognition?: new () => SpeechRecognition;
-      }
-    ).webkitSpeechRecognition
-  );
-};
-
 export function useAudioRecording({
   onTranscriptionComplete,
   onError,
@@ -67,6 +33,13 @@ export function useAudioRecording({
   const recognitionRef = useRef<SpeechRecognition | null>(null);
   const transcriptRef = useRef<string>("");
   const isActiveRef = useRef<boolean>(false);
+
+  // The voice assistant stops listening while the person dictates.
+  useEffect(() => {
+    const { patch } = useVoiceControlStore.getState();
+    patch({ dictating: state === "recording" });
+    return () => patch({ dictating: false });
+  }, [state]);
 
   const SpeechRecognitionClass = getSpeechRecognition();
   const isSupported = !!SpeechRecognitionClass;

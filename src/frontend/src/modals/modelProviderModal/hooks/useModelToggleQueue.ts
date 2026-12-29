@@ -386,6 +386,7 @@ export const useModelToggleQueue = ({
           queryClient.invalidateQueries({
             queryKey: ["useGetEnabledModels"],
           });
+          queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
           queryClient.invalidateQueries({
             queryKey: ["useGetModelProviders"],
           });
@@ -447,6 +448,7 @@ export const useModelToggleQueue = ({
       // template options, but ``useGetEnabledModels`` consumers no longer
       // depend on the caller for cache freshness.
       queryClient.invalidateQueries({ queryKey: ["useGetEnabledModels"] });
+      queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
       queryClient.invalidateQueries({ queryKey: ["useGetModelProviders"] });
     } catch (error: unknown) {
       rollbackToggleBatch(togglesToSend, previousData, queryKey, error);
