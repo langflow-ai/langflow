@@ -63,10 +63,12 @@ def test_oversized_integer_literal_is_rejected():
 
 
 def test_legacy_calculator_rejects_oversized_integer_literals():
-    """The legacy evaluator must not bypass the budget for constants or unary results."""
+    """The legacy evaluator must not bypass the size limit for constants or unary results."""
     magnitude = "0x" + "f" * 2600
     for expression in (magnitude, "-" + magnitude):
-        assert _evaluate_legacy(expression) == {"error": f"Error: {BUDGET_ERROR}", "input": expression}
+        result = _evaluate_legacy(expression)
+        assert result["input"] == expression
+        assert "calculator size limit" in result["error"]
 
 
 def test_oversized_power_is_rejected_before_the_result_is_computed():
@@ -80,12 +82,13 @@ def test_oversized_power_is_rejected_before_the_result_is_computed():
 
 
 def test_legacy_calculator_rejects_the_same_oversized_result():
-    """The legacy tool shares the budget, so it cannot be used to bypass the guard."""
+    """The legacy tool rejects oversized powers before allocating them."""
     started = time.monotonic()
     result = _evaluate_legacy("9 ** 9 ** 9")
     elapsed = time.monotonic() - started
 
-    assert result == {"error": f"Error: {BUDGET_ERROR}", "input": "9 ** 9 ** 9"}
+    assert result["input"] == "9 ** 9 ** 9"
+    assert "calculator size limit" in result["error"]
     assert elapsed < 1.0, f"the expression was computed for {elapsed:.1f}s before being rejected"
 
 

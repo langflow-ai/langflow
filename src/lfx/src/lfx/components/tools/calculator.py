@@ -6,11 +6,7 @@ from langchain_core.tools import ToolException
 from pydantic import BaseModel, Field
 
 from lfx.base.langchain_utilities.model import LCToolComponent
-from lfx.components.utilities.calculator_core import (
-    ensure_result_within_budget,
-    format_number,
-    pow_within_budget,
-)
+from lfx.components.utilities.calculator_core import format_number
 from lfx.field_typing import Tool
 from lfx.inputs.inputs import MessageTextInput
 from lfx.log.logger import logger
@@ -52,19 +48,37 @@ class CalculatorToolComponent(LCToolComponent):
             args_schema=self.CalculatorToolSchema,
         )
 
+    # Bound every intermediate value as well as the work of a single power.
+    _MAX_INTEGER_BITS = 4096
+    _MAX_EXPRESSION_LENGTH = 4096
+
+    def _check_size(self, value):
+        if isinstance(value, int) and value.bit_length() > self._MAX_INTEGER_BITS:
+            msg = "Integer exceeds the calculator size limit."
+            raise ValueError(msg)
+        return value
+
     def _eval_expr(self, node):
         # ast.Num was removed in Python 3.14; ast.Constant covers numeric literals since 3.8.
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return ensure_result_within_budget(node.value)
+            return self._check_size(node.value)
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
-            if isinstance(node.op, ast.Pow):
-                return pow_within_budget(left_val, right_val)
-            return ensure_result_within_budget(self.operators[type(node.op)](left_val, right_val))
+            # Check a lower bound before allocating an integer power.
+            if (
+                isinstance(node.op, ast.Pow)
+                and isinstance(left_val, int)
+                and isinstance(right_val, int)
+                and right_val > 0
+                and (left_val.bit_length() - 1) * right_val >= self._MAX_INTEGER_BITS
+            ):
+                msg = "Power exceeds the calculator size limit."
+                raise ValueError(msg)
+            return self._check_size(self.operators[type(node.op)](left_val, right_val))
         if isinstance(node, ast.UnaryOp):
             operand_val = self._eval_expr(node.operand)
-            return ensure_result_within_budget(self.operators[type(node.op)](operand_val))
+            return self._check_size(self.operators[type(node.op)](operand_val))
         if isinstance(node, ast.Call):
             msg = (
                 "Function calls like sqrt(), sin(), cos() etc. are not supported. "
@@ -82,7 +96,9 @@ class CalculatorToolComponent(LCToolComponent):
 
     def _evaluate_expression(self, expression: str) -> list[Data]:
         try:
-            # Parse the expression and evaluate the safe arithmetic AST.
+            if len(expression) > self._MAX_EXPRESSION_LENGTH:
+                msg = "Expression exceeds the calculator size limit."
+                raise ValueError(msg)
             tree = ast.parse(expression, mode="eval")
             result = self._eval_expr(tree.body)
 
@@ -92,7 +108,7 @@ class CalculatorToolComponent(LCToolComponent):
             self.status = formatted_result
             return [Data(data={"result": formatted_result})]
 
-        except (SyntaxError, TypeError, KeyError) as e:
+        except (SyntaxError, TypeError, KeyError, ValueError) as e:
             error_message = f"Invalid expression: {e}"
             self.status = error_message
             return [Data(data={"error": error_message, "input": expression})]
