@@ -400,6 +400,28 @@ class TestFlushToDatabase:
         assert mock_session.merge.call_count >= 2
 
     @pytest.mark.asyncio
+    async def test_flush_bulk_inserts_new_trace_and_spans_without_per_span_merge(self):
+        flow_id = str(uuid4())
+        tracer = _make_tracer(flow_id=flow_id)
+        tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {"in": "val"})
+        tracer.end_trace("comp-1", "Comp", outputs={"out": "result"})
+
+        mock_session = AsyncMock()
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=False)
+        mock_session.get = AsyncMock(return_value=None)
+        mock_session.add = MagicMock()
+        mock_session.add_all = MagicMock()
+
+        with patch("lfx.services.deps.session_scope", return_value=mock_session):
+            await tracer._flush_to_database()
+
+        mock_session.get.assert_awaited_once()
+        mock_session.add.assert_called_once()
+        mock_session.add_all.assert_called_once()
+        mock_session.merge.assert_not_called()
+
+    @pytest.mark.asyncio
     async def test_flush_uses_uuid5_for_non_uuid_span_id(self):
         flow_id = str(uuid4())
         tracer = _make_tracer(flow_id=flow_id)

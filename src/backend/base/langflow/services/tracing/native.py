@@ -361,15 +361,14 @@ class NativeTracer(BaseTracer):
                     total_latency_ms=total_latency_ms,
                     total_tokens=total_tokens,
                 )
-                await session.merge(trace)
 
                 # Pre-compute UUIDs and topologically sort so parents are inserted before children
                 # (required by PostgreSQL's immediate FK enforcement on span.parent_span_id → span.id).
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
 
-                for span_data, span_uuid, parent_uuid in resolved:
-                    span = SpanTable(
+                spans = [
+                    SpanTable(
                         id=span_uuid,
                         trace_id=self.trace_id,
                         parent_span_id=parent_uuid,
@@ -384,7 +383,20 @@ class NativeTracer(BaseTracer):
                         error=span_data.get("error"),
                         attributes=span_data.get("attributes") or {},
                     )
-                    await session.merge(span)
+                    for span_data, span_uuid, parent_uuid in resolved
+                ]
+
+                # Most runs write a fresh trace ID; bulk-insert new rows to avoid 2 + 2N
+                # per-row SELECT+INSERT round trips from session.merge(), while preserving
+                # upsert semantics when resuming an existing trace (e.g., HITL).
+                if await session.get(TraceTable, self.trace_id) is None:
+                    session.add(trace)
+                    if spans:
+                        session.add_all(spans)
+                else:
+                    await session.merge(trace)
+                    for span in spans:
+                        await session.merge(span)
 
                 logger.debug("Flushed %d spans to database", len(self.completed_spans))
 
