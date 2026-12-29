@@ -4,15 +4,16 @@ Extracted from projects.py to reduce file size and separate file I/O concerns.
 """
 
 import io
+import json
 import zipfile
 from datetime import datetime, timezone
 from typing import Annotated
 from uuid import UUID
 
-import orjson
 from fastapi import File, HTTPException, UploadFile
 from fastapi.responses import StreamingResponse
 from lfx.log.logger import logger
+from lfx.utils.json_decoding import decode_json
 from pydantic import ValidationError
 from sqlmodel import select
 
@@ -160,8 +161,8 @@ async def upload_project_flows(
         }
     else:
         try:
-            data = orjson.loads(contents)
-        except orjson.JSONDecodeError as e:
+            data = decode_json(contents)
+        except json.JSONDecodeError as e:
             raise HTTPException(status_code=400, detail=f"Invalid JSON file: {e}") from e
 
     if not data:
