@@ -1106,12 +1106,30 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     other_headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
 
     from langflow.api.utils.flow_utils import compute_virtual_flow_id
+    from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 
     visitor_id = compute_virtual_flow_id(user_two.id, flow_id, principal_type="user")
     request = {"inputs": {"input_value": "visitor question", "session": "chat"}}
     job = await build_flow(client, flow_id, other_headers, json=request)
     events = await get_build_events(client, job["job_id"], other_headers)
     await consume_and_assert_stream(events, job["job_id"])
+
+    # Continue the signed-in visitor's turn through the public playground.
+    public = await client.post(
+        f"api/v1/build_public_tmp/{flow_id}/flow",
+        json={"inputs": {"input_value": "follow-up", "session": "chat"}},
+        headers=other_headers,
+    )
+    assert public.status_code == codes.OK, public.text
+    public_job_id = public.json()["job_id"]
+    public_events = await client.get(f"api/v1/build_public_tmp/{public_job_id}/events")
+    await consume_and_assert_stream(public_events, public_job_id)
+
+    # Monitor filters by flow ID alone. Memory also requires a matching owner.
+    messages = await aget_messages(
+        flow_id=visitor_id, session_id=f"{visitor_id}:chat", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+    )
+    assert [message.text for message in messages if message.sender == "User"] == ["visitor question", "follow-up"]
 
     visitor_history = await client.get(
         "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=other_headers
@@ -1126,6 +1144,11 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     )
     assert owner_history.status_code == codes.OK
     assert owner_history.json() == []
+    owner_shared_history = await client.get(
+        "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    assert owner_shared_history.status_code == codes.OK
+    assert owner_shared_history.json() == []
 
 
 @pytest.mark.benchmark
