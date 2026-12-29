@@ -318,20 +318,28 @@ test("does not track the timer polls for agent activity", () => {
     "0b1c2d3e-0000-4000-8000-000000000000/events?since=1",
   ]) {
     assert.equal(
-      shouldTrackApiRequest(`http://localhost:7860/api/v1/flows/${path}`),
+      shouldTrackApiRequest(
+        `http://localhost:7860/api/v1/flows/${path}`,
+        "GET",
+      ),
       false,
       path,
     );
   }
-  for (const path of [
-    "events/navigation/request-id/claim",
-    "0b1c2d3e-0000-4000-8000-000000000000",
-    "0b1c2d3e-0000-4000-8000-000000000000/versions",
+  for (const [method, path] of [
+    ["POST", "events/navigation"],
+    ["POST", "events/navigation/request-id/claim"],
+    ["POST", "0b1c2d3e-0000-4000-8000-000000000000/events"],
+    ["GET", "0b1c2d3e-0000-4000-8000-000000000000"],
+    ["GET", "0b1c2d3e-0000-4000-8000-000000000000/versions"],
   ]) {
     assert.equal(
-      shouldTrackApiRequest(`http://localhost:7860/api/v1/flows/${path}`),
+      shouldTrackApiRequest(
+        `http://localhost:7860/api/v1/flows/${path}`,
+        method,
+      ),
       true,
-      path,
+      `${method} ${path}`,
     );
   }
 });

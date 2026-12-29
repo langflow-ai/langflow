@@ -195,13 +195,13 @@ export function createPendingRequestTracker() {
 const AGENT_ACTIVITY_POLL =
   /^\/api\/v1\/flows\/(events\/(finished|navigation)|[^/]+\/events)$/;
 
-export function shouldTrackApiRequest(rawUrl) {
+export function shouldTrackApiRequest(rawUrl, method) {
   const pathname = new URL(rawUrl, "http://localhost").pathname;
   if (!pathname.includes("/api/")) {
     return false;
   }
 
-  if (AGENT_ACTIVITY_POLL.test(pathname)) {
+  if (method === "GET" && AGENT_ACTIVITY_POLL.test(pathname)) {
     return false;
   }
 
