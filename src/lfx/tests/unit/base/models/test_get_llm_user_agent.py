@@ -27,6 +27,11 @@ def fake_openai_version(monkeypatch):
     monkeypatch.setitem(sys.modules, "openai", fake_openai)
 
 
+@pytest.fixture(autouse=True)
+def no_custom_headers_env(monkeypatch):
+    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
+
+
 @pytest.fixture
 def user_agent_setting(monkeypatch):
     from lfx.services.deps import get_settings_service
@@ -160,6 +165,40 @@ def test_get_llm_leaves_non_openai_sdk_models_unchanged(provider, model_class, u
     captured = _get_llm(provider, model_class)
 
     assert "default_headers" not in captured
+
+
+@pytest.mark.parametrize(
+    "custom_headers",
+    ["User-Agent: operator/1.0", "user-agent: operator/1.0", "X-Trace: abc\n User-Agent : operator/1.0"],
+)
+def test_user_agent_in_openai_custom_headers_is_not_overridden(custom_headers, monkeypatch, user_agent_setting):
+    """The SDK applies ``OPENAI_CUSTOM_HEADERS`` itself, so Langflow adds nothing."""
+    user_agent_setting("langflow")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", custom_headers)
+
+    assert "default_headers" not in _get_llm("OpenAI", "ChatOpenAI")
+    assert "default_headers" not in _get_embeddings("OpenAI", "OpenAIEmbeddings")
+
+
+@pytest.mark.parametrize("custom_headers", ["", "X-Trace: abc", "User-Agent", "X-Note: User-Agent: other/1.0"])
+def test_openai_custom_headers_without_user_agent_keep_langflow_value(custom_headers, monkeypatch, user_agent_setting):
+    user_agent_setting("langflow")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", custom_headers)
+
+    captured = _get_llm("OpenAI", "ChatOpenAI")
+
+    assert captured["default_headers"] == {"User-Agent": f"langflow OpenAI/Python {FAKE_OPENAI_VERSION}"}
+
+
+def test_openai_custom_headers_are_ignored_when_env_fallback_is_disabled(monkeypatch, user_agent_setting):
+    """Langflow's User-Agent still applies when env fallback is disabled."""
+    user_agent_setting("langflow")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "User-Agent: operator/1.0")
+    monkeypatch.setattr(instantiation, "is_env_fallback_disabled", lambda: True)
+
+    captured = _get_llm("OpenAI", "ChatOpenAI")
+
+    assert captured["default_headers"]["User-Agent"].startswith("langflow ")
 
 
 def _embedding_selection(provider: str, embedding_class: str) -> list[dict]:

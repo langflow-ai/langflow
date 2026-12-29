@@ -9,11 +9,17 @@ value, whatever casing the caller used.
 from __future__ import annotations
 
 import httpx
+import pytest
 from lfx.base.models.unified_models.instantiation import _apply_user_agent
 from openai import OpenAI
 
 
-def _capture_user_agent(default_headers: dict[str, str]) -> list[str]:
+@pytest.fixture(autouse=True)
+def no_custom_headers_env(monkeypatch) -> None:
+    monkeypatch.delenv("OPENAI_CUSTOM_HEADERS", raising=False)
+
+
+def _capture_user_agent(default_headers: dict[str, str] | None) -> list[str]:
     seen: dict[str, list[str]] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -70,3 +76,21 @@ def test_default_langflow_user_agent_is_sent_on_the_wire() -> None:
     values = _capture_user_agent(kwargs["default_headers"])
     assert len(values) == 1
     assert values[0].startswith("langflow OpenAI/Python ")
+
+
+def test_user_agent_from_openai_custom_headers_wins_on_the_wire(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "X-Trace: abc\nUser-Agent: operator/1.0")
+    kwargs: dict = {"default_headers": {"X-Title": "My App"}}
+
+    _apply_user_agent(kwargs, model_class_name="ChatOpenAI")
+
+    assert _capture_user_agent(kwargs["default_headers"]) == ["operator/1.0"]
+
+
+def test_caller_user_agent_wins_over_openai_custom_headers_on_the_wire(monkeypatch) -> None:
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "User-Agent: operator/1.0")
+    kwargs: dict = {"default_headers": {"User-Agent": "caller/1.0"}}
+
+    _apply_user_agent(kwargs, model_class_name="ChatOpenAI")
+
+    assert _capture_user_agent(kwargs["default_headers"]) == ["caller/1.0"]

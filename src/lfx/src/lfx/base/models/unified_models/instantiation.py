@@ -135,6 +135,21 @@ def _protect_model_connection(
 _OPENAI_SDK_MODEL_CLASSES = frozenset({"ChatOpenAI", "OpenAIEmbeddings"})
 
 
+def _env_sets_user_agent() -> bool:
+    """Return whether ``OPENAI_CUSTOM_HEADERS`` carries a ``User-Agent``.
+
+    The OpenAI SDK reads newline-separated ``Name: value`` pairs from this
+    variable and lets ``default_headers`` override them.
+    It matches names case-sensitively, so only the exact spelling ``User-Agent``
+    replaces its own default there; other casings are sent alongside it.
+    """
+    custom_headers = _env_if_allowed("OPENAI_CUSTOM_HEADERS") or ""
+    return any(
+        separator and name.strip().lower() == "user-agent"
+        for name, separator, _ in (line.partition(":") for line in custom_headers.split("\n"))
+    )
+
+
 def _apply_user_agent(kwargs: dict[str, Any], *, model_class_name: str) -> None:
     """Identify Langflow in the ``User-Agent`` of OpenAI SDK-based model clients.
 
@@ -142,7 +157,9 @@ def _apply_user_agent(kwargs: dict[str, Any], *, model_class_name: str) -> None:
     ``langflow``) that web and URL loaders already send, and keeps the SDK token
     so the header reads ``langflow OpenAI/Python <version>``. A ``User-Agent``
     already present in ``default_headers`` wins; a differently cased key is
-    normalized to ``User-Agent`` so the SDK does not send both values.
+    normalized to ``User-Agent`` so the SDK does not send both values. Next in
+    line is a ``User-Agent`` in ``OPENAI_CUSTOM_HEADERS``, which the SDK applies
+    itself.
     """
     if model_class_name not in _OPENAI_SDK_MODEL_CLASSES:
         return
@@ -157,6 +174,8 @@ def _apply_user_agent(kwargs: dict[str, Any], *, model_class_name: str) -> None:
             headers.pop(name)
         headers["User-Agent"] = value
         kwargs["default_headers"] = headers
+        return
+    if _env_sets_user_agent():
         return
 
     from lfx.utils.request_utils import get_user_agent
