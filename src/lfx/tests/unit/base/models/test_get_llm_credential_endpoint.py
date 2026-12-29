@@ -1,4 +1,4 @@
-"""Credential destination checks for unified OpenAI model construction."""
+"""Credential destination checks for unified OpenAI model and embedding construction."""
 
 from unittest.mock import Mock
 
@@ -145,3 +145,56 @@ def test_trimmed_server_key_cannot_reach_custom_endpoint(monkeypatch, model_fact
         instantiation.get_llm(_MODEL, user_id=None, overrides={"base_url": _CUSTOM_URL})
 
     model_factory.assert_not_called()
+
+
+@pytest.fixture
+def embedding_factory(monkeypatch, model_factory):
+    monkeypatch.delenv("OPENAI_EMBEDDINGS_API_BASE", raising=False)
+    monkeypatch.setattr(unified_models, "get_embedding_class", lambda _name: model_factory)
+    monkeypatch.setattr(instantiation, "_get_configured_embedding_providers", lambda *_args: [])
+    return model_factory
+
+
+@pytest.mark.parametrize("source", ["component", "provider", "OPENAI_EMBEDDINGS_API_BASE", "OPENAI_API_BASE"])
+def test_embedding_checks_resolved_destination(monkeypatch, embedding_factory, source):
+    if source == "provider":
+        monkeypatch.setattr(
+            unified_models, "get_all_variables_for_provider", lambda *_args: {"OPENAI_BASE_URL": _CUSTOM_URL}
+        )
+    elif source != "component":
+        monkeypatch.setenv(source, _CUSTOM_URL)
+
+    with pytest.raises(ValueError, match="server-provisioned API credential"):
+        instantiation.get_embeddings(
+            [{"provider": "OpenAI", "name": "embedding"}], api_base=_CUSTOM_URL if source == "component" else None
+        )
+    embedding_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("key", [_OPERATOR_KEY, "caller-key"])
+def test_embedding_keeps_approved_destinations_and_model_options(monkeypatch, embedding_factory, key):
+    if key == _OPERATOR_KEY:
+        monkeypatch.setattr(
+            "lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", lambda: ["models.example"]
+        )
+    options = {"extra_body": {"model": "allowed"}}
+    instantiation.get_embeddings(
+        [{"provider": "OpenAI", "name": "embedding"}], api_key=key, api_base=_CUSTOM_URL, model_kwargs=options
+    )
+
+    assert embedding_factory.call_args.kwargs["base_url"] == _CUSTOM_URL
+    assert embedding_factory.call_args.kwargs["model_kwargs"] == options
+
+
+def test_legacy_compatible_embedding_checks_sdk_fallback(embedding_factory):
+    metadata = {
+        "embedding_class": "OpenAIEmbeddings",
+        "param_mapping": {"model": "model", "api_base": "openai_api_base"},
+    }
+    with pytest.raises(ValueError, match="server-provisioned API credential"):
+        instantiation.get_embeddings(
+            [{"provider": "Legacy Compatible", "name": "embedding", "metadata": metadata}],
+            api_key="caller-key",
+            api_base=_CUSTOM_URL,
+        )
+    embedding_factory.assert_not_called()

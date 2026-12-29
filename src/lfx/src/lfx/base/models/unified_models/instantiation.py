@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from lfx.base.embeddings.embeddings_class import EmbeddingsWithModels
 from lfx.base.models.model_utils import (
+    OPENAI_DEFAULT_BASE_URL,
     _to_str,
     ensure_foundry_credential_endpoint_allowed,
     ensure_watsonx_credential_endpoint_allowed,
@@ -911,6 +913,19 @@ def _compose_embedding_kwargs(
 
     if provider == "Azure AI Foundry":
         ensure_foundry_credential_endpoint_allowed(kwargs.get("api_key"), kwargs["base_url"])
+    elif embedding_class_name == "OpenAIEmbeddings":
+        # Check the final URL after component overrides and registered provider settings.
+        endpoint = _to_str(kwargs.get("base_url") or kwargs.get("openai_api_base"))
+        endpoint = endpoint or os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL")
+        if endpoint:
+            connection_url_param = "openai_api_base" if "openai_api_base" in kwargs else "base_url"
+            kwargs[connection_url_param] = endpoint
+        ensure_credential_endpoint_allowed(
+            kwargs.get("api_key", kwargs.get("openai_api_key")),
+            endpoint,
+            default_url=model_provider_metadata.get(provider, {}).get("base_url") or OPENAI_DEFAULT_BASE_URL,
+            sdk_env_fallback="OPENAI_API_KEY",
+        )
     elif embedding_class_name == "WatsonxEmbeddings" and kwargs.get("url"):
         ensure_watsonx_credential_endpoint_allowed(kwargs.get("api_key", kwargs.get("apikey")), kwargs["url"])
 
@@ -1065,6 +1080,14 @@ def get_embeddings(
     provider_policy.require(provider)
     if isinstance(model_name, str) and model_name:
         provider_policy.require_model(provider, model_name, model_type="embeddings")
+    # Check the identities the SDK can put in the request as well as the selection.
+    if isinstance(model_kwargs, Mapping):
+        for overrides in (model_kwargs, model_kwargs.get("extra_body")):
+            if isinstance(overrides, Mapping):
+                for key in ("model", "model_name", "model_id"):
+                    override = overrides.get(key)
+                    if isinstance(override, str) and override:
+                        provider_policy.require_model(provider, override, model_type="embeddings")
 
     # Resolve helpers through the patchable package namespace only after the
     # provider has been authorized for runtime use.
