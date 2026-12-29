@@ -4042,6 +4042,33 @@ class TestMCPStructuredToolToolCallId:
         assert image_blocks[0]["image_url"]["url"] == f"data:image/png;base64,{b64}"
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("payload", [{"city": "Montréal", "counts": [0, 2], "available": False}, {}])
+    async def test_structured_only_result_reaches_agent(self, payload):
+        import json
+
+        from mcp.types import CallToolResult
+
+        raw = CallToolResult(content=[], structuredContent=payload)
+        tool = await self._build_tool_via_update_tools(raw)
+
+        message = await tool.arun({}, tool_call_id="call-report")
+
+        assert message.artifact is raw
+        assert json.loads(message.content) == payload
+
+    @pytest.mark.asyncio
+    async def test_structured_content_does_not_replace_text(self):
+        from mcp.types import CallToolResult, TextContent
+
+        raw = CallToolResult(content=[TextContent(type="text", text="Summary")], structuredContent={"count": 2})
+        tool = await self._build_tool_via_update_tools(raw)
+
+        message = await tool.arun({}, tool_call_id="call-summary")
+
+        assert message.content == "Summary"
+        assert message.artifact is raw
+
+    @pytest.mark.asyncio
     async def test_tool_call_id_is_preserved_for_callbacks(self):
         """Callbacks must still see tool_call_id and the formatted ToolMessage output."""
         from langchain_core.callbacks.base import AsyncCallbackHandler
