@@ -19,6 +19,19 @@ class TestSanitizeUrlForDisplay:
     def test_should_leave_a_url_without_a_host(self):
         assert sanitize_url_for_display("file:///tmp/x") == "file:///tmp/x"
 
+    def test_should_drop_an_out_of_range_port_and_strip_credentials(self):
+        assert (
+            sanitize_url_for_display("https://user:pw@host.internal:99999/mcp?api_key=secret")
+            == "https://host.internal/mcp"
+        )
+
+    def test_should_drop_a_non_numeric_port_and_strip_credentials(self):
+        assert sanitize_url_for_display("https://host.internal:abc/mcp") == "https://host.internal/mcp"
+        assert (
+            sanitize_url_for_display("https://user:pw@host.internal:abc/mcp?api_key=secret")
+            == "https://host.internal/mcp"
+        )
+
 
 class TestRedactUrlsInText:
     def test_should_redact_a_url_embedded_in_a_sentence(self):
@@ -44,6 +57,20 @@ class TestRedactUrlsInText:
         assert "secret" not in redacted
         assert "pw@" not in redacted
         assert "token=t" not in redacted
+
+    def test_should_redact_an_embedded_url_with_an_invalid_port(self):
+        text = (
+            "failed: https://user:pw@host.internal:99999/mcp?api_key=secret "
+            "and http://admin:tok@other.internal:abc/v1?key=val"
+        )
+
+        redacted = redact_urls_in_text(text)
+
+        assert redacted == "failed: https://host.internal/mcp and http://other.internal/v1"
+        assert "pw" not in redacted
+        assert "secret" not in redacted
+        assert "tok" not in redacted
+        assert "val" not in redacted
 
     def test_should_leave_text_without_urls_alone(self):
         text = "unhandled errors in a TaskGroup (1 sub-exception)"

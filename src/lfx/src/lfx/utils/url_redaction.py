@@ -58,7 +58,11 @@ def sanitize_url_for_display(url: str) -> str:
         return url
     if not parsed.scheme or not parsed.hostname:
         return url
-    host = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    host = f"{parsed.hostname}:{port}" if port else parsed.hostname
     return f"{parsed.scheme}://{host}{parsed.path}"
 
 
