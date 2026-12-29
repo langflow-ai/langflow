@@ -7,6 +7,7 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 
 from lfx.inputs.validators import CoalesceBool
 from lfx.schema.data import Data
+from lfx.schema.dataframe import dataframe_to_records
 from lfx.schema.message import Message
 
 from .input_mixin import (
@@ -85,7 +86,7 @@ class TableInput(BaseInputMixin, MetadataTraceMixin, TableMixin, ListableInputMi
             v = [v]
         # Automatically convert DataFrame into a list of dictionaries.
         if isinstance(v, DataFrame):
-            v = v.to_dict(orient="records")
+            v = dataframe_to_records(v)
         # Verify the value is now a list.
         if not isinstance(v, list):
             msg = (

@@ -22,6 +22,7 @@ from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.base import BaseTracer
 from langflow.services.tracing.span_sorting import (
     LANGFLOW_SPAN_NAMESPACE,
+    leave_out_repeated_messages,
     resolve_span_uuid,
     resolve_span_uuids,
     topological_sort_spans,
@@ -98,6 +99,10 @@ class NativeTracer(BaseTracer):
 
         # Keyed by LangChain run_id so on_*_end can look up the matching on_*_start data.
         self.langchain_spans: dict[UUID, dict[str, Any]] = {}
+
+        # An agent inside another one has the callbacks of both. They share this, so that a run is one span: the
+        # first callback that ends the run closes the span, and end_langchain_span ignores the second one.
+        self._callback_runs: dict[UUID, dict[str, Any]] = {}
 
         # Needed so get_langchain_callback() can set the correct parent span ID.
         self._current_component_id: str | None = None
@@ -205,8 +210,10 @@ class NativeTracer(BaseTracer):
         output_data: dict[str, Any] = {}
         if outputs:
             output_data.update(outputs)
-        if error:
-            output_data["error"] = str(error)
+        # Some exceptions have no message, and a span without an error text counts as a success.
+        error_text = (str(error) or type(error).__name__) if error else None
+        if error_text:
+            output_data["error"] = error_text
         if logs:
             output_data["logs"] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
 
@@ -230,7 +237,7 @@ class NativeTracer(BaseTracer):
                 start_time=start_time,
                 end_time=end_time,
                 latency_ms=latency_ms,
-                error=str(error) if error else None,
+                error=error_text,
                 attributes=attributes,
                 span_source="component",
             )
@@ -367,6 +374,10 @@ class NativeTracer(BaseTracer):
                 # (required by PostgreSQL's immediate FK enforcement on span.parent_span_id → span.id).
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
+                try:
+                    resolved = leave_out_repeated_messages(resolved)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Could not leave out repeated messages")
 
                 for span_data, span_uuid, parent_uuid in resolved:
                     span = SpanTable(
@@ -412,7 +423,9 @@ class NativeTracer(BaseTracer):
             component_span_id = component_context.native_span_id or component_context.trace_id
         parent_span_id = resolve_span_uuid(component_span_id, self.trace_id) if component_span_id else None
 
-        return NativeCallbackHandler(self, parent_span_id=parent_span_id, component_span_id=component_span_id)
+        return NativeCallbackHandler(
+            self, parent_span_id=parent_span_id, component_span_id=component_span_id, runs=self._callback_runs
+        )
 
     def add_langchain_span(
         self,

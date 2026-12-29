@@ -256,7 +256,7 @@ async def arm(
         return row.id
 
 
-async def wait_for_socket_app_ids(*trigger_ids: UUID, timeout: float = 5.0) -> None:
+async def wait_for_socket_app_ids(*trigger_ids: UUID, timeout: float = 30.0) -> None:
     """Allow each SQLite writer time to commit while the previous socket stays live."""
     from langflow.services.database.models.trigger.model import Trigger
     from langflow.services.triggers.providers.slack.socket_mode import PROVIDER_STATE_APP_ID

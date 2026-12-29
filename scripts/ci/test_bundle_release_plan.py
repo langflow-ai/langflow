@@ -570,6 +570,11 @@ def test_prerelease_restamp_rejects_reusing_a_release_whose_lfx_range_cannot_be_
         ("", None),  # A bare ``lfx`` requirement.
         ("==1.11.5,<1.12.0.dev0", False),  # An excluding bound wins over an unevaluable clause.
         (">=1.12.0.dev0,==1.12.4", None),
+        # PEP 440: <V excludes V's own pre-releases unless V is one, so <1.12.0 admits no 1.12 build.
+        ("<1.12.0,>=1.11.0.dev0", False),
+        (">=1.11.0.dev0,<1.12", False),
+        (">=1.11.0.dev0,<1.12.0rc1", True),
+        (">=1.11.0.dev0,<1.12.5", True),
     ],
 )
 def test_lfx_series_admission_reports_unevaluable_ranges(specifier: str, *, admission: bool | None) -> None:
@@ -927,6 +932,21 @@ def test_nightly_guard_rejects_published_bundle_with_incompatible_lfx_metadata(t
         match=r"lfx-docling 0\.2\.3: already published for .*which excludes lfx 1\.14\.0\.dev16; bump",
     ):
         ensure_unpublished_bundles_fit_lfx_line("1.14.0.dev16", index, base_dir=repo)
+
+
+def test_nightly_guard_rejects_reusing_a_release_capped_below_the_nightly_final(tmp_path: Path) -> None:
+    # lfx-servicenow 0.1.1 shipped for the 1.14 line with lfx<1.15.0. Installers read that cap as
+    # excluding every 1.15.0 pre-release, so the 1.15.0.dev0 nightly cannot reuse it.
+    repo = _create_repository(tmp_path, {"docling": "0.2.3"})
+    index = FakeIndex()
+    _publish_releases(index, "lfx-docling", {"0.2.3": "lfx<1.15.0,>=1.14.0.dev0"})
+
+    with pytest.raises(
+        PlanError,
+        match=r"lfx-docling 0\.2\.3: already published for lfx<1\.15\.0,>=1\.14\.0\.dev0, which excludes lfx "
+        r"1\.15\.0\.dev0; bump",
+    ):
+        ensure_unpublished_bundles_fit_lfx_line("1.15.0.dev0", index, base_dir=repo)
 
 
 @pytest.mark.parametrize("published_requirement", ["lfx>=1.14.0.dev0,<2.0.0", "lfx>=1.13.0.dev0,<2.0.0"])
