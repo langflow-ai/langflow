@@ -131,6 +131,7 @@ async def test_cleanup_uses_the_session_validated_destination_and_transport(
             "https://mcp.example/mcp",
             headers={"Authorization": "Bearer secret"},
             verify_ssl=verify_ssl,
+            session_owner="same-account",
             preferred_transport="sse" if transport == "sse" else None,
         )
         resolver.side_effect = AssertionError("Cleanup must retain the original DNS validation")
@@ -141,6 +142,7 @@ async def test_cleanup_uses_the_session_validated_destination_and_transport(
                 "https://mcp.example/mcp",
                 headers={"Authorization": "Bearer secret"},
                 verify_ssl=verify_ssl,
+                session_owner="same-account",
                 preferred_transport="sse" if transport == "sse" else None,
             )
         await client.disconnect()
