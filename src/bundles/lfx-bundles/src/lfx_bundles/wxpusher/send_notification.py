@@ -16,7 +16,7 @@ class WxPusherSendNotificationComponent(Component):
 
     display_name = "WxPusher Send Notification"
     description = "Send a plain-text message to the recipient of a WxPusher Simple Push Token."
-    documentation = "https://docs.langflow.org/bundles-wxpusher"
+    documentation = "https://docs.langflow.org/components-bundle-components"
     icon = "Bell"
     name = "WxPusherSendNotification"
 

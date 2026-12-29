@@ -23,7 +23,7 @@ Each run sends the token and the message to WxPusher.
 Keep sensitive content out of the message.
 If you enable **Tool Mode**, the agent can choose the message and send a real notification to the configured recipient.
 
-The [`Data`](/data-types#json) result contains `accepted` and a short `text` status.
+The [`JSON`](/data-types#json) result contains `accepted` and a short `text` status.
 A value of `true` means that WxPusher accepted the request for this recipient.
 It doesn't confirm delivery.
 If acceptance is unconfirmed, the result also contains an `error`.
@@ -37,4 +37,4 @@ Check whether the notification arrived before retrying after a timeout.
 |------|------|-------------|
 | Simple Push Token (`spt`) | SecretString | Input parameter. One personal token starting with `SPT_`. |
 | Message (`message_text`) | String | Input parameter. Plain text to send. |
-| Result (`result`) | Data | Output parameter. The acceptance status and a short explanation. |
+| Result (`result`) | JSON | Output parameter. The acceptance status and a short explanation. |
