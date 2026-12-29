@@ -17,6 +17,7 @@ class RunnableVerticesManager:
             "vertices_to_run": self.vertices_to_run,
             "vertices_being_run": self.vertices_being_run,
             "ran_at_least_once": self.ran_at_least_once,
+            "cycle_vertices": self.cycle_vertices,
         }
 
     @classmethod
@@ -27,6 +28,7 @@ class RunnableVerticesManager:
         instance.vertices_to_run = data["vertices_to_run"]
         instance.vertices_being_run = data["vertices_being_run"]
         instance.ran_at_least_once = data.get("ran_at_least_once", set())
+        instance.cycle_vertices = set(data.get("cycle_vertices", set()))
         return instance
 
     def __getstate__(self) -> object:
@@ -36,6 +38,7 @@ class RunnableVerticesManager:
             "vertices_to_run": self.vertices_to_run,
             "vertices_being_run": self.vertices_being_run,
             "ran_at_least_once": self.ran_at_least_once,
+            "cycle_vertices": self.cycle_vertices,
         }
 
     def __setstate__(self, state: dict) -> None:
@@ -43,7 +46,8 @@ class RunnableVerticesManager:
         self.run_predecessors = state["run_predecessors"]
         self.vertices_to_run = state["vertices_to_run"]
         self.vertices_being_run = state["vertices_being_run"]
-        self.ran_at_least_once = state["ran_at_least_once"]
+        self.ran_at_least_once = state.get("ran_at_least_once", set())
+        self.cycle_vertices = set(state.get("cycle_vertices", set()))
 
     def all_predecessors_are_fulfilled(self) -> bool:
         return all(not value for value in self.run_predecessors.values())
