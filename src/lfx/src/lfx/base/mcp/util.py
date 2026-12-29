@@ -42,6 +42,7 @@ from lfx.base.mcp.security import (
     validate_mcp_stdio_config,
 )
 from lfx.base.mcp.source_policy import CMD_TOKEN_TRANSFORM_CHARS
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.log.logger import logger
 from lfx.observability import outbound_call_span
 from lfx.schema.data import Data
@@ -892,13 +893,18 @@ def _is_valid_key_value_item(item: Any) -> bool:
 
 
 def _process_headers(
-    headers: Any, request_variables: dict[str, str] | None = None, *, strict_variables: bool = False
+    headers: Any,
+    request_variables: dict[str, str] | None = None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
 ) -> dict:
     """Process the headers input into a valid dictionary and resolve global variables.
 
     Args:
         headers: The headers to process, can be dict, str, or list
         request_variables: Optional dict of global variables to resolve header values
+        credential_url: Final HTTP destination for credentials referenced by these headers.
         strict_variables: Refuse placeholders missing from the authoritative account map
     Returns:
         Processed and validated dictionary with resolved global variable values
@@ -907,7 +913,7 @@ def _process_headers(
         return {}
     if isinstance(headers, dict):
         resolved_headers = _resolve_global_variables_in_headers(
-            headers, request_variables, strict_variables=strict_variables
+            headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
         )
         return validate_headers(resolved_headers)
     if isinstance(headers, list):
@@ -922,7 +928,7 @@ def _process_headers(
         except (KeyError, TypeError, ValueError):
             return {}  # Return empty dictionary instead of None
         resolved_headers = _resolve_global_variables_in_headers(
-            processed_headers, request_variables, strict_variables=strict_variables
+            processed_headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
         )
         return validate_headers(resolved_headers)
     return {}
@@ -1112,18 +1118,33 @@ def describe_mcp_connection_failure(server_name: str, url: str, error: BaseExcep
 
 
 def _resolve_global_variables_in_headers(
-    headers: dict, request_variables: dict[str, str] | None, *, strict_variables: bool = False
+    headers: dict,
+    request_variables: dict[str, str] | None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
 ) -> dict:
     """Resolve global variable names in header values to their actual values.
 
     Args:
         headers: Dictionary of headers where values might be global variable names
         request_variables: Dictionary of global variables from request context
+        credential_url: Final HTTP destination for credentials referenced by these headers.
         strict_variables: Refuse placeholders missing from the authoritative account map
 
     Returns:
         Dictionary with resolved header values
     """
+    # Authorize the individual variables before combining them with a header prefix.
+    if credential_url and request_variables:
+        for value in headers.values():
+            if not isinstance(value, str):
+                continue
+            if value in request_variables:
+                ensure_credential_endpoint_allowed(request_variables[value], credential_url)
+            else:
+                for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value):
+                    ensure_credential_endpoint_allowed(request_variables.get(match.group(1)), credential_url)
     return {
         key: _substitute_global_variables(value, request_variables, strict_variables=strict_variables)
         if isinstance(value, str)
@@ -3138,7 +3159,12 @@ async def update_tools(
         server_config.get("url", ""), url_variables, strict_variables=strict_variables
     )
     tools = []
-    headers = _process_headers(server_config.get("headers", {}), request_variables, strict_variables=strict_variables)
+    headers = _process_headers(
+        server_config.get("headers", {}),
+        request_variables,
+        strict_variables=strict_variables,
+        credential_url=url if mode in {"Streamable_HTTP", "SSE"} else None,
+    )
 
     try:
         await _validate_connection_params(mode, command, url)
