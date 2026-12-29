@@ -266,19 +266,21 @@ def restore_redacted_flow_values(incoming_data: dict, stored_data: dict | None) 
 
 def _has_owner_variable_binding(data: dict) -> bool:
     """Check the final graph for lookups that would run under the owner's account."""
+    if "nodes" in data and not isinstance(data["nodes"], list):
+        raise HiddenFieldMetadataError
     for template, _ in iter_node_templates(data):
         for field in template.values():
-            if not isinstance(field, dict):
+            if not isinstance(field, dict) or not field.get("value"):
                 continue
-            if field.get("load_from_db") or field.get(DICT_LOAD_FROM_DB_KEYS):
+            if field.get("load_from_db") or _has_bound_dict_value(field):
                 return True
             columns = _table_reference_columns(field)
-            rows = field.get("value")
+            rows = field["value"]
             if (
                 columns
                 and isinstance(rows, list)
                 and any(
-                    _cell_loads_from_db(row.get(_TABLE_LOAD_FROM_DB_FIELDS), column) is not False
+                    row[column] and _cell_loads_from_db(row.get(_TABLE_LOAD_FROM_DB_FIELDS), column) is not False
                     for row in rows
                     if isinstance(row, dict)
                     for column in columns & row.keys()
@@ -286,6 +288,19 @@ def _has_owner_variable_binding(data: dict) -> bool:
             ):
                 return True
     return False
+
+
+def _has_bound_dict_value(field: dict) -> bool:
+    """Match the two list formats that the runtime flattens before resolving dict entries."""
+    names = field.get(DICT_LOAD_FROM_DB_KEYS)
+    if not isinstance(names, list) or not names:
+        return False
+    bound_keys = {name for name in names if isinstance(name, str)}
+    value = field.get("value")
+    if isinstance(value, list) and all(isinstance(row, dict) and "key" in row and "value" in row for row in value):
+        return any(isinstance(row["key"], str) and row["key"] in bound_keys and row["value"] for row in value)
+    entries = value if isinstance(value, list) else [value]
+    return any(row[key] for row in entries if isinstance(row, dict) for key in bound_keys & row.keys())
 
 
 def restore_request_variable_references(
@@ -407,6 +422,26 @@ def _structured_row_identity(value: object) -> tuple[str, str] | None:
     return None
 
 
+def _node_without_layout(node: dict) -> dict:
+    """Ignore layout on canvas nodes only, including the nodes inside a group."""
+    inner = _node_inner(node)
+    if not inner or not isinstance(inner.get("flow"), dict):
+        return {key: value for key, value in node.items() if key not in _CANVAS_LAYOUT_KEYS}
+    result = deepcopy(node)
+    pending = [result]
+    while pending:
+        current = pending.pop()
+        for key in _CANVAS_LAYOUT_KEYS:
+            current.pop(key, None)
+        inner = _node_inner(current)
+        flow = inner.get("flow") if inner else None
+        data = flow.get("data") if isinstance(flow, dict) else None
+        children = data.get("nodes") if isinstance(data, dict) else None
+        if isinstance(children, list):
+            pending.extend(child for child in children if isinstance(child, dict))
+    return result
+
+
 def _ensure_shared_graph_execution_unchanged(incoming_data: dict, stored_data: dict) -> None:
     """Allow canvas layout edits while keeping a restored-key graph executable as stored."""
     if {key: value for key, value in incoming_data.items() if key not in {"nodes", "viewport"}} != {
@@ -431,9 +466,7 @@ def _ensure_shared_graph_execution_unchanged(incoming_data: dict, stored_data: d
         raise HiddenFieldMetadataError
     for node_id, incoming_node in incoming_by_id.items():
         stored_node = stored_by_id[node_id]
-        if {key: value for key, value in incoming_node.items() if key not in _CANVAS_LAYOUT_KEYS} != {
-            key: value for key, value in stored_node.items() if key not in _CANVAS_LAYOUT_KEYS
-        }:
+        if _node_without_layout(incoming_node) != _node_without_layout(stored_node):
             raise HiddenFieldMetadataError
 
 
