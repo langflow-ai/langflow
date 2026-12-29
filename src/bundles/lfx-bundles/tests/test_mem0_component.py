@@ -113,3 +113,65 @@ from lfx.components.mem0.mem0_chat_memory import Mem0MemoryComponent
         assert result == [{"memory": "hello"}]
         memory.add.assert_called_once_with("hello", user_id="u", metadata={})
         memory.get_all.assert_called_once_with(filters={"user_id": "u"})
+
+
+@pytest.fixture
+def local_mem0(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "fixture-operator-key")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    module = Mock()
+    monkeypatch.setitem(sys.modules, "mem0", module)
+    return module
+
+
+@pytest.mark.parametrize(
+    ("section", "provider"), [("llm", "openai"), ("llm", "openai_structured"), ("embedder", "openai")]
+)
+@pytest.mark.parametrize("key", [None, "", "fixture-operator-key"])
+def test_local_memory_checks_openai_credentials_before_construction(local_mem0, section, provider, key):
+    options = {"openai_base_url": "https://models.example/v1"}
+    if key is not None:
+        options["api_key"] = key
+    component = Mem0MemoryComponent(mem0_config={section: {"provider": provider, "config": options}})
+
+    with pytest.raises(ValueError, match="server-provisioned"):
+        component.build_mem0()
+    local_mem0.Memory.from_config.assert_not_called()
+
+
+def test_local_memory_checks_component_key(local_mem0):
+    component = Mem0MemoryComponent(
+        openai_api_key="fixture-operator-key",  # pragma: allowlist secret
+        mem0_config={"llm": {"config": {"openai_base_url": "https://models.example/v1"}}},
+    )
+    with pytest.raises(ValueError, match="server-provisioned"):
+        component.build_mem0()
+    local_mem0.Memory.from_config.assert_not_called()
+
+
+def test_local_memory_checks_openrouter_fallback(monkeypatch, local_mem0):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "fixture-router-key")
+    component = Mem0MemoryComponent(
+        openai_api_key="caller-key",  # pragma: allowlist secret
+        mem0_config={"llm": {"config": {"openrouter_base_url": "https://models.example/v1"}}},
+    )
+    with pytest.raises(ValueError, match="server-provisioned"):
+        component.build_mem0()
+    local_mem0.Memory.from_config.assert_not_called()
+
+
+@pytest.mark.parametrize("allowlisted", [False, True])
+def test_local_memory_supports_approved_custom_destinations(monkeypatch, local_mem0, allowlisted):
+    options = {"openai_base_url": "https://models.example/v1"}
+    if allowlisted:
+        monkeypatch.setattr(
+            "lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", lambda: ["models.example"]
+        )
+    else:
+        options["api_key"] = "caller-key"  # pragma: allowlist secret
+    config = {"embedder": {"provider": "openai", "config": options}}
+    component = Mem0MemoryComponent(mem0_config=config)
+
+    component.build_mem0()
+    local_mem0.Memory.from_config.assert_called_once_with(config_dict=config)
