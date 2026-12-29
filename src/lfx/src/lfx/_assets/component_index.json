@@ -13351,7 +13351,7 @@
           "icon": "LangChain",
           "legacy": true,
           "metadata": {
-            "code_hash": "d5117613b127",
+            "code_hash": "81a695dcefec",
             "component_class_name": "LLMMathChainComponent",
             "dependencies": {
               "dependencies": [
@@ -13406,7 +13406,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "from langchain_classic.chains import LLMMathChain\n\nfrom lfx.base.chains.model import LCChainComponent\nfrom lfx.inputs.inputs import HandleInput, MultilineInput\nfrom lfx.schema import Message\nfrom lfx.services.tracing.base import callback_invocation_scope\nfrom lfx.template.field.base import Output\n\n\nclass LLMMathChainComponent(LCChainComponent):\n    display_name = \"LLMMathChain\"\n    description = \"Chain that interprets a prompt and executes python code to do math.\"\n    documentation = \"https://python.langchain.com/docs/modules/chains/additional/llm_math\"\n    name = \"LLMMathChain\"\n    legacy: bool = True\n    icon = \"LangChain\"\n    inputs = [\n        MultilineInput(\n            name=\"input_value\",\n            display_name=\"Input\",\n            info=\"The input value to pass to the chain.\",\n            required=True,\n        ),\n        HandleInput(\n            name=\"llm\",\n            display_name=\"Language Model\",\n            input_types=[\"LanguageModel\"],\n            required=True,\n        ),\n    ]\n\n    outputs = [Output(display_name=\"Message\", name=\"text\", method=\"invoke_chain\")]\n\n    def invoke_chain(self) -> Message:\n        chain = LLMMathChain.from_llm(llm=self.llm)\n        callbacks = self.get_langchain_callbacks()\n        with callback_invocation_scope(callbacks):\n            response = chain.invoke(\n                {chain.input_key: self.input_value},\n                config={\"callbacks\": callbacks},\n            )\n        result = response.get(chain.output_key, \"\")\n        result = str(result)\n        self.status = result\n        return Message(text=result)\n"
+              "value": "from langchain_classic.chains import LLMMathChain\n\nfrom lfx.base.chains.model import LCChainComponent\nfrom lfx.inputs.inputs import HandleInput, MultilineInput\nfrom lfx.schema import Message\nfrom lfx.services.tracing.base import callback_invocation_scope\nfrom lfx.template.field.base import Output\nfrom lfx.utils.python_repl_security import ensure_code_execution_enabled\n\n\nclass LLMMathChainComponent(LCChainComponent):\n    display_name = \"LLMMathChain\"\n    description = \"Chain that interprets a prompt and executes python code to do math.\"\n    documentation = \"https://python.langchain.com/docs/modules/chains/additional/llm_math\"\n    name = \"LLMMathChain\"\n    legacy: bool = True\n    icon = \"LangChain\"\n    inputs = [\n        MultilineInput(\n            name=\"input_value\",\n            display_name=\"Input\",\n            info=\"The input value to pass to the chain.\",\n            required=True,\n        ),\n        HandleInput(\n            name=\"llm\",\n            display_name=\"Language Model\",\n            input_types=[\"LanguageModel\"],\n            required=True,\n        ),\n    ]\n\n    outputs = [Output(display_name=\"Message\", name=\"text\", method=\"invoke_chain\")]\n\n    def invoke_chain(self) -> Message:\n        ensure_code_execution_enabled()\n        chain = LLMMathChain.from_llm(llm=self.llm)\n        callbacks = self.get_langchain_callbacks()\n        with callback_invocation_scope(callbacks):\n            response = chain.invoke(\n                {chain.input_key: self.input_value},\n                config={\"callbacks\": callbacks},\n            )\n        result = response.get(chain.output_key, \"\")\n        result = str(result)\n        self.status = result\n        return Message(text=result)\n"
             },
             "input_value": {
               "_input_type": "MultilineInput",
@@ -34478,6 +34478,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "sha256": "e04b5ca42406959f4787113074c07b851fa7f8e7971216a2e247794983002a81",
+  "sha256": "55a0d0eaa454e370d229f1bd4f6d0227d76266cc7d4b5666889b7851e758922d",
   "version": "1.14.2"
 }
