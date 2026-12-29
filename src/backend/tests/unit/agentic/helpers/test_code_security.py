@@ -325,6 +325,8 @@ class TestScanCodeSecurityDangerousAttrCalls:
             "spawnve",
             "spawnvp",
             "spawnvpe",
+            "_execvpe",
+            "_spawnvef",
             "execlpe",
             "fork",
             "forkpty",
@@ -1822,6 +1824,20 @@ class TestScanCodeSecurityRuntimeModuleBypass:
         result = scan_code_security(code)
         assert result.is_safe is False
         assert any("__subclasses__" in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "namespace = __builtins__",
+            "value = __builtins__.get('len')",
+            "value = dict.get(__builtins__, 'len')",
+            "value = __builtins__['len']",
+            "from os import _execvpe as launch",
+            "from os import _spawnvef as launch",
+        ],
+    )
+    def test_restricted_runtime_references_are_rejected_before_use(self, code):
+        assert not scan_code_security(code).is_safe
 
     def test_should_allow_computed_safe_getattr_on_ordinary_object(self):
         result = scan_code_security("getattr(record, 'display' + '_name', None)")
