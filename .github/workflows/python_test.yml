@@ -276,7 +276,6 @@ jobs:
 
       - name: Check Version
         id: check-version
-        # The main wheel resolves its direct langflow-base dependency from PyPI.
         # Skip until the source base version (stable or canonical nightly) exists.
         run: |
           version=$(python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('src/backend/base/pyproject.toml').read_text())['project']['version'])")
@@ -305,6 +304,7 @@ jobs:
         if: steps.check-version.outputs.skipped == 'false'
         run: |
           make build main=true
+          uv build --package lfx --wheel --out-dir dist
       - name: Install wheel and Test CLI
         if: steps.check-version.outputs.skipped == 'false'
         run: |
