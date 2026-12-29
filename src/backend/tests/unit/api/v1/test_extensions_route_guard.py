@@ -168,7 +168,7 @@ async def test_reload_access(monkeypatch, *, enabled, superuser, expected):
 
     app = FastAPI()
     app.include_router(extensions.router)
-    user = User(username="tester", is_active=True, is_superuser=superuser)
+    user = User(username="tester", password="", optins=None, is_active=True, is_superuser=superuser)
     app.dependency_overrides[get_current_user] = lambda: user
     monkeypatch.setattr(extensions, "get_settings_service", lambda: _make_settings(enable=enabled))
     registry = MagicMock()
