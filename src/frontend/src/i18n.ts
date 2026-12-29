@@ -11,6 +11,7 @@ const SUPPORTED_LANGUAGES = [
   "ko",
   "pt",
   "tr",
+  "vi",
   "zh-Hans",
 ] as const;
 
