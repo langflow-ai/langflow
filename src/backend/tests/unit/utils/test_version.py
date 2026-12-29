@@ -383,3 +383,27 @@ class TestGetVersionInfoFunction:
             result = get_version_info()
 
             assert result == mock_version_info
+
+
+class TestDevReleaseExclusion:
+    def test_is_pre_release_uses_pre_segment(self):
+        assert is_pre_release("1.0.0a1") is True
+        assert is_pre_release("1.0.0+abc") is False
+        assert is_pre_release("not-a-version") is False
+
+    def test_is_nightly_uses_dev_segment(self):
+        assert is_nightly("1.0.0.dev1") is True
+        assert is_nightly("1.0.0+dev") is False
+        assert is_nightly("not-a-version") is False
+
+    def test_fetch_latest_version_excludes_dev_from_stable(self):
+        mock_response = Mock()
+        mock_response.json.return_value = {"releases": {"1.14.0": [], "1.15.0.dev20261230": [], "1.15.0rc1": []}}
+        with patch("langflow.utils.version.httpx.get", return_value=mock_response):
+            assert fetch_latest_version("langflow") == "1.14.0"
+
+    def test_fetch_latest_version_includes_dev_when_prerelease_requested(self):
+        mock_response = Mock()
+        mock_response.json.return_value = {"releases": {"1.14.0": [], "1.15.0.dev20261230": []}}
+        with patch("langflow.utils.version.httpx.get", return_value=mock_response):
+            assert fetch_latest_version("langflow", include_prerelease=True) == "1.15.0.dev20261230"
