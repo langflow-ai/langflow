@@ -66,32 +66,6 @@ struct Entry<K, V> {
     value: Option<V>,
 }
 
-/// A key in an ordered map that may or may not have a value.
-#[derive(Debug)]
-pub struct MapEntry<'a, K, V> {
-    map: &'a mut OrderedMap<K, V>,
-    key: K,
-}
-
-impl<'a, K: Hash + Eq, V> MapEntry<'a, K, V> {
-    /// Insert the value or replace it in place, returning the occupied entry.
-    pub fn insert_entry(self, value: V) -> OccupiedEntry<'a, V> {
-        OccupiedEntry(self.map.slot_for_insert(self.key).insert(value))
-    }
-}
-
-/// An entry holding a value in an ordered map.
-#[derive(Debug)]
-pub struct OccupiedEntry<'a, V>(&'a mut V);
-
-impl<'a, V> OccupiedEntry<'a, V> {
-    /// Consume the entry and borrow its value for the lifetime of the map borrow.
-    #[must_use]
-    pub fn into_mut(self) -> &'a mut V {
-        self.0
-    }
-}
-
 /// The hash of the entry at position `i`.
 fn hash_at<K, V>(data: &[Entry<K, V>]) -> impl Fn(&usize) -> u64 {
     move |&i| data[i].hash
@@ -160,12 +134,12 @@ impl<K, V> OrderedMap<K, V> {
         self.index.find(hash, has_key(&self.data, key)).copied()
     }
 
-    /// Get an entry for `key` without changing the map.
-    pub fn entry(&mut self, key: K) -> MapEntry<'_, K, V>
+    /// Insert or replace a value in place and return a mutable reference to it.
+    pub fn insert_and_get_mut(&mut self, key: K, value: V) -> &mut V
     where
         K: Hash + Eq,
     {
-        MapEntry { map: self, key }
+        self.slot_for_insert(key).insert(value)
     }
 
     /// Add a key or replace its value in place.
@@ -287,18 +261,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn insert_entry_returns_the_stored_value_and_preserves_order_on_replacement() {
+    fn insert_and_get_mut_preserves_order_on_replacement() {
         let mut map = OrderedMap::new();
-        let value: &mut String = map.entry("a").insert_entry(String::from("one")).into_mut();
-        value.push('!');
+        map.insert_and_get_mut("a", String::from("one")).push('!');
         assert_eq!(map.get("a").map(String::as_str), Some("one!"));
 
         map.insert("b", String::from("two"));
-        let value = map
-            .entry("a")
-            .insert_entry(String::from("three"))
-            .into_mut();
-        value.push('?');
+        map.insert_and_get_mut("a", String::from("three")).push('?');
         assert!(
             map.iter()
                 .map(|(&k, v)| (k, v.as_str()))
