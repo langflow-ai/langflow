@@ -104,30 +104,107 @@ async def test_a_failing_tags_request_still_reports_the_friendly_error():
         await component.get_model(BASE_URL)
 
 
-@pytest.mark.parametrize("kind", ["chat", "embeddings"])
-@pytest.mark.asyncio
-async def test_ollama_checks_key_before_listing_or_building(monkeypatch, kind):
-    key = "fixture-operator-key"  # pragma: allowlist secret
-    monkeypatch.setenv("OLLAMA_API_KEY", key)
-    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
-    url = "https://models.example/v1"
-    if kind == "chat":
-        component = ChatOllamaComponent(api_key=key, base_url=url)
-        build, listing = component.build_model, component.get_models
-        module = MODULE_CHAT
-    else:
-        component = OllamaEmbeddingsComponent(api_key=key, base_url=url)
-        build, listing = component.build_embeddings, component.get_model
-        module = MODULE_EMBEDDINGS
+OPERATOR_KEY = "fixture-operator-key"  # pragma: allowlist secret
 
-    with patch(f"{module}.ssrf_safe_async_get", new_callable=AsyncMock) as request:
+
+@pytest.fixture(params=["chat", "embeddings"])
+def ollama_endpoint(monkeypatch, request, url):
+    monkeypatch.setenv("OLLAMA_API_KEY", OPERATOR_KEY)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    if request.param == "chat":
+        component = ChatOllamaComponent(api_key=OPERATOR_KEY, base_url=url, model_name="fixture")
+        return component, component.build_model, component.get_models, MODULE_CHAT
+    component = OllamaEmbeddingsComponent(api_key=OPERATOR_KEY, base_url=url, model_name="fixture")
+    return component, component.build_embeddings, component.get_model, MODULE_EMBEDDINGS
+
+
+async def _assert_server_key_refused(ollama_endpoint, url):
+    component, build, listing, module = ollama_endpoint
+    with (
+        patch(f"{module}.ssrf_safe_async_get", new_callable=AsyncMock) as request,
+        patch(f"{module}.ssrf_protected_httpx_client_kwargs_for_url") as prepare,
+    ):
         with pytest.raises(ValueError, match="server-provisioned"):
             await component.is_valid_ollama_url(url)
         with pytest.raises(ValueError, match="Could not get model names"):
             await listing(url)
+        with pytest.raises(ValueError, match="server-provisioned"):
+            build()
         request.assert_not_called()
-    with pytest.raises(ValueError, match="server-provisioned"):
+        prepare.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://models.example/v1",
+        "https://ollama.com:8443",
+        "https://ollama.com/other",
+        "http://ollama.com",
+        "https://:empty@models.example",
+    ],
+)
+@pytest.mark.asyncio
+async def test_ollama_checks_key_before_listing_or_building(ollama_endpoint, url):
+    await _assert_server_key_refused(ollama_endpoint, url)
+    component, build, _, module = ollama_endpoint
+    with patch(f"{module}.ssrf_protected_httpx_client_kwargs_for_url") as prepare:
+        for missing in (None, "", "   "):
+            component.api_key = missing
+            with pytest.raises(ValueError, match="server-provisioned"):
+                build()
+        prepare.assert_not_called()
+
+
+def _sdk_clients(build, module):
+    # Let LangChain and Ollama choose the URL and Authorization header for both clients.
+    with (
+        patch(f"{module}.ssrf_protected_httpx_client_kwargs_for_url", return_value=({}, {})) as prepare,
+        patch("httpx.Client") as sync,
+        patch("httpx.AsyncClient") as asynchronous,
+    ):
         build()
+        prepare.assert_called_once()
+        return [client.call_args.kwargs for client in (sync, asynchronous)]
+
+
+@pytest.mark.parametrize("url", ["https://OLLAMA.COM", "https://ollama.com:443/", "HTTPS://OLLAMA.COM/v1"])
+@pytest.mark.asyncio
+async def test_ollama_cloud_root_accepts_server_key(ollama_endpoint, url):
+    component, build, listing, module = ollama_endpoint
+    with (
+        patch(f"{module}.ssrf_safe_async_get", new=AsyncMock(side_effect=_tags)) as get,
+        patch(f"{module}.ssrf_safe_async_post", new=AsyncMock(side_effect=_show)),
+    ):
+        assert await component.is_valid_ollama_url(url)
+        assert await listing(url)
+        assert [call.args[0] for call in get.await_args_list] == ["https://ollama.com/api/tags"] * 2
+
+    for client in _sdk_clients(build, module):
+        assert httpx.URL(client["base_url"]) == httpx.URL("https://ollama.com")
+        assert client["headers"]["authorization"] == f"Bearer {OPERATOR_KEY}"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://guest:fixture@models.example/v1",  # pragma: allowlist secret
+        "https://guest@models.example",
+    ],
+)
+@pytest.mark.asyncio
+async def test_ollama_url_auth_suppresses_only_implicit_key(ollama_endpoint, url):
+    await _assert_server_key_refused(ollama_endpoint, url)
+    component, build, listing, module = ollama_endpoint
     component.api_key = None
-    with pytest.raises(ValueError, match="server-provisioned"):
-        build()
+    with (
+        patch(f"{module}.ssrf_safe_async_get", new=AsyncMock(side_effect=_tags)) as get,
+        patch(f"{module}.ssrf_safe_async_post", new=AsyncMock(side_effect=_show)),
+    ):
+        assert await component.is_valid_ollama_url(url)
+        assert await listing(url)
+        assert all(call.kwargs["headers"] is None for call in get.await_args_list)
+
+    for client in _sdk_clients(build, module):
+        assert httpx.URL(client["base_url"]) == httpx.URL("https://models.example")
+        assert client["headers"]["authorization"].startswith("Basic ")
