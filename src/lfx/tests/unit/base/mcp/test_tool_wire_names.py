@@ -119,23 +119,24 @@ async def test_tool_keeps_colliding_properties_distinct(use_async):
     assert client.calls == [{"_foo": "private", "foo": "public"}]
 
 
-async def test_declared_tool_keys_take_precedence_over_flattened_paths():
+@pytest.mark.parametrize("trace_key", ["trace.user_id", "_trace.user_id", "_trace.userId"])
+async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key):
     schema = {
         "type": "object",
         "properties": {
-            "_trace.id": {"type": "string"},
+            "_trace.user_id": {"type": "string"},
             "status[0]": {"type": "string"},
             "options": {"type": "object", "properties": {"limit": {"type": "integer"}}},
         },
-        "required": ["_trace.id", "status[0]"],
+        "required": ["_trace.user_id", "status[0]"],
     }
     client = AsyncMock(_connected=True)
     client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
     client.run_tool.return_value = CallToolResult(content=[])
     _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
 
-    await tool.ainvoke({"_trace.id": "T135", "status[0]": "paid", "options.limit": 3})
+    await tool.ainvoke({trace_key: "T135", "status[0]": "paid", "options.limit": 3})
 
     client.run_tool.assert_awaited_once_with(
-        "orders", arguments={"_trace.id": "T135", "status[0]": "paid", "options": {"limit": 3}}
+        "orders", arguments={"_trace.user_id": "T135", "status[0]": "paid", "options": {"limit": 3}}
     )
