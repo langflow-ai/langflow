@@ -192,3 +192,40 @@ def test_bedrock_checks_each_credential_before_client_creation(monkeypatch, fiel
     build = component.build_embeddings if kind == "embeddings" else component.build_model
     with pytest.raises(ValueError, match="server-provisioned"):
         build()
+
+
+@pytest.mark.parametrize("region", ["cn-north-1", "cn-northwest-1"])
+def test_bedrock_uses_partition_hostname_for_credentials(monkeypatch, region):
+    from lfx_amazon.credentials import check_bedrock_destination
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    endpoint = f"https://bedrock-runtime.{region}.amazonaws.com.cn"
+    check_bedrock_destination(endpoint, region, None, None, None)
+    with pytest.raises(ValueError, match="server-provisioned"):
+        check_bedrock_destination(endpoint.removesuffix(".cn"), region, None, None, None)
+
+
+@pytest.mark.parametrize("kind", ["chat", "embeddings"])
+def test_bedrock_profile_does_not_use_unrelated_environment_credentials(monkeypatch, kind):
+    from unittest.mock import patch
+
+    from lfx_amazon.components.amazon.amazon_bedrock_embedding import AmazonBedrockEmbeddingsComponent
+    from lfx_amazon.components.amazon.amazon_bedrock_model import AmazonBedrockComponent
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    component = AmazonBedrockComponent() if kind == "chat" else AmazonBedrockEmbeddingsComponent()
+    component.endpoint_url = "https://models.example"
+    component.aws_access_key_id = ""
+    component.aws_secret_access_key = ""
+    component.aws_session_token = ""
+    component.credentials_profile_name = "selected"
+    build = component.build_model if kind == "chat" else component.build_embeddings
+    model = "ChatBedrock" if kind == "chat" else "BedrockEmbeddings"
+    with patch("boto3.Session") as session, patch(f"langchain_aws.{model}"):
+        build()
+        session.assert_called_once_with(profile_name="selected")
+    component.credentials_profile_name = ""
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()

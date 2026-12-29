@@ -221,6 +221,8 @@ def test_operator_token_requires_a_managed_or_approved_host(monkeypatch, field):
     with pytest.raises(ValueError, match="server-provisioned"):
         component.get_api_endpoint()
 
-    component = _component(**{field: PUBLIC_ENDPOINT})
     with ssrf_enabled(allowed_hosts=["db-id-1234.apps.astra.datastax.com"]):
-        assert component.get_api_endpoint() == PUBLIC_ENDPOINT
+        for endpoint in (PUBLIC_ENDPOINT, PUBLIC_ENDPOINT.upper(), f"{PUBLIC_ENDPOINT}:443/"):
+            assert _component(**{field: endpoint}).get_api_endpoint() == endpoint
+        with pytest.raises(ValueError, match="server-provisioned"):
+            _component(**{field: f"{PUBLIC_ENDPOINT}:8443"}).get_api_endpoint()

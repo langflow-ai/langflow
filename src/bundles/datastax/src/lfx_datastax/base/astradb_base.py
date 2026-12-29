@@ -36,7 +36,11 @@ def validate_api_endpoint(api_endpoint: str | None, *, token: str | None = None)
     """
     if api_endpoint:
         # Managed Astra endpoints include the database ID and region.
-        managed = re.fullmatch(r"https://[a-zA-Z0-9-]+\.apps\.astra(?:-dev|-test)?\.datastax\.com/?", api_endpoint)
+        managed = re.fullmatch(
+            r"https://[a-z0-9-]+\.apps\.astra(?:-dev|-test)?\.datastax\.com(?::443)?/?",
+            api_endpoint,
+            flags=re.ASCII | re.IGNORECASE,
+        )
         ensure_credential_endpoint_allowed(token, api_endpoint, default_url=api_endpoint if managed else None)
         validate_connector_url_for_ssrf(api_endpoint)
     return api_endpoint
@@ -435,7 +439,7 @@ class AstraDBBaseComponent(Component):
             return validate_api_endpoint(api_endpoint, token=token)
 
         # Check if the database_name is like a url
-        if database_name and database_name.startswith("https://"):
+        if database_name and database_name.lower().startswith("https://"):
             return validate_api_endpoint(database_name, token=token)
 
         # If the database is not set, nothing we can do.
