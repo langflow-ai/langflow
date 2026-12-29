@@ -6,7 +6,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.helpers.data import safe_convert
 from lfx.inputs.inputs import BoolInput, HandleInput, MessageTextInput, MultilineInput, TabInput
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, restore_missing_strings
 from lfx.schema.message import Message
 from lfx.template.field.base import Output
 
@@ -144,6 +144,7 @@ class ParserComponent(Component):
         lines = []
         if df is not None:
             legacy_rows = None
+            df = restore_missing_strings(df)
             # Preserve column types and keep zero-column rows by iterating with the index.
             for position, row in enumerate(df.itertuples(name=None)):
                 values = dict(zip(df.columns, row[1:], strict=True))

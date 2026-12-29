@@ -18,6 +18,7 @@ from lfx.inputs import SortableListInput
 from lfx.inputs.inputs import DataFrameInput
 from lfx.io import BoolInput, DropdownInput, SecretStrInput, StrInput
 from lfx.schema import Data, DataFrame, Message
+from lfx.schema.dataframe import restore_missing_strings
 from lfx.services.deps import get_settings_service, get_storage_service, session_scope
 from lfx.template.field.base import Output
 from lfx.utils.end_user_storage import end_user_folder_segment, record_end_user_folder
@@ -585,7 +586,7 @@ class SaveToFileComponent(Component):
             else:
                 dataframe.to_json(path, orient="records", indent=2)
         elif fmt == "markdown":
-            content = dataframe.to_markdown(index=False)
+            content = restore_missing_strings(dataframe).to_markdown(index=False) or ""
             if should_append:
                 path.write_text(path.read_text(encoding="utf-8") + "\n\n" + content, encoding="utf-8")
             else:
@@ -635,7 +636,7 @@ class SaveToFileComponent(Component):
                 content = orjson.dumps(new_data, option=orjson.OPT_INDENT_2).decode("utf-8")
                 path.write_text(content, encoding="utf-8")
         elif fmt == "markdown":
-            content = pd.DataFrame(data.data).to_markdown(index=False)
+            content = restore_missing_strings(pd.DataFrame(data.data)).to_markdown(index=False) or ""
             if should_append:
                 path.write_text(path.read_text(encoding="utf-8") + "\n\n" + content, encoding="utf-8")
             else:

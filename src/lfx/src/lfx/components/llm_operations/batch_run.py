@@ -29,7 +29,7 @@ from lfx.io import (
     StrInput,
 )
 from lfx.log.logger import logger
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, column_to_text, dataframe_to_records
 from lfx.schema.token_usage import accumulate_usage, extract_usage_from_message
 from lfx.services.tracing.base import callback_invocation_scope
 
@@ -392,11 +392,9 @@ class BatchRunComponent(Component):
             # Determine text input for each row
             input_format = "column" if col_name else "toml"
             if col_name:
-                user_texts = df[col_name].astype(str).tolist()
+                user_texts = column_to_text(df[col_name]).tolist()
             else:
-                user_texts = [
-                    self._format_row_as_toml(cast("dict[str, Any]", row)) for row in df.to_dict(orient="records")
-                ]
+                user_texts = [self._format_row_as_toml(cast("dict[str, Any]", row)) for row in dataframe_to_records(df)]
 
             total_rows = len(user_texts)
             await logger.ainfo(f"Processing {total_rows} rows with batch run")
@@ -439,7 +437,7 @@ class BatchRunComponent(Component):
             # Build the final data with enhanced metadata
             rows: list[dict[str, Any]] = []
             for idx, (original_row, response) in enumerate(
-                zip(df.to_dict(orient="records"), responses_with_idx, strict=False)
+                zip(dataframe_to_records(df), responses_with_idx, strict=False)
             ):
                 response_msg = response[1]
                 self._token_usage = accumulate_usage(self._token_usage, extract_usage_from_message(response_msg))

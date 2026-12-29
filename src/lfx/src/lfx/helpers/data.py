@@ -7,7 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from langchain_core.documents import Document
 
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, restore_missing_strings
 from lfx.schema.message import Message
 from lfx.serialization.constants import NUMPY_ENCODERS
 from lfx.utils.format_security import format_template
@@ -69,7 +69,7 @@ def safe_convert(data: Any, *, clean_data: bool = False) -> str:
             processed_data = data.replace(r"\|", r"\\|", regex=True)
 
             # Preserve integer cells when pandas exposes mixed numeric rows to tabulate.
-            return processed_data.astype(object).to_markdown(index=False)
+            return restore_missing_strings(processed_data).astype(object).to_markdown(index=False) or ""
 
         return clean_string(str(data))
     except (ValueError, TypeError, AttributeError) as e:
