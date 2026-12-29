@@ -905,6 +905,11 @@ def _build_dangerous_members() -> tuple[dict[str, set[str]], dict[str, set[str]]
 
 
 _DANGEROUS_CALL_MEMBERS, _DANGEROUS_READ_MEMBERS = _build_dangerous_members()
+# os.__all__ omits these private helpers. Keep them restricted for explicit imports and calls.
+_WILDCARD_CALL_MEMBERS = {
+    **_DANGEROUS_CALL_MEMBERS,
+    "os": _DANGEROUS_CALL_MEMBERS["os"] - {"_execvpe", "_spawnvef"},
+}
 
 # Importing arbitrary packages to inspect ``__all__`` would execute code during
 # the scan. These are verified star exports from packages with nested sinks;
@@ -1778,9 +1783,9 @@ class _SecurityChecker(ast.NodeVisitor):
                 # wildcard import from any module absent from the call table
                 # (``from typing import *``) crashed the scan out to the caller.
                 for name in (
-                    _DANGEROUS_CALL_MEMBERS.get(root_module, set())
+                    _WILDCARD_CALL_MEMBERS.get(root_module, set())
                     | _DANGEROUS_READ_MEMBERS.get(root_module, set())
-                    | _DANGEROUS_CALL_MEMBERS.get(node.module, set())
+                    | _WILDCARD_CALL_MEMBERS.get(node.module, set())
                     | _DANGEROUS_READ_MEMBERS.get(node.module, set())
                 ):
                     self._bind_name(name, frozenset({f"{node.module}.{name}"}))
@@ -2501,7 +2506,7 @@ class _SecurityChecker(ast.NodeVisitor):
         if name in self.shadowed_aliases:
             return
         for mod in self.wildcard_modules:
-            if name in _DANGEROUS_CALL_MEMBERS.get(mod, ()):
+            if name in _WILDCARD_CALL_MEMBERS.get(mod, ()):
                 self.violations.append(f"Use of '{name}()' (via 'from {mod} import *') is forbidden in components")
                 return
 
