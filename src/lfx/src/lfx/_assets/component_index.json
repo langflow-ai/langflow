@@ -28668,20 +28668,16 @@
           "icon": "braces",
           "legacy": true,
           "metadata": {
-            "code_hash": "a6bdaf495cf9",
+            "code_hash": "32cbbd6218fd",
             "component_class_name": "ParseDataFrameComponent",
             "dependencies": {
               "dependencies": [
-                {
-                  "name": "pandas",
-                  "version": "2.3.3"
-                },
                 {
                   "name": "lfx",
                   "version": null
                 }
               ],
-              "total_dependencies": 2
+              "total_dependencies": 1
             },
             "module": "lfx.components.processing.parse_dataframe.ParseDataFrameComponent"
           },
@@ -28727,7 +28723,7 @@
               "show": true,
               "title_case": false,
               "type": "code",
-              "value": "import pandas as pd\n\nfrom lfx.custom.custom_component.component import Component\nfrom lfx.io import DataFrameInput, MultilineInput, Output, StrInput\nfrom lfx.schema.dataframe import restore_missing_strings\nfrom lfx.schema.message import Message\nfrom lfx.utils.format_security import format_template\n\n\nclass ParseDataFrameComponent(Component):\n    display_name = \"Parse DataFrame\"\n    description = (\n        \"Convert a DataFrame into plain text following a specified template. \"\n        \"Each column in the DataFrame is treated as a possible template key, e.g. {col_name}.\"\n    )\n    icon = \"braces\"\n    name = \"ParseDataFrame\"\n    legacy = True\n    replacement = [\"processing.Operations\", \"processing.TypeConverterComponent\"]\n\n    inputs = [\n        DataFrameInput(name=\"df\", display_name=\"Table\", info=\"The DataFrame to convert to text rows.\"),\n        MultilineInput(\n            name=\"template\",\n            display_name=\"Template\",\n            info=(\n                \"The template for formatting each row. \"\n                \"Use placeholders matching column names in the DataFrame, for example '{col1}', '{col2}'.\"\n            ),\n            value=\"{text}\",\n        ),\n        StrInput(\n            name=\"sep\",\n            display_name=\"Separator\",\n            advanced=True,\n            value=\"\\n\",\n            info=\"String that joins all row texts when building the single Text output.\",\n        ),\n    ]\n\n    outputs = [\n        Output(\n            display_name=\"Text\",\n            name=\"text\",\n            info=\"All rows combined into a single text, each row formatted by the template and separated by `sep`.\",\n            method=\"parse_data\",\n        ),\n    ]\n\n    def _clean_args(self):\n        dataframe = self.df\n        template = self.template or \"{text}\"\n        sep = self.sep or \"\\n\"\n        return dataframe, template, sep\n\n    def parse_data(self) -> Message:\n        \"\"\"Converts each row of the DataFrame into a formatted string using the template.\n\n        then joins them with `sep`. Returns a single combined string as a Message.\n        \"\"\"\n        dataframe, template, sep = self._clean_args()\n\n        lines = []\n        # For each row in the DataFrame, build a dict and format\n        dataframe = restore_missing_strings(dataframe)\n        rows = dataframe.to_numpy()\n        for row in rows:\n            # iterrows would infer a string dtype for the row in pandas 3 and turn None into NaN again.\n            row_dict = pd.Series(row, index=dataframe.columns, dtype=rows.dtype).to_dict()\n            text_line = format_template(template, row_dict)  # e.g. template=\"{text}\", row_dict={\"text\": \"Hello\"}\n            lines.append(text_line)\n\n        # Join all lines with the provided separator\n        result_string = sep.join(lines)\n        self.status = result_string  # store in self.status for UI logs\n        return Message(text=result_string)\n"
+              "value": "from lfx.custom.custom_component.component import Component\nfrom lfx.io import DataFrameInput, MultilineInput, Output, StrInput\nfrom lfx.schema.dataframe import iter_row_dicts\nfrom lfx.schema.message import Message\nfrom lfx.utils.format_security import format_template\n\n\nclass ParseDataFrameComponent(Component):\n    display_name = \"Parse DataFrame\"\n    description = (\n        \"Convert a DataFrame into plain text following a specified template. \"\n        \"Each column in the DataFrame is treated as a possible template key, e.g. {col_name}.\"\n    )\n    icon = \"braces\"\n    name = \"ParseDataFrame\"\n    legacy = True\n    replacement = [\"processing.Operations\", \"processing.TypeConverterComponent\"]\n\n    inputs = [\n        DataFrameInput(name=\"df\", display_name=\"Table\", info=\"The DataFrame to convert to text rows.\"),\n        MultilineInput(\n            name=\"template\",\n            display_name=\"Template\",\n            info=(\n                \"The template for formatting each row. \"\n                \"Use placeholders matching column names in the DataFrame, for example '{col1}', '{col2}'.\"\n            ),\n            value=\"{text}\",\n        ),\n        StrInput(\n            name=\"sep\",\n            display_name=\"Separator\",\n            advanced=True,\n            value=\"\\n\",\n            info=\"String that joins all row texts when building the single Text output.\",\n        ),\n    ]\n\n    outputs = [\n        Output(\n            display_name=\"Text\",\n            name=\"text\",\n            info=\"All rows combined into a single text, each row formatted by the template and separated by `sep`.\",\n            method=\"parse_data\",\n        ),\n    ]\n\n    def _clean_args(self):\n        dataframe = self.df\n        template = self.template or \"{text}\"\n        sep = self.sep or \"\\n\"\n        return dataframe, template, sep\n\n    def parse_data(self) -> Message:\n        \"\"\"Converts each row of the DataFrame into a formatted string using the template.\n\n        then joins them with `sep`. Returns a single combined string as a Message.\n        \"\"\"\n        dataframe, template, sep = self._clean_args()\n\n        lines = []\n        # For each row in the DataFrame, build a dict and format\n        for row_dict in iter_row_dicts(dataframe):\n            text_line = format_template(template, row_dict)  # e.g. template=\"{text}\", row_dict={\"text\": \"Hello\"}\n            lines.append(text_line)\n\n        # Join all lines with the provided separator\n        result_string = sep.join(lines)\n        self.status = result_string  # store in self.status for UI logs\n        return Message(text=result_string)\n"
             },
             "df": {
               "_input_type": "DataFrameInput",
@@ -34569,6 +34565,6 @@
     "num_components": 132,
     "num_modules": 17
   },
-  "sha256": "60983d40d960d22c9655d239aefb69ec76a6c4b8617b7c603860cbc6c042f7b2",
+  "sha256": "95409ce8560d73cc71e56f28c7725f2eb4876c1fc2c9c684f91d6763a280d9a3",
   "version": "1.15.0"
 }

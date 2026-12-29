@@ -4,6 +4,7 @@ This module provides the Table class (formerly DataFrame) as the base type for t
 DataFrame is maintained as an alias for backwards compatibility.
 """
 
+from collections.abc import Iterator
 from typing import TYPE_CHECKING, cast
 
 import pandas as pd
@@ -26,7 +27,8 @@ def _missing_to_none(df: pd.DataFrame, positions: list[int]) -> pd.DataFrame:
     incomplete = [idx for idx in positions if df.iloc[:, idx].isna().any()]
     if not incomplete:
         return df
-    result = df.copy()
+    # A Table copies itself through its own constructor, which loses the rows on pandas before 2.2.
+    result = pd.DataFrame(df, copy=True)
     for idx in incomplete:
         col = result.iloc[:, idx]
         result.isetitem(idx, col.astype(object).where(col.notna(), None))
@@ -47,6 +49,17 @@ def restore_missing_strings(df: pd.DataFrame) -> pd.DataFrame:
     returned as is when there is nothing to restore, which is always the case for frames that pandas 2 infers.
     """
     return _missing_to_none(df, [idx for idx, dtype in enumerate(df.dtypes) if _is_nan_string_dtype(dtype)])
+
+
+def iter_row_dicts(df: pd.DataFrame) -> Iterator[dict]:
+    """Yield each row as ``iterrows`` does, but keep None in the text cells.
+
+    pandas 3 also infers a string dtype for a row of text, which turns None into NaN again. The cells of such a
+    row are used as they are. Other rows keep the ``iterrows`` conversion, for example to ``Timedelta``.
+    """
+    df = restore_missing_strings(df)
+    for cells, (_, row) in zip(df.to_numpy(), df.iterrows(), strict=True):
+        yield dict(zip(df.columns, cells, strict=True)) if _is_nan_string_dtype(row.dtype) else row.to_dict()
 
 
 def column_to_text(column: pd.Series) -> pd.Series:

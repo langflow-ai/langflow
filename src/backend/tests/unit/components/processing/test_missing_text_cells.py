@@ -1,5 +1,6 @@
 """Missing text cells must read the same whether pandas infers object (2.x) or string (3.x) columns."""
 
+import datetime
 import json
 from types import SimpleNamespace
 
@@ -56,6 +57,14 @@ def test_restore_missing_strings_handles_duplicate_column_names():
     frame = DataFrame(pd.DataFrame([["a", None], [None, "b"]], columns=["note", "note"]))
 
     assert restore_missing_strings(frame).to_numpy().tolist() == [["a", None], [None, "b"]]
+
+
+def test_records_keep_none_for_nullable_string_column():
+    from lfx.schema.dataframe import dataframe_to_records
+
+    frame = DataFrame({"note": pd.Series(["a", None], dtype="string")})
+
+    assert dataframe_to_records(frame) == [{"note": "a"}, {"note": None}]
 
 
 def test_restore_missing_strings_returns_complete_frame_unchanged():
@@ -120,6 +129,16 @@ def test_parsers_format_missing_text_as_none(table):
 
     assert parsed.text == "Ann:vip|Bob:None"
     assert legacy.text == "Ann:vip|Bob:None"
+
+
+def test_parse_dataframe_keeps_duration_and_mixed_row_formatting():
+    durations = DataFrame({"duration": pd.Series([datetime.timedelta(days=2)], dtype=object)})
+    mixed = DataFrame({"name": ["Ann", "Bob"], "note": ["vip", None], "score": [0.5, None]})
+
+    assert ParseDataFrameComponent(df=durations, template="{duration}", sep="|").parse_data().text == "2 days 00:00:00"
+    assert ParseDataFrameComponent(df=mixed, template="{name}:{note}:{score}", sep="|").parse_data().text == (
+        "Ann:vip:0.5|Bob:None:nan"
+    )
 
 
 def test_parse_dataframe_keeps_numeric_and_datetime_formatting():

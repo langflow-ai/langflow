@@ -1,8 +1,6 @@
-import pandas as pd
-
 from lfx.custom.custom_component.component import Component
 from lfx.io import DataFrameInput, MultilineInput, Output, StrInput
-from lfx.schema.dataframe import restore_missing_strings
+from lfx.schema.dataframe import iter_row_dicts
 from lfx.schema.message import Message
 from lfx.utils.format_security import format_template
 
@@ -62,11 +60,7 @@ class ParseDataFrameComponent(Component):
 
         lines = []
         # For each row in the DataFrame, build a dict and format
-        dataframe = restore_missing_strings(dataframe)
-        rows = dataframe.to_numpy()
-        for row in rows:
-            # iterrows would infer a string dtype for the row in pandas 3 and turn None into NaN again.
-            row_dict = pd.Series(row, index=dataframe.columns, dtype=rows.dtype).to_dict()
+        for row_dict in iter_row_dicts(dataframe):
             text_line = format_template(template, row_dict)  # e.g. template="{text}", row_dict={"text": "Hello"}
             lines.append(text_line)
 
