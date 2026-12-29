@@ -1247,7 +1247,15 @@ def test_runtime_denies_blocked_model_before_credential_resolution(monkeypatch):
     assert credential_lookup_called is False
 
 
-def test_embedding_runtime_denies_blocked_model_before_credential_resolution(monkeypatch):
+@pytest.mark.parametrize(
+    ("selection", "kwargs"),
+    [
+        ("embed-blocked", {}),
+        ("allowed", {"model": "embed-blocked"}),
+        ("allowed", {"extra_body": {"model": "embed-blocked"}}),
+    ],
+)
+def test_embedding_runtime_denies_blocked_model_before_credential_resolution(monkeypatch, selection, kwargs):
     credential_lookup_called = False
 
     def _credential_lookup(*_args, **_kwargs):
@@ -1259,7 +1267,8 @@ def test_embedding_runtime_denies_blocked_model_before_credential_resolution(mon
 
     with pytest.raises(ModelProviderPolicyError) as exc_info:
         get_embeddings(
-            [{"name": "embed-blocked", "provider": "OpenAI", "metadata": {}}],
+            [{"name": selection, "provider": "OpenAI", "metadata": {}}],
+            model_kwargs=kwargs,
             user_id="user-1",
             provider_policy=_snapshot_with_blocked("openai::embeddings::embed-blocked"),
         )

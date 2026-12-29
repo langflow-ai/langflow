@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from langchain_classic.callbacks.base import BaseCallbackHandler
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration
 from lfx.base.models.llm_callback_utils import detect_provider_from_model, extract_llm_model_name
 
 if TYPE_CHECKING:
@@ -183,6 +185,13 @@ class NativeCallbackHandler(BaseCallbackHandler):
         formatted_messages = [
             [{"type": m.type, "content": m.content} for m in message_list] for message_list in messages
         ]
+        # The tool calls whose results the model gets. on_llm_end needs them.
+        self._spans[run_id].setdefault("tool_results", set()).update(
+            (self.component_span_id, m.tool_call_id)
+            for message_list in messages
+            for m in message_list
+            if isinstance(m, ToolMessage)
+        )
 
         self.tracer.add_langchain_span(
             span_id=span_id,
@@ -208,6 +217,10 @@ class NativeCallbackHandler(BaseCallbackHandler):
 
         prompt_tokens, completion_tokens, total_tokens = self._extract_token_usage(response)
         outputs = self._extract_generations(response)
+        match response.generations:
+            # An agent's final answer is a text without a tool call. A broken tool call isn't an answer either.
+            case [[ChatGeneration(text=text, message=AIMessage(tool_calls=[], invalid_tool_calls=[]))]] if text.strip():
+                self.tracer.answered_tool_calls.update(self._spans.get(run_id, {}).get("tool_results", ()))
 
         self.tracer.end_langchain_span(
             span_id=span_id,
@@ -324,10 +337,12 @@ class NativeCallbackHandler(BaseCallbackHandler):
         tags: list[str] | None = None,  # noqa: ARG002
         metadata: dict[str, Any] | None = None,  # noqa: ARG002
         inputs: dict[str, Any] | None = None,
+        tool_call_id: str | None = None,
         **kwargs: Any,  # noqa: ARG002
     ) -> None:
         """Called when tool starts running."""
         span_id = self._get_span_id(run_id)
+        self.tracer.tool_calls.setdefault(str(span_id), set()).add((self.component_span_id, tool_call_id))
         name = self._extract_name(serialized, "Tool")
 
         self.tracer.add_langchain_span(
@@ -350,8 +365,8 @@ class NativeCallbackHandler(BaseCallbackHandler):
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
         # A tool built with handle_tool_error reports its failure here, as a ToolMessage with status "error".
-        failed = getattr(output, "status", None) == "error"
-        error = str(getattr(output, "content", "") or "Tool error") if failed else None
+        failed = isinstance(output, ToolMessage) and output.status == "error"
+        error = str(output.content or "Tool error") if failed else None
 
         self.tracer.end_langchain_span(
             span_id=span_id,
