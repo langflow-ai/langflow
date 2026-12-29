@@ -305,14 +305,11 @@ def get_component_instance(
     *,
     class_name: str | None = None,
 ):
-    """Returns an instance of a custom component, evaluating its code if necessary.
+    """Create a new instance from the component's source code.
 
-    If the input is already an instance of `Component` or `CustomComponent`, it is returned directly.
-    Otherwise, the function evaluates the component's code to create and return an instance. Raises an
-    HTTP 400 error if the code is missing, invalid, or instantiation fails.
+    Missing or non-string source raises an HTTP 400 error. Evaluation errors
+    propagate unchanged to the caller.
     """
-    # Fast path: avoid repeated str comparisons
-
     code = custom_component._code
     if not isinstance(code, str):
         # Only two failure cases: None, or other non-str
@@ -321,20 +318,11 @@ def get_component_instance(
         logger.error(msg)
         raise HTTPException(status_code=400, detail={"error": msg})
 
-    # Only now, try to process expensive exception/log traceback only *if needed*
     try:
         custom_class = eval_custom_component_code(code, class_name=class_name)
-    except Exception as exc:
-        # Only generate traceback if an error occurs (save time on success)
-        tb = traceback.format_exc()
-        logger.error("Error while evaluating custom component code\n%s", tb)
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "Invalid type conversion. Please check your code and try again.",
-                "traceback": tb,
-            },
-        ) from exc
+    except Exception:
+        logger.exception("Error while evaluating custom component code")
+        raise
 
     try:
         return custom_class(_user_id=user_id, _code=code)
