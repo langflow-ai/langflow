@@ -916,14 +916,18 @@ def _compose_embedding_kwargs(
     elif embedding_class_name == "OpenAIEmbeddings":
         # Check the final URL after component overrides and registered provider settings.
         endpoint = _to_str(kwargs.get("base_url") or kwargs.get("openai_api_base"))
-        endpoint = endpoint or os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL")
+        default_url = model_provider_metadata.get(provider, {}).get("base_url") or OPENAI_DEFAULT_BASE_URL
+        endpoint = endpoint or _env_if_allowed("OPENAI_API_BASE") or _env_if_allowed("OPENAI_BASE_URL")
+        if not endpoint and is_env_fallback_disabled():
+            # An omitted base URL lets the SDK read the process environment on its own.
+            endpoint = default_url
         if endpoint:
             connection_url_param = "openai_api_base" if "openai_api_base" in kwargs else "base_url"
             kwargs[connection_url_param] = endpoint
         ensure_credential_endpoint_allowed(
             kwargs.get("api_key", kwargs.get("openai_api_key")),
             endpoint,
-            default_url=model_provider_metadata.get(provider, {}).get("base_url") or OPENAI_DEFAULT_BASE_URL,
+            default_url=default_url,
             sdk_env_fallback="OPENAI_API_KEY",
         )
     elif embedding_class_name == "WatsonxEmbeddings" and kwargs.get("url"):
@@ -1080,14 +1084,6 @@ def get_embeddings(
     provider_policy.require(provider)
     if isinstance(model_name, str) and model_name:
         provider_policy.require_model(provider, model_name, model_type="embeddings")
-    # Check the identities the SDK can put in the request as well as the selection.
-    if isinstance(model_kwargs, Mapping):
-        for overrides in (model_kwargs, model_kwargs.get("extra_body")):
-            if isinstance(overrides, Mapping):
-                for key in ("model", "model_name", "model_id"):
-                    override = overrides.get(key)
-                    if isinstance(override, str) and override:
-                        provider_policy.require_model(provider, override, model_type="embeddings")
 
     # Resolve helpers through the patchable package namespace only after the
     # provider has been authorized for runtime use.
@@ -1098,6 +1094,20 @@ def get_embeddings(
     canonical_provider = provider_name_for_id(provider_id)
     provider_is_known = canonical_provider is not None
     provider = canonical_provider or provider
+
+    param_mapping = (
+        EMBEDDING_PARAM_MAPPINGS.get(provider, {})
+        if provider_is_known
+        else (metadata or {}).get("param_mapping") or EMBEDDING_PARAM_MAPPINGS.get(provider, {})
+    )
+    # Check the identities the SDK can put in the request as well as the selection.
+    if "model_kwargs" in param_mapping and isinstance(model_kwargs, Mapping):
+        for overrides in (model_kwargs, model_kwargs.get("extra_body")):
+            if isinstance(overrides, Mapping):
+                for key in ("model", "model_name", "model_id"):
+                    override = overrides.get(key)
+                    if isinstance(override, str) and override:
+                        provider_policy.require_model(provider, override, model_type="embeddings")
 
     # --- resolve API key for the selected provider ---------------------------
     api_key = unified_models_module.get_api_key_for_provider(user_id, provider, api_key)
@@ -1155,11 +1165,6 @@ def get_embeddings(
             )
             raise ValueError(msg)
         unified_models_module.get_embedding_class(embedding_class_name)
-        param_mapping = (
-            EMBEDDING_PARAM_MAPPINGS.get(provider, {})
-            if provider_is_known
-            else metadata.get("param_mapping") or EMBEDDING_PARAM_MAPPINGS.get(provider, {})
-        )
         if not param_mapping:
             msg = (
                 f"Parameter mapping not found in metadata for model '{model_name}' (provider: {provider}). "
