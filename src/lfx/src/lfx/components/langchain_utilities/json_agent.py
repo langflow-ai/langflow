@@ -1,6 +1,6 @@
 import contextlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 import yaml
@@ -37,7 +37,7 @@ class JsonAgentComponent(LCAgentComponent):
     ]
 
     @contextlib.contextmanager
-    def _get_local_path(self) -> Iterator[Path]:
+    def _get_local_path(self) -> Generator[Path]:
         """Keep a downloaded file alive only while LangChain reads it."""
         file_path = self.path
         settings = get_settings_service().settings
