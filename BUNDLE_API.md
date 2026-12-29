@@ -224,6 +224,10 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Extension reload access (2026-12-29).** Reloading a bundle affects every
+  user on the server. When reload is enabled, the HTTP endpoint now requires
+  an active superuser. Disabled servers still return 404.
+
 - **pandas 3 `StringDtype` and `UNDEFINED` output guards (2026-12-17).**
   `TableInput.validate_value()` now normalizes missing pandas 3 `StringDtype`
   cells to `None` when serializing table rows to lists of dictionaries, matching
