@@ -1,6 +1,8 @@
 import contextlib
 import csv
+import errno
 import json
+import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
@@ -443,6 +445,74 @@ class TestSaveToFileComponent(ComponentTestBaseWithoutClient):
         key = mock_s3.upload_file.call_args[0][2]
         assert key == f"files/{user_id}/report.txt"
         assert "my-bucket" in result.text
+
+    @staticmethod
+    async def _cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location):
+        create_temp_file = tempfile.NamedTemporaryFile
+
+        def create_on_full_disk(*args, **kwargs):
+            temp_file = create_temp_file(*args, dir=tmp_path, **kwargs)
+            write = temp_file.write
+
+            def write_part(content):
+                write(content[:10])
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            temp_file.write = write_part
+            return temp_file
+
+        monkeypatch.setattr(tempfile, "NamedTemporaryFile", create_on_full_disk)
+        component = component_class()
+        component.set_attributes(
+            {
+                "input": Message(text="private content"),
+                "file_name": "report",
+                "aws_format": "txt",
+                "gdrive_format": "txt",
+                "storage_location": [{"name": location}],
+                "aws_access_key_id": "test-access-key",  # pragma: allowlist secret
+                "aws_secret_access_key": "test-secret-key",  # pragma: allowlist secret
+                "bucket_name": "my-bucket",
+                "service_account_key": "test-service-account",  # pragma: allowlist secret
+                "folder_id": "my-folder",
+            }
+        )
+
+        with (
+            patch("boto3.client"),
+            patch(
+                "lfx.base.data.cloud_storage_utils.create_google_drive_service",
+                return_value=(MagicMock(), MagicMock()),
+            ),
+            pytest.raises(OSError, match="No space left on device"),
+        ):
+            await component.save_to_file()
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_googleapiclient")
+    @pytest.mark.parametrize("location", ["AWS", "Google Drive"])
+    async def test_cloud_save_removes_the_temp_file_when_writing_it_fails(
+        self, component_class, monkeypatch, tmp_path, location
+    ):
+        """A full disk must not leave part of the content, which also keeps the disk full."""
+        await self._cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location)
+
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("fake_googleapiclient")
+    @pytest.mark.parametrize("location", ["AWS", "Google Drive"])
+    async def test_cloud_save_keeps_the_write_error_when_the_temp_file_cannot_be_deleted(
+        self, component_class, monkeypatch, tmp_path, location
+    ):
+        """The user must see why the save failed, and the log must name the file that is left."""
+        monkeypatch.setattr(Path, "unlink", MagicMock(side_effect=PermissionError("denied")))
+
+        with patch("lfx.components.files_and_knowledge.save_file.logger") as mock_logger:
+            await self._cloud_save_on_full_disk(component_class, monkeypatch, tmp_path, location)
+
+        mock_logger.warning.assert_called_once()
+        assert str(next(tmp_path.iterdir())) in mock_logger.warning.call_args.args
 
     @pytest.mark.asyncio
     async def test_save_message_to_html(self, component_class):
