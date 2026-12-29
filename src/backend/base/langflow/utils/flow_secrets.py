@@ -152,9 +152,13 @@ def strip_public_flow_values(flow_data: dict | None) -> dict | None:
                 field["value"] = None
             elif isinstance(value, dict):
                 field["value"] = dict.fromkeys(value)
-            elif isinstance(value, list) and all(isinstance(row, dict) and "value" in row for row in value):
+            elif isinstance(value, list) and all(isinstance(row, dict) for row in value):
                 for row in value:
-                    row["value"] = None
+                    if "value" in row and row.keys() & {"key", "name", "header"}:
+                        row["value"] = None
+                    else:
+                        # A list-valued DictInput also saves one mapping per header.
+                        row.update(dict.fromkeys(row))
             else:
                 field["value"] = None
     return public_data

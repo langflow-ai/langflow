@@ -187,6 +187,7 @@ def test_public_headers_in_grouped_nodes_are_detached_from_stored_values():
 
     public = strip_public_flow_values(data)
 
+    assert public is not None
     inner = public["nodes"][0]["data"]["node"]["flow"]["data"]
     fields = inner["nodes"][0]["data"]["node"]["template"]
     assert fields["headers"]["value"] == [{"key": "X-Workspace", "value": None}]
@@ -194,6 +195,27 @@ def test_public_headers_in_grouped_nodes_are_detached_from_stored_values():
     assert fields["default_headers"]["value"] is None
     assert fields["curl_input"]["value"] is None
     assert template["headers"]["value"][0]["value"] == "internal"
+
+
+def test_public_mcp_headers_keep_the_names_from_each_mapping():
+    rows = [{"X-Tenant": "acme"}, {"X-Region": "east"}]
+    template = {"mcp_server": {"value": {"name": "example"}}, "headers": {"type": "dict", "value": rows}}
+    data = {"nodes": [{"data": {"node": {"template": template}}}]}
+
+    public = strip_public_flow_values(data)
+
+    assert public is not None
+    fields = public["nodes"][0]["data"]["node"]["template"]
+    assert fields["headers"]["value"] == [{"X-Tenant": None}, {"X-Region": None}]
+    assert rows == [{"X-Tenant": "acme"}, {"X-Region": "east"}]
+
+
+def test_public_flow_without_nodes_keeps_its_shape():
+    assert strip_public_flow_values(None) is None
+    data = {"nodes": None}
+    public = strip_public_flow_values(data)
+    assert public == data
+    assert public is not data
 
 
 def test_strip_secret_field_values_does_not_mutate_input():
