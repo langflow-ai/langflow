@@ -32,7 +32,7 @@ from lfx.schema import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
-from lfx.utils.jq_security import validate_jq_program
+from lfx.utils.jq_security import restricted_jq_program, validate_jq_program
 
 from tests.base import ComponentTestBaseWithoutClient
 
@@ -1032,7 +1032,6 @@ class TestJqGuardLibjqConformance:
     def test_allowed_programs_compile_and_read_only_their_input(self, program, monkeypatch):
         import jq
 
-        validate_jq_program(program)
         monkeypatch.setenv("LF_JQ_CANARY_2550", "canary-value")
         document = {
             "a": 1,
@@ -1045,7 +1044,16 @@ class TestJqGuardLibjqConformance:
         }
         # Compiles under real libjq, and its output carries nothing from the
         # process environment.
-        assert "canary-value" not in str(jq.compile(program).input(document).all())
+        assert "canary-value" not in str(jq.compile(restricted_jq_program(program)).input(document).all())
+
+    def test_compiler_isolates_environment_even_without_scanner(self, monkeypatch):
+        import jq
+
+        monkeypatch.setattr("lfx.utils.jq_security.validate_jq_program", lambda _: None)
+        assert jq.compile(restricted_jq_program("$ENV | length")).input({}).first() == 0
+        for builtin in ("env", "input", "inputs", "modulemeta"):
+            with pytest.raises(ValueError, match="not allowed"):
+                jq.compile(restricted_jq_program(builtin)).input({}).all()
 
     @pytest.mark.parametrize("program", REJECTED)
     def test_rejected_programs_really_reach_the_environment(self, program, monkeypatch):
