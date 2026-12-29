@@ -43,14 +43,34 @@ class CalculatorToolComponent(LCToolComponent):
             args_schema=self.CalculatorToolSchema,
         )
 
+    # Bound every intermediate value as well as the work of a single power.
+    _MAX_INTEGER_BITS = 4096
+    _MAX_EXPRESSION_LENGTH = 4096
+
+    def _check_size(self, value):
+        if isinstance(value, int) and value.bit_length() > self._MAX_INTEGER_BITS:
+            msg = "Integer exceeds the calculator size limit."
+            raise ValueError(msg)
+        return value
+
     def _eval_expr(self, node):
         # ast.Num was removed in Python 3.14; ast.Constant covers numeric literals since 3.8.
         if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
-            return node.value
+            return self._check_size(node.value)
         if isinstance(node, ast.BinOp):
             left_val = self._eval_expr(node.left)
             right_val = self._eval_expr(node.right)
-            return self.operators[type(node.op)](left_val, right_val)
+            # Check a lower bound before allocating an integer power.
+            if (
+                isinstance(node.op, ast.Pow)
+                and isinstance(left_val, int)
+                and isinstance(right_val, int)
+                and right_val > 0
+                and (left_val.bit_length() - 1) * right_val >= self._MAX_INTEGER_BITS
+            ):
+                msg = "Power exceeds the calculator size limit."
+                raise ValueError(msg)
+            return self._check_size(self.operators[type(node.op)](left_val, right_val))
         if isinstance(node, ast.UnaryOp):
             operand_val = self._eval_expr(node.operand)
             return self.operators[type(node.op)](operand_val)
@@ -71,7 +91,9 @@ class CalculatorToolComponent(LCToolComponent):
 
     def _evaluate_expression(self, expression: str) -> list[Data]:
         try:
-            # Parse the expression and evaluate the safe arithmetic AST.
+            if len(expression) > self._MAX_EXPRESSION_LENGTH:
+                msg = "Expression exceeds the calculator size limit."
+                raise ValueError(msg)
             tree = ast.parse(expression, mode="eval")
             result = self._eval_expr(tree.body)
 
@@ -81,7 +103,7 @@ class CalculatorToolComponent(LCToolComponent):
             self.status = formatted_result
             return [Data(data={"result": formatted_result})]
 
-        except (SyntaxError, TypeError, KeyError) as e:
+        except (SyntaxError, TypeError, KeyError, ValueError) as e:
             error_message = f"Invalid expression: {e}"
             self.status = error_message
             return [Data(data={"error": error_message, "input": expression})]
