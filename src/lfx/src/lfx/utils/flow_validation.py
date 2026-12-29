@@ -44,6 +44,8 @@ CODE_EXECUTION_COMPONENT_TYPES: frozenset[str] = frozenset(
         "CodeActAgentSmolagents",  # smolagents CodeAgent executes model-generated code
         "Cuga",  # CUGA agent executes model-generated Python via its built-in executor
         "LambdaFilterComponent",
+        "LLMMathChain",
+        "LLMMathChainComponent",
         "OpenDsStar Agent",
         "OpenDsStarAgent",  # OpenDsStar data-science agent executes model-generated Python
         "Policies",  # ToolGuard loads Python from generated CodeInput fields
