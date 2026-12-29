@@ -6,12 +6,15 @@ request body, headers and error handling of the client.
 
 from __future__ import annotations
 
+import asyncio
+import time
 from typing import Any
 from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
 from lfx.custom.custom_component.component import Component
+from lfx.schema.data import Data
 from lfx_bundles.automatio import automatio_task
 from lfx_bundles.automatio.automatio_common import API_BASE_URL
 from lfx_bundles.automatio.automatio_read_page import AutomatioReadPageComponent
@@ -281,3 +284,52 @@ class TestTask:
     async def test_start_without_a_task_id_is_an_error(self) -> None:
         with patch(REQUEST, return_value=_response(202, json_body={"status": "queued"})):
             assert "without a task ID" in (await _task().run_task()).data["error"]
+
+
+@pytest.mark.parametrize("factory", [_search, _read, _task])
+async def test_a_key_with_an_impossible_character_is_an_error_without_the_key(factory):
+    key = "aut_placeholder_\u00e9"  # pragma: allowlist secret
+    component = factory(api_key=key)
+    method = component.outputs[0].method
+    with patch(REQUEST, new=AsyncMock()) as request:
+        result = await getattr(component, method)()
+    request.assert_not_called()
+    answer = str(result.data) if isinstance(result, Data) else result.to_string()
+    assert "holds a character no key has" in answer
+    assert key not in answer
+
+
+async def test_the_id_of_a_started_task_survives_a_failed_look(sleep):  # noqa: ARG001
+    refused = _response(403, json_body={"error": "This key may not read tasks"})
+    with patch(REQUEST, new=AsyncMock(side_effect=[_started(), refused])):
+        result = await _task().run_task()
+    assert "may not read tasks" in result.data["error"]
+    assert result.data["task_id"] == "job-1"
+
+
+async def test_a_failed_start_has_no_task_id(sleep):  # noqa: ARG001
+    with patch(REQUEST, new=AsyncMock(return_value=_response(403, json_body={"error": "No agent runs"}))):
+        result = await _task().run_task()
+    assert "task_id" not in result.data
+
+
+async def test_max_wait_ends_a_look_that_hangs():
+    hung = asyncio.Event()
+    calls = 0
+
+    async def request(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return _started()
+        await hung.wait()
+        return _job("completed", result="too late")
+
+    before = time.monotonic()
+    with patch(REQUEST, new=request):
+        result = await _task(max_wait_seconds=1).run_task()
+    assert time.monotonic() - before < 5
+    assert calls == 2
+    assert result.data["task_id"] == "job-1"
+    assert "still running" in result.data["text"]
+    assert "error" not in result.data

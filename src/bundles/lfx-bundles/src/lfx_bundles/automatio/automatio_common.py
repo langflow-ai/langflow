@@ -27,11 +27,13 @@ class AutomatioAPIError(Exception):
     """An Automatio request failed; the message is safe to show in the component output.
 
     ``retryable`` is true when the failure can pass by itself, so the same request may be repeated.
+    ``task_id`` names the task that was already started when a later request failed.
     """
 
     def __init__(self, message: str, *, retryable: bool = False) -> None:
         super().__init__(message)
         self.retryable = retryable
+        self.task_id = ""
 
 
 def secret_value(value: Any) -> str:
@@ -76,6 +78,9 @@ async def automatio_request(
     key = secret_value(api_key)
     if not key:
         msg = f"Enter an Automatio API key. Create one at {API_KEYS_URL}."
+        raise AutomatioAPIError(msg)
+    if not (key.isascii() and key.isprintable()):
+        msg = f"The Automatio API key holds a character no key has. Copy it again from {API_KEYS_URL}."
         raise AutomatioAPIError(msg)
     try:
         # httpx follows no redirects by default, so the key goes to automatio.ai only.

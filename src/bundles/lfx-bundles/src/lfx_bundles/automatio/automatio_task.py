@@ -24,6 +24,8 @@ from lfx_bundles.automatio.automatio_common import (
 DEFAULT_MAX_WAIT_SECONDS = 600.0
 POLL_SECONDS = 5.0
 MAX_TRIES = 4
+# The shortest time one look at the task gets, so a look at the very end of the wait can still answer.
+MIN_LOOK_SECONDS = 1.0
 # The states in which a task no longer changes by itself.
 ENDED_STATUSES = frozenset({"completed", "failed", "cancelled", "awaiting_input"})
 
@@ -71,21 +73,35 @@ class AutomatioTaskComponent(Component):
         Output(display_name="Answer", name="answer", method="run_task"),
     ]
 
-    async def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    async def _request(
+        self, method: str, path: str, payload: dict[str, Any] | None = None, *, deadline: float | None = None
+    ) -> dict[str, Any]:
         """Send one request, repeating it when the failure can pass by itself.
 
         A repeated start is safe: it carries the same idempotency key, so it returns the first task.
+        With a ``deadline``, neither the request nor the pause before a repeat goes past it.
         """
         attempt = 1
         while True:
+            timeout = DEFAULT_TIMEOUT_SECONDS
+            if deadline is not None:
+                timeout = min(timeout, max(MIN_LOOK_SECONDS, deadline - time.monotonic()))
             try:
-                return await automatio_request(
-                    method, path, api_key=self.api_key, timeout=DEFAULT_TIMEOUT_SECONDS, payload=payload
-                )
+                request = automatio_request(method, path, api_key=self.api_key, timeout=timeout, payload=payload)
+                # The client's own timeout counts each phase of a request; this one counts all of it.
+                return await asyncio.wait_for(request, timeout)
+            except asyncio.TimeoutError:
+                failure = AutomatioAPIError(f"Automatio did not answer within {timeout:g} seconds.", retryable=True)
             except AutomatioAPIError as exc:
-                if not exc.retryable or attempt >= MAX_TRIES:
-                    raise
-            await asyncio.sleep(POLL_SECONDS * attempt)
+                failure = exc
+            pause = POLL_SECONDS * attempt
+            if (
+                not failure.retryable
+                or attempt >= MAX_TRIES
+                or (deadline is not None and time.monotonic() + pause > deadline)
+            ):
+                raise failure
+            await asyncio.sleep(pause)
             attempt += 1
 
     async def _finished_task(self, goal: str) -> dict[str, Any]:
@@ -98,7 +114,15 @@ class AutomatioTaskComponent(Component):
             msg = "Automatio returned an answer without a task ID."
             raise AutomatioAPIError(msg)
         while True:
-            task = await self._request("GET", f"agent/{quote(task_id, safe='')}")
+            try:
+                task = await self._request("GET", f"agent/{quote(task_id, safe='')}", deadline=deadline)
+            except AutomatioAPIError as exc:
+                if exc.retryable and time.monotonic() + POLL_SECONDS > deadline:
+                    # The wait is over and only the last look failed: the task itself goes on.
+                    return {"jobId": task_id}
+                # The task was started, so its ID goes into the answer beside the error.
+                exc.task_id = task_id
+                raise
             if task.get("status") in ENDED_STATUSES or time.monotonic() + POLL_SECONDS > deadline:
                 return {**task, "jobId": task_id}
             await asyncio.sleep(POLL_SECONDS)
@@ -114,7 +138,10 @@ class AutomatioTaskComponent(Component):
         except AutomatioAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(data={"error": str(exc), "text": str(exc)})
+            failed = {"error": str(exc), "text": str(exc)}
+            if exc.task_id:
+                failed["task_id"] = exc.task_id
+            return Data(data=failed)
 
         status = str(task.get("status") or "")
         answer = str(task.get("result") or "")

@@ -8,6 +8,7 @@ import pytest
 from lfx.mcp.flow_scan.component_roles import (
     AGENT,
     CODE,
+    FETCH,
     LLM,
     OUTBOUND,
     PRIVATE,
@@ -74,6 +75,9 @@ def test_roles_come_from_names_and_bundle_verbs(
     [
         ("TavilySearchComponent", "TavilySearchComponent", {UNTRUSTED}, set()),
         ("FirecrawlScrapeApi", "FirecrawlScrapeApi", {UNTRUSTED}, set()),
+        ("AutomatioReadPage", "AutomatioReadPageComponent", {UNTRUSTED, FETCH}, set()),
+        ("AutomatioTask", "AutomatioTaskComponent", {UNTRUSTED, FETCH}, set()),
+        ("AutomatioSearch", "AutomatioSearchComponent", {UNTRUSTED}, {FETCH, OUTBOUND}),
         ("GoogleSearchAPICore", "GoogleSearchAPICore", {UNTRUSTED}, set()),
         ("DuckDuckGoSearchComponent", "DuckDuckGoSearchComponent", {UNTRUSTED}, set()),
         ("ElasticsearchVectorStoreComponent", "Elasticsearch", {PRIVATE}, {UNTRUSTED}),

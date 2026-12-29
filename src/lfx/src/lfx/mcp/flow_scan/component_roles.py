@@ -153,13 +153,14 @@ _OUTBOUND_VERBS = re.compile(
 _READER_VERBS = re.compile(r"(read|get|search|list|fetch|loader|retriev|lookup|find|query|download|export|content)")
 # Fetchers that go to a page the model or a caller picks: what they request can carry data out.
 PAGE_FETCHERS = re.compile(
-    r"(scrap|crawl|spider|firecrawl|olostep|agentql|apify|mrscraper|jigsawstack|rssreader|keenable|tavilyextract|automatio|"
+    r"(scrap|crawl|spider|firecrawl|olostep|agentql|apify|mrscraper|jigsawstack|rssreader|keenable|tavilyextract|"
+    r"automatioreadpage|automatiotask|"
     r"^websearch$|unifiedwebsearch)"
 )
 # Search engines get the query, not an address the model chooses.
 WEB_READERS = re.compile(
     r"(searchapi|serp|searx|tavily|duckduckgo|bingsearch|exasearch|youtube|wikipedia|wikidata|arxiv|newssearch|"
-    r"perplexity|googlesearch|googleserper|yfinance|yahoofinance)"
+    r"perplexity|googlesearch|googleserper|yfinance|yahoofinance|automatiosearch)"
 )
 _VECTOR_PREFIXES = ("astradb", "cassandra", "chroma", "pinecone", "qdrant", "weaviate")
 
