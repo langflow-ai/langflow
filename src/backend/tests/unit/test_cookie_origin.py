@@ -59,6 +59,26 @@ async def test_proxied_cookie_write_without_fetch_metadata(app, origin, expected
     assert app.state.calls == (1 if expected == 200 else 0)
 
 
+@pytest.mark.parametrize(
+    ("origin", "expected"),
+    [
+        ("https://ui.example.org", 200),
+        ("https://ui.example.org:8443", 403),
+        ("https://other.example.org", 403),
+    ],
+)
+async def test_tls_proxy_write_requires_the_configured_public_origin(app, origin, expected):
+    # The proxy terminates TLS. Langflow sees HTTP with no fetch metadata or trusted proxy headers.
+    async with AsyncClient(
+        transport=ASGITransport(app=app),
+        base_url="http://ui.example.org",
+        cookies={"access_token_lf": "test"},
+    ) as client:
+        response = await client.post("/resource", headers={"Origin": origin})
+    assert response.status_code == expected
+    assert app.state.calls == (1 if expected == 200 else 0)
+
+
 @pytest.mark.parametrize("method", ["POST", "PATCH", "PUT", "DELETE"])
 @pytest.mark.parametrize(
     ("headers", "expected"),
