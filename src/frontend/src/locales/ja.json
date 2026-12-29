@@ -1463,6 +1463,7 @@
   "mainPage.timeElapsed.month_other": "{{count}} 月",
   "mainPage.timeElapsed.year_one": "{{count}} 年",
   "mainPage.timeElapsed.year_other": "{{count}} 年",
+  "mcp.schemaChangeWarning": "MCP ツールの入力が変更されました。既存の呼び出しが失敗する可能性があります",
   "mcp.addAuth": "認証を追加",
   "mcp.addServer": "MCP サーバーの追加",
   "mcp.auth": "著者：",
