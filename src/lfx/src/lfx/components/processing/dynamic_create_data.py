@@ -305,12 +305,12 @@ class DynamicCreateDataComponent(Component):
         if isinstance(value, dict):
             return {str(k): self._extract_simple_value(v) for k, v in value.items()}
 
-        # Handle Message objects - extract only the text
-        if hasattr(value, "text"):
+        # Message first: it subclasses Data, whose "text" key must not shadow other fields.
+        if isinstance(value, Message):
             return str(value.text) if value.text is not None else ""
 
         # Handle Data objects - extract the data content
-        if hasattr(value, "data") and value.data is not None:
+        if isinstance(value, Data) and value.data is not None:
             return self._extract_simple_value(value.data)
 
         # For any other object, convert to string
