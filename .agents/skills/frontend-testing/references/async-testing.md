@@ -183,7 +183,7 @@ it("should poll for updates", async () => {
 For components that use `Date.now()` for elapsed time:
 
 ```typescript
-it("should track elapsed time", async () => {
+it("should track elapsed time", () => {
   const realDateNow = Date.now;
   let mockTime = 1000000;
   Date.now = jest.fn(() => mockTime);
@@ -198,9 +198,7 @@ it("should track elapsed time", async () => {
     jest.advanceTimersByTime(100); // Trigger interval callback
   });
 
-  await waitFor(() => {
-    expect(screen.getByText("2.0s")).toBeInTheDocument();
-  });
+  expect(screen.getByText("2.0s")).toBeInTheDocument();
 
   Date.now = realDateNow;
   jest.useRealTimers();
