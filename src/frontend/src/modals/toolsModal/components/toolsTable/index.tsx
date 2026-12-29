@@ -19,6 +19,8 @@ import {
   useSidebar,
 } from "@/components/ui/sidebar";
 import { Textarea } from "@/components/ui/textarea";
+import { actionId, actionName } from "@/modals/toolsModal/toolAction";
+import type { ToolAction } from "@/types/components";
 import { parseString, sanitizeMcpName } from "@/utils/stringManipulation";
 import { RequiresApprovalToggle } from "./RequiresApprovalToggle";
 
@@ -31,8 +33,7 @@ export default function ToolsTable({
   open,
   handleOnNewValue,
 }: {
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-  rows: any[];
+  rows: ToolAction[];
   // biome-ignore lint/suspicious/noExplicitAny: legacy
   data: any[];
   // biome-ignore lint/suspicious/noExplicitAny: legacy
@@ -106,7 +107,7 @@ export default function ToolsTable({
     setData(updatedData);
 
     const updatedSelection = updatedData.filter((row) =>
-      selectedRows.some((selected) => selected.name === row.name),
+      selectedRows.some((selected) => actionId(selected) === actionId(row)),
     );
     setSelectedRows(updatedSelection);
   }, [rows]);
@@ -122,9 +123,9 @@ export default function ToolsTable({
 
     applyingSelection.current = true;
 
-    const selectedIds = new Set(selectedRows.map((row) => row.name));
+    const selectedIds = new Set(selectedRows.map(actionId));
     agGrid.current.api.forEachNode((node) => {
-      const shouldSelect = selectedIds.has(node.data.name);
+      const shouldSelect = selectedIds.has(actionId(node.data));
       if (node.isSelected() !== shouldSelect) {
         node.setSelected(shouldSelect, false);
       }
@@ -139,7 +140,8 @@ export default function ToolsTable({
     if (!open) {
       handleOnNewValue({
         value: data.map((row) => {
-          const name = parseString(row.name, [
+          const { name: slug, ...settings } = row;
+          const name = parseString(slug ?? "", [
             "snake_case",
             "no_blank",
             "lowercase",
@@ -153,7 +155,7 @@ export default function ToolsTable({
             name !== "" && name !== display_name
               ? name
               : isAction
-                ? sanitizeMcpName(display_name || row.name, 46)
+                ? sanitizeMcpName(display_name || slug || "", 46)
                 : display_name
           ).slice(0, 46);
 
@@ -165,19 +167,16 @@ export default function ToolsTable({
                 ? ""
                 : row.display_description;
 
-          return selectedRows?.some((selected) => selected.name === row.name)
-            ? {
-                ...row,
-                status: true,
-                name: processedValue,
-                description: processedDescription,
-              }
-            : {
-                ...row,
-                status: false,
-                name: processedValue,
-                description: processedDescription,
-              };
+          return {
+            ...settings,
+            status:
+              selectedRows?.some(
+                (selected) => actionId(selected) === actionId(row),
+              ) ?? false,
+            ...(slug != null &&
+              processedValue !== "" && { name: processedValue }),
+            description: processedDescription,
+          };
         }),
       });
     }
@@ -185,8 +184,8 @@ export default function ToolsTable({
 
   useEffect(() => {
     if (focusedRow) {
-      setSidebarName(focusedRow.name);
-      setSidebarDescription(focusedRow.description);
+      setSidebarName(actionName(focusedRow));
+      setSidebarDescription(focusedRow.description ?? "");
     } else {
       setSidebarName("");
       setSidebarDescription("");
@@ -202,12 +201,9 @@ export default function ToolsTable({
       flex: 1,
       valueGetter: (params) =>
         !isAction
-          ? parseString(
-              params.data.display_name !== ""
-                ? params.data.display_name
-                : params.data.name,
-              ["space_case"],
-            )
+          ? parseString(params.data.display_name || actionName(params.data), [
+              "space_case",
+            ])
           : params.data.display_name,
     },
     {
@@ -224,7 +220,7 @@ export default function ToolsTable({
       flex: 1,
       valueGetter: (params) =>
         params.data.name !== ""
-          ? parseString(params.data.name, [
+          ? parseString(actionName(params.data), [
               "snake_case",
               "no_blank",
               "uppercase",
@@ -236,7 +232,7 @@ export default function ToolsTable({
                   raw === "unnamed" ? t("common.unnamed") : raw
                 ).toUpperCase();
               })()
-            : parseString(params.data.tags.join(", "), [
+            : parseString(params.data.tags?.join(", ") ?? "", [
                 "snake_case",
                 "uppercase",
               ]),
@@ -376,9 +372,10 @@ export default function ToolsTable({
   };
 
   const rowName = useMemo(() => {
-    return parseString(focusedRow?.display_name || focusedRow?.name || "", [
-      "space_case",
-    ]);
+    return parseString(
+      focusedRow ? focusedRow.display_name || actionName(focusedRow) : "",
+      ["space_case"],
+    );
   }, [focusedRow]);
 
   const handleClose = () => {

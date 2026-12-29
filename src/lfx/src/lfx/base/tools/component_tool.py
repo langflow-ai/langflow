@@ -16,6 +16,7 @@ from langchain_core.tools.structured import StructuredTool
 from pydantic import PrivateAttr
 from typing_extensions import override
 
+from lfx.base.tools.base import get_tool_tags
 from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.log.logger import logger
 from lfx.schema.data import Data
@@ -619,7 +620,8 @@ class ComponentToolkit:
         if isinstance(self.metadata, pd.DataFrame):
             try:
                 return {
-                    record["tags"][0]: record
+                    # The table has NaN where a row sets nothing, and no setting is a number.
+                    record["tags"][0]: {key: value for key, value in record.items() if not isinstance(value, float)}
                     for record in self.metadata.to_dict(orient="records")
                     if record.get("tags")
                 }
@@ -632,29 +634,20 @@ class ComponentToolkit:
         self,
         tools: list[BaseTool | StructuredTool],
     ) -> list[BaseTool]:
-        # update the tool_name and description according to the name and secriotion mentioned in the list
         if isinstance(self.metadata, pd.DataFrame):
             metadata_dict = self.get_tools_metadata_dictionary()
             filtered_tools = []
             for candidate in tools:
-                if isinstance(candidate, StructuredTool | BaseTool) and candidate.tags:
+                if isinstance(candidate, StructuredTool | BaseTool):
                     tool = candidate.model_copy()
                     tool.metadata = dict(tool.metadata or {})
-                    try:
-                        tag = tool.tags[0]
-                    except IndexError:
-                        msg = "Tool tags cannot be empty."
-                        raise ValueError(msg) from None
+                    tool.tags = get_tool_tags(tool)
+                    tag = tool.tags[0]
                     if tag in metadata_dict:
                         tool_metadata = metadata_dict[tag]
-                        # Only include tools with status=True
                         if tool_metadata.get("status", True):
-                            tool.name = tool_metadata.get("name", tool.name)
+                            tool.name = tool_metadata.get("name") or tool.name
                             tool.description = tool_metadata.get("description", tool.description)
-                            # Carry the per-action HITL decisions onto the tool so the
-                            # agent gates exactly what the user selected (LE-1447).
-                            if tool.metadata is None:
-                                tool.metadata = {}
                             tool.metadata["approval_actions"] = tool_metadata.get("approval_actions") or []
                             if isinstance(tool, ComponentStructuredTool):
                                 tool.capture_policy()

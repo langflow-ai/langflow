@@ -755,20 +755,28 @@ export type textModalPropsType = {
   onCloseModal?: () => void;
 };
 
+export type ToolAction = {
+  id?: string;
+  name?: string;
+  display_name?: string;
+  tags?: string[];
+  description?: string;
+  status: boolean;
+  approval_actions?: string[];
+};
+
 export interface ToolsModalProps {
   open: boolean;
   setOpen: (open: boolean) => void;
   description: string;
-  rows: {
-    name: string;
-    tags: string[];
-    description: string;
-    status: boolean;
-  }[];
+  rows: ToolAction[];
+  placeholder: string;
   handleOnNewValue: handleOnNewValueType;
   title: string;
-  icon: string;
+  icon?: string;
+  isAction?: boolean;
 }
+
 export type queryModalPropsType = {
   setValue: (value: string) => void;
   value: string;

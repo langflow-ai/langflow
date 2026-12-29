@@ -3,6 +3,8 @@ import { useTranslation } from "react-i18next";
 import { ICON_STROKE_WIDTH } from "@/constants/constants";
 import { ENABLE_MCP_COMPOSER } from "@/customization/feature-flags";
 import ToolsModal from "@/modals/toolsModal";
+import { actionName } from "@/modals/toolsModal/toolAction";
+import type { ToolAction } from "@/types/components";
 import { cn, testIdCase } from "@/utils/utils";
 import { ForwardedIconComponent } from "../../../../common/genericIconComponent";
 import { Badge } from "../../../../ui/badge";
@@ -27,25 +29,25 @@ export default function ToolsComponent({
   open,
   setOpen,
   ariaLabelledBy,
-  // biome-ignore lint/suspicious/noExplicitAny: legacy
-}: InputProps<any[] | undefined, ToolsComponentType>): JSX.Element | null {
+}: InputProps<
+  Partial<ToolAction>[] | undefined,
+  ToolsComponentType
+>): JSX.Element | null {
   const { t } = useTranslation();
   const [internalOpen, setInternalOpen] = useState(false);
   const isModalOpen = open ?? internalOpen;
   const setIsModalOpen = setOpen ?? setInternalOpen;
-  const actions = value
-    ?.filter((action) => action.status === true)
-    .map((action) => {
-      return {
-        name: action.name,
-        tags: action.tags,
-        description: action.description,
-      };
-    });
+  const rows = value?.map((action) => ({
+    ...action,
+    display_name: action.display_name ?? "",
+    status: action.status ?? true,
+  }));
+  const actions = rows?.filter((action) => action.status === true);
 
   const visibleActionsQt = isAction ? 20 : 4;
 
-  const visibleActions = actions?.slice(0, visibleActionsQt) || [];
+  const visibleActions =
+    actions?.slice(0, visibleActionsQt).map(actionName) ?? [];
   const remainingCount = actions
     ? Math.max(0, actions.length - visibleActionsQt)
     : 0;
@@ -67,7 +69,7 @@ export default function ToolsComponent({
         setOpen={setIsModalOpen}
         isAction={isAction}
         description={description}
-        rows={value || []}
+        rows={rows || []}
         handleOnNewValue={handleOnNewValue}
         title={title}
         icon={icon}
@@ -117,18 +119,18 @@ export default function ToolsComponent({
               hideButton ? "pt-0" : "pt-3",
             )}
           >
-            {visibleActions.map((action, index) => (
+            {visibleActions.map((name, index) => (
               <Badge
                 key={index}
                 variant="secondaryStatic"
                 size="sq"
                 className="truncate font-normal"
-                data-testid={testIdCase(`tool_${action.name}`)}
+                data-testid={testIdCase(`tool_${name}`)}
               >
                 <span className="truncate text-xxs font-medium">
-                  {(action.name === "unnamed"
+                  {(name === "unnamed"
                     ? t("common.unnamed")
-                    : action.name
+                    : name
                   ).toUpperCase()}
                 </span>
               </Badge>
@@ -136,6 +138,11 @@ export default function ToolsComponent({
             {remainingCount > 0 && (
               <span className="ml-1 self-center text-xs font-normal text-muted-foreground">
                 {t("input.moreActions", { count: remainingCount })}
+              </span>
+            )}
+            {placeholder && (
+              <span className="ml-1 self-center text-xs font-normal text-muted-foreground">
+                {placeholder}
               </span>
             )}
           </div>

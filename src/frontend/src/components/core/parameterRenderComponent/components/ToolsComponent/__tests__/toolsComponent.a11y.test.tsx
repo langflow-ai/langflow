@@ -57,6 +57,34 @@ describe("ToolsComponent", () => {
     expect(button).not.toHaveAttribute("aria-labelledby");
   });
 
+  it("says next to the saved actions that the list could not be loaded", () => {
+    render(
+      <ToolsComponent {...baseProps} placeholder="Error loading actions" />,
+    );
+
+    expect(screen.getByText("SEARCH")).toBeVisible();
+    expect(screen.getByText("Error loading actions")).toBeVisible();
+  });
+
+  it("shows the tag of a saved action without a name during an outage", () => {
+    render(
+      <ToolsComponent
+        {...baseProps}
+        value={[
+          {
+            tags: ["close_ticket"],
+            status: true,
+            approval_actions: ["approve"],
+          },
+        ]}
+        placeholder="Error loading actions"
+      />,
+    );
+
+    expect(screen.getByText("CLOSE_TICKET")).toBeVisible();
+    expect(screen.getByText("Error loading actions")).toBeVisible();
+  });
+
   it("keeps the empty-state add-actions button's own name instead of the field label", () => {
     render(
       <>

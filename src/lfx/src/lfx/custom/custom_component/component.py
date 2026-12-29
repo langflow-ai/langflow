@@ -21,6 +21,7 @@ from langchain_core.messages import BaseMessage
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ValidationError
 
+from lfx.base.tools.base import get_tool_tags
 from lfx.base.tools.constants import (
     TOOL_OUTPUT_DISPLAY_NAME,
     TOOL_OUTPUT_NAME,
@@ -58,7 +59,7 @@ from lfx.utils.util import find_closest_match
 from .custom_component import CustomComponent
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Awaitable, Callable, Iterable
 
     from lfx.base.tools.component_tool import ComponentToolkit
     from lfx.events.event_manager import EventManager
@@ -87,6 +88,10 @@ def get_component_toolkit():
 
 BACKWARDS_COMPATIBLE_ATTRIBUTES = ["user_id", "vertex", "tracing_service"]
 CONFIG_ATTRIBUTES = ["_display_name", "_description", "_icon", "_name", "_metadata"]
+
+
+async def _resolve_tools(result: list[Tool] | Awaitable[list[Tool]]) -> list[Tool]:
+    return await result if inspect.isawaitable(result) else result
 
 
 def _wrap_if_secret(input_obj: Any, value: Any) -> Any:
@@ -2120,22 +2125,21 @@ class Component(CustomComponent):
                 - description: A description of what the tool does
                 - tags: List of tags associated with the tool
         """
-        # Get tools from subclass implementation
-        # Handle both sync and async _get_tools methods
         if type(self)._get_tools is not Component._get_tools:
             self.require_integration_policy()
-        if asyncio.iscoroutinefunction(self._get_tools):
-            tools = await self._get_tools()
-        else:
-            tools = self._get_tools()
+        tools = await _resolve_tools(self._get_tools())
 
-        if hasattr(self, TOOLS_METADATA_INPUT_NAME):
-            tools = self._filter_tools_by_status(tools=tools, metadata=self.tools_metadata)
-            return self._update_tools_with_metadata(tools=tools, metadata=self.tools_metadata)
+        metadata = getattr(self, TOOLS_METADATA_INPUT_NAME, None)
+        if isinstance(metadata, pd.DataFrame):
+            return self._update_tools_with_metadata(tools=tools, metadata=metadata)
 
-        # If no metadata exists yet, filter based on enabled_tools
+        enabled = self.enabled_tools
+        if enabled is not None:
+            tools = [
+                tool for tool in tools if tool.name in enabled or any(tag in enabled for tag in get_tool_tags(tool))
+            ]
         component_toolkit: type[ComponentToolkit] = get_component_toolkit()
-        return component_toolkit(component=self).protect_tools(self._filter_tools_by_status(tools=tools, metadata=None))
+        return component_toolkit(component=self).protect_tools(tools)
 
     async def _get_tools(self) -> list[Tool]:
         """Get the list of tools for this component.
@@ -2149,70 +2153,23 @@ class Component(CustomComponent):
         component_toolkit: type[ComponentToolkit] = get_component_toolkit()
         return component_toolkit(component=self).get_tools(callbacks=self.get_langchain_callbacks())
 
-    def _extract_tools_tags(self, tools_metadata: list[dict]) -> list[str]:
-        """Extract the first tag from each tool's metadata."""
-        return [tool["tags"][0] for tool in tools_metadata if tool["tags"]]
-
     def _update_tools_with_metadata(self, tools: list[Tool], metadata: DataFrame | None) -> list[Tool]:
         """Update tools with provided metadata."""
         component_toolkit: type[ComponentToolkit] = get_component_toolkit()
         return component_toolkit(component=self, metadata=metadata).update_tools_metadata(tools=tools)
 
-    def check_for_tool_tag_change(self, old_tags: list[str], new_tags: list[str]) -> bool:
-        # First check length - if different lengths, they can't be equal
-        if len(old_tags) != len(new_tags):
-            return True
-        # Use set comparison for O(n) average case complexity, earlier the old_tags.sort() != new_tags.sort() was used
-        return set(old_tags) != set(new_tags)
-
-    def _filter_tools_by_status(self, tools: list[Tool], metadata: pd.DataFrame | None) -> list[Tool]:
-        """Filter tools based on their status in metadata.
-
-        Args:
-            tools (list[Tool]): List of tools to filter.
-            metadata (list[dict] | None): Tools metadata containing status information.
-
-        Returns:
-            list[Tool]: Filtered list of tools.
-        """
-        # Convert metadata to a list of dicts if it's a DataFrame
-        metadata_dict = None  # Initialize as None to avoid lint issues with empty dict
-        if isinstance(metadata, pd.DataFrame):
-            metadata_dict = metadata.to_dict(orient="records")
-
-        # If metadata is None or empty, use enabled_tools
-        if not metadata_dict:
-            enabled = self.enabled_tools
-            return (
-                tools
-                if enabled is None
-                else [
-                    tool for tool in tools if any(enabled_name in [tool.name, *tool.tags] for enabled_name in enabled)
-                ]
-            )
-
-        # Ensure metadata is a list of dicts
-        if not isinstance(metadata_dict, list):
-            return tools
-
-        # Create a mapping of tool names to their status
-        tool_status = {item["name"]: item.get("status", True) for item in metadata_dict}
-        return [tool for tool in tools if tool_status.get(tool.name, True)]
-
     def _build_tool_data(self, tool: Tool) -> dict:
-        if tool.metadata is None:
-            tool.metadata = {}
+        metadata = tool.metadata or {}
         return {
             "name": tool.name,
             "description": tool.description,
-            "tags": tool.tags if hasattr(tool, "tags") and tool.tags else [tool.name],
-            "status": True,  # Initialize all tools with status True
-            "approval_actions": tool.metadata.get("approval_actions") or [],  # HITL decisions per action (LE-1447)
-            "display_name": tool.metadata.get("display_name", tool.name),
-            "display_description": tool.metadata.get("display_description", tool.description),
-            "readonly": tool.metadata.get("readonly", False),
+            "tags": get_tool_tags(tool),
+            "status": True,
+            "approval_actions": metadata.get("approval_actions") or [],
+            "display_name": metadata.get("display_name", tool.name),
+            "display_description": metadata.get("display_description", tool.description),
+            "readonly": metadata.get("readonly", False),
             "args": tool.args,
-            # "args_schema": tool.args_schema,
         }
 
     async def _build_tools_metadata_input(self):
@@ -2222,63 +2179,43 @@ class Component(CustomComponent):
             msg = "Failed to import ToolsInput from lfx.inputs.inputs"
             raise ImportError(msg) from e
         placeholder = None
-        tools = []
+        tools = None
         try:
-            # Handle both sync and async _get_tools methods
-            # TODO: this check can be remomved ince get tools is async
-            if asyncio.iscoroutinefunction(self._get_tools):
-                tools = await self._get_tools()
-            else:
-                tools = self._get_tools()
-
+            tools = await _resolve_tools(self._get_tools())
             placeholder = "Loading actions..." if len(tools) == 0 else ""
         except (TimeoutError, asyncio.TimeoutError):
             placeholder = "Timeout loading actions"
         except (ConnectionError, OSError, ValueError):
             placeholder = "Error loading actions"
-        # Always use the latest tool data
-        tool_data = [self._build_tool_data(tool) for tool in tools]
-        # print(tool_data)
-        if hasattr(self, TOOLS_METADATA_INPUT_NAME):
-            old_tags = self._extract_tools_tags(self.tools_metadata)
-            new_tags = self._extract_tools_tags(tool_data)
-            if self.check_for_tool_tag_change(old_tags, new_tags):
-                # If enabled tools are set, update status based on them
-                enabled = self.enabled_tools
-                if enabled is not None:
-                    for item in tool_data:
-                        item["status"] = any(enabled_name in [item["name"], *item["tags"]] for enabled_name in enabled)
-                self.tools_metadata = tool_data
-            else:
-                # Merge: preserve user-editable fields from old metadata,
-                # update code-derived fields (args) from new tool data.
-                # For description: only preserve if the user actually edited it
-                # (detected by comparing description to display_description).
-                old_by_tag = {}
-                for item in self.tools_metadata:
-                    tags = item.get("tags", [])
-                    if tags:
-                        old_by_tag[tags[0]] = item
-                for item in tool_data:
-                    tags = item.get("tags", [])
-                    old = old_by_tag.get(tags[0]) if tags else None
-                    if old:
-                        item["status"] = old.get("status", True)
-                        item["approval_actions"] = old.get("approval_actions") or []
-                        item["name"] = old.get("name", item["name"])
-                        # Preserve description only if user customized it
-                        old_desc = old.get("description", "")
-                        old_display = old.get("display_description", "")
-                        if old_desc and old_desc != old_display:
-                            item["description"] = old_desc
-                self.tools_metadata = tool_data
+        saved = getattr(self, TOOLS_METADATA_INPUT_NAME, None) or []
+        saved_by_tag = {}
+        for row in saved:
+            if not isinstance(row, dict) or "tags" not in row:
+                msg = "Saved tool actions must include tags"
+                raise ValueError(msg)
+            if row["tags"]:
+                saved_by_tag[row["tags"][0]] = row
+        if tools is None:
+            tool_data = saved
         else:
-            # If enabled tools are set, update status based on them
-            enabled = self.enabled_tools
-            if enabled is not None:
-                for item in tool_data:
-                    item["status"] = any(enabled_name in [item["name"], *item["tags"]] for enabled_name in enabled)
-            self.tools_metadata = tool_data
+            tool_data = [self._build_tool_data(tool) for tool in tools]
+            new_actions = []
+            for item in tool_data:
+                old = saved_by_tag.get(item["tags"][0])
+                if old is None:
+                    new_actions.append(item)
+                    continue
+                item["status"] = old.get("status", True)
+                item["approval_actions"] = old.get("approval_actions") or []
+                item["name"] = old.get("name") or item["name"]
+                old_desc = old.get("description", "")
+                old_display = old.get("display_description", "")
+                if old_desc and old_desc != old_display:
+                    item["description"] = old_desc
+            if new_actions and (enabled := self.enabled_tools) is not None:
+                for item in new_actions:
+                    item["status"] = item["name"] in enabled or any(tag in enabled for tag in item["tags"])
+        self.tools_metadata = tool_data
 
         return ToolsInput(
             name=TOOLS_METADATA_INPUT_NAME,
