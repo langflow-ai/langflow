@@ -13,6 +13,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, cast
 from uuid import UUID
 
+import orjson
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from pydantic import BaseModel, ConfigDict, model_serializer, model_validator
@@ -64,6 +65,28 @@ def _json_default(obj):
 
 def serialize_data(data):
     return json.dumps(data, indent=4, default=_json_default)
+
+
+def _message_json_default(obj):
+    if isinstance(obj, JSON):
+        return obj.data
+    try:
+        return custom_serializer(obj)
+    except TypeError:
+        return str(obj)
+
+
+def _message_json(data: dict) -> str:
+    try:
+        return orjson.dumps(
+            data,
+            default=_message_json_default,
+            option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY,
+        ).decode()
+    except orjson.JSONEncodeError:
+        # Such as a circular reference, or an integer over 64 bits
+        logger.debug("Error converting JSON to message text", exc_info=True)
+        return str(data)
 
 
 class JSON(CrossModuleModel):
@@ -321,7 +344,7 @@ class JSON(CrossModuleModel):
 
         if self.text_key in self.data:
             return Message(text=self.get_text())
-        return Message(text=str(self.data))
+        return JSON(data={"text": _message_json(self.data)}).to_message()
 
     def to_dataframe(self) -> Table:
         from lfx.schema.dataframe import DataFrame  # Local import to avoid circular import

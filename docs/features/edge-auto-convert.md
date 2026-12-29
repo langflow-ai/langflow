@@ -31,6 +31,11 @@ connection with a Type Convert component gives the same result. If an output is
 a list, every item is converted, whereas Type Convert reads only the first item.
 An output that produced nothing stays empty.
 
+JSON becomes a Message with the object's `text` field, or, without one, the whole
+object as compact, valid JSON. `JSON.to_message()` does this, so Type Convert
+returns the same text. In versions earlier than 1.15, Type Convert returned Python
+syntax, such as `{'active': False}`, for these objects.
+
 If an edge also has a `fieldMapping`, the mapping applies and `autoConvert` is
 ignored.
 

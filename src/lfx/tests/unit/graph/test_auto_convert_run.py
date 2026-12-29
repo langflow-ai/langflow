@@ -88,6 +88,12 @@ async def test_a_table_arrives_as_markdown():
     assert "two" in received["message"].text
 
 
+async def test_json_arrives_as_json_text():
+    received = await run(_graph("event_data", "message", _to("Message")))
+
+    assert json.loads(received["message"].text) == EVENT
+
+
 async def test_a_saved_flow_converts_without_any_other_setting():
     """An API or `lfx run` builds the graph from the payload alone."""
     payload = json.loads(json.dumps(_graph("rows", "data", _to("JSON")).dump()["data"]))
