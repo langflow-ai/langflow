@@ -37,7 +37,7 @@ const popover = () => screen.queryByTestId("auto-convert-popover");
 beforeEach(() => {
   localStorage.clear();
   useAutoConvertStore.setState({ introSeen: false, introEdgeId: null });
-  useFlowStore.setState({ currentFlow: undefined });
+  useFlowStore.setState({ currentFlow: undefined, nodes: [] });
   useTypesStore.setState({
     templates: { TypeConverterComponent: { display_name: "Type Convert" } },
   } as never);
@@ -87,6 +87,19 @@ describe("AutoConvertBadge", () => {
 
     expect(popover()).not.toBeNull();
     expect(screen.queryByTestId("auto-convert-insert")).toBeNull();
+  });
+
+  it.each([
+    ["on the toolbar of a selected node", { x: 0, y: 40 }, true, "z-[999]"],
+    ["on a selected node", { x: 0, y: -50 }, true, "z-[1001]"],
+    ["above a node that isn't selected", { x: 0, y: 40 }, false, "z-[1001]"],
+    ["beside the toolbar", { x: 400, y: 40 }, true, "z-[1001]"],
+  ])("picks its layer when %s", (_, position, selected, layer) => {
+    const node = { id: "n1", position, selected, measured: { width: 320 } };
+    useFlowStore.setState({ nodes: [node] as never });
+    render(<Badge />);
+
+    expect(screen.getByTestId("auto-convert-badge")).toHaveClass(layer);
   });
 
   it("has no accessibility violations", async () => {

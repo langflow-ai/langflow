@@ -13,12 +13,32 @@ import useAutoConvertStore from "@/stores/autoConvertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useTypesStore } from "@/stores/typesStore";
-import type { ConvertibleType } from "@/types/flow";
+import type { AllNodeType, ConvertibleType } from "@/types/flow";
 import {
   insertTypeConvert,
   TYPE_CONVERT_COMPONENT,
 } from "@/utils/insert-type-convert";
 import { nodeColorsName } from "@/utils/styleUtils";
+import { cn } from "@/utils/utils";
+
+const BADGE_RADIUS = 14;
+/** The toolbar above a selected node: `-top-12`, `h-10`, and centered. */
+const TOOLBAR = { top: -48, bottom: -8, maxWidth: 320 };
+
+/** Whether a badge centered at x, y touches the toolbar of a selected node. */
+function isOverToolbar(nodes: AllNodeType[], x: number, y: number): boolean {
+  return nodes.some((node) => {
+    if (!node.selected) return false;
+    const fromCenter =
+      x - (node.position.x + (node.measured?.width ?? TOOLBAR.maxWidth) / 2);
+    const fromTop = y - node.position.y;
+    return (
+      Math.abs(fromCenter) < TOOLBAR.maxWidth / 2 + BADGE_RADIUS &&
+      fromTop > TOOLBAR.top - BADGE_RADIUS &&
+      fromTop < TOOLBAR.bottom + BADGE_RADIUS
+    );
+  });
+}
 
 const TypeLabel = ({ type }: { type: ConvertibleType }) => (
   <span className="flex items-center gap-2">
@@ -59,6 +79,9 @@ export default function AutoConvertBadge({
   const markIntroSeen = useAutoConvertStore((state) => state.markIntroSeen);
   const setIntroEdgeId = useAutoConvertStore((state) => state.setIntroEdgeId);
 
+  const isBehindToolbar = useFlowStore((state) =>
+    isOverToolbar(state.nodes, x, y),
+  );
   const flowId = useFlowStore((state) => state.currentFlow?.id);
   const isFlowLocked = useFlowStore((state) => state.currentFlow?.locked);
   const isPermissionReadOnly = useIsFlowReadOnly(flowId);
@@ -102,7 +125,11 @@ export default function AutoConvertBadge({
             aria-haspopup="dialog"
             aria-expanded={isPinned || isIntro || isHovered}
             data-testid="auto-convert-badge"
-            className="nodrag nopan pointer-events-auto absolute flex h-7 w-7 items-center justify-center rounded-full border border-border bg-muted text-foreground hover:bg-accent"
+            className={cn(
+              "nodrag nopan pointer-events-auto absolute flex h-7 w-7 items-center justify-center rounded-full border border-border bg-muted text-foreground hover:bg-accent",
+              // React Flow puts a selected node, and the toolbar inside it, at 1000.
+              isBehindToolbar ? "z-[999]" : "z-[1001]",
+            )}
             style={{
               transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`,
             }}
