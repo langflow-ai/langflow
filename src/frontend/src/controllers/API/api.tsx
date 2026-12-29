@@ -15,6 +15,7 @@ import {
 } from "@/customization/utils/get-fetch-credentials";
 import useAuthStore from "@/stores/authStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import { TRUSTED_FLOW_IMPORT_ORIGINS } from "@/utils/flow-import-url";
 import { BuildStatus, type EventDeliveryType } from "../../constants/enums";
 import useAlertStore from "../../stores/alertStore";
 import useFlowStore from "../../stores/flowStore";
@@ -190,6 +191,9 @@ function ApiInterceptor() {
         "https://api.github.com",
         "https://api.segment.io",
         "https://cdn.sprig.com",
+        // A flow imported by link comes from another origin: Langflow's own
+        // headers would only turn the download into a preflighted request.
+        ...TRUSTED_FLOW_IMPORT_ORIGINS,
       ];
 
       try {

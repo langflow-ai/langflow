@@ -10,7 +10,7 @@ import { CustomNavigate } from "@/customization/components/custom-navigate";
 import useAuthStore from "@/stores/authStore";
 
 export const ProtectedRoute = ({ children }) => {
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
   const { mutate: mutateRefresh } = useRefreshAccessToken();
   const autoLogin = useAuthStore((state) => state.autoLogin);
@@ -54,15 +54,14 @@ export const ProtectedRoute = ({ children }) => {
   }, [isAuthenticated, autoLogin]);
 
   if (shouldRedirect || testMockAutoLogin) {
-    const currentPath = pathname;
-    const isHomePath = currentPath === "/" || currentPath === "/flows";
+    const isHomePath = pathname === "/" || pathname === "/flows";
     const isLoginPage = pathname.includes("login");
     return (
       <CustomNavigate
         to={
           "/login" +
           (!isHomePath && !isLoginPage
-            ? "?redirect=" + encodeURIComponent(currentPath)
+            ? "?redirect=" + encodeURIComponent(pathname + search)
             : "")
         }
         replace

@@ -28,6 +28,12 @@
       "ready": [{ "testId": "mainpage_title" }]
     },
     {
+      "id": "import-flow",
+      "path": "/import",
+      "surface": "Import flow by link page",
+      "ready": [{ "testId": "import-flow-page" }]
+    },
+    {
       "id": "assets-files",
       "path": "/assets/files",
       "surface": "Files page",
