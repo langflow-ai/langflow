@@ -1,6 +1,7 @@
 import asyncio
 import builtins
 import contextlib
+import hashlib
 import inspect
 import json
 import os
@@ -41,6 +42,7 @@ from lfx.base.mcp.security import (
     validate_mcp_stdio_config,
 )
 from lfx.base.mcp.source_policy import CMD_TOKEN_TRANSFORM_CHARS
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.log.logger import logger
 from lfx.observability import outbound_call_span
 from lfx.schema.data import Data
@@ -906,13 +908,18 @@ def _is_valid_key_value_item(item: Any) -> bool:
 
 
 def _process_headers(
-    headers: Any, request_variables: dict[str, str] | None = None, *, strict_variables: bool = False
+    headers: Any,
+    request_variables: dict[str, str] | None = None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
 ) -> dict:
     """Process the headers input into a valid dictionary and resolve global variables.
 
     Args:
         headers: The headers to process, can be dict, str, or list
         request_variables: Optional dict of global variables to resolve header values
+        credential_url: Final HTTP destination for credentials referenced by these headers.
         strict_variables: Refuse placeholders missing from the authoritative account map
     Returns:
         Processed and validated dictionary with resolved global variable values
@@ -921,7 +928,7 @@ def _process_headers(
         return {}
     if isinstance(headers, dict):
         resolved_headers = _resolve_global_variables_in_headers(
-            headers, request_variables, strict_variables=strict_variables
+            headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
         )
         return validate_headers(resolved_headers)
     if isinstance(headers, list):
@@ -936,7 +943,7 @@ def _process_headers(
         except (KeyError, TypeError, ValueError):
             return {}  # Return empty dictionary instead of None
         resolved_headers = _resolve_global_variables_in_headers(
-            processed_headers, request_variables, strict_variables=strict_variables
+            processed_headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
         )
         return validate_headers(resolved_headers)
     return {}
@@ -1126,18 +1133,33 @@ def describe_mcp_connection_failure(server_name: str, url: str, error: BaseExcep
 
 
 def _resolve_global_variables_in_headers(
-    headers: dict, request_variables: dict[str, str] | None, *, strict_variables: bool = False
+    headers: dict,
+    request_variables: dict[str, str] | None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
 ) -> dict:
     """Resolve global variable names in header values to their actual values.
 
     Args:
         headers: Dictionary of headers where values might be global variable names
         request_variables: Dictionary of global variables from request context
+        credential_url: Final HTTP destination for credentials referenced by these headers.
         strict_variables: Refuse placeholders missing from the authoritative account map
 
     Returns:
         Dictionary with resolved header values
     """
+    # Authorize the individual variables before combining them with a header prefix.
+    if credential_url and request_variables:
+        for value in headers.values():
+            if not isinstance(value, str):
+                continue
+            if value in request_variables:
+                ensure_credential_endpoint_allowed(request_variables[value], credential_url)
+            else:
+                for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value):
+                    ensure_credential_endpoint_allowed(request_variables.get(match.group(1)), credential_url)
     return {
         key: _substitute_global_variables(value, request_variables, strict_variables=strict_variables)
         if isinstance(value, str)
@@ -1627,14 +1649,15 @@ class MCPSessionManager:
         elif transport_type == "streamable_http" and (
             isinstance(connection_params, dict) and "url" in connection_params
         ):
-            # Include URL and headers for uniqueness
-            url = connection_params["url"]
-            headers = str(sorted((connection_params.get("headers", {})).items()))
-            key_input = f"{url}|{headers}"
-            if not connection_params.get("allow_sse_fallback", True):
-                # A pinned caller must never inherit a discovery caller's live SSE session.
-                key_input += "|streamable_http_only"
-            return f"streamable_http_{hash(key_input)}"
+            # A live HTTP session carries server state beyond the request headers.
+            identity = (
+                connection_params.get("session_owner"),
+                connection_params["url"],
+                sorted(connection_params.get("headers", {}).items()),
+                connection_params.get("allow_sse_fallback", True),
+            )
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            return f"streamable_http_{digest}"
 
         # Fallback to a generic key
         return f"{transport_type}_{hash(str(connection_params))}"
@@ -1709,7 +1732,7 @@ class MCPSessionManager:
         """Get or create a session with improved reuse strategy.
 
         The key insight is that we should reuse sessions based on the server
-        identity (command + args for stdio, URL for Streamable HTTP) rather than the context_id.
+        identity within a caller account rather than the context_id.
         This prevents creating a new subprocess for each unique context.
 
         Concurrent callers for the same server are serialized via a per-server
@@ -2782,6 +2805,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     def __init__(self, component_cache=None, tool_execution_timeout: float | None = None):
         self.session: ClientSession | None = None
         self._connection_params = None
+        self._private_session_owner = uuid4().hex
         self._connected = False
         self._session_context: str | None = None
         self._generated_context: str | None = None
@@ -2827,6 +2851,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP transport with SSE fallback (SDK style).
 
@@ -2839,27 +2864,22 @@ class MCPStreamableHttpClient(_PooledSessionClient):
             msg = "URL is required for StreamableHTTP or SSE mode"
             raise ValueError(msg)
 
-        # Only validate URL if we don't have a cached session
-        # This avoids expensive HTTP validation calls when reusing sessions
-        if not self._connected or not self._connection_params:
-            is_valid, error_msg = await self.validate_url(url)
-            if not is_valid:
-                msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
-                raise ValueError(msg)
-            # Store connection parameters for later use in run_tool
-            # Include SSE read timeout for fallback and SSL verification option
-            self._connection_params = {
-                "url": url,
-                "headers": validated_headers,
-                "timeout_seconds": timeout_seconds,
-                "sse_read_timeout_seconds": sse_read_timeout_seconds,
-                "verify_ssl": verify_ssl,
-            }
-        elif headers:
-            self._connection_params["headers"] = validated_headers
-        # Session reuse must respect the caller's transport policy.
-        self._connection_params["allow_sse_fallback"] = allow_sse_fallback
-        self._connection_params["preferred_transport"] = preferred_transport
+        is_valid, error_msg = await self.validate_url(url)
+        if not is_valid:
+            msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
+            raise ValueError(msg)
+
+        # A reused client must replace its previous credentials and owner together.
+        self._connection_params = {
+            "url": url,
+            "headers": validated_headers,
+            "timeout_seconds": timeout_seconds,
+            "sse_read_timeout_seconds": sse_read_timeout_seconds,
+            "verify_ssl": verify_ssl,
+            "allow_sse_fallback": allow_sse_fallback,
+            "preferred_transport": preferred_transport,
+            "session_owner": session_owner or self._private_session_owner,
+        }
 
         self._use_generated_context("default_http")
 
@@ -2882,6 +2902,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP with SSE fallback transport (SDK style)."""
         return await asyncio.wait_for(
@@ -2892,6 +2913,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 verify_ssl=verify_ssl,
                 allow_sse_fallback=allow_sse_fallback,
                 preferred_transport=preferred_transport,
+                session_owner=session_owner,
             ),
             timeout=get_settings_service().settings.mcp_server_timeout,
         )
@@ -3266,7 +3288,12 @@ async def update_tools(
         server_config.get("url", ""), url_variables, strict_variables=strict_variables
     )
     tools = []
-    headers = _process_headers(server_config.get("headers", {}), request_variables, strict_variables=strict_variables)
+    headers = _process_headers(
+        server_config.get("headers", {}),
+        request_variables,
+        strict_variables=strict_variables,
+        credential_url=url if mode in {"Streamable_HTTP", "SSE"} else None,
+    )
 
     try:
         await _validate_connection_params(mode, command, url)
@@ -3324,6 +3351,9 @@ async def update_tools(
         try:
             # Explicit SSE mode skips the Streamable HTTP probe; legacy servers reject it with HTTP 400.
             transport_kwargs = {"preferred_transport": "sse"} if mode == "SSE" else {}
+            if current_user_id:
+                # Local pool metadata only. The remote server never receives the account ID.
+                transport_kwargs["session_owner"] = json.dumps([str(current_user_id), end_user_id])
             tools = await mcp_streamable_http_client.connect_to_server(
                 url,
                 headers=headers,

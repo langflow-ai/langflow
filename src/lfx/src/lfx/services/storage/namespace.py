@@ -9,6 +9,8 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import anyio
+
 
 def validate_namespace(namespace: str) -> str:
     """Return a canonical raw or ``user-``/``flow-`` typed UUID namespace."""
@@ -21,6 +23,17 @@ def validate_namespace(namespace: str) -> str:
     except (ValueError, AttributeError, TypeError) as exc:
         msg = "Storage namespace must be a UUID"
         raise ValueError(msg) from exc
+
+
+async def local_namespace_in_use(root: anyio.Path, namespace: str) -> bool:
+    """Count nested entries and propagate inspection errors, unlike list_files."""
+    directory = root / validate_namespace(namespace)
+    if await directory.is_symlink():
+        return True
+    try:
+        return await anext(directory.iterdir(), None) is not None
+    except FileNotFoundError:
+        return False
 
 
 def remove_namespace_tree(root: Path, namespace: str) -> int:
