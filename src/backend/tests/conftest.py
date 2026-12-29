@@ -49,6 +49,7 @@ from typer.testing import CliRunner
 from tests.api_keys import get_openai_api_key
 from tests.database_template import DatabaseTemplate
 from tests.fixture_passwords import FixturePasswords
+from tests.lock_report import install as install_lock_report
 
 load_dotenv()
 
@@ -217,6 +218,8 @@ def pytest_configure(config):
             except (AttributeError, ValueError, OSError):
                 fd = sys.__stderr__.fileno()
             _watchdog_stderr_fd = os.dup(fd)
+
+    install_lock_report()
 
     config.addinivalue_line("markers", "noclient: don't create a client for this test")
     config.addinivalue_line("markers", "load_flows: load the flows for this test")
