@@ -37,6 +37,18 @@ describe("loadLanguage", () => {
     expect(i18n.hasResourceBundle("fr", "translation")).toBe(true);
   });
 
+  it("renders the model discovery empty state in Simplified Chinese", async () => {
+    await loadLanguage("zh-Hans");
+    const t = i18n.getFixedT("zh-Hans");
+
+    expect(t("modelProviders.liveDiscoveryTitle")).toBe("暂无模型");
+    const hint = t("modelProviders.liveDiscoveryHint", {
+      provider: "OpenRouter",
+    });
+    expect(hint).toContain("保存凭据");
+    expect(hint).toContain("OpenRouter");
+  });
+
   it("does not call addResourceBundle if language is already cached", async () => {
     await loadLanguage("fr");
     const spy = jest.spyOn(i18n, "addResourceBundle");
