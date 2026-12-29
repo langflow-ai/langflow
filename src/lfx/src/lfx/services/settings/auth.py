@@ -16,6 +16,7 @@ from lfx.services.settings.constants import (
 )
 from lfx.services.settings.password_hashing import PasswordContext
 from lfx.services.settings.utils import (
+    create_secret_file,
     derive_public_key_from_private,
     generate_rsa_key_pair,
     public_keys_match,
@@ -377,12 +378,10 @@ class AuthSettings(BaseSettings):
             value = read_secret_from_file(secret_key_path)
             logger.debug("Loaded secret key")
             if not value:
-                value = secrets.token_urlsafe(32)
-                write_secret_to_file(secret_key_path, value)
+                value = create_secret_file(secret_key_path, secrets.token_urlsafe(32))
                 logger.debug("Saved secret key")
         else:
-            value = secrets.token_urlsafe(32)
-            write_secret_to_file(secret_key_path, value)
+            value = create_secret_file(secret_key_path, secrets.token_urlsafe(32))
             logger.debug("Saved secret key")
 
         _warn_if_secret_key_is_short(value)
@@ -474,6 +473,8 @@ class AuthSettings(BaseSettings):
         if not private_key_pem:
             logger.debug("Generating new RSA key pair")
             private_key_pem, _ = generate_rsa_key_pair()
+            if private_key_path:
+                private_key_pem = create_secret_file(private_key_path, private_key_pem)
         public_key_pem = derive_public_key_from_private(private_key_pem)
         if self.PUBLIC_KEY and not public_keys_match(self.PUBLIC_KEY, public_key_pem):
             logger.warning(
