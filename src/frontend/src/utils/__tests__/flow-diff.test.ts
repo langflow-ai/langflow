@@ -261,6 +261,7 @@ describe("applySelectedChanges", () => {
     );
 
     expect(result.nodes[0].position).toEqual({ x: 300, y: 0 });
+    expect(result.nodes[0].data.node?.template?.path?.value).toBe("small.txt");
   });
 
   it("should apply a removal they made when it is selected", () => {

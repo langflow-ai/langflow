@@ -387,37 +387,33 @@ export const applySelectedChanges = (
   const theirNodes = byId(nodeList(theirGraph));
   const theirEdges = byId(edgeList(theirGraph));
 
-  for (const change of changes) {
-    if (!selectedIds.has(change.id)) continue;
-    // Read the id from the change, never by splitting targetKey: a Langflow edge
+  for (const group of groupChangesByTarget(changes)) {
+    if (!group.changes.some((change) => selectedIds.has(change.id))) continue;
+    // Read the id from the group, never by splitting targetKey: a Langflow edge
     // id embeds serialized handles and contains ":", so parsing truncated it and
     // the lookup missed — the edge was dropped with no error at all.
-    const { targetKind, targetId } = change;
+    const { targetKind, targetId, badge } = group;
 
     if (targetKind === "node") {
       const theirNode = theirNodes.get(targetId);
-      if (change.badge === "removed" && !theirNode) {
+      if (badge === "removed" && !theirNode) {
         nodes.delete(targetId);
       } else if (theirNode) {
-        // Their component replaces mine, but a place they never moved it from is
-        // not theirs to choose: taking their edit must not undo my drag.
+        // A move alone keeps my fields. An edit alone keeps my position.
         const myNode = nodes.get(targetId);
-        const theyMovedIt = changes.some(
-          (other) =>
-            other.targetKey === change.targetKey && isPositionOnly(other),
-        );
-        nodes.set(
-          targetId,
-          myNode && !theyMovedIt
-            ? { ...theirNode, position: myNode.position }
-            : theirNode,
-        );
+        if (myNode && group.changes.every(isPositionOnly)) {
+          nodes.set(targetId, { ...myNode, position: theirNode.position });
+        } else if (myNode && !group.changes.some(isPositionOnly)) {
+          nodes.set(targetId, { ...theirNode, position: myNode.position });
+        } else {
+          nodes.set(targetId, theirNode);
+        }
       }
       continue;
     }
 
     const theirEdge = theirEdges.get(targetId);
-    if (change.badge === "removed" && !theirEdge) {
+    if (badge === "removed" && !theirEdge) {
       edges.delete(targetId);
     } else if (theirEdge) {
       // A link they drew to a node they also added needs that node, and node and

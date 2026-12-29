@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "@/controllers/API/api";
 import useAlertStore from "@/stores/alertStore";
@@ -189,6 +189,27 @@ describe("DuplicateFlowModal after a refused save", () => {
 
     expect(mockForkFlow).toHaveBeenCalledTimes(1);
     const [{ data }] = mockForkFlow.mock.calls[0];
+    expect(textOf(data, "prompt-1")).toBe("typed after the refusal");
+  });
+
+  it("should keep my text when I accept their move of the same node", async () => {
+    const user = userEvent.setup();
+    const pending = conflict();
+    const position = { x: 300, y: -20 };
+    pending.theirFlow!.data!.nodes[0].position = position;
+    useFlowConflictStore.setState({ conflict: pending });
+    render(<DuplicateFlowModal />);
+    editAfterRefusal();
+
+    act(() => useFlowConflictStore.getState().openDialog());
+    const move = await screen.findByTestId(
+      "conflict-change-theirs-node:prompt-1",
+    );
+    await user.click(within(move).getByRole("checkbox"));
+    await user.click(screen.getByTestId("confirm-overwrite-flow"));
+
+    const [{ data }] = mockOverwriteFlow.mock.calls[0];
+    expect(data.nodes[0].position).toEqual(position);
     expect(textOf(data, "prompt-1")).toBe("typed after the refusal");
   });
 
