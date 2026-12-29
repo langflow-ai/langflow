@@ -131,4 +131,4 @@ async def test_driver_settings_still_accept_aiosqlite_options(tmp_path):
         async with service.engine.connect() as connection:
             assert (await connection.exec_driver_sql("SELECT 1")).scalar() == 1
     finally:
-        await service.engine.dispose()
+        await service.teardown()

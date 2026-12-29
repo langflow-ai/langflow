@@ -1,6 +1,7 @@
 import { expect, test } from "../../fixtures";
 import { adjustScreenView } from "../../utils/adjust-screen-view";
 import { TEXTS } from "../../utils/constants/texts";
+import { TIMEOUTS } from "../../utils/constants/timeouts";
 
 import { openBlankFlow } from "../../utils/flow/open-blank-flow";
 import {
@@ -23,7 +24,7 @@ test(
     await page.getByTestId("sidebar-search-input").fill("amazon");
 
     await page.waitForSelector('[data-testid="amazonAmazon Bedrock"]', {
-      timeout: 3000,
+      timeout: TIMEOUTS.standard,
     });
 
     await page
