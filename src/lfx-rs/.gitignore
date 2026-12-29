@@ -1,0 +1,9 @@
+# Cargo build output. The root .gitignore also ignores target/ anywhere.
+/target/
+
+# Rust tooling: rustfmt backups, MSVC debug symbols, cargo-mutants output,
+# and the stack trace rustc writes on an internal compiler error.
+**/*.rs.bk
+*.pdb
+**/mutants.out*/
+rustc-ice-*.txt
