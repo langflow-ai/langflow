@@ -36,7 +36,7 @@ async def test_teardown_delivers_shutdown_once_after_pending_events(tmp_path, mo
         return httpx.Response(200)
 
     monkeypatch.setattr(
-        "langflow.services.telemetry.service.httpx.AsyncClient",
+        "lfx.services.telemetry.transport.httpx.AsyncClient",
         lambda **kwargs: real_client(transport=httpx.MockTransport(capture), **kwargs),
     )
     service = TelemetryService(settings)
@@ -54,8 +54,8 @@ async def test_teardown_delivers_shutdown_once_after_pending_events(tmp_path, mo
     if enabled:
         assert requests[-1]["properties"]["subProductTitle"] == "Langflow OSS"
         assert requests[-1]["properties"]["timeRunning"] >= 0
-    assert not service.running
-    assert service.client is None
-    assert service.telemetry_queue.empty()
-    if service.worker_task:
-        assert service.worker_task.done()
+    assert not service.transport.running
+    assert service.transport.client is None
+    assert service.transport.queue.empty()
+    if service.transport.worker_task:
+        assert service.transport.worker_task.done()

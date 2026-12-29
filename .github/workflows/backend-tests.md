@@ -8,8 +8,8 @@ and workspace test matrices run Python 3.11-3.14; they require every selected
 version to pass.
 
 Python 3.15 runs in dedicated, non-blocking **Experimental** preview jobs across
-`backend-unit-tests-experimental.yml`, `python_test_experimental.yml`,
-`integration_tests.yml`, `cross-platform-test-experimental.yml`, `release-inventory-gate.yml`, `sqlite-runtime.yml`,
+`backend-unit-tests.yml`, `python_test.yml`, `integration_tests.yml`,
+`cross-platform-test.yml`, `release-inventory-gate.yml`, `sqlite-runtime.yml`,
 `cross-bundle-test.yml`, and `release_bundles.yml`. These preview jobs verify
 final CPython 3.15 without inserting 3.15 into required stable matrices or
 shared Codecov uploads, and preserve real failures in step logs, artifacts, and
@@ -23,11 +23,18 @@ Known Python 3.15 preview limitations:
   `langflow-base[cleanlab]` and `lfx-bundles[cleanlab]` on Python 3.15; Cleanlab
   evaluators raise an actionable runtime message on 3.15 while preserving
   component discovery and `CleanlabRemediator`.
-- `markitdown` (`URL` component `Markdown` output format) and local Docling
-  RapidOCR (`onnxruntime`) are unavailable on Python 3.15; `URL` `Text` and
-  `HTML` modes remain available.
-- `locust` (gevent/zope stack) is excluded from the Python 3.15 `dev` dependency
-  group.
+- `markitdown` (`URL` component `Markdown` output format) is unavailable on
+  Python 3.15; `URL` `Text` and `HTML` modes remain available.
+- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits it
+  and Docling's `rapidocr` OCR engine is unavailable there.
+- `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
+  `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
+  `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf` on Python 3.15,
+  because their current releases require Python below 3.15. The watsonx.ai models,
+  watsonx Orchestrate deployments, the Policies component, and Arize/Phoenix tracing
+  are unavailable; the components still load and raise a clear message when they run.
+  To use Phoenix tracing there, install `langflow-base[openinference]` with uv, which
+  ignores the upper bound.
 - On Windows x64, `lz4` and `cassandra-driver` compile from source on Python 3.15
   (requiring MSVC Build Tools and `libev`), and `faiss-cpu` does not yet publish
   Windows x64 Python 3.15 wheels for `langflow[bundles]`.
@@ -80,10 +87,7 @@ database initializer directly always execute the real initializer.
 
 ## Retry policy
 
-There is no whole-shard retry in CI, and ordinary tests have zero retries. The one
-exception is the scheduled nightly: when a test job that gates the publish fails,
-`nightly_rerun.yml` re-runs the failed jobs once. It never re-runs a nightly that
-started publishing, and it lists the jobs that failed so they can be fixed. A known
+There is no whole-shard retry, and ordinary tests have zero retries. A known
 flake may receive one retry with a tracked issue:
 
 ```python

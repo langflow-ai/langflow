@@ -3,6 +3,7 @@ from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
+from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
 from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured, resolve_default_kb_backend
 from lfx.custom.schema import ComponentUpdateWarning
@@ -515,7 +516,7 @@ class ConfigResponse(BaseConfigResponse):
     local_vector_store_available: bool = True
     # The backend a new knowledge base or memory base lands on when the client
     # names none (``resolve_default_kb_backend``): ``postgres`` when pgVector is
-    # provisioned via env, else ``opensearch`` when it is, else ``sqlite``. The UI
+    # provisioned via env, else ``opensearch`` when it is, else ``mongodb`` when it is, else ``sqlite``. The UI
     # defaults its provider picker to this instead of assuming pgVector, so an
     # OpenSearch-only deployment never offers a backend that is not configured.
     default_vector_store_backend: str = "sqlite"
@@ -595,6 +596,7 @@ class ConfigResponse(BaseConfigResponse):
                 for backend, configured in (
                     ("postgres", postgres_env_configured()),
                     ("opensearch", opensearch_env_configured()),
+                    ("mongodb", mongodb_env_configured()),
                 )
                 if configured
             ],

@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 import tomllib
+from packaging.markers import Marker
 from packaging.requirements import Requirement
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -18,20 +19,21 @@ ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.fixture(
     params=[
-        ("src/backend/base/pyproject.toml", "3.14", "linux", "1.109.5"),
-        ("src/bundles/toolguard/pyproject.toml", "3.14", "linux", "1.109.5"),
-        ("src/bundles/toolguard/pyproject.toml", "3.15", "linux", "1.110.4"),
-        ("src/bundles/lfx-bundles/pyproject.toml", "3.13", "linux", "1.109.5"),
-        ("src/bundles/lfx-bundles/pyproject.toml", "3.13", "darwin", "1.109.5"),
+        ("src/backend/base/pyproject.toml", None, "3.14", "linux", "1.109.5"),
+        ("src/backend/base/pyproject.toml", None, "3.15", "linux", "1.110.4"),
+        ("src/backend/base/pyproject.toml", "litellm", "3.14", "linux", "1.109.5"),
+        ("src/backend/base/pyproject.toml", "litellm", "3.15", "linux", "1.110.4"),
+        ("src/bundles/toolguard/pyproject.toml", None, "3.14", "linux", "1.109.5"),
+        ("src/bundles/toolguard/pyproject.toml", None, "3.15", "linux", "1.110.4"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "cuga", "3.13", "linux", "1.109.5"),
+        ("src/bundles/lfx-bundles/pyproject.toml", "cuga", "3.13", "darwin", "1.109.5"),
     ]
 )
 def litellm_guard(request: pytest.FixtureRequest) -> tuple[Requirement, str]:
     """Select the published requirement for the target environment before running pip locally."""
-    manifest, python_version, platform, expected = request.param
+    manifest, extra, python_version, platform, expected = request.param
     project = tomllib.loads((ROOT / manifest).read_text())["project"]
-    dependencies = (
-        project["optional-dependencies"]["cuga"] if project["name"] == "lfx-bundles" else project["dependencies"]
-    )
+    dependencies = project["dependencies"] if extra is None else project["optional-dependencies"][extra]
     guards = [Requirement(value) for value in dependencies if Requirement(value).name == "litellm"]
     assert guards, "Standalone installs need a published requirement, not just a workspace constraint"
     env = {
@@ -43,12 +45,14 @@ def litellm_guard(request: pytest.FixtureRequest) -> tuple[Requirement, str]:
     active = [guard for guard in guards if guard.marker is None or guard.marker.evaluate(env)]
     assert len(active) == 1, f"Expected one LiteLLM requirement for {request.param}, got {active}"
     guard = active[0]
-    if project["name"] == "langflow-base":
-        assert guard.marker is None
+    assert guard.marker is not None
     assert "1.107.0" not in guard.specifier
+    assert "1.109.0" not in guard.specifier
     assert "1.103.0" not in guard.specifier
     if python_version != "3.15":
         assert "1.109.1" in guard.specifier
+    else:
+        assert str(guard.specifier) == "==1.110.4"
     assert expected in guard.specifier
     # The local pip process may run on a different Python or platform.
     guard.marker = None
@@ -64,15 +68,51 @@ def test_workspace_excludes_compromised_release_without_overriding_upstream_caps
     for guard in guards:
         assert "1.107.0" not in guard.specifier
         assert "1.109.0" not in guard.specifier
+
+    base_project = tomllib.loads((ROOT / "src/backend/base/pyproject.toml").read_text())["project"]
+    toolguard_project = tomllib.loads((ROOT / "src/bundles/toolguard/pyproject.toml").read_text())["project"]
+    declaration_sets = (
+        ("workspace constraint-dependencies", guards),
+        (
+            "langflow-base dependencies",
+            [Requirement(v) for v in base_project["dependencies"] if Requirement(v).name == "litellm"],
+        ),
+        (
+            "langflow-base[litellm]",
+            [
+                Requirement(v)
+                for v in base_project["optional-dependencies"]["litellm"]
+                if Requirement(v).name == "litellm"
+            ],
+        ),
+        (
+            "lfx-toolguard dependencies",
+            [Requirement(v) for v in toolguard_project["dependencies"] if Requirement(v).name == "litellm"],
+        ),
+    )
+
     lock = tomllib.loads((ROOT / "uv.lock").read_text())
-    versions = {package["version"] for package in lock["package"] if package["name"] == "litellm"}
-    assert versions
+    litellm_packages = [package for package in lock["package"] if package["name"] == "litellm"]
+    assert litellm_packages
     for python_version in ("3.11", "3.12", "3.13", "3.14", "3.15"):
-        env = {"python_version": python_version, "python_full_version": f"{python_version}.0"}
-        active = [guard for guard in guards if guard.marker is None or guard.marker.evaluate(env)]
-        assert len(active) == 1, f"Expected one workspace constraint on Python {python_version}, got {active}"
-        expected = {"1.110.4"} if python_version == "3.15" else versions
-        assert all(version in active[0].specifier for version in expected)
+        env = {
+            "python_version": python_version,
+            "python_full_version": f"{python_version}.0",
+            "sys_platform": "linux",
+            "platform_machine": "x86_64",
+        }
+        locked_versions = {
+            package["version"]
+            for package in litellm_packages
+            if not package.get("resolution-markers")
+            or any(Marker(marker).evaluate(env) for marker in package["resolution-markers"])
+        }
+        expected = {"1.110.4"} if python_version == "3.15" else {"1.109.5"}
+        assert locked_versions == expected
+        for label, declarations in declaration_sets:
+            active = [decl for decl in declarations if decl.marker is None or decl.marker.evaluate(env)]
+            assert len(active) == 1, f"Expected one {label} requirement on Python {python_version}, got {active}"
+            assert all(version in active[0].specifier for version in locked_versions)
 
 
 @pytest.fixture

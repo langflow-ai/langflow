@@ -34,6 +34,7 @@ from langflow.services.database.models.jobs.model import Job, JobStatus
 from langflow.services.database.models.worker_registry.crud import count_workers_by_state
 from langflow.services.database.models.worker_registry.model import WorkerRegistry, WorkerState
 from langflow.services.deps import session_scope
+from sqlalchemy import update
 from sqlmodel import col, select
 
 from ._subprocess_harness import setup_worker_harness
@@ -61,6 +62,18 @@ async def _clear_registry() -> None:
         await session.commit()
 
 
+async def _cancel_queued_jobs() -> None:
+    """Take jobs that earlier tests left queued off the queue.
+
+    The suite shares one Postgres, and other tests submit jobs that no worker ever
+    runs. A worker started here claims them, so its row flips between IDLE and BUSY
+    while this test asserts that it sits idle.
+    """
+    async with session_scope() as session:
+        await session.exec(update(Job).where(col(Job.status) == JobStatus.QUEUED).values(status=JobStatus.CANCELLED))
+        await session.commit()
+
+
 async def _counts() -> dict:
     async with session_scope() as session:
         return await count_workers_by_state(session, now=datetime.now(timezone.utc), online_window=_ONLINE_WINDOW)
@@ -85,6 +98,8 @@ async def test_real_worker_registers_runs_and_deregisters():
     try:
         # Isolate from any rows a previous run's crashed worker may have left.
         await _clear_registry()
+        # Isolate from jobs other tests queued, which this worker would otherwise claim.
+        await _cancel_queued_jobs()
         user_id, flow_id = await harness.seed_slow_flow()
 
         # 1. REGISTER: a real worker process writes exactly one IDLE row.

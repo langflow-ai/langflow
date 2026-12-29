@@ -78,6 +78,9 @@ _propose_existing_edits_var: ContextVar[bool] = ContextVar("_propose_existing_ed
 # Headless MCP has no UI to apply a reviewable proposal, so the propose tools
 # apply live and narrate it as done. Default False keeps UI review cards.
 _apply_edits_live_var: ContextVar[bool] = ContextVar("_apply_edits_live_var", default=False)
+# Workspace turns read and propose only: their toolkit leaves out every tool that edits the
+# canvas, runs the flow, or writes files. Default False keeps the full toolkit.
+_canvas_read_only_var: ContextVar[bool] = ContextVar("_canvas_read_only_var", default=False)
 # Live "tool started" callback installed by the streaming executor; None means
 # no consumer (headless MCP, nested runs) and emits are silent no-ops.
 _tool_start_listener_var: ContextVar[Callable[[dict[str, Any]], None] | None] = ContextVar(
@@ -121,6 +124,16 @@ def set_apply_edits_live(*, enabled: bool) -> None:
 def should_apply_edits_live() -> bool:
     """Whether proposed edits should be applied live instead of surfaced for review."""
     return _apply_edits_live_var.get(False)
+
+
+def set_canvas_read_only(*, enabled: bool) -> None:
+    """Enable/disable the read-only toolkit (no canvas edits, runs, or file writes)."""
+    _canvas_read_only_var.set(enabled)
+
+
+def is_canvas_read_only() -> bool:
+    """Whether this turn's toolkit must leave out the tools that write."""
+    return _canvas_read_only_var.get(False)
 
 
 def _get_flow_events() -> deque[dict[str, Any]]:

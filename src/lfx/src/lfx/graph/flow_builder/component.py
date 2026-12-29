@@ -413,10 +413,48 @@ def validate_router_mode_update(template: dict, params: dict[str, Any]) -> None:
             raise ValueError(msg)
 
 
+def _selected_model_provider(selection: Any) -> str | None:
+    """Return the canonical provider a model value names, or None if it names none."""
+    # Imported here: the provider catalog is heavy and only needed for a model change.
+    from lfx.base.models.unified_models import normalize_model_names_to_dicts
+    from lfx.base.models.unified_models.provider_queries import _canonical_provider_name
+
+    selection = _coerce_model_value(selection)
+    first = selection[0] if isinstance(selection, list) and selection else selection
+    if isinstance(first, str) and first:
+        first = normalize_model_names_to_dicts(first)[0]
+    provider = first.get("provider") if isinstance(first, dict) else None
+    return _canonical_provider_name(provider) if isinstance(provider, str) and provider else None
+
+
+def leaves_provider_without_key(template: dict, params: dict[str, Any]) -> bool:
+    """Return whether ``params`` move a model to another provider and bring no ``api_key``.
+
+    Every provider's key uses that one field, but a key belongs to the provider
+    it was entered for (LE-3740), so the caller empties it. Ask before the new
+    values are written: the current model is read from ``template``. A key entered
+    before the first model stays, and a decision model has no key field of its own.
+    """
+    if "api_key" in params or not isinstance(template.get("api_key"), dict):
+        return False
+    for name, selected in params.items():
+        field = template.get(name)
+        if not isinstance(field, dict) or field.get("type") != "model" or field.get("model_type") == "decision":
+            continue
+        if not field.get("value"):
+            continue
+        previous_provider = _selected_model_provider(field["value"])
+        if previous_provider is None or previous_provider != _selected_model_provider(selected):
+            return True
+    return False
+
+
 def configure_component(
     flow: dict,
     component_id: str,
     params: dict[str, Any],
+    *,
+    keep_api_key: bool = False,
 ) -> None:
     """Set parameters on a component (pure version — no server calls).
 
@@ -436,6 +474,10 @@ def configure_component(
     path is covered. ``params`` is mutated in place so post-configure
     helpers (e.g. ``_mirror_model_value_into_options``) read the
     canonical value.
+
+    A model that moves to another provider takes the previous provider's
+    ``api_key`` out of the component, unless ``params`` set one or the caller
+    already did (``keep_api_key``).
     """
     node = _find_node(flow, component_id)
     if node is None:
@@ -524,6 +566,8 @@ def configure_component(
     params.update(normalized_params)
     for key, options in resolved_options.items():
         template[key]["options"] = options
+    if not keep_api_key and leaves_provider_without_key(template, normalized_params):
+        normalized_params["api_key"] = ""
     for key, value in normalized_params.items():
         template[key]["value"] = value
         # Values supplied through the configure API are explicit literals, just

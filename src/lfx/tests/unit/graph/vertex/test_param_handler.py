@@ -1,10 +1,16 @@
 """Tests for parameter handler table load_from_db functionality."""
 
+import sys
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from lfx.graph.vertex.base import Vertex
 from lfx.graph.vertex.param_handler import ParameterHandler
 from lfx.schema.table import Column
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "edge"))
+from _field_mapping_components import mapped_graph, mapping
 
 
 class TestParameterHandlerTableLoadFromDb:
@@ -269,3 +275,38 @@ class Uploader:
 
     def test_invalid_source_has_no_names(self):
         assert ParameterHandler._file_input_names_from_code("def broken(:\n") == frozenset()
+
+
+class TestMappedEdgeIntoGlobalVariableField:
+    """A mapped field takes its value from the edge, never from a global variable named in the field."""
+
+    def _graph(self, field_mapping, *, value="SENDER_NUMBER"):
+        graph = mapped_graph({"payload": {"to": "+15551234"}}, [("event_data", "text", field_mapping)], prepare=False)
+        field = graph.get_vertex("recorder").data["node"]["template"]["text"]
+        field["load_from_db"] = True
+        field["value"] = value
+        return graph
+
+    def test_mapped_field_is_not_loaded_from_the_database(self):
+        graph = self._graph(mapping("payload", "to"))
+        graph.prepare()
+        recorder = graph.get_vertex("recorder")
+
+        assert "text" not in recorder.load_from_db_fields
+        assert isinstance(recorder.params["text"], Vertex)
+
+    def test_mapping_cannot_fall_back_to_a_global_variable(self):
+        """Falling back would pass the variable's name as text, so the edge is refused when built."""
+        graph = self._graph(mapping("payload", "to", on_missing="default"))
+
+        with pytest.raises(ValueError, match="its saved value is a global variable") as excinfo:
+            graph.prepare()
+
+        assert str(excinfo.value).startswith("Cannot map a field from Event Source into Text on Recorder:")
+        assert str(excinfo.value).endswith("Choose to stop with an error when the field is missing.")
+
+    def test_global_variable_field_with_no_variable_can_fall_back(self):
+        graph = self._graph(mapping("payload", "to", on_missing="default"), value="")
+        graph.prepare()
+
+        assert "text" not in graph.get_vertex("recorder").load_from_db_fields

@@ -405,7 +405,7 @@ class TelemetryWriterService(Service):
         db_service = get_db_service()
         url = db_service.database_url
         pool_size = 1 if url.startswith("sqlite") else 2
-        connect_args = db_service._get_connect_args()  # noqa: SLF001
+        connect_args = db_service.get_async_connect_args()
         return create_async_engine(
             url,
             connect_args=connect_args,

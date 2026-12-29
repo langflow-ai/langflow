@@ -4,6 +4,25 @@ import { awaitBootstrapTest } from "../../utils/await-bootstrap-test";
 import { TEXTS } from "../../utils/constants/texts";
 import { skipIfComponentUnavailable } from "../../utils/skip-if-component-unavailable";
 
+// A variable made from a field's menu becomes that field's default, so a leftover one
+// fills the Input field of every new OpenAI node, including this test's retry.
+const createdVariableNames: string[] = [];
+
+test.afterEach(async ({ page }) => {
+  const names = createdVariableNames.splice(0);
+  if (names.length === 0) return;
+  const response = await page.request.get("/api/v1/variables/");
+  expect.soft(response.ok()).toBeTruthy();
+  if (!response.ok()) return;
+  const variables = (await response.json()) as { id: string; name: string }[];
+  for (const variable of variables.filter(({ name }) => names.includes(name))) {
+    const deleted = await page.request.delete(
+      `/api/v1/variables/${variable.id}`,
+    );
+    expect.soft(deleted.ok()).toBeTruthy();
+  }
+});
+
 test(
   "user must be able to save or delete a global variable",
   { tag: ["@release", "@workspace", "@api"] },
@@ -36,6 +55,7 @@ test(
 
     const genericName = Math.random().toString();
     const credentialName = Math.random().toString();
+    createdVariableNames.push(genericName, credentialName);
 
     await page.getByText("OpenAI", { exact: true }).last().click();
 
@@ -49,8 +69,12 @@ test(
       .getByPlaceholder("Enter a value for the variable...")
       .fill("This is a test of generic variable value");
     await page.getByText("Save Variable", { exact: true }).click();
-    expect(page.getByText(genericName, { exact: true })).not.toBeNull();
-    await page.getByText(genericName, { exact: true }).isVisible();
+    // The saved variable is also listed in the open menu, so look for it in the field.
+    await expect(
+      page
+        .getByTestId("anchor-popover-anchor-input-input_value")
+        .getByText(genericName, { exact: true }),
+    ).toBeVisible();
 
     await page.getByText("Add New Variable", { exact: true }).click();
     await page

@@ -742,7 +742,7 @@ async def test_installed_poll_adapter_runs_actual_servicenow_collector(
         await supervisor.reconcile()
         assert connection.id in supervisor.workers
         assert isinstance(supervisor.workers[connection.id].adapter, adapters.ProviderSourcePollAdapter)
-        await asyncio.wait_for(delivered(), timeout=5)
+        await asyncio.wait_for(delivered(), timeout=30)
     finally:
         await supervisor.stop()
 

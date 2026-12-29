@@ -142,7 +142,11 @@ from langflow.services.deps import (
     get_task_service,
     get_telemetry_service,
 )
-from langflow.services.event_manager import create_webhook_event_manager, webhook_event_manager
+from langflow.services.event_manager import (
+    CanvasMirrorQueue,
+    create_webhook_event_manager,
+    webhook_event_manager,
+)
 from langflow.services.integration_policy_discovery import (
     aenforce_integration_policy_for_component,
     filter_component_palette_by_integration_policy,
@@ -733,7 +737,38 @@ async def simple_run_flow(
         reset_current_model_provider_policy_context(policy_context_token)
 
 
-def _get_vertex_ids_from_flow(flow: Flow) -> list[str]:
+def _shows_on_open_canvas(flow: Flow | FlowRead | None, api_key_user: User | UserRead | None) -> bool:
+    """An API run shows on the flow's open canvas only when the flow's owner starts it.
+
+    Another caller's inputs and outputs must never reach the owner's screen.
+    """
+    return (
+        flow is not None
+        and api_key_user is not None
+        and _caller_owns_flow(flow, api_key_user)
+        and webhook_event_manager.has_listeners(str(flow.id))
+    )
+
+
+async def _announce_run_to_canvas(flow: Flow | FlowRead, run_id: str) -> None:
+    vertex_ids = _get_vertex_ids_from_flow(flow)
+    await webhook_event_manager.emit(
+        str(flow.id), "vertices_sorted", {"ids": vertex_ids, "to_run": vertex_ids, "run_id": run_id}
+    )
+
+
+async def _canvas_run(
+    flow: Flow | FlowRead | None, api_key_user: User | UserRead | None, run_id: str
+) -> tuple[EventManager, CanvasMirrorQueue] | None:
+    """Announce an API run to the flow's open canvas; return the event manager that mirrors it there."""
+    if flow is None or not _shows_on_open_canvas(flow, api_key_user):
+        return None
+    await _announce_run_to_canvas(flow, run_id)
+    mirror = CanvasMirrorQueue(None, str(flow.id), run_id)
+    return create_stream_tokens_event_manager(queue=mirror), mirror
+
+
+def _get_vertex_ids_from_flow(flow: Flow | FlowRead) -> list[str]:
     """Extract vertex IDs from flow data."""
     if not flow.data or not flow.data.get("nodes"):
         return []
@@ -1157,7 +1192,12 @@ async def _run_flow_internal(
     if stream:
         asyncio_queue: asyncio.Queue = asyncio.Queue()
         asyncio_queue_client_consumed: asyncio.Queue = asyncio.Queue()
-        event_manager = create_stream_tokens_event_manager(queue=asyncio_queue)
+        run_queue: asyncio.Queue | CanvasMirrorQueue = asyncio_queue
+        if flow is not None and _shows_on_open_canvas(flow, api_key_user):
+            canvas_run_id = str(uuid4())
+            await _announce_run_to_canvas(flow, canvas_run_id)
+            run_queue = CanvasMirrorQueue(asyncio_queue, str(flow.id), canvas_run_id)
+        event_manager = create_stream_tokens_event_manager(queue=run_queue)
         main_task = asyncio.create_task(
             run_flow_generator(
                 flow=flow,
@@ -1182,6 +1222,8 @@ async def _run_flow_internal(
         )
 
     run_id = str(uuid4())
+    canvas_run = await _canvas_run(flow, api_key_user, run_id)
+    run_succeeded = False
     try:
         result = await simple_run_flow(
             flow=flow,
@@ -1192,6 +1234,7 @@ async def _run_flow_internal(
             run_id=run_id,
             expose_error_details=expose_error_details,
             http_request=http_request,
+            event_manager=canvas_run[0] if canvas_run else None,
         )
     except ValueError as exc:
         await _record_run_telemetry(
@@ -1279,6 +1322,7 @@ async def _run_flow_internal(
             flow=flow if expose_error_details else None,
         ) from exc
     else:
+        run_succeeded = True
         await _record_run_telemetry(
             telemetry_service,
             RunPayload(
@@ -1289,6 +1333,9 @@ async def _run_flow_internal(
                 run_id=run_id,
             ),
         )
+    finally:
+        if canvas_run is not None:
+            canvas_run[1].report_verdict(success=run_succeeded)
 
     return _v1_run_response(result)
 

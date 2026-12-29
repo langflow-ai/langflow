@@ -74,10 +74,11 @@ function initializeDataAttributeTracking() {
   };
 
   // Remove existing listener if it exists
-  document.removeEventListener('click', handleClick);
+  document.removeEventListener('click', handleClick, true);
 
-  // Add the new listener
-  document.addEventListener('click', handleClick);
+  // Capture phase: internal links change the URL before the click bubbles up,
+  // and the event must carry the page the click happened on
+  document.addEventListener('click', handleClick, true);
 
   // Mark as initialized
   isDataAttributeTrackingInitialized = true;
