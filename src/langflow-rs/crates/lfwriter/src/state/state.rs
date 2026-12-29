@@ -24,7 +24,7 @@ use crate::flow::node::Node;
 use crate::rule::edge::EdgeIndex;
 use crate::validate::validate_flow_data;
 use crate::violation::error::Result;
-use lfwriter_types::data_structures::write_tree::RootNode;
+use lfwriter_types::data_structures::write_tree::Root;
 
 use crate::snapshot::{GraphSnapshot, SnapshotData, encode_graph, sized_text};
 use crate::state::index::{EdgesAt, Graph, Lists};
@@ -336,7 +336,7 @@ impl GraphState {
     /// Remove the node `id`, if it exists. Return the node and
     /// its pending writes for the backward operations.
     /// The caller removes its edges.
-    pub(crate) fn remove_node(&mut self, id: &str) -> Option<(Cow<'_, Node>, Option<RootNode>)> {
+    pub(crate) fn remove_node(&mut self, id: &str) -> Option<(Cow<'_, Node>, Option<Root>)> {
         let removed = self.graph.nodes.delete(id)?;
         self.edge_index.forget_node(id);
         self.lists.forget_node(id);

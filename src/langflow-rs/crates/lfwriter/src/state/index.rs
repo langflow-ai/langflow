@@ -10,11 +10,11 @@ use lfwriter_types::data_structures::pending::PendingMap;
 
 use crate::flow::edge::Edge;
 use crate::flow::list::ListIndex;
-use crate::flow::model::KeyedList;
 use crate::flow::node::Node;
 use crate::flow::path::Segment;
 use crate::rule::edge::GraphRead;
-use lfwriter_types::data_structures::write_tree::{RootNode, Segment as Step};
+use crate::violation::error::Result;
+use lfwriter_types::data_structures::write_tree::{Key as Step, Root};
 
 /// The ids of the edges at each node.
 #[derive(Debug, Default)]
@@ -69,7 +69,7 @@ fn ends(edge: &Edge) -> impl Iterator<Item = &str> {
 /// Nodes and edges by id, and edges by the nodes they touch.
 #[derive(Debug)]
 pub(crate) struct Graph {
-    pub(crate) nodes: PendingMap<Node, RootNode>,
+    pub(crate) nodes: PendingMap<Node, Root>,
     pub(super) edges: PendingMap<Edge>,
     pub(super) edges_at: EdgesAt,
 }
@@ -114,7 +114,7 @@ impl GraphRead for Graph {
                 .iter()
                 .map(|key| Step::ObjectKey((*key).into()))
                 .collect();
-            return writes.get(node.as_map(), &path);
+            return writes.construct(node.as_map(), &path).map(Cow::Owned);
         }
 
         let mut value = node.as_value();
@@ -137,7 +137,7 @@ impl GraphRead for Graph {
 /// The keyed lists indexed so far, by node and by the path of
 /// the list.
 ///
-/// During a batch they map keys to stable indexes in the
+/// During a batch they map keys to current indexes in the
 /// write tree. Ordinary cell edits keep their indexes.
 #[derive(Debug, Default)]
 pub(crate) struct Lists {
@@ -158,27 +158,27 @@ struct IndexedList {
 }
 
 impl Lists {
-    /// The index of the list `items` at `path` of a node, built
-    /// on first use. Every part of `path` is an object key.
+    /// Build the index on first use, before edits can shift list items.
+    /// Every part of `path` is an object key.
     pub fn index(
         &mut self,
         node_id: &str,
         path: &[Segment],
-        keyed: &'static KeyedList,
-        items: &[FlowValue],
         staged: bool,
         dirty: bool,
-    ) -> &mut ListIndex {
+        build: impl FnOnce() -> Result<ListIndex>,
+    ) -> Result<&mut ListIndex> {
         let lists = self.by_node.entry(node_id.to_owned()).or_default();
         let position = if let Some(position) = lists.iter().position(|list| path == list.path) {
             position
         } else {
+            let index = build()?;
             if staged {
                 self.pending.insert(node_id.to_owned());
             }
             lists.push(IndexedList {
                 path: path.to_vec(),
-                index: ListIndex::build(keyed, items),
+                index,
                 dirty: false,
             });
             lists.len() - 1
@@ -187,7 +187,7 @@ impl Lists {
             self.pending.insert(node_id.to_owned());
             lists[position].dirty = true;
         }
-        &mut lists[position].index
+        Ok(&mut lists[position].index)
     }
 
     /// Rebuild changed lists on the next read.
@@ -225,7 +225,7 @@ mod tests {
     use crate::flow_value;
 
     #[test]
-    fn cell_edits_reuse_the_index_across_batches_and_rollbacks() {
+    fn cell_edits_reuse_the_index_across_batches_and_rollbacks() -> Result<()> {
         let mut lists = Lists::default();
         let path: Vec<_> = OUTPUTS_PATH
             .iter()
@@ -233,20 +233,20 @@ mod tests {
             .collect();
         let keyed = FLOW_MODEL.listed_at(&path);
         let rows = [flow_value!({"name":"x","__pos__":1i64})];
-        lists.index("n", &path, keyed, &rows, false, false);
+        let build = || Ok(ListIndex::build(keyed, &rows));
+        lists.index("n", &path, false, false, build)?;
         lists.commit("n");
         lists.drop_pending();
         assert_eq!(lists.by_node["n"].len(), 1);
-        lists.index("n", &path, keyed, &rows, true, false);
+        lists.index("n", &path, true, false, build)?;
         lists.drop_pending();
         assert_eq!(lists.by_node["n"].len(), 1);
-        lists
-            .index("n", &path, keyed, &rows, false, true)
-            .append("y");
+        lists.index("n", &path, false, true, build)?.append("y");
         lists.drop_pending();
         assert!(!lists.by_node.contains_key("n"));
-        lists.index("n", &path, keyed, &rows, true, false);
+        lists.index("n", &path, true, false, build)?;
         lists.drop_pending();
         assert!(!lists.by_node.contains_key("n"));
+        Ok(())
     }
 }

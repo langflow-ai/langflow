@@ -141,8 +141,22 @@ impl ListIndex {
         self.next
     }
 
+    /// Remove an existing key and return the last item's index if it must move.
+    pub(crate) fn swap_remove(&mut self, key: &str, removed: usize) -> Option<usize> {
+        self.item_indexes.remove(key);
+        self.next -= 1;
+        let last = self.next;
+        if removed == last {
+            return None;
+        }
+        // Replay also accepts keyless rows, which have no entry in this map.
+        if let Some(index) = self.item_indexes.values_mut().find(|index| **index == last) {
+            *index = removed;
+        }
+        Some(last)
+    }
+
     /// Reserve a new index for an item added in this batch.
-    /// Only the write tree decides whether an item exists.
     pub(crate) fn append(&mut self, key: &str) -> usize {
         let index = self.next;
         self.item_indexes.insert(key.to_owned(), index);
