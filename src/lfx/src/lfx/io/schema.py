@@ -105,7 +105,8 @@ def _resolve_input_type(annotation: Any, *, required: bool) -> tuple[type[InputT
 
     if isinstance(ann, UnionType):
         non_none_types = [t for t in get_args(ann) if t is not type(None)]
-        if len(non_none_types) == 1:
+        # The form has one widget per field. Keep the first declared widget for mixed MCP scalars.
+        if len(non_none_types) == 1 or non_none_types in ([float, bool], [bool, float]):
             ann = non_none_types[0]
 
     is_list = False

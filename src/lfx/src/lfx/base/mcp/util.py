@@ -537,7 +537,7 @@ def _try_convert_value(value: Any, expected_type: type, field_name: str, tool_na
 
     elif expected_type is float:
         expected_type_desc = "number (float)"
-        if isinstance(value, (int, float)):
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
             return float(value)
         if isinstance(value, str):
             try:
@@ -614,7 +614,17 @@ def _normalize_arguments_for_mcp(
         if expected is str:
             result[field_name] = value
             continue
-        result[field_name] = _try_convert_value(value, expected, field_name, tool_name)
+        # Match native JSON scalars before coercion. Strings still use the first declared type.
+        mixed = model_field.annotation in (float | bool, float | bool | None)
+        if mixed and isinstance(value, (int, float)):
+            expected = bool if isinstance(value, bool) else float
+        try:
+            result[field_name] = _try_convert_value(value, expected, field_name, tool_name)
+        except ValueError as exc:
+            if not mixed:
+                raise
+            msg = f"Tool '{tool_name}': Parameter '{field_name}' expects number or boolean but received {value!r}."
+            raise ValueError(msg) from exc
     # Preserve extra keys so Pydantic validation can report them
     result.update({k: v for k, v in arguments.items() if k not in schema_field_names})
     return result

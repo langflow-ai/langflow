@@ -280,6 +280,25 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
         model_cache[name] = model_cls
         return model_cls
 
+    def parse_parameter(s: dict[str, Any]) -> Any:
+        """Keep both scalar alternatives when a tool explicitly accepts numbers and booleans."""
+        if not s or {"$ref", "enum", "const"} & s.keys():
+            return parse_type(s)
+        kinds = s.get("type")
+        if "anyOf" in s:
+            # Do not widen constrained alternatives (e.g. a boolean const) to the entire type.
+            if kinds is not None or not all(
+                isinstance(sub, dict) and sub.keys() <= {"type", "title", "description"} for sub in s["anyOf"]
+            ):
+                return parse_type(s)
+            kinds = [sub.get("type") for sub in s["anyOf"]]
+        if isinstance(kinds, list):
+            non_null = [kind for kind in kinds if kind != "null"]
+            if non_null in (["number", "boolean"], ["boolean", "number"]):
+                mixed = float | bool if non_null[0] == "number" else bool | float
+                return mixed | None if "null" in kinds else mixed
+        return parse_type(s)
+
     # build the top - level "InputSchema" from the root properties
     top_props = schema.get("properties", {})
     top_reqs = {r for r in (schema.get("required") or []) if isinstance(r, str)}
@@ -291,7 +310,7 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
     top_reserved_names = top_wire_names | top_used_names
     for fname, fdef in top_props.items():
         safe_name = top_safe_names[fname]
-        py_type = parse_type(fdef)
+        py_type = parse_parameter(fdef)
         if fname not in top_reqs:
             py_type = py_type | None
             default = fdef.get("default", None)
