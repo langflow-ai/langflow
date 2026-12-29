@@ -1,0 +1,18 @@
+[project]
+name = "lfx-pixeldojo"
+version = "0.1.0"
+description = "Generate and edit media with PixelDojo"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+license = {text = "MIT"}
+dependencies = ["lfx>=1.14.1,<2.0.0"]
+
+[project.entry-points."langflow.extensions"]
+lfx-pixeldojo = "lfx_pixeldojo"
+
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lfx_pixeldojo"]

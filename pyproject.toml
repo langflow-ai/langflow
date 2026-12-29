@@ -131,6 +131,7 @@ lfx-oracle = { workspace = true }
 lfx-firecrawl = { workspace = true }
 lfx-nextplaid = { workspace = true }
 lfx-paddle = { workspace = true }
+lfx-pixeldojo = { workspace = true }
 lfx-vllm = { workspace = true }
 lfx-empiriolabs = { workspace = true }
 lfx-openai-compatible = { workspace = true }
@@ -180,6 +181,7 @@ members = [
     "src/bundles/firecrawl",
     "src/bundles/nextplaid",
     "src/bundles/paddle",
+    "src/bundles/pixeldojo",
     "src/bundles/vllm",
     "src/bundles/empiriolabs",
     "src/bundles/openai-compatible",
@@ -221,6 +223,7 @@ bundles = [
     "lfx-firecrawl>=0.2.1,<1.0.0",
     "lfx-nextplaid>=0.3.2,<1.0.0",
     "lfx-paddle>=0.2.1,<1.0.0",
+    "lfx-pixeldojo>=0.1.0,<1.0.0",
     "lfx-serpingapi>=0.1.1,<1.0.0",
     "lfx-serply>=0.1.1,<1.0.0",
     "lfx-valkey>=0.3.0,<1.0.0",
