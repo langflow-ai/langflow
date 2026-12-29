@@ -102,3 +102,32 @@ async def test_a_failing_tags_request_still_reports_the_friendly_error():
         pytest.raises(ValueError, match="Could not get model names from Ollama"),
     ):
         await component.get_model(BASE_URL)
+
+
+@pytest.mark.parametrize("kind", ["chat", "embeddings"])
+@pytest.mark.asyncio
+async def test_ollama_checks_key_before_listing_or_building(monkeypatch, kind):
+    key = "fixture-operator-key"  # pragma: allowlist secret
+    monkeypatch.setenv("OLLAMA_API_KEY", key)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    url = "https://models.example/v1"
+    if kind == "chat":
+        component = ChatOllamaComponent(api_key=key, base_url=url)
+        build, listing = component.build_model, component.get_models
+        module = MODULE_CHAT
+    else:
+        component = OllamaEmbeddingsComponent(api_key=key, base_url=url)
+        build, listing = component.build_embeddings, component.get_model
+        module = MODULE_EMBEDDINGS
+
+    with patch(f"{module}.ssrf_safe_async_get", new_callable=AsyncMock) as request:
+        with pytest.raises(ValueError, match="server-provisioned"):
+            await component.is_valid_ollama_url(url)
+        with pytest.raises(ValueError, match="Could not get model names"):
+            await listing(url)
+        request.assert_not_called()
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()
+    component.api_key = None
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()

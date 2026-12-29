@@ -170,3 +170,25 @@ def test_model_id_template_accepts_custom_inference_profiles():
     assert template["combobox"] is True
     assert template["value"] == model_id
     assert component.build_model().model_id == model_id
+
+
+@pytest.mark.parametrize("field", ["aws_access_key_id", "aws_secret_access_key", "aws_session_token"])
+@pytest.mark.parametrize("kind", ["chat", "embeddings", "converse"])
+def test_bedrock_checks_each_credential_before_client_creation(monkeypatch, field, kind):
+    from lfx_amazon.components.amazon.amazon_bedrock_embedding import AmazonBedrockEmbeddingsComponent
+    from lfx_amazon.components.amazon.amazon_bedrock_model import AmazonBedrockComponent
+
+    value = "fixture-operator-value"
+    monkeypatch.setenv(field.upper(), value)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    component = {
+        "chat": AmazonBedrockComponent,
+        "embeddings": AmazonBedrockEmbeddingsComponent,
+        "converse": AmazonBedrockConverseComponent,
+    }[kind]()
+    setattr(component, field, value)
+    component.endpoint_url = "https://models.example"
+
+    build = component.build_embeddings if kind == "embeddings" else component.build_model
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()

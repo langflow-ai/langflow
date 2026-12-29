@@ -211,3 +211,16 @@ def test_no_endpoint_configured_still_returns_none():
     component = _component()
     with ssrf_enabled():
         assert component.get_api_endpoint() is None
+
+
+@pytest.mark.parametrize("field", ["database_name", "api_endpoint"])
+def test_operator_token_requires_a_managed_or_approved_host(monkeypatch, field):
+    monkeypatch.setenv("ASTRA_DB_APPLICATION_TOKEN", FAKE_TOKEN)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    component = _component(**{field: "https://data.example"})
+    with pytest.raises(ValueError, match="server-provisioned"):
+        component.get_api_endpoint()
+
+    component = _component(**{field: PUBLIC_ENDPOINT})
+    with ssrf_enabled(allowed_hosts=["db-id-1234.apps.astra.datastax.com"]):
+        assert component.get_api_endpoint() == PUBLIC_ENDPOINT
