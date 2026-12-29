@@ -506,6 +506,54 @@ describe("useModelToggleQueue", () => {
       },
     );
 
+    it.each([
+      ["off", false],
+      ["on", true],
+    ])(
+      "records a decision model switched %s as the server will",
+      (_label, enabled) => {
+        // The canvas keeps a saved decision model only if this says the user switched it off.
+        const { result } = renderHook(() =>
+          useModelToggleQueue({ providerName: "OpenAI" }),
+        );
+        act(() => {
+          invokeTypedToggle(
+            result.current.handleModelToggle,
+            "gpt-6-luna",
+            enabled,
+            "decision",
+          );
+        });
+
+        const updater = trackingQueryClient.setQueryData.mock.calls[0][1] as (
+          old: unknown,
+        ) => unknown;
+        const updated = updater({
+          enabled_models: { OpenAI: { "gpt-6-luna": !enabled } },
+          enabled_models_by_type: {
+            OpenAI: { decision: { "gpt-6-luna": !enabled } },
+          },
+          disabled_models_by_type: {
+            OpenAI: {
+              llm: { "gpt-4": true },
+              decision: { "gpt-6-luna": enabled },
+            },
+            TypeSafe: { decision: { "jev-latest": true } },
+          },
+        });
+
+        expect(updated).toMatchObject({
+          disabled_models_by_type: {
+            OpenAI: {
+              llm: { "gpt-4": true },
+              decision: { "gpt-6-luna": !enabled },
+            },
+            TypeSafe: { decision: { "jev-latest": true } },
+          },
+        });
+      },
+    );
+
     it("falls back per provider when only another provider has typed status", () => {
       const { result } = renderHook(() =>
         useModelToggleQueue({ providerName: "OpenAI" }),

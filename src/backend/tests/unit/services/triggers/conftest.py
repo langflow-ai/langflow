@@ -167,7 +167,8 @@ def socket_adapters(slack, monkeypatch):
             api_base_url=API_BASE_URL,
             http_transport=slack.transport(),
             url_allowed=local_socket_url,
-            open_timeout_s=5.0,
+            # Only guards against a hang. A loaded CI runner can stall the event loop for seconds.
+            open_timeout_s=30.0,
             drain_timeout_s=0.3,
         )
         created.append(adapter)

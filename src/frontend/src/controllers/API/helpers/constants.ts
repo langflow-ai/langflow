@@ -48,6 +48,7 @@ export const URLs = {
   DEPLOYMENT_PROVIDER_ACCOUNTS: `deployments/providers`,
   AGENTIC_ASSIST: `agentic/assist`,
   AGENTIC_ASSIST_STREAM: `agentic/assist/stream`,
+  AGENTIC_ACTIONS_SCHEDULE: `agentic/actions/schedule`,
   AGENTIC_CHECK_CONFIG: `agentic/check-config`,
   AGENTIC_FILES: `agentic/files`,
   POLICY_BUNDLE: `policy-bundle`,

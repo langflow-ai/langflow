@@ -72,7 +72,7 @@ async def instance_on(client, monkeypatch):  # noqa: ARG001
 
         yield start
         if database := manager.services.get(ServiceType.DATABASE_SERVICE):
-            await database.engine.dispose()
+            await database.teardown()
 
 
 def _check(report, name):
@@ -827,13 +827,14 @@ class TestSecretKeyFile:
 
         config_dir = tmp_path / "config"
         config_dir.mkdir()
-        monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(config_dir))
         manager = get_service_manager()
-        monkeypatch.setattr(manager, "services", {})
-        yield config_dir
-        # Not a service teardown: the database's would tear down the superuser.
-        if database := manager.services.get(ServiceType.DATABASE_SERVICE):
-            await database.engine.dispose()
+        # A context, so that the client's own services are back when the client shuts them down.
+        with monkeypatch.context() as patch:
+            patch.setenv("LANGFLOW_CONFIG_DIR", str(config_dir))
+            patch.setattr(manager, "services", {})
+            yield config_dir
+            if database := manager.services.get(ServiceType.DATABASE_SERVICE):
+                await database.teardown()
 
     async def test_a_different_key_in_the_environment_leaves_the_key_file_as_it_was(self, config_dir, monkeypatch):
         from langflow.__main__ import _check_integrity

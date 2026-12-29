@@ -49,7 +49,7 @@ def evaluate_decision(
         if len(model) > 1:
             msg = "Pick one Decision Model."
             raise DecisionConfigurationError(msg)
-        # An empty field, such as one cleared because its model was switched off, falls to "Pick a".
+        # An empty field, such as one cleared because its model was never turned on, falls to "Pick a".
         model = model[0] if model else None
     if not isinstance(model, dict):
         msg = "Pick a Decision Model."
