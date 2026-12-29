@@ -1,6 +1,6 @@
 import contextlib
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 
 from lfx.base.agents.agent import LCAgentComponent
@@ -149,7 +149,7 @@ class CSVAgentComponent(LCAgentComponent):
         callbacks = self.get_langchain_callbacks()
         with callback_invocation_scope(callbacks):
             result = agent_csv.invoke({"input": self.input_value}, config={"callbacks": callbacks})
-        return Message(text=str(result["output"]))
+        return Message(data={"text": str(result["output"])})
 
     def build_agent(self) -> AgentExecutor:
         agent_csv = self._create_agent()
@@ -189,7 +189,7 @@ class CSVAgentComponent(LCAgentComponent):
             )
 
     @contextlib.contextmanager
-    def _get_local_path(self) -> Iterator[str]:
+    def _get_local_path(self) -> Generator[str]:
         """Keep a downloaded file alive only while LangChain reads it."""
         file_path = self._path()
         settings = get_settings_service().settings
