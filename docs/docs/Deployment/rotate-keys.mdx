@@ -206,11 +206,14 @@ Read both IDs from the processes' startup lines, not from your shell, as describ
    If the command exits with `0`, remove `LANGFLOW_SECRET_KEY_FALLBACKS` and roll this out to every process.
    If it exits with `1`, keep the fallback key. [Resolve any unreadable values](#the-audit-lists-unreadable-values) and repeat step 3.
 
-   After the rollout, run `langflow secrets audit` without options once more.
+   After the rollout, run the same command once more, with both keys still set in your shell.
    This catches a value that a process wrote back with the old key during the rollout.
+   If it exits with `1`, [resolve any unreadable values](#the-audit-lists-unreadable-values) and repeat step 3.
+   Don't leave out `--require-active`.
+   Without it, the audit passes even if a value opens only with the old key in your shell.
 
 5. **Keep the old key until the last audit passes.**
-   Store the retired key as carefully as before until the final `langflow secrets audit` passes.
+   Store the retired key as carefully as before until the audit after the rollout passes.
    A value written late with the old key can only be opened with that key.
 
 Don't skip the stage step.
@@ -307,7 +310,7 @@ Read both IDs from the processes' startup lines, not from your shell, as describ
    langflow secrets audit --require-active --expect-active-key-id NEW_ID --expect-fallback-key-id OLD_ID
    ```
 
-   After the rollout, run `langflow secrets audit` once more.
+   After the rollout, run the same command once more, with both keys still set in your shell, as in the scheduled rotation.
 
 6. **Keep the old key until the last audit passes**, as in the scheduled rotation.
 7. **Revoke the secrets that Langflow issued**, if the database or a backup might also be exposed.
