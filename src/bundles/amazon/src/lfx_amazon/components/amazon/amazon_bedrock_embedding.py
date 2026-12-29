@@ -80,6 +80,7 @@ class AmazonBedrockEmbeddingsComponent(LCModelComponent):
             self.aws_access_key_id,
             self.aws_secret_access_key,
             self.aws_session_token,
+            profile_name=self.credentials_profile_name,
         )
         try:
             from langchain_aws import BedrockEmbeddings
