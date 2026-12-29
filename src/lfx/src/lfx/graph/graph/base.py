@@ -926,6 +926,9 @@ class Graph:
             # A Loop runs each row in an isolated graph without a resumable checkpoint.
             msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
             raise ValueError(msg)
+        if reason == "human_input_required" and not self.checkpointing_enabled:
+            msg = "This run cannot pause for Human Input. Use a run mode that supports human decisions."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -2448,6 +2451,10 @@ class Graph:
             event_manager=event_manager,
             fallback_to_env_vars=fallback_to_env_vars,
         )
+
+        # A caller can enable checkpoints even when driving the graph one step at a time.
+        if self.pause_requested and (self.pause_info or {}).get("reason") == "human_input_required":
+            await self.check_and_handle_pause()
 
         next_runnable_vertices = await self.get_next_runnable_vertices(
             self.lock, vertex=vertex_build_result.vertex, cache=False
