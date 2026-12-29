@@ -1035,4 +1035,10 @@ class DatabaseService(Service):
             if self._heartbeat_engine is not None:
                 await self._heartbeat_engine.dispose()
         finally:
-            await self.engine.dispose()
+            try:
+                await self.engine.dispose()
+            finally:
+                # The hook is on every engine in the process. Left there, it keeps this service and
+                # its engine alive, and it runs again for each connection a later service opens.
+                if event.contains(Engine, "connect", self.on_connection):
+                    event.remove(Engine, "connect", self.on_connection)

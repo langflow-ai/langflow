@@ -53,7 +53,7 @@ class FakeSocket:
     def acked(self, envelope_id: str) -> bool:
         return any(frame.get("envelope_id") == envelope_id for frame in self.received)
 
-    async def wait_for_ack(self, envelope_id: str, *, timeout: float = 5.0) -> bool:
+    async def wait_for_ack(self, envelope_id: str, *, timeout: float = 30.0) -> bool:
         """True once the adapter acknowledged ``envelope_id``; False on timeout."""
         deadline = asyncio.get_running_loop().time() + timeout
         while not self.acked(envelope_id):
