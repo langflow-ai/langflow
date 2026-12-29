@@ -90,6 +90,9 @@ class APIRequestComponent(Component):
     documentation: str = "https://docs.langflow.org/api-request"
     icon = "Globe"
     name = "APIRequest"
+    # Only resolved header cells carry a SecretStr. A body variable can have the
+    # same value as a literal header, so the component-wide masking set is ambiguous.
+    secret_table_fields = frozenset({"headers"})
 
     inputs = [
         MessageTextInput(
@@ -506,9 +509,7 @@ class APIRequestComponent(Component):
             if raw is None:
                 continue
             value = unwrap_secret_value(raw)
-            # Both loaders register every resolved table binding for masking. A literal
-            # such as "false" can match an unrelated environment variable.
-            if is_secret_value(raw) or (isinstance(value, str) and value in self._secret_values):
+            if is_secret_value(raw):
                 ensure_credential_endpoint_allowed(value, url)
                 bound_names.add(name.lower())
             prepared[name] = value
