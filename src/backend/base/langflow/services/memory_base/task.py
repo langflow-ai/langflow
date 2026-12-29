@@ -420,6 +420,13 @@ async def _ingest_memory_task_in_scope(
                 # Phase A — produce or resume preproc output (DB only, no KB I/O).
                 preproc_row = await _get_pending_preproc_row(db, memory_base_id, session_id)
 
+                # A blank row yields no documents, so it would stay ``processed`` and be
+                # picked up by every later run. Retire it and preprocess again.
+                if preproc_row is not None and not (preproc_row.output_text or "").strip():
+                    await _update_preproc_row_status(db, preproc_row, status="skipped", task_job_id=task_job_id)
+                    await db.commit()
+                    preproc_row = None
+
                 if preproc_row is not None:
                     await fence_preprocessing_snapshot()
                     # Resume: restrict the working batch to the messages this row

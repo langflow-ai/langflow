@@ -213,7 +213,14 @@ async def run_preprocessing(
         llm.build_model = _build_authorized_model  # type: ignore[method-assign]
 
     message = await llm.text_response()
-    response_text = getattr(message, "text", None) or str(message)
+    # An empty ``text`` is a real (blank) reply: falling back to ``str(message)`` on
+    # it would ingest the serialized Message object as if it were memory.
+    text = getattr(message, "text", None)
+    response_text = text if isinstance(text, str) else str(message)
+    if not response_text.strip():
+        # Raise instead of skipping: the batch stays pending and is retried.
+        msg = "Preprocessing model returned an empty response"
+        raise ValueError(msg)
 
     if is_kill_phrase(response_text, kill_phrase):
         return PreprocessingResult(status="skipped", output_text="", raw_response=response_text)
