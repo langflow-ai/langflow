@@ -153,7 +153,7 @@ _OUTBOUND_VERBS = re.compile(
 _READER_VERBS = re.compile(r"(read|get|search|list|fetch|loader|retriev|lookup|find|query|download|export|content)")
 # Fetchers that go to a page the model or a caller picks: what they request can carry data out.
 PAGE_FETCHERS = re.compile(
-    r"(scrap|crawl|spider|firecrawl|olostep|agentql|apify|mrscraper|jigsawstack|rssreader|keenable|tavilyextract|"
+    r"(scrap|crawl|spider|firecrawl|olostep|agentql|apify|mrscraper|jigsawstack|rssreader|keenable|tavilyextract|automatio|"
     r"^websearch$|unifiedwebsearch)"
 )
 # Search engines get the query, not an address the model chooses.
