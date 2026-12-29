@@ -1150,6 +1150,29 @@ class TestFormatMissingModuleError:
         msg = format_missing_module_error("langchain_chroma")
         assert "--no-check-dependencies" not in msg
 
+    def test_database_driver_import_overrides_when_uninstalled(self, monkeypatch):
+        from types import MappingProxyType
+
+        monkeypatch.setattr("lfx.utils.flow_requirements._get_import_to_dist_map", lambda: MappingProxyType({}))
+        assert _import_to_package("MySQLdb") == "mysqlclient"
+        assert _import_to_package("psycopg2") == "psycopg2-binary"
+
+    @pytest.mark.parametrize("module_name", ["MySQLdb", "MySQLdb.cursors"])
+    def test_mysqldb_suggests_pymysql_and_url_scheme(self, module_name):
+        msg = format_missing_module_error(module_name)
+        assert f"No module named '{module_name}'" in msg
+        assert "pip install pymysql" in msg
+        assert "mysql+pymysql://" in msg
+        assert "pip install MySQLdb" not in msg
+
+    @pytest.mark.parametrize("module_name", ["psycopg2", "psycopg2.extras"])
+    def test_psycopg2_suggests_binary_wheel(self, module_name):
+        msg = format_missing_module_error(module_name)
+        assert f"No module named '{module_name}'" in msg
+        assert "pip install psycopg2-binary" in msg
+        assert "pip install psycopg2\n" not in msg
+        assert not msg.endswith("pip install psycopg2")
+
 
 # ===================================================================
 # Bundle-separation validation (Watsonx Orchestrate deployment)

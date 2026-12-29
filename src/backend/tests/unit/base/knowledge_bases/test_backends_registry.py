@@ -23,10 +23,10 @@ from lfx.base.knowledge_bases.backends.registry import _resolve_backend_type
 class _DummyBackend(BaseVectorStoreBackend):
     """Minimal in-memory backend used for registry tests."""
 
-    # ``MONGODB`` is one of the stubbed-but-not-registered backends, so the
-    # registry has a free slot under that key without colliding with anything
-    # the framework registers on import.
-    backend_type = BackendType.MONGODB
+    # ``ASTRA`` is the stubbed-but-not-registered backend, so the registry has a
+    # free slot under that key without colliding with anything the framework
+    # registers on import.
+    backend_type = BackendType.ASTRA
 
     def _build_vector_store(self):  # pragma: no cover — not exercised here
         raise NotImplementedError
@@ -35,10 +35,10 @@ class _DummyBackend(BaseVectorStoreBackend):
 class TestBackendRegistry:
     """The registry is the swap point for the supported DB backends.
 
-    SQLite, OpenSearch, and Postgres (pgvector) are registered. The Astra /
-    MongoDB backends ship as stubs that exist for type and enum compatibility
-    but are intentionally not in the registry, so ``create_backend('astra')``
-    (etc.) raises.
+    SQLite, OpenSearch, Postgres (pgvector) and MongoDB Atlas are registered.
+    The Astra backend ships as a stub that exists for type and enum
+    compatibility but is intentionally not in the registry, so
+    ``create_backend('astra')`` raises.
     """
 
     def test_sqlite_registered_by_default(self):
@@ -53,9 +53,13 @@ class TestBackendRegistry:
         # pgVector is environment-driven and registered unconditionally.
         assert BackendType.POSTGRES in registered_backends()
 
+    def test_mongodb_registered_by_default(self):
+        # Registered for create_backend; the API allow list still decides who may create one.
+        assert BackendType.MONGODB in registered_backends()
+
     def test_stubbed_backends_are_not_registered(self):
         registered = registered_backends()
-        for stubbed in (BackendType.ASTRA, BackendType.MONGODB):
+        for stubbed in (BackendType.ASTRA,):
             assert stubbed not in registered, f"{stubbed.value} is stubbed in this phase and must not be registered"
             with pytest.raises(ValueError, match="not registered"):
                 get_backend_class(stubbed)

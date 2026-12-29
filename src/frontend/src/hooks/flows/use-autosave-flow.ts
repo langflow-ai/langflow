@@ -70,7 +70,7 @@ const warnedUnprotected = new Set<string>();
  */
 const saveQueueTails = new Map<string, Promise<void>>();
 
-const queueTail = (flowId: string): Promise<void> =>
+export const queueTail = (flowId: string): Promise<void> =>
   saveQueueTails.get(flowId) ?? Promise.resolve();
 
 const useAutoSaveFlow = () => {
