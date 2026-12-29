@@ -100,6 +100,22 @@ def test_trusted_registry_packages_and_isolated_docker_args_are_allowed(command,
 @pytest.mark.parametrize(
     "args",
     [
+        ["--from", "lfx", "other-tool"],
+        ["--from=lfx==1.10.3", "other-tool"],
+        ["--from", "lfx"],
+        ["--from", "lfx", "--from", "mcp-proxy", "lfx-mcp"],
+        ["--from", "unknown-tool", "unknown-tool"],
+    ],
+)
+def test_explicit_uvx_commands_require_verified_entrypoints_without_an_allowlist(monkeypatch, args):
+    monkeypatch.setattr("lfx.base.mcp.source_policy._configured_allowed_packages", lambda: None)
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_mcp_stdio_source_policy("uvx", args)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
         [],
         ["cp", "other:/run/secrets/token", "/workspace/token"],
         ["inspect", "other"],
