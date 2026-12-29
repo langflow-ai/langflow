@@ -6,7 +6,7 @@ use super::{FlowNumber, FlowObject, FlowString};
 
 /// The representations for all
 /// possible types of values in a JSON
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum FlowValue {
     /// `null`.
     #[default]
@@ -17,8 +17,8 @@ pub enum FlowValue {
     Number(FlowNumber),
     /// A string.
     String(FlowString),
-    /// An array.
-    Array(FlowArray),
+    /// A shared array of flow values.
+    Array(Arc<Vec<FlowValue>>),
     /// An object, its keys in insertion order.
     Object(FlowObject),
 }
@@ -38,15 +38,7 @@ impl FlowValue {
             Self::Array(_) | Self::Object(_) => false,
         }
     }
-}
 
-/// A shared array of flow values.
-pub type FlowArray = Arc<Vec<FlowValue>>;
-
-/// Require reflexive equality.
-impl Eq for FlowValue {}
-
-impl FlowValue {
     /// Whether the value is `null`.
     #[must_use]
     pub fn is_null(&self) -> bool {
