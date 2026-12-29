@@ -87,4 +87,36 @@ describe("serializeMessages", () => {
     // The proposal state itself still persists so the card renders on restore.
     expect(serialized[0].flowProposalStatus).toBe("applied");
   });
+
+  it("should save pending action proposals as dismissed and without flow data", () => {
+    const serialized = serializeMessages([
+      makeMessage({
+        status: "complete",
+        actionProposals: [
+          {
+            id: "p-flow",
+            kind: "create_flow",
+            payload: {
+              name: "Copy",
+              data: { nodes: [{ id: "n" }], edges: [] },
+            },
+            status: "pending",
+          },
+          {
+            id: "p-key",
+            kind: "create_api_key",
+            payload: { name: "scripts", expires_in_days: 7 },
+            status: "done",
+          },
+        ],
+      }),
+    ]);
+
+    const [flow, key] = serialized[0].actionProposals ?? [];
+    // A reloaded card must not run again: an API key would be created twice.
+    expect(flow.status).toBe("dismissed");
+    expect(flow.payload).not.toHaveProperty("data");
+    expect(flow.payload.name).toBe("Copy");
+    expect(key.status).toBe("done");
+  });
 });

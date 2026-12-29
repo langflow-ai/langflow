@@ -381,13 +381,13 @@ export const test = base.extend<{ page: LangflowPage }, A11yFixtures>({
     };
 
     const requestListener = (request: Request) => {
-      if (shouldTrackApiRequest(request.url())) {
+      if (shouldTrackApiRequest(request.url(), request.method())) {
         pendingApiResponseStatuses.start(request);
         pendingApiRequestLifecycles.start(request);
       }
     };
     const responseListener = (response: Response) => {
-      if (shouldTrackApiRequest(response.url())) {
+      if (shouldTrackApiRequest(response.url(), response.request().method())) {
         // HTTP status is final as soon as Playwright emits `response`; body
         // completion is tracked separately so a valid long-lived stream is not
         // mistaken for a request whose eventual 5xx status is still unknown.
@@ -420,13 +420,13 @@ export const test = base.extend<{ page: LangflowPage }, A11yFixtures>({
       pendingResponseInspections.add(inspection);
     };
     const requestFinishedListener = (request: Request) => {
-      if (shouldTrackApiRequest(request.url())) {
+      if (shouldTrackApiRequest(request.url(), request.method())) {
         pendingApiResponseStatuses.finish(request);
         pendingApiRequestLifecycles.finish(request);
       }
     };
     const requestFailedListener = (request: Request) => {
-      if (shouldTrackApiRequest(request.url())) {
+      if (shouldTrackApiRequest(request.url(), request.method())) {
         pendingApiResponseStatuses.finish(request);
         pendingApiRequestLifecycles.finish(request);
       }

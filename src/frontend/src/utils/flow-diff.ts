@@ -399,7 +399,19 @@ export const applySelectedChanges = (
       if (change.badge === "removed" && !theirNode) {
         nodes.delete(targetId);
       } else if (theirNode) {
-        nodes.set(targetId, theirNode);
+        // Their component replaces mine, but a place they never moved it from is
+        // not theirs to choose: taking their edit must not undo my drag.
+        const myNode = nodes.get(targetId);
+        const theyMovedIt = changes.some(
+          (other) =>
+            other.targetKey === change.targetKey && isPositionOnly(other),
+        );
+        nodes.set(
+          targetId,
+          myNode && !theyMovedIt
+            ? { ...theirNode, position: myNode.position }
+            : theirNode,
+        );
       }
       continue;
     }

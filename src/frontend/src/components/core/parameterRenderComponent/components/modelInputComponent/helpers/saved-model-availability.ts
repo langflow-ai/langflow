@@ -98,28 +98,31 @@ export function isSavedModelUnavailable({
   return !knownToUserSettings;
 }
 
-export interface SavedModelSwitchedOffParams {
+export interface SavedModelNeverSwitchedOnParams {
   savedValue: ModelOption | undefined;
   /** The models the field offers; a switched-on model is one of them. */
   flatOptions: ModelOption[];
   providers: ModelProviderWithStatus[] | undefined;
+  /** The decision models the user switched off, by provider. */
+  switchedOffModels?: Record<string, Record<string, boolean>>;
   /** Whether the provider list and the enabled-models map are settled; nothing is judged before. */
   modelStatusIsReliable: boolean;
 }
 
 /**
- * Whether a saved decision model is switched off in Model Providers: its
+ * Whether a saved decision model was never switched on in Model Providers: its
  * provider is set up and its catalog lists the model, but the field does not
- * offer it. A model whose provider has no key yet waits for the key; one the
- * catalog no longer lists is unavailable (policy or retirement), not switched
- * off. Neither counts.
+ * offer it and the user did not switch it off. A model whose provider has no key
+ * yet waits for the key; one the catalog no longer lists is unavailable (policy
+ * or retirement). Neither counts.
  */
-export function isSavedDecisionModelSwitchedOff({
+export function isSavedDecisionModelNeverSwitchedOn({
   savedValue,
   flatOptions,
   providers,
+  switchedOffModels,
   modelStatusIsReliable,
-}: SavedModelSwitchedOffParams): boolean {
+}: SavedModelNeverSwitchedOnParams): boolean {
   const saved = recoverModelOption(savedValue);
   if (!modelStatusIsReliable || !saved?.name || !saved.provider) return false;
   if (flatOptions.some((option) => matchesModelIdentity(option, saved))) {
@@ -130,6 +133,7 @@ export function isSavedDecisionModelSwitchedOff({
   );
   return (
     provider?.is_configured === true &&
+    switchedOffModels?.[provider.provider]?.[saved.name] !== true &&
     (provider.models ?? []).some(
       (model) =>
         model.model_name === saved.name &&

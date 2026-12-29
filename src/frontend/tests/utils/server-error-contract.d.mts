@@ -28,7 +28,7 @@ export type ResponseBodyReadResult =
   | { status: "timeout" | "error"; diagnostic: string };
 
 export function createPendingRequestTracker<T>(): PendingRequestTracker<T>;
-export function shouldTrackApiRequest(rawUrl: string): boolean;
+export function shouldTrackApiRequest(rawUrl: string, method?: string): boolean;
 export function shouldSettleApiRequestOnResponse(
   rawUrl: string,
   contentType: string,

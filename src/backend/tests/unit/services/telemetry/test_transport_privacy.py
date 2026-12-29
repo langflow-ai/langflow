@@ -100,7 +100,7 @@ async def test_outbound_errors_are_removed_without_mutating_local_payload(
         "current": get_installation_user_id(uuid4(), service.anonymous_id),
     }[identity_scheme]
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service.client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, path, user_id)
 
     assert len(requests) == 1
@@ -138,7 +138,7 @@ async def test_email_event_is_not_linked_to_installation_or_user(tmp_path):
 
     user_id = get_installation_user_id(uuid4(), service.anonymous_id)
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service.client = client
+        service.transport.client = client
         await service.send_telemetry_data(EmailPayload(email="registered@example.com"), "email", user_id)
         await service.send_telemetry_data(EmailPayload(email="registered@example.com"), "email", user_id)
 
@@ -231,11 +231,11 @@ async def test_startup_event_carries_the_accepted_common_fields(tmp_path):
         backend_only=False,
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service.client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, None)
 
     properties = json.loads(requests[0].content)["properties"]
-    assert properties["productVersion"] == service.common_telemetry_fields["productVersion"]
+    assert properties["productVersion"] == service.transport.common_fields["productVersion"]
     assert properties["osName"] == platform.system().lower()
     assert properties["version"] == "0.0.1-payload"
     assert properties["platform"] == "payload-platform"

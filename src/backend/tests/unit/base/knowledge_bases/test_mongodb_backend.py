@@ -1425,6 +1425,23 @@ async def test_a_lost_index_is_rebuilt_only_for_the_stored_vectors(monkeypatch: 
     assert created == ([] if refused else [8])
 
 
+async def test_a_copy_from_a_moved_kb_is_refused(monkeypatch: pytest.MonkeyPatch):
+    """Its chunks are elsewhere, so copying nothing must not look like a finished copy."""
+    from lfx.base.knowledge_bases.backends.base import MissingDataError
+
+    class NoCollections:
+        async def list_collection_names(self, **_):
+            return []
+
+    monkeypatch.setattr(mongodb, "validate_mongodb_uri", lambda *_: None)
+    source, target = (make_backend("mongodb://db.example.com") for _ in range(2))
+    target.kb_name = "another"
+    source.recorded_chunks = 3
+    monkeypatch.setattr(source, "_database", NoCollections)
+    with pytest.raises(MissingDataError):
+        await target.copy_from(source)
+
+
 async def _search_indexes(backend: MongoAtlasBackend) -> list[dict]:
     return [i async for i in await backend._collection().list_search_indexes()]
 
@@ -2130,6 +2147,80 @@ class TestCopy:
         source, target = other_cluster(kb_name="src"), atlas_backend(kb_name="dst")
         assert await target.copy_from(source) == 0
         assert await target.read_only_count() is None  # no empty collection created on the target
+
+
+class TestDataOnAnotherCluster:
+    """Langflow's record says the KB has chunks, but the connected database has none of them.
+
+    That is what changing MONGODB_ATLAS_URI or MONGODB_ATLAS_DB_NAME after creating KBs looks
+    like. Each test plays it by giving an empty KB a chunk count on record.
+    """
+
+    async def test_search_says_the_data_is_elsewhere(self, atlas_backend, embeddings):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        backend.recorded_chunks = 12
+        with pytest.raises(BackendConfigurationError, match="MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME"):
+            await backend.similarity_search("anything", k=3)
+
+    async def test_listing_chunks_says_the_data_is_elsewhere(self, atlas_backend):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend = atlas_backend()
+        backend.recorded_chunks = 12
+        with pytest.raises(BackendConfigurationError, match="none of them"):
+            async for _ in backend.iter_documents():
+                pass
+
+    async def test_upload_does_not_start_a_second_copy(self, atlas_backend, embeddings):
+        from lfx.base.knowledge_bases.backends.base import BackendConfigurationError
+
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        backend.recorded_chunks = 12
+        with pytest.raises(BackendConfigurationError, match="none of them"):
+            await backend.add_documents(_docs("alpha"))
+        assert await backend._indexes().vector_field() is None  # no new index used up on the wrong cluster
+
+    async def test_a_moved_cluster_with_its_data_still_works(self, searchable):
+        searchable.recorded_chunks = 6  # the chunks are here, wherever "here" is now
+        assert len(await searchable.similarity_search("apples", k=2)) == 2
+
+    async def test_a_kb_emptied_by_a_delete_still_works(self, searchable):
+        # An end user's erase can delete the last chunks before the record's count catches up.
+        searchable.recorded_chunks = 6
+        for session in ("s1", "s2", "s3"):
+            await searchable.delete_by({"session_id": session})
+        assert await searchable.count() == 0
+        assert [batch async for batch in searchable.iter_documents()] == []
+        assert await searchable.similarity_search("apples", k=2) == []
+
+    async def test_a_new_kb_with_nothing_on_record_is_just_empty(self, atlas_backend, embeddings):
+        backend = atlas_backend()
+        backend.embedding_function = embeddings
+        backend.recorded_chunks = 0
+        assert await backend.similarity_search("anything", k=3) == []
+        assert await backend.add_documents(_docs("alpha")) == 1
+
+    async def test_a_deploy_staging_copy_is_not_checked(self, staged_pair):
+        _live, staged = staged_pair()
+        staged.recorded_chunks = 12  # the live record's count; staging starts empty by design
+        async for _ in staged.iter_documents():
+            pass
+
+
+def test_the_runtime_passes_the_recorded_count():
+    """backend_for_record builds every backend through _raw_backend, which copies the row's count."""
+    from types import SimpleNamespace
+
+    from langflow.services.knowledge_base_storage import runtime
+
+    record = SimpleNamespace(
+        backend_type="mongodb", name="kb", backend_config={}, user_id=uuid4(), chunks=7, id=uuid4(), status="ready"
+    )
+    assert runtime._raw_backend(record).recorded_chunks == 7
 
 
 def test_old_class_name_still_imports():
