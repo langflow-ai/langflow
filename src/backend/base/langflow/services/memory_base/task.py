@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     import uuid
 
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.jobs.service import JobService
 
@@ -814,7 +815,7 @@ async def _insert_preproc_row(
 
 
 async def _update_preproc_row_status(
-    db: Session,
+    db: AsyncSession,
     row: MemoryBasePreprocessingOutput,
     *,
     status: str,
