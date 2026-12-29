@@ -8588,7 +8588,7 @@ integration = [
 
 [[package]]
 name = "lfx-amazon"
-version = "0.3.1"
+version = "0.3.2"
 source = { editable = "src/bundles/amazon" }
 dependencies = [
     { name = "boto3" },
@@ -9353,7 +9353,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-datastax"
-version = "0.3.3"
+version = "0.3.4"
 source = { editable = "src/bundles/datastax" }
 dependencies = [
     { name = "astrapy" },
@@ -9684,7 +9684,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-ollama"
-version = "0.2.1"
+version = "0.3.0"
 source = { editable = "src/bundles/ollama" }
 dependencies = [
     { name = "httpx" },
