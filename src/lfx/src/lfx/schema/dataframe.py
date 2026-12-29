@@ -16,17 +16,53 @@ if TYPE_CHECKING:
     from lfx.schema.message import Message
 
 
+def _is_nan_string_dtype(dtype: object) -> bool:
+    """Return whether ``dtype`` is the string dtype that pandas 3 infers, which stores None as NaN."""
+    return isinstance(dtype, pd.StringDtype) and dtype.na_value is not pd.NA
+
+
+def _missing_to_none(df: pd.DataFrame, positions: list[int]) -> pd.DataFrame:
+    """Return ``df`` with None in the missing cells of the columns at ``positions``; the input is not changed."""
+    incomplete = [idx for idx in positions if df.iloc[:, idx].isna().any()]
+    if not incomplete:
+        return df
+    result = df.copy()
+    for idx in incomplete:
+        col = result.iloc[:, idx]
+        result.isetitem(idx, col.astype(object).where(col.notna(), None))
+    return result
+
+
 def dataframe_to_records(df: pd.DataFrame) -> list[dict]:
     """Convert DataFrame rows to dicts while preserving None for missing string cells across pandas 2 and 3."""
-    target: pd.DataFrame = df
-    string_cols = [idx for idx, dtype in enumerate(target.dtypes) if isinstance(dtype, pd.StringDtype)]
-    if string_cols:
-        target = pd.DataFrame(df, copy=True)
-        for idx in string_cols:
-            col = target.iloc[:, idx]
-            if col.isna().any():
-                target.isetitem(idx, col.astype(object).where(col.notna(), None))
-    return target.to_dict(orient="records")
+    string_cols = [idx for idx, dtype in enumerate(df.dtypes) if isinstance(dtype, pd.StringDtype)]
+    return _missing_to_none(df, string_cols).to_dict(orient="records")
+
+
+def restore_missing_strings(df: pd.DataFrame) -> pd.DataFrame:
+    """Put None back in the text cells that pandas 3 stores as NaN.
+
+    pandas 3 infers a string dtype for text columns and turns None into NaN, so code that renders cells
+    writes "nan" where pandas 2 writes "None" or a blank. Call this before rendering. The frame is
+    returned as is when there is nothing to restore, which is always the case for frames that pandas 2 infers.
+    """
+    return _missing_to_none(df, [idx for idx, dtype in enumerate(df.dtypes) if _is_nan_string_dtype(dtype)])
+
+
+def column_to_text(column: pd.Series) -> pd.Series:
+    """Convert every cell to ``str``, including missing ones.
+
+    ``astype(str)`` gives "None", "nan" or "NaT" for a missing cell in pandas 2, but leaves it missing in
+    pandas 3, where it then fails text comparisons and reaches callers as a float.
+    """
+    text = column.astype(str)
+    missing = text.isna()
+    if not missing.any():
+        return text
+    placeholders = column.astype(object)
+    if _is_nan_string_dtype(column.dtype):
+        placeholders = placeholders.where(column.notna(), None)
+    return text.astype(object).where(~missing, placeholders.map(str))
 
 
 def _normalize_explicit_columns(kwargs: dict) -> None:
@@ -315,6 +351,7 @@ class Table(pandas_DataFrame):
         processed_df = processed_df.replace(r"\|", r"\\|", regex=True)
         processed_df = processed_df.map(lambda x: str(x).replace("\n", "<br/>") if isinstance(x, str) else x)
         # Convert to markdown and wrap in a Message
+        processed_df = restore_missing_strings(processed_df)
         return Message(text=processed_df.to_markdown(index=False))
 
 

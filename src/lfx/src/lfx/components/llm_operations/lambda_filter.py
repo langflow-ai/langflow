@@ -12,7 +12,7 @@ from lfx.base.models.unified_models import (
 from lfx.custom.custom_component.component import Component
 from lfx.io import DataInput, IntInput, ModelInput, MultilineInput, Output, SecretStrInput
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, dataframe_to_records
 from lfx.schema.message import Message
 from lfx.schema.token_usage import extract_usage_from_message
 from lfx.services.tracing.base import callback_invocation_scope
@@ -166,7 +166,7 @@ class LambdaFilterComponent(Component):
     def _extract_structured_data(self) -> dict | list:
         """Extract structured data from Data or DataFrame input(s)."""
         if isinstance(self.data, DataFrame):
-            return self.data.to_dict(orient="records")
+            return dataframe_to_records(self.data)
 
         if hasattr(self.data, "data"):
             return self.data.data
@@ -177,7 +177,7 @@ class LambdaFilterComponent(Component):
         combined_data: list[dict] = []
         for item in self.data:
             if isinstance(item, DataFrame):
-                combined_data.extend(item.to_dict(orient="records"))
+                combined_data.extend(dataframe_to_records(item))
             elif hasattr(item, "data"):
                 if isinstance(item.data, dict):
                     combined_data.append(item.data)

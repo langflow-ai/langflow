@@ -36,7 +36,7 @@ from lfx.io import (
 )
 from lfx.log.logger import logger
 from lfx.schema import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, column_to_text
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.utils.jq_security import validate_jq_program
@@ -1199,25 +1199,25 @@ class OperationsComponent(Component):
         elif operator == "not equals":
             mask = column != self._comparable_filter_value(column, filter_value)
         elif operator == "contains":
-            mask = column.astype(str).str.contains(str(filter_value), na=False, regex=False)
+            mask = column_to_text(column).str.contains(str(filter_value), na=False, regex=False)
         elif operator == "not contains":
-            mask = ~column.astype(str).str.contains(str(filter_value), na=False, regex=False)
+            mask = ~column_to_text(column).str.contains(str(filter_value), na=False, regex=False)
         elif operator == "starts with":
-            mask = column.astype(str).str.startswith(str(filter_value), na=False)
+            mask = column_to_text(column).str.startswith(str(filter_value), na=False)
         elif operator == "ends with":
-            mask = column.astype(str).str.endswith(str(filter_value), na=False)
+            mask = column_to_text(column).str.endswith(str(filter_value), na=False)
         elif operator == "greater than":
             try:
                 numeric_value = pd.to_numeric(filter_value)
                 mask = column > numeric_value
             except (ValueError, TypeError):
-                mask = column.astype(str) > str(filter_value)
+                mask = column_to_text(column) > str(filter_value)
         elif operator == "less than":
             try:
                 numeric_value = pd.to_numeric(filter_value)
                 mask = column < numeric_value
             except (ValueError, TypeError):
-                mask = column.astype(str) < str(filter_value)
+                mask = column_to_text(column) < str(filter_value)
         else:
             mask = column == self._comparable_filter_value(column, filter_value)
 

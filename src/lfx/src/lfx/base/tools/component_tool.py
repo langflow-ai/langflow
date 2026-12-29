@@ -19,6 +19,7 @@ from typing_extensions import override
 from lfx.base.tools.constants import TOOL_OUTPUT_NAME
 from lfx.log.logger import logger
 from lfx.schema.data import Data
+from lfx.schema.dataframe import dataframe_to_records
 from lfx.schema.message import Message
 from lfx.serialization.serialization import serialize
 from lfx.services.auth.utils import run_sync_auth_validation
@@ -619,9 +620,7 @@ class ComponentToolkit:
         if isinstance(self.metadata, pd.DataFrame):
             try:
                 return {
-                    record["tags"][0]: record
-                    for record in self.metadata.to_dict(orient="records")
-                    if record.get("tags")
+                    record["tags"][0]: record for record in dataframe_to_records(self.metadata) if record.get("tags")
                 }
             except (KeyError, IndexError) as e:
                 msg = "Error processing metadata records: " + str(e)

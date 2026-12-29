@@ -25,7 +25,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import BoolInput, FileInput, HandleInput, Output, StrInput
 from lfx.log.logger import logger
 from lfx.schema.data import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, dataframe_to_records
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service, get_storage_service
 from lfx.utils.async_helpers import (
@@ -69,8 +69,8 @@ def _read_structured_rows(source: Any, ext: str, *, encoding: str | None = None)
         return None
     reader: Callable[..., pd.DataFrame] = getattr(pd, reader_name)
     if ext == ".csv" and encoding is not None:
-        return reader(source, encoding=encoding).to_dict("records")
-    return reader(source).to_dict("records")
+        return dataframe_to_records(reader(source, encoding=encoding))
+    return dataframe_to_records(reader(source))
 
 
 class BaseFileComponent(Component, ABC):
