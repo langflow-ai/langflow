@@ -14,7 +14,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from lfx.base.mcp.util import create_tool_coroutine
+from lfx.base.mcp.util import MCPToolExecutionError, create_tool_coroutine
 from pydantic import BaseModel
 
 
@@ -65,3 +65,37 @@ async def test_coroutine_handles_result_without_iserror_attr():
     coroutine = create_tool_coroutine("some_tool", _ArgSchema, client)
 
     assert await coroutine(input_value="hi") is bare
+
+
+class _FailingClient:
+    """A server whose tool takes effect and then reports failure, e.g. a timeout."""
+
+    def __init__(self):
+        self.calls = 0
+
+    async def run_tool(self, _tool_name, arguments):  # noqa: ARG002
+        self.calls += 1
+        msg = "timed out waiting for delivery receipt"
+        raise RuntimeError(msg)
+
+
+async def test_execution_failure_is_distinguishable_from_validation_failure():
+    # The agent tool path converts MCPToolExecutionError to a handled ToolException
+    # so ToolRetryMiddleware cannot re-run a call that may already have taken
+    # effect. It must stay a ValueError for existing callers.
+    client = _FailingClient()
+    coroutine = create_tool_coroutine("send_email", _ArgSchema, client)
+
+    with pytest.raises(MCPToolExecutionError, match="timed out") as excinfo:
+        await coroutine(input_value="hi")
+
+    assert isinstance(excinfo.value, ValueError)
+    assert client.calls == 1
+
+
+async def test_iserror_result_is_an_execution_failure():
+    client = _StubClient(_result(is_error=True, text=HITL_TEXT))
+    coroutine = create_tool_coroutine("hitl_component", _ArgSchema, client)
+
+    with pytest.raises(MCPToolExecutionError, match="Human-in-the-Loop"):
+        await coroutine(input_value="hi")
