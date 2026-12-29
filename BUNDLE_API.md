@@ -224,6 +224,10 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Extension reload access (2026-12-29).** Reloading a bundle affects every
+  user on the server. When reload is enabled, the HTTP endpoint now requires
+  an active superuser. Disabled servers still return 404.
+
 - **Rejected token on a credential lease (2026-12-07).**
   `CredentialLease.get_token_after_auth_error()` now reports the token named in
   `rejected_token` to the resolver. It reported the lease's cached token before,

@@ -154,3 +154,36 @@ def test_no_runtime_mutation_routes() -> None:
         "Mode A (local dev): use `lfx extension dev` which sets "
         "LANGFLOW_ENABLE_EXTENSION_RELOAD=true."
     )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "superuser", "expected"), [(False, False, 404), (True, False, 403), (True, True, 200)]
+)
+async def test_reload_access(monkeypatch, *, enabled, superuser, expected):
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+    from langflow.api.v1 import extensions
+    from langflow.services.auth.utils import get_current_user
+    from langflow.services.database.models.user.model import User
+
+    app = FastAPI()
+    app.include_router(extensions.router)
+    user = User(username="tester", is_active=True, is_superuser=superuser)
+    app.dependency_overrides[get_current_user] = lambda: user
+    monkeypatch.setattr(extensions, "get_settings_service", lambda: _make_settings(enable=enabled))
+    registry = MagicMock()
+    registry.return_value.get_bundle.return_value.extension_id = "example"
+    monkeypatch.setattr(extensions, "get_default_registry", registry)
+    reload_bundle = MagicMock()
+    reload_bundle.return_value.to_dict.return_value = {"ok": True}
+    monkeypatch.setattr(extensions, "reload_bundle", reload_bundle)
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post("/extensions/example/bundles/demo/reload")
+
+    assert response.status_code == expected
+    if expected == status.HTTP_200_OK:
+        reload_bundle.assert_called_once_with(registry.return_value, "demo", user_id=str(user.id))
+    else:
+        registry.assert_not_called()
+        reload_bundle.assert_not_called()
