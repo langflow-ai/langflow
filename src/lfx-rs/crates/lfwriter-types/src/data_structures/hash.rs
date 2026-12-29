@@ -1,6 +1,5 @@
-//! Hash maps and sets with ahash instead of `SipHash`.
-
-/// ahash, with seeds from the operating system's random source.
+//! Hash maps and sets with ahash.
+/// ahash hasher used in stdlib and indexmap maps and sets.
 pub type State = ahash::RandomState;
 
 /// `std::collections::HashMap` with [`State`].
