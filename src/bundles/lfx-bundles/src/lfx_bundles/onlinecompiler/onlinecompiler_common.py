@@ -23,7 +23,7 @@ RUN_TESTS_TIMEOUT_SECONDS = 120.0
 
 API_KEY_INFO = (
     "Your OnlineCompiler.io REST API key, from the API Keys page of your dashboard. "  # pragma: allowlist secret
-    "Sign up at https://onlinecompiler.io; the free plan includes 100,000 runs a month."
+    "Sign up at https://onlinecompiler.io; the free plan includes 50,000 runs a month."
 )
 COMPILER_INFO = (
     "Compiler ID of the language, such as python-3.14, g++-15, openjdk-25 or nodejs-24. "
