@@ -1082,16 +1082,8 @@ async def test_build_events_cross_user_blocked(client, json_memory_chatbot_no_ll
     assert response.status_code == 404
 
 
-@pytest.mark.benchmark
-@pytest.mark.security
-async def test_build_flow_public_flow_accessible_by_other_user(
-    client, json_memory_chatbot_no_llm, logged_in_headers, user_two
-):
-    """A PUBLIC flow can be built by any authenticated user, not only the owner.
-
-    Verifies that the ownership check correctly allows access_type == PUBLIC flows
-    and does not over-restrict the multi-tenant sharing use case.
-    """
+@pytest.fixture
+async def public_build_visitor(client, json_memory_chatbot_no_llm, logged_in_headers, user_two):
     flow_id = await create_flow(client, json_memory_chatbot_no_llm, logged_in_headers)
     patch_response = await client.patch(
         f"api/v1/flows/{flow_id}",
@@ -1104,17 +1096,33 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     response = await client.post("api/v1/login", data=login_data)
     assert response.status_code == 200
     other_headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    return flow_id, other_headers
 
+
+@pytest.mark.benchmark
+@pytest.mark.security
+@pytest.mark.parametrize("auto_login", [False, True])
+async def test_build_flow_public_flow_accessible_by_other_user(
+    client, public_build_visitor, logged_in_headers, user_two, monkeypatch, auto_login
+):
+    """The owner can't read visitor history, even when both routes use the same session name."""
     from langflow.api.utils.flow_utils import compute_virtual_flow_id
+    from langflow.services.deps import get_job_service
     from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 
+    flow_id, other_headers = public_build_visitor
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", auto_login)
+    # Even identical cookie and user values must stay in separate identity domains.
+    client.cookies.set("client_id", str(user_two.id))
     visitor_id = compute_virtual_flow_id(user_two.id, flow_id, principal_type="user")
+    client_id = compute_virtual_flow_id(str(user_two.id), flow_id, principal_type="client")
+    public_id = client_id if auto_login else visitor_id
     request = {"inputs": {"input_value": "visitor question", "session": "chat"}}
     job = await build_flow(client, flow_id, other_headers, json=request)
     events = await get_build_events(client, job["job_id"], other_headers)
     await consume_and_assert_stream(events, job["job_id"])
 
-    # Continue the signed-in visitor's turn through the public playground.
+    # The public playground uses client history when auto-login is enabled.
     public = await client.post(
         f"api/v1/build_public_tmp/{flow_id}/flow",
         json={"inputs": {"input_value": "follow-up", "session": "chat"}},
@@ -1125,17 +1133,26 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     public_events = await client.get(f"api/v1/build_public_tmp/{public_job_id}/events")
     await consume_and_assert_stream(public_events, public_job_id)
 
+    public_jobs = await get_job_service().get_jobs_by_flow_id(public_id, PUBLIC_ANONYMOUS_ACTOR_ID)
+    assert [row.user_id for row in public_jobs] == [PUBLIC_ANONYMOUS_ACTOR_ID]
+
     # Monitor filters by flow ID alone. Memory also requires a matching owner.
     messages = await aget_messages(
         flow_id=visitor_id, session_id=f"{visitor_id}:chat", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
     )
-    assert [message.text for message in messages if message.sender == "User"] == ["visitor question", "follow-up"]
+    expected = ["visitor question"] if auto_login else ["visitor question", "follow-up"]
+    assert [message.text for message in messages if message.sender == "User"] == expected
+    client_messages = await aget_messages(
+        flow_id=client_id, session_id=f"{client_id}:chat", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+    )
+    expected_client = ["follow-up"] if auto_login else []
+    assert [message.text for message in client_messages if message.sender == "User"] == expected_client
 
     visitor_history = await client.get(
         "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=other_headers
     )
     assert visitor_history.status_code == codes.OK
-    assert any(message["text"] == "visitor question" for message in visitor_history.json())
+    assert [m["text"] for m in visitor_history.json() if m["sender"] == "User"] == expected
     assert {message["session_id"] for message in visitor_history.json()} == {f"{visitor_id}:chat"}
 
     client.cookies.clear()
@@ -1149,6 +1166,37 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     )
     assert owner_shared_history.status_code == codes.OK
     assert owner_shared_history.json() == []
+
+
+@pytest.mark.security
+async def test_build_flow_public_pending_human_input(client, public_build_visitor, logged_in_headers, monkeypatch):
+    """A visitor can find a paused build by the saved flow ID without sharing the prompt."""
+    from langflow.services.deps import get_job_service
+    from lfx.graph.exceptions import GraphPausedException
+
+    flow_id, visitor_headers = public_build_visitor
+    jobs = get_job_service()
+
+    async def pause(job_id, _run, **_kwargs):
+        # Stop at the execution boundary, keeping the real job, event and pending lookup.
+        request = {"request_id": "approval", "prompt": "Continue?"}
+        await jobs.suspend_job(job_id, {}, event_payload=request)
+        raise GraphPausedException(checkpoint_id="checkpoint", reason="human_input", data=request)
+
+    monkeypatch.setattr(jobs, "execute_with_status", pause)
+    job = await build_flow(client, flow_id, visitor_headers)
+    events = await get_build_events(client, job["job_id"], visitor_headers)
+    assert "human_input_required" in events.text
+
+    url = f"api/v2/workflows/pending?flow_id={flow_id}"
+    visitor = await client.get(url, headers=visitor_headers)
+    assert visitor.status_code == codes.OK
+    assert [(r["flow_id"], r["request_id"]) for r in visitor.json()] == [(str(flow_id), "approval")]
+
+    client.cookies.clear()
+    owner = await client.get(url, headers=logged_in_headers)
+    assert owner.status_code == codes.OK
+    assert owner.json() == []
 
 
 @pytest.mark.benchmark

@@ -535,8 +535,8 @@ async def _build_flow_impl(
     history_flow_id = flow_id
     source_flow_id = None
     if flow.access_type == AccessTypeEnum.PUBLIC and flow.user_id != current_user.id:
-        # Shared Monitor reads use the visitor's history ID. Keep the source ID
-        # for loading the saved graph and validating its file references.
+        # Shared Monitor reads use the authenticated account, even with auto-login.
+        # Only the anonymous playground derives its history from a client cookie.
         source_flow_id = flow_id
         history_flow_id = compute_virtual_flow_id(current_user.id, flow_id, principal_type="user")
         if inputs is not None and inputs.session is not None:
