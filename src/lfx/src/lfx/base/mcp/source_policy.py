@@ -619,7 +619,8 @@ def _validate_uvx_args(args: list[str]) -> None:
     if len(from_packages) != 1:
         msg = "Multiple --from packages are not allowed for MCP uvx"
         raise ValueError(msg)
-    package_name = _normalize_package_name(from_packages[0])
+    # Python distributions fold runs of separators (PEP 503). Executable names stay exact.
+    package_name = re.sub(r"[-_.]+", "-", _normalize_package_name(from_packages[0]))
     allowed_entrypoints = UVX_SAFE_FROM_ENTRYPOINTS.get(package_name, frozenset())
     if command not in allowed_entrypoints:
         allowed = ", ".join(sorted(allowed_entrypoints)) or "<none>"

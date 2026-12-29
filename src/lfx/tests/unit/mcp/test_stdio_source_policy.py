@@ -79,6 +79,9 @@ def test_source_redirects_and_docker_host_access_are_rejected(command, args):
     [
         ("uvx", ["--from", "lfx", "lfx-mcp"]),
         ("uvx", ["--from=lfx==1.10.3", "lfx-mcp"]),
+        ("uvx", ["--from", "mcp_proxy", "mcp-proxy"]),
+        ("uvx", ["--from=mcp.proxy==1.2.3", "mcp-proxy"]),
+        ("uvx", ["--from", "MCP._-PROXY", "mcp-proxy"]),
         ("uvx", ["-wlfx", "mcp-server"]),
         ("uvx", ["mcp-proxy", "--transport", "streamablehttp", "https://mcp.example.com"]),
         ("npx", ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]),
@@ -105,6 +108,7 @@ def test_trusted_registry_packages_and_isolated_docker_args_are_allowed(command,
         ["--from", "lfx"],
         ["--from", "lfx", "--from", "mcp-proxy", "lfx-mcp"],
         ["--from", "unknown-tool", "unknown-tool"],
+        ["--from", "mcp_proxy", "mcp_proxy"],
     ],
 )
 def test_explicit_uvx_commands_require_verified_entrypoints_without_an_allowlist(monkeypatch, args):
