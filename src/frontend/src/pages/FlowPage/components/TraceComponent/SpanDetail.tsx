@@ -2,8 +2,9 @@ import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import IconComponent from "@/components/common/genericIconComponent";
 import SimplifiedCodeTabComponent from "@/components/core/codeTabsComponent";
-import DecisionInspection from "@/components/core/decisionInspection";
-import { findDecisionEvidence } from "@/components/core/decisionInspection/decision-evidence";
+import EvidenceInspection, {
+  findInspectionEvidence,
+} from "@/components/core/decisionInspection/EvidenceInspection";
 import { Badge } from "@/components/ui/badge";
 import {
   formatCost,
@@ -22,8 +23,8 @@ import type { SpanDetailProps } from "./types";
  */
 export function SpanDetail({ span, isRunSummary = false }: SpanDetailProps) {
   const { t } = useTranslation();
-  const decisionEvidence = useMemo(
-    () => (isRunSummary ? null : findDecisionEvidence(span?.outputs)),
+  const inspection = useMemo(
+    () => (isRunSummary ? null : findInspectionEvidence(span?.outputs)),
     [isRunSummary, span?.outputs],
   );
   if (!span) {
@@ -152,8 +153,8 @@ export function SpanDetail({ span, isRunSummary = false }: SpanDetailProps) {
         )}
 
         {/* The decision outranks the raw payloads it was read from. */}
-        {decisionEvidence && (
-          <DecisionInspection evidence={decisionEvidence} className="mb-4" />
+        {inspection && (
+          <EvidenceInspection inspection={inspection} className="mb-4" />
         )}
 
         {/* Inputs section */}

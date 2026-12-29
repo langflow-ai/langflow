@@ -12,6 +12,19 @@
  * is missing instead of showing it as false or zero.
  */
 
+import {
+  type DecisionFailure,
+  failureOf,
+  findFirstEvidence,
+  finite,
+  isRecord,
+  probability,
+  text,
+  type UnknownRecord,
+} from "./evidence-values";
+
+export type { DecisionFailure } from "./evidence-values";
+
 export type DecisionKind = "choice" | "boolean" | "score";
 
 export type DecisionReason =
@@ -27,11 +40,6 @@ export interface DecisionCandidate {
   id: string;
   label: string;
   description: string;
-}
-
-export interface DecisionFailure {
-  category: string;
-  message: string;
 }
 
 /** What the Smart Router's policy did with the answer. */
@@ -85,27 +93,6 @@ const REASONS: readonly DecisionReason[] = [
   "configuration_error",
   "permission_denied",
 ];
-// Results nest evidence a few levels down (outputs → message → decision);
-// the cap keeps a large unrelated payload from being walked in full.
-const MAX_DEPTH = 5;
-const MAX_VISITS = 500;
-
-type UnknownRecord = Record<string, unknown>;
-
-const isRecord = (value: unknown): value is UnknownRecord =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-const text = (value: unknown): string | null =>
-  typeof value === "string" && value.trim() !== "" ? value : null;
-
-const finite = (value: unknown): number | null =>
-  typeof value === "number" && Number.isFinite(value) ? value : null;
-
-const probability = (value: unknown): number | null => {
-  const number = finite(value);
-  return number !== null && number >= 0 && number <= 1 ? number : null;
-};
-
 const isKind = (value: unknown): value is DecisionKind =>
   KINDS.includes(value as DecisionKind);
 
@@ -132,13 +119,6 @@ function candidatesOf(value: unknown): DecisionCandidate[] {
       },
     ];
   });
-}
-
-function failureOf(value: unknown): DecisionFailure | null {
-  if (!isRecord(value)) return null;
-  const category = text(value.category);
-  if (category === null) return null;
-  return { category, message: text(value.message) ?? "" };
 }
 
 const isRouterEvidence = (value: UnknownRecord): boolean =>
@@ -228,22 +208,5 @@ function parse(value: UnknownRecord): DecisionEvidence | null {
  * span output, searched breadth first so the outermost evidence wins.
  */
 export function findDecisionEvidence(value: unknown): DecisionEvidence | null {
-  let queue: unknown[] = [value];
-  let visits = 0;
-  for (let depth = 0; depth <= MAX_DEPTH && queue.length > 0; depth++) {
-    const next: unknown[] = [];
-    for (const item of queue) {
-      if (++visits > MAX_VISITS) return null;
-      if (Array.isArray(item)) {
-        next.push(...item);
-        continue;
-      }
-      if (!isRecord(item)) continue;
-      const evidence = parse(item);
-      if (evidence) return evidence;
-      next.push(...Object.values(item));
-    }
-    queue = next;
-  }
-  return null;
+  return findFirstEvidence(value, parse);
 }
