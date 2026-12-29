@@ -15,6 +15,7 @@ hashbrown = { version = "0.17", default-features = false }
 ahash = "0.8.12"
 compact_str = "0.9"
 triomphe = { version = "0.1.17", default-features = false, features = ["std"] }
+thiserror = "2"
 
 # ahash seeds its maps from the browser's random source on WebAssembly.
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
