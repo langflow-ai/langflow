@@ -525,6 +525,8 @@ async def _current_builtin_flow_fixture(path):
     from lfx.utils.flow_validation import prepare_public_flow_build
 
     payload = json.loads(path.read_text(encoding="utf-8"))
+    # Uploads outlive the test database. Give each test its own flow storage namespace.
+    payload["id"] = str(uuid4())
     payload["data"] = await prepare_public_flow_build(payload["data"])
     return json.dumps(payload)
 

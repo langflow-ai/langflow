@@ -19,6 +19,11 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import HandleInput, IntInput, Output, StrInput
 from lfx.schema.data import Data
 from lfx.schema.message import Message
+from lfx.utils.file_path_security import (
+    component_file_access_scopes,
+    enforce_local_file_access,
+    is_local_file_access_restricted,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,22 +107,22 @@ class FileDescriptionGeneratorComponent(Component):
             if isinstance(item, DataFrame):
                 fp = item.attrs.get("source_file_path", "")
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 elif "file_path" in item.columns and not item.empty:
                     unique_paths = item["file_path"].dropna().unique().tolist()
-                    file_paths.extend(str(Path(path)) for path in unique_paths if path)
+                    file_paths.extend(str(path) for path in unique_paths if path)
                 else:
                     logger.warning("item[%d] DataFrame has no source_file_path or file_path column, skipping", i)
             elif isinstance(item, Message):
                 fp = getattr(item, "file_path", "") or ""
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 else:
                     logger.warning("item[%d] Message has no file_path, skipping", i)
             elif isinstance(item, Data):
                 fp = item.data.get("file_path", "")
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 else:
                     logger.warning("item[%d] Data has no file_path key, skipping", i)
             else:
@@ -132,15 +137,23 @@ class FileDescriptionGeneratorComponent(Component):
                 logger.warning("No file paths found, returning empty list")
                 return []
 
+            scopes = component_file_access_scopes(self)
+            paths = [enforce_local_file_access(path, scope_ids=scopes) for path in file_paths]
+            cache_dir = self.cache_dir
+            if is_local_file_access_restricted():
+                # Keep relative caches beside the first uploaded file, inside its storage scope.
+                cache_dir = paths[0].parent / cache_dir
+            cache_dir = enforce_local_file_access(cache_dir, scope_ids=scopes)
+
             logger.info("Processing %d file(s) in subprocess...", len(file_paths))
 
             # Serialize LLM
             llm_config = self._serialize_llm()
 
             config = {
-                "file_paths": file_paths,
+                "file_paths": [str(path) for path in paths],
                 "llm_config": llm_config,
-                "cache_dir": self.cache_dir,
+                "cache_dir": str(cache_dir),
                 "embedding_model": self.embedding_model,
                 "batch_size": self.batch_size,
             }

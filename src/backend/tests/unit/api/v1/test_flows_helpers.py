@@ -6,7 +6,13 @@ from uuid import uuid4
 import anyio
 import pytest
 from fastapi import HTTPException
-from langflow.api.v1.flows_helpers import _new_flow, _patch_flow, _save_flow_to_fs, _update_existing_flow
+from langflow.api.v1.flows_helpers import (
+    _ensure_unused_flow_storage,
+    _new_flow,
+    _patch_flow,
+    _save_flow_to_fs,
+    _update_existing_flow,
+)
 from langflow.services.database.models.flow.model import Flow, FlowCreate, FlowUpdate
 from langflow.services.database.models.user.model import User
 from langflow.services.storage.service import StorageService
@@ -33,6 +39,12 @@ async def current_user(async_session):
     await async_session.commit()
     await async_session.refresh(user)
     return user
+
+
+@pytest.mark.asyncio
+async def test_no_storage_lookup_without_a_requested_id(storage_service):
+    await _ensure_unused_flow_storage(storage_service, None)
+    storage_service.namespace_in_use.assert_not_awaited()
 
 
 @pytest.mark.asyncio

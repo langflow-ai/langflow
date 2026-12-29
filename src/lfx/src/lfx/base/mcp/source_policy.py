@@ -104,6 +104,7 @@ NPX_SAFE_PACKAGE_ENTRYPOINTS: dict[str, frozenset[str]] = {
 # uvx launches. Only known package-owned entrypoints may be selected.
 UVX_SAFE_FROM_ENTRYPOINTS: dict[str, frozenset[str]] = {
     "lfx": frozenset({"lfx-mcp"}),
+    "mcp-proxy": frozenset({"mcp-proxy"}),
 }
 
 DOCKER_BLOCKED_HOST_ACCESS_FLAGS = frozenset(
@@ -543,24 +544,12 @@ def _validate_allowed_package(base_command: str, args: list[str], allowed_packag
                 msg = f"Package '{package}' is not allowed for MCP uvx. Server-approved packages: {allowed}"
                 raise ValueError(msg)
 
-        if from_packages:
-            if len(from_packages) != 1:
-                msg = "Multiple --from packages are not allowed for MCP uvx"
-                raise ValueError(msg)
-            primary_package = _normalize_package_name(from_packages[0])
-            allowed_entrypoints = UVX_SAFE_FROM_ENTRYPOINTS.get(primary_package, frozenset({primary_package}))
-            if command not in allowed_entrypoints:
-                msg = (
-                    f"Entrypoint '{command or '<missing>'}' is not allowed for MCP uvx package '{primary_package}'. "
-                    f"Allowed entrypoints: {', '.join(sorted(allowed_entrypoints))}"
-                )
-                raise ValueError(msg)
         return
 
     if base_command == "npx" and _validate_npx_package_selection(args, allowed_packages):
         return
 
-    target, entrypoint = _package_runner_target(base_command, args)
+    target, _ = _package_runner_target(base_command, args)
     normalized_target = _normalize_package_name(target or "")
     if not normalized_target or normalized_target not in allowed_packages:
         allowed = ", ".join(sorted(allowed_packages)) or "<none>"
@@ -569,15 +558,6 @@ def _validate_allowed_package(base_command: str, args: list[str], allowed_packag
             f"Server-approved packages: {allowed}"
         )
         raise ValueError(msg)
-
-    if base_command == "uvx" and entrypoint is not None:
-        allowed_entrypoints = UVX_SAFE_FROM_ENTRYPOINTS.get(normalized_target, frozenset({normalized_target}))
-        if entrypoint not in allowed_entrypoints:
-            msg = (
-                f"Entrypoint '{entrypoint}' is not allowed for MCP uvx package '{normalized_target}'. "
-                f"Allowed entrypoints: {', '.join(sorted(allowed_entrypoints))}"
-            )
-            raise ValueError(msg)
 
 
 def _validate_interpreter_invocation(base_command: str, args: list[str], *, hardened: bool) -> None:
@@ -629,8 +609,26 @@ def _validate_uvx_args(args: list[str]) -> None:
     from_packages, with_packages, command = _uvx_package_selection(args)
     for package in [*from_packages, *with_packages]:
         _validate_python_index_requirement(package, "uvx")
-    if not from_packages and command is not None:
-        _validate_python_index_requirement(command, "uvx")
+    if not from_packages:
+        if command is not None:
+            _validate_python_index_requirement(command, "uvx")
+        return
+
+    # Explicit entrypoints need an independent check even when operators
+    # allow installation from the entire package index.
+    if len(from_packages) != 1:
+        msg = "Multiple --from packages are not allowed for MCP uvx"
+        raise ValueError(msg)
+    # Python distributions fold runs of separators (PEP 503). Executable names stay exact.
+    package_name = re.sub(r"[-_.]+", "-", _normalize_package_name(from_packages[0]))
+    allowed_entrypoints = UVX_SAFE_FROM_ENTRYPOINTS.get(package_name, frozenset())
+    if command not in allowed_entrypoints:
+        allowed = ", ".join(sorted(allowed_entrypoints)) or "<none>"
+        msg = (
+            f"Entrypoint '{command or '<missing>'}' is not allowed for MCP uvx package '{package_name}'. "
+            f"Allowed entrypoints: {allowed}"
+        )
+        raise ValueError(msg)
 
 
 def _validate_npx_args(args: list[str]) -> None:
