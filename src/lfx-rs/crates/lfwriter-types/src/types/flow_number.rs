@@ -42,7 +42,7 @@ impl PartialEq for FlowNumber {
     }
 }
 
-/// We treat all NaNs as equal in PartialEq, so equality is reflexive.
+/// We treat all NaNs as equal in `PartialEq`, so equality is reflexive.
 impl Eq for FlowNumber {}
 
 impl FlowNumber {
