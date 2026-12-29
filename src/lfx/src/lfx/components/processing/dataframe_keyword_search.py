@@ -80,8 +80,14 @@ class DataFrameKeywordSearch(Component):
         if not keywords:
             return DataFrame(df.reset_index(drop=True)).head(self.number_candidates)
 
-        # Convert to a nullable string dtype before filling missing categorical or numeric cells.
-        text_series = df[column].astype("string").fillna("")
+        values = df[column]
+        try:
+            # Keep the original formatting for dtypes that accept an empty string.
+            filled = values.fillna("")
+        except TypeError:
+            # Categorical and nullable numeric dtypes can reject an empty string.
+            filled = values.astype("string").fillna("")
+        text_series = filled.astype(str).where(values.notna(), "")
 
         if not self.case_sensitive:
             text_series = text_series.str.lower()
