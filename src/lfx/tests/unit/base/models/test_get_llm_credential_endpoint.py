@@ -198,3 +198,36 @@ def test_legacy_compatible_embedding_checks_sdk_fallback(embedding_factory):
             api_base=_CUSTOM_URL,
         )
     embedding_factory.assert_not_called()
+
+
+@pytest.mark.parametrize("override", [None, _CUSTOM_URL])
+def test_embedding_disabled_env_fallback_keeps_request_scoped_endpoint(monkeypatch, embedding_factory, override):
+    from lfx.services.variable.request_scope import activate_no_env_fallback, reset_no_env_fallback
+
+    for name in ("OPENAI_EMBEDDINGS_API_BASE", "OPENAI_API_BASE", "OPENAI_BASE_URL"):
+        monkeypatch.setenv(name, "https://process.example/v1")
+    token = activate_no_env_fallback(disabled=True)
+    try:
+        instantiation.get_embeddings(
+            [{"provider": "OpenAI", "name": "embedding"}], api_key="caller-key", api_base=override
+        )
+    finally:
+        reset_no_env_fallback(token)
+
+    assert embedding_factory.call_args.kwargs["base_url"] == (override or "https://api.openai.com/v1")
+
+
+def test_embedding_ignores_unsupported_model_options(monkeypatch, embedding_factory):
+    from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
+
+    require_model = Mock()
+    monkeypatch.setattr(ModelProviderPolicySnapshot, "require_model", require_model)
+    instantiation.get_embeddings(
+        [{"provider": "IBM WatsonX", "name": "allowed"}],
+        api_key="caller-key",
+        model_kwargs={"extra_body": {"model": "ignored"}},
+    )
+
+    require_model.assert_called_once_with("IBM WatsonX", "allowed", model_type="embeddings")
+    assert embedding_factory.call_args.kwargs["model_id"] == "allowed"
+    assert "model_kwargs" not in embedding_factory.call_args.kwargs
