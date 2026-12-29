@@ -67,6 +67,8 @@ The orb has no text. A screen reader gets the state from a visually hidden statu
 
 A hint next to the orb introduces the assistant when a voice model is on. Closing it, using the assistant, or hiding the orb sets `langflow-voice-discovered` in `localStorage`, and the hint doesn't return.
 
+![The hint next to the sleeping orb](../static/img/voice-assistant-hint.png)
+
 ### Ending a session
 
 - Five seconds with no speech from either side ends the session.
