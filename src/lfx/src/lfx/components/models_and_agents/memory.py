@@ -110,12 +110,9 @@ async def aget_agent_chat_history(
     if n_messages is not None and n_messages <= 0:
         return []
     exclude_id_str = str(exclude_message_id).strip() if exclude_message_id is not None else ""
-    if n_messages:
-        # Fetch one extra row when excluding the current input message by ID so a
-        # persisted current turn does not evict a genuine prior history entry.
-        fetch_limit = n_messages + (1 if exclude_id_str else 0)
-    else:
-        fetch_limit = MAX_CHAT_HISTORY_FETCH_LIMIT
+    # Fetch one extra row when excluding the current input message by ID so a
+    # persisted current turn does not evict a genuine prior history entry.
+    fetch_limit = n_messages + (1 if exclude_id_str else 0) if n_messages else MAX_CHAT_HISTORY_FETCH_LIMIT
     messages = await aget_messages(
         session_id=session_id,
         context_id=context_id,
