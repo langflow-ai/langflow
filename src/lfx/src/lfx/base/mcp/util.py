@@ -1,6 +1,7 @@
 import asyncio
 import builtins
 import contextlib
+import hashlib
 import inspect
 import json
 import os
@@ -1627,14 +1628,15 @@ class MCPSessionManager:
         elif transport_type == "streamable_http" and (
             isinstance(connection_params, dict) and "url" in connection_params
         ):
-            # Include URL and headers for uniqueness
-            url = connection_params["url"]
-            headers = str(sorted((connection_params.get("headers", {})).items()))
-            key_input = f"{url}|{headers}"
-            if not connection_params.get("allow_sse_fallback", True):
-                # A pinned caller must never inherit a discovery caller's live SSE session.
-                key_input += "|streamable_http_only"
-            return f"streamable_http_{hash(key_input)}"
+            # A live HTTP session carries server state beyond the request headers.
+            identity = (
+                connection_params.get("session_owner"),
+                connection_params["url"],
+                sorted(connection_params.get("headers", {}).items()),
+                connection_params.get("allow_sse_fallback", True),
+            )
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            return f"streamable_http_{digest}"
 
         # Fallback to a generic key
         return f"{transport_type}_{hash(str(connection_params))}"
@@ -1709,7 +1711,7 @@ class MCPSessionManager:
         """Get or create a session with improved reuse strategy.
 
         The key insight is that we should reuse sessions based on the server
-        identity (command + args for stdio, URL for Streamable HTTP) rather than the context_id.
+        identity within a caller account rather than the context_id.
         This prevents creating a new subprocess for each unique context.
 
         Concurrent callers for the same server are serialized via a per-server
@@ -2782,6 +2784,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     def __init__(self, component_cache=None, tool_execution_timeout: float | None = None):
         self.session: ClientSession | None = None
         self._connection_params = None
+        self._private_session_owner = uuid4().hex
         self._connected = False
         self._session_context: str | None = None
         self._generated_context: str | None = None
@@ -2827,6 +2830,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP transport with SSE fallback (SDK style).
 
@@ -2839,27 +2843,22 @@ class MCPStreamableHttpClient(_PooledSessionClient):
             msg = "URL is required for StreamableHTTP or SSE mode"
             raise ValueError(msg)
 
-        # Only validate URL if we don't have a cached session
-        # This avoids expensive HTTP validation calls when reusing sessions
-        if not self._connected or not self._connection_params:
-            is_valid, error_msg = await self.validate_url(url)
-            if not is_valid:
-                msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
-                raise ValueError(msg)
-            # Store connection parameters for later use in run_tool
-            # Include SSE read timeout for fallback and SSL verification option
-            self._connection_params = {
-                "url": url,
-                "headers": validated_headers,
-                "timeout_seconds": timeout_seconds,
-                "sse_read_timeout_seconds": sse_read_timeout_seconds,
-                "verify_ssl": verify_ssl,
-            }
-        elif headers:
-            self._connection_params["headers"] = validated_headers
-        # Session reuse must respect the caller's transport policy.
-        self._connection_params["allow_sse_fallback"] = allow_sse_fallback
-        self._connection_params["preferred_transport"] = preferred_transport
+        is_valid, error_msg = await self.validate_url(url)
+        if not is_valid:
+            msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
+            raise ValueError(msg)
+
+        # A reused client must replace its previous credentials and owner together.
+        self._connection_params = {
+            "url": url,
+            "headers": validated_headers,
+            "timeout_seconds": timeout_seconds,
+            "sse_read_timeout_seconds": sse_read_timeout_seconds,
+            "verify_ssl": verify_ssl,
+            "allow_sse_fallback": allow_sse_fallback,
+            "preferred_transport": preferred_transport,
+            "session_owner": session_owner or self._private_session_owner,
+        }
 
         self._use_generated_context("default_http")
 
@@ -2882,6 +2881,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP with SSE fallback transport (SDK style)."""
         return await asyncio.wait_for(
@@ -2892,6 +2892,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 verify_ssl=verify_ssl,
                 allow_sse_fallback=allow_sse_fallback,
                 preferred_transport=preferred_transport,
+                session_owner=session_owner,
             ),
             timeout=get_settings_service().settings.mcp_server_timeout,
         )
@@ -3324,6 +3325,9 @@ async def update_tools(
         try:
             # Explicit SSE mode skips the Streamable HTTP probe; legacy servers reject it with HTTP 400.
             transport_kwargs = {"preferred_transport": "sse"} if mode == "SSE" else {}
+            if current_user_id:
+                # Local pool metadata only. The remote server never receives the account ID.
+                transport_kwargs["session_owner"] = json.dumps([str(current_user_id), end_user_id])
             tools = await mcp_streamable_http_client.connect_to_server(
                 url,
                 headers=headers,
