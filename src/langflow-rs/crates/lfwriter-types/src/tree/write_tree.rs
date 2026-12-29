@@ -14,6 +14,8 @@
 //! the particular value associated
 //! with the key or list index it represents.
 
+use std::borrow::Borrow;
+use std::collections::VecDeque;
 use std::hash::Hash;
 use std::sync::Arc;
 
@@ -159,6 +161,7 @@ impl PathNode {
     #[must_use]
     pub fn is_set_scalar(&self) -> bool {
         match self {
+            // only one that's true
             Self::SetScalar(_) => true,
             Self::WalkObject(_)
             | Self::WalkList(_)
@@ -195,11 +198,89 @@ pub enum PathError {
     InvalidIndex(usize),
 }
 
+// Each queued pair links a node to the value it fills in the result.
+// Reads borrow nodes. Standalone conversion takes ownership of them.
+// A replacement already contains all its children in insertion order.
+// Insert all fields before borrowing their values for the next level.
+fn build_object<'a, Child: Borrow<PathNode>>(
+    target: &'a mut FlowValue,
+    fields: impl Iterator<Item = (FlowString, Child)>,
+    pending: &mut VecDeque<(Child, &'a mut FlowValue)>,
+) {
+    let mut object = FlowObject::new();
+    let mut children = Vec::new();
+    for (key, child) in fields {
+        if matches!(child.borrow(), PathNode::Delete) {
+            continue;
+        }
+        object.insert(key, FlowValue::Null);
+        children.push(child);
+    }
+    *target = FlowValue::Object(object);
+    // FlowObject visits fields in the same order we inserted them.
+    let mut children = children.into_iter();
+    let object = target.as_object_mut().expect("just assigned an object");
+    object.for_each_mut(|_, field| {
+        let child = children.next().expect("each inserted field has one child");
+        pending.push_back((child, field));
+    });
+}
+
+fn build_list<'a, Child: Borrow<PathNode>>(
+    target: &'a mut FlowValue,
+    items: impl Iterator<Item = Child>,
+    pending: &mut VecDeque<(Child, &'a mut FlowValue)>,
+) {
+    // New items are inserted in index order.
+    let mut children = Vec::new();
+    for child in items {
+        if !matches!(child.borrow(), PathNode::Delete) {
+            children.push(child);
+        }
+    }
+    *target = FlowValue::Array(Arc::new(vec![FlowValue::Null; children.len()]));
+    let output = target.as_array_mut().expect("just assigned an array");
+    pending.extend(children.into_iter().zip(output));
+}
+
 impl From<PathNode> for FlowValue {
+    /// Create a [`FlowValue`] from a [`PathNode`].
+    ///
     /// Materialize a node without a base. Only edited fields are available.
-    /// Unspecified list slots and a standalone deletion become JSON null.
+    /// Unspecified list items and a standalone deletion become JSON null.
     fn from(value: PathNode) -> Self {
-        read(None, Some(&value)).unwrap_or_default()
+        match value {
+            PathNode::SetScalar(value) => return value,
+            PathNode::Delete => return Self::Null,
+            _ => {}
+        }
+
+        // We own the tree, so move each key and value into the result.
+        let mut result = Self::Null;
+        let mut pending = VecDeque::from([(value, &mut result)]);
+        while let Some((node, target)) = pending.pop_front() {
+            match node {
+                PathNode::SetScalar(value) => *target = value,
+                PathNode::Delete => *target = Self::Null,
+                PathNode::SetObject(fields) | PathNode::WalkObject(fields) => {
+                    build_object(target, fields.into_children(), &mut pending);
+                }
+                PathNode::SetList(list) => {
+                    let items = list.node.into_children().map(|(_, child)| child);
+                    build_list(target, items, &mut pending);
+                }
+                PathNode::WalkList(mut list) => {
+                    // Standalone walks can be sparse and edited out of order.
+                    let items = (0..list.len()).map(|index| {
+                        list.node
+                            .remove_child(&index)
+                            .unwrap_or(PathNode::SetScalar(Self::Null))
+                    });
+                    build_list(target, items, &mut pending);
+                }
+            }
+        }
+        result
     }
 }
 
@@ -271,19 +352,25 @@ impl Root {
     #[must_use]
     pub fn construct(&self, object: &FlowObject, path: &[Key]) -> Option<FlowValue> {
         let (first, rest) = path.split_first()?;
-
-        let mut value = object.lookup(first);
         let mut node = self.get_child(first);
+        let mut value = if node.is_none_or(PathNode::is_walk) {
+            object.lookup(first)
+        } else {
+            None
+        };
 
         for key in rest {
+            node = node.and_then(|parent| parent.get_child(key));
             value = if node.is_none_or(PathNode::is_walk) {
                 value?.lookup(key)
             } else {
                 None
             };
-            node = node.and_then(|node| node.get_child(key));
         }
-        read(value, node)
+        match node {
+            None => value.cloned(),
+            Some(edit) => edit.read(value),
+        }
     }
 
     /// Set the value at `path` to `value`.
@@ -309,11 +396,14 @@ impl Root {
         result
     }
 
-    /// Delete a field or list item and return its value if it existed.
+    /// Delete a field.
+    /// Return its value if it existed.
+    /// For a list item, keep its index reserved until the edits are applied.
     ///
     /// # Errors
     ///
-    /// [`PathError`] if a parent is missing or the path cannot be followed.
+    /// [`PathError`] if a parent is missing
+    /// or the path cannot be followed.
     pub fn delete(
         &mut self,
         base: &FlowObject,
@@ -325,8 +415,13 @@ impl Root {
         };
 
         // Validate before inserting walks. A missing leaf is a no-op.
-        let mut value = base.get(first);
         let mut node = self.node.get_child(first);
+        let mut value = if rest.is_empty() || node.is_none_or(PathNode::is_walk) {
+            base.get(first)
+        } else {
+            None
+        };
+        let mut first_inherited_parent = None;
         for (parent_index, key) in rest.iter().enumerate() {
             let key_index = parent_index + 1;
             let accepts_key = if let Some(parent) = node {
@@ -347,6 +442,11 @@ impl Root {
                         Key::ListIndex(_) => PathError::MissingItem(parent_index),
                     });
                 };
+                // From here on, we only have base values. Remember where to
+                // start building walks if the target exists.
+                if first_inherited_parent.is_none() {
+                    first_inherited_parent = Some(parent);
+                }
                 match key {
                     Key::ObjectKey(_) => parent.is_object(),
                     Key::ListIndex(_) => parent.is_array(),
@@ -359,32 +459,36 @@ impl Root {
                 });
             }
 
-            // A replacement hides the entire original subtree.
-            if node.is_some_and(|parent| !parent.is_walk()) {
-                value = None;
-            } else {
-                value = value.and_then(|parent| parent.lookup(key));
-            }
             node = node.and_then(|parent| parent.get_child(key));
+            // A replacement hides its base. At the final object key we still
+            // need to know whether removing it would reveal an original field.
+            let final_field = key_index == rest.len() && matches!(key, Key::ObjectKey(_));
+            value = if final_field || node.is_none_or(PathNode::is_walk) {
+                value.and_then(|parent| parent.lookup(key))
+            } else {
+                None
+            };
         }
-        let previous = read(value, node);
-        if previous.is_some() {
-            self.record_delete(base, path, value.is_some());
+        if matches!(node, Some(PathNode::Delete)) || (node.is_none() && value.is_none()) {
+            return Ok(None);
         }
-        Ok(previous)
+        let removed = self.record_delete(path, value.is_some(), first_inherited_parent);
+        Ok(previous_value(removed, || value))
     }
 
     // Only called for a validated path with a visible value.
-    fn record_delete(&mut self, base: &FlowObject, path: &[Key], in_base: bool) {
+    fn record_delete(
+        &mut self,
+        path: &[Key],
+        in_base: bool,
+        mut inherited: Option<&FlowValue>,
+    ) -> Option<PathNode> {
         let (target_key, parents) = path
             .split_last()
             .expect("record_delete: delete already rejected an empty path");
         let mut root = PathNode::WalkObject(std::mem::take(&mut self.node));
         let mut parent = &mut root;
-        let object = FlowValue::Object(base.clone());
-        let mut current = Some(&object);
         for (index, key) in parents.iter().enumerate() {
-            current = current.and_then(|parent| parent.lookup(key));
             // Check before borrowing the child mutably so a miss leaves
             // the parent free for insertion below.
             if parent.get_child(key).is_some() {
@@ -396,13 +500,17 @@ impl Root {
 
             // We reached the target during validation. With no pending edit
             // here, the base must contain the object or list we went through.
-            let walk = match current {
+            let walk = match inherited {
                 Some(FlowValue::Object(_)) => PathNode::new_walk_object(),
                 Some(FlowValue::Array(items)) => PathNode::new_walk_list(items.len()),
                 _ => unreachable!(
                     "record_delete: path[{index}] has children but the base value is missing or scalar"
                 ),
             };
+            // Only intermediate keys need walk nodes. We already know the leaf.
+            if let Some(next_key) = parents.get(index + 1) {
+                inherited = inherited.and_then(|value| value.lookup(next_key));
+            }
             // SetObject and SetList already store every child. Only WalkObject
             // and WalkList can have a child that exists solely in the base.
             parent = match (parent, key) {
@@ -417,30 +525,30 @@ impl Root {
                 ),
             };
         }
-        match (parent, target_key) {
-            (PathNode::WalkObject(fields) | PathNode::SetObject(fields), Key::ObjectKey(key)) => {
+        let removed = match (parent, target_key) {
+            (PathNode::WalkObject(fields), Key::ObjectKey(key)) if in_base => {
                 // A new field can disappear entirely. An inherited field needs
                 // a deletion marker so it won't reappear on the next read.
-                if in_base {
-                    fields.insert_child(key.clone(), PathNode::Delete);
-                } else {
-                    fields.remove_child(key);
-                }
+                fields.insert_child(key.clone(), PathNode::Delete)
+            }
+            (PathNode::WalkObject(fields) | PathNode::SetObject(fields), Key::ObjectKey(key)) => {
+                fields.remove_child(key)
             }
             (PathNode::WalkList(list) | PathNode::SetList(list), Key::ListIndex(index)) => {
                 // Keep indexes stable until the batch is applied.
-                list.insert_child(*index, PathNode::Delete);
+                list.insert_child(*index, PathNode::Delete)
             }
             // delete checked the key type before this pass. Creating the
             // missing walk nodes above preserves each container's type.
             _ => {
                 unreachable!("record_delete: the final key no longer matches its parent container")
             }
-        }
+        };
         let PathNode::WalkObject(node) = root else {
             unreachable!("record_delete replaced the root object instead of deleting a child")
         };
         self.node = node;
+        removed
     }
 
     /// Fold the writes into the same
@@ -448,11 +556,7 @@ impl Root {
     /// List deletions preserve the
     /// order of the remaining items.
     pub fn apply(self, base: &mut FlowObject) {
-        let value = FlowValue::Object(std::mem::take(base));
-        if let Some(FlowValue::Object(object)) = PathNode::WalkObject(self.node).apply(Some(value))
-        {
-            *base = object;
-        }
+        apply_object(self.node, base);
     }
 }
 
@@ -463,7 +567,7 @@ impl FlowObject {
 }
 
 impl FlowValue {
-    fn lookup(&self, key: &Key) -> Option<&FlowValue> {
+    pub(super) fn lookup(&self, key: &Key) -> Option<&FlowValue> {
         match (self, key) {
             (Self::Object(object), _) => object.lookup(key),
             (Self::Array(items), Key::ListIndex(index)) => items.get(*index),
@@ -472,35 +576,58 @@ impl FlowValue {
     }
 }
 
-/// Build the visible value one level at a time, leaving the pending tree intact.
-pub(super) fn read(base: Option<&FlowValue>, node: Option<&PathNode>) -> Option<FlowValue> {
-    let Some(node) = node else {
-        return base.cloned();
-    };
-    match node {
-        PathNode::Delete => return None,
-        PathNode::SetScalar(value) => return Some(value.clone()),
-        _ => {}
+/// Return the value displaced by a write or deletion. Look up the base only
+/// when the field was untouched or has pending edits to its children.
+pub(super) fn previous_value<'a>(
+    old: Option<PathNode>,
+    base: impl FnOnce() -> Option<&'a FlowValue>,
+) -> Option<FlowValue> {
+    match old {
+        None => base().cloned(),
+        Some(node) if node.is_walk() => node.read(base()),
+        Some(node) => node.into_replacement(),
     }
-    let mut result = base.cloned().unwrap_or_default();
-    // Each pair links an edit to the slot it fills in the result.
-    let mut level = vec![(node, &mut result)];
-    let mut next = Vec::new();
-    while !level.is_empty() {
-        for (node, target) in level.drain(..) {
+}
+
+impl PathNode {
+    /// A deletion returns no value. A replacement can hold an explicit JSON null.
+    pub(super) fn into_replacement(self) -> Option<FlowValue> {
+        match self {
+            Self::Delete => None,
+            _ => Some(self.into()),
+        }
+    }
+
+    /// Build the visible value one level at a time, leaving the pending tree intact.
+    fn read(&self, base: Option<&FlowValue>) -> Option<FlowValue> {
+        let mut result = match self {
+            Self::Delete => return None,
+            Self::SetScalar(value) => return Some(value.clone()),
+            Self::SetObject(_) | Self::SetList(_) => FlowValue::Null,
+            Self::WalkObject(_) | Self::WalkList(_) => base?.clone(),
+        };
+        let mut pending = VecDeque::from([(self, &mut result)]);
+        while let Some((node, target)) = pending.pop_front() {
             match node {
                 PathNode::SetScalar(value) => *target = value.clone(),
                 // Object fields are removed and list items skipped before
-                // queuing the next level. A deletion has no output slot.
+                // queuing the next level.
                 PathNode::Delete => {
-                    unreachable!("read: a deleted child was queued to fill an output slot")
+                    unreachable!("read: a deleted child was queued after its parent removed it")
                 }
-                PathNode::WalkObject(fields) | PathNode::SetObject(fields) => {
-                    if !node.is_walk() || !target.is_object() {
-                        *target = FlowObject::new().into();
-                    }
+                Self::SetObject(fields) => {
+                    let entries = fields
+                        .iter_children()
+                        .map(|(key, child)| (key.clone(), child));
+                    build_object(target, entries, &mut pending);
+                }
+                Self::SetList(list) => {
+                    let items = list.node.iter_children().map(|(_, child)| child);
+                    build_list(target, items, &mut pending);
+                }
+                Self::WalkObject(fields) => {
                     let object = target.as_object_mut()?;
-                    // Finish structural changes before borrowing child slots.
+                    // Finish adding and removing fields before borrowing their values.
                     for (key, child) in fields.iter_children() {
                         if matches!(child, PathNode::Delete) {
                             object.remove(key);
@@ -508,18 +635,14 @@ pub(super) fn read(base: Option<&FlowValue>, node: Option<&PathNode>) -> Option<
                             object.insert(key.clone(), FlowValue::Null);
                         }
                     }
-                    object.for_each_mut(|key, slot| {
+                    object.for_each_mut(|key, field| {
                         if let Some(child) = fields.get_child(key) {
-                            next.push((child, slot));
+                            pending.push_back((child, field));
                         }
                     });
                 }
-                PathNode::WalkList(list) | PathNode::SetList(list) => {
-                    let original = if node.is_walk() {
-                        target.as_array()
-                    } else {
-                        None
-                    };
+                Self::WalkList(list) => {
+                    let original = target.as_array()?;
                     // Process original indexes in order. When a deletion closes
                     // a gap, its later siblings move with their pending edits.
                     let mut items = Vec::with_capacity(list.len());
@@ -529,26 +652,28 @@ pub(super) fn read(base: Option<&FlowValue>, node: Option<&PathNode>) -> Option<
                         if matches!(edit, Some(PathNode::Delete)) {
                             continue;
                         }
-                        let previous = original.and_then(|values| values.get(index));
+                        // Only untouched items and walks need the original value.
+                        let item = if edit.is_none_or(PathNode::is_walk) {
+                            original.get(index)?.clone()
+                        } else {
+                            FlowValue::Null
+                        };
                         edits.push(edit);
-                        items.push(previous.cloned().unwrap_or_default());
+                        items.push(item);
                     }
                     *target = FlowValue::Array(Arc::new(items));
-                    for (edit, slot) in edits.into_iter().zip(target.as_array_mut()?) {
+                    for (edit, item) in edits.into_iter().zip(target.as_array_mut()?) {
                         if let Some(child) = edit {
-                            next.push((child, slot));
+                            pending.push_back((child, item));
                         }
                     }
                 }
             }
         }
-        std::mem::swap(&mut level, &mut next);
+        Some(result)
     }
-    Some(result)
-}
 
-impl PathNode {
-    fn is_walk(&self) -> bool {
+    pub(super) fn is_walk(&self) -> bool {
         matches!(self, Self::WalkObject(_) | Self::WalkList(_))
     }
 
@@ -588,68 +713,58 @@ impl PathNode {
     }
 
     /// Apply the writes held under this node to `base`.
-    fn apply(self, base: Option<FlowValue>) -> Option<FlowValue> {
+    /// Only a walk needs to take the old value out of its parent.
+    fn apply(self, base: impl FnOnce() -> Option<FlowValue>) -> Option<FlowValue> {
         match self {
-            Self::Delete => None,
-            Self::SetScalar(value) => Some(value),
-            Self::SetObject(node) => {
-                let mut object = FlowObject::new();
-                for (key, child) in node.into_children() {
-                    if let Some(value) = child.apply(None) {
-                        object.insert(key, value);
-                    }
-                }
-                Some(FlowValue::Object(object))
-            }
-            Self::SetList(ListNode { node, .. }) => {
-                // New items are inserted in index order.
-                let items = node
-                    .into_children()
-                    .filter_map(|(_, child)| child.apply(None))
-                    .collect();
-                Some(FlowValue::Array(Arc::new(items)))
-            }
-            Self::WalkObject(node) => {
-                let FlowValue::Object(mut object) = base? else {
+            Self::WalkObject(fields) => {
+                let FlowValue::Object(mut object) = base()? else {
                     return None;
                 };
-                for (key, child) in node.into_children() {
-                    let previous = object.get_mut(&key).map(std::mem::take);
-                    if let Some(value) = child.apply(previous) {
-                        object.insert(key, value);
-                    } else {
-                        object.remove(&key);
-                    }
-                }
+                apply_object(fields, &mut object);
                 Some(FlowValue::Object(object))
             }
-            Self::WalkList(ListNode { node, .. }) => {
-                let FlowValue::Array(mut array) = base? else {
+            Self::WalkList(list) => {
+                let FlowValue::Array(mut array) = base()? else {
                     return None;
                 };
-                let items = Arc::make_mut(&mut array);
-                // Keep the original indexes until
-                // every write to this list is done.
-                let mut deleted = HashSet::default();
-                for (index, child) in node.into_children() {
-                    let previous = items.get_mut(index).map(std::mem::take);
-                    match child.apply(previous) {
-                        Some(value) if index < items.len() => items[index] = value,
-                        // Items at or beyond the current length
-                        // are appended in iteration order.
-                        Some(value) => items.push(value),
-                        None if index < items.len() => {
-                            deleted.insert(index);
-                        }
-                        None => {}
-                    }
-                }
-
-                remove_deleted_items(items, &deleted);
+                apply_list(list, Arc::make_mut(&mut array));
                 Some(FlowValue::Array(array))
             }
+            _ => self.into_replacement(),
         }
     }
+}
+
+fn apply_object(fields: Node<FlowString, PathNode>, object: &mut FlowObject) {
+    for (key, child) in fields.into_children() {
+        let value = child.apply(|| object.get_mut(&key).map(std::mem::take));
+        if let Some(value) = value {
+            object.insert(key, value);
+        } else {
+            object.remove(&key);
+        }
+    }
+}
+
+fn apply_list(list: ListNode, items: &mut Vec<FlowValue>) {
+    // Keep the original indexes until
+    // every write to this list is done.
+    let mut deleted = HashSet::default();
+    for (index, child) in list.node.into_children() {
+        let value = child.apply(|| items.get_mut(index).map(std::mem::take));
+        match value {
+            Some(value) if index < items.len() => items[index] = value,
+            // Items at or beyond the current length
+            // are appended in iteration order.
+            Some(value) => items.push(value),
+            None if index < items.len() => {
+                deleted.insert(index);
+            }
+            None => {}
+        }
+    }
+
+    remove_deleted_items(items, &deleted);
 }
 
 fn remove_deleted_items(items: &mut Vec<FlowValue>, deleted: &HashSet<usize>) {
@@ -717,6 +832,64 @@ mod tests {
     }
 
     #[test]
+    fn replacements_and_deletions_skip_the_base_lookup() {
+        let mut lookups = 0;
+        let mut lookup = || {
+            lookups += 1;
+            None
+        };
+        let replacements = [
+            FlowValue::Null,
+            FlowValue::from(vec![true, false]),
+            FlowValue::from(object([("name", "new".into())])),
+        ];
+        for value in replacements {
+            let child = PathNode::from(value.clone());
+            assert_eq!(previous_value(Some(child), &mut lookup), Some(value));
+        }
+        assert_eq!(previous_value(Some(PathNode::Delete), &mut lookup), None);
+        assert_eq!(lookups, 0);
+    }
+
+    #[test]
+    fn deleting_a_replacement_keeps_the_original_field_hidden() {
+        let mut base = object([("record", object([("rows", vec![false].into())]).into())]);
+        let mut root = Root::default();
+        let rows = [key("record"), key("rows")];
+        let item = [key("record"), key("rows"), Key::ListIndex(0)];
+        root.set(&base, &rows, vec![true, false].into()).unwrap();
+        assert_eq!(root.delete(&base, &item), Ok(Some(true.into())));
+        assert_eq!(root.construct(&base, &rows), Some(vec![false].into()));
+        assert_eq!(root.delete(&base, &rows), Ok(Some(vec![false].into())));
+        assert_eq!(root.construct(&base, &rows), None);
+        assert_eq!(root.delete(&base, &rows), Ok(None));
+        root.apply(&mut base);
+        assert!(base["record"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_an_inherited_field_builds_only_the_missing_walks() {
+        let details = object([("name", "old".into()), ("other", true.into())]);
+        let row = object([("details", details.into())]);
+        let mut base = object([("rows", vec![row].into())]);
+        let mut root = Root::default();
+        let name = [key("rows"), Key::ListIndex(0), key("details"), key("name")];
+        root.set(&base, &[key("rows"), Key::ListIndex(1)], false.into())
+            .unwrap();
+        assert_eq!(root.delete(&base, &name), Ok(Some("old".into())));
+        let expected = object([("other", true.into())]);
+        assert_eq!(
+            root.construct(&base, &name[..3]),
+            Some(expected.clone().into())
+        );
+        root.apply(&mut base);
+        assert_eq!(
+            Root::default().construct(&base, &name[..3]),
+            Some(expected.into())
+        );
+    }
+
+    #[test]
     fn a_standalone_replacement_round_trips_nested_values() {
         let row = object([("name", "example".into()), ("active", true.into())]);
         let value = FlowValue::from(object([
@@ -725,8 +898,59 @@ mod tests {
             ("other", FlowValue::Null),
         ]));
         let node = PathNode::from(value.clone());
+        assert_eq!(node.read(None).as_ref(), Some(&value));
         assert_eq!(FlowValue::from(node), value);
+        assert_eq!(PathNode::Delete.read(None), None);
         assert_eq!(FlowValue::from(PathNode::Delete), FlowValue::Null);
+    }
+
+    #[test]
+    fn overwriting_a_replacement_returns_only_its_own_fields() {
+        let original = object([("hidden", true.into())]);
+        let base = object([("record", original.into())]);
+        let mut root = Root::default();
+        let record = [key("record")];
+        let rows = [key("record"), key("rows")];
+        let first = [key("record"), key("rows"), Key::ListIndex(0)];
+        let replacement = object([("rows", vec![FlowValue::Null, true.into()].into())]);
+        root.set(&base, &record, replacement.into()).unwrap();
+
+        assert_eq!(
+            root.set(&base, &first, false.into()),
+            Ok(Some(FlowValue::Null))
+        );
+        assert_eq!(root.delete(&base, &first), Ok(Some(false.into())));
+        assert_eq!(root.set(&base, &first, true.into()), Ok(None));
+        root.delete(&base, &first).unwrap();
+        assert_eq!(
+            root.set(&base, &rows, "done".into()),
+            Ok(Some(vec![true].into()))
+        );
+        let expected = object([("rows", "done".into())]);
+        assert_eq!(
+            root.set(&base, &record, FlowValue::Null),
+            Ok(Some(expected.into()))
+        );
+    }
+
+    #[test]
+    fn a_list_walk_needs_the_base_to_return_untouched_items() {
+        let base = object([("rows", vec!["a", "b", "c"].into())]);
+        let mut root = Root::default();
+        let rows = [key("rows")];
+        let at = |index| [key("rows"), Key::ListIndex(index)];
+        root.set(&base, &at(2), "C".into()).unwrap();
+        root.delete(&base, &at(0)).unwrap();
+
+        let standalone = FlowValue::from(root.get(&rows).unwrap().clone());
+        assert_eq!(
+            standalone,
+            FlowValue::from(vec![FlowValue::Null, "C".into()])
+        );
+        assert_eq!(
+            root.set(&base, &rows, FlowValue::Null),
+            Ok(Some(vec!["b", "C"].into()))
+        );
     }
 
     #[test]
