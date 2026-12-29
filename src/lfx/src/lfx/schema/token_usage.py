@@ -120,7 +120,11 @@ def extract_usage_from_llm_result(response: Any) -> Usage | None:
             message = getattr(generation, "message", None)
             if message is not None:
                 usage = extract_usage_from_message(message)
-                if usage:
+                # An empty response metadata block produces a Usage with no counts.
+                # Only let a reported count (including zero) take priority over generation_info.
+                if usage is not None and (
+                    usage.input_tokens is not None or usage.output_tokens is not None or usage.total_tokens is not None
+                ):
                     return usage
 
             # Strategy 3: generation_info fallback (older Anthropic adapters)

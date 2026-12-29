@@ -318,6 +318,30 @@ class TestExtractUsageFromLlmResult:
         assert result.input_tokens == 10
         assert result.output_tokens == 20
 
+    @pytest.mark.parametrize(
+        "metadata", [{"token_usage": {}}, {"usage": {"input_tokens": None, "output_tokens": None}}]
+    )
+    def test_empty_message_usage_falls_through_to_generation_info(self, metadata):
+        gen = self._make_generation(
+            message=AIMessage(content="hi", response_metadata=metadata),
+            generation_info={"usage": {"input_tokens": 12, "output_tokens": 4}},
+        )
+
+        result = extract_usage_from_llm_result(self._make_llm_result(generations=[[gen]]))
+
+        assert result == Usage(input_tokens=12, output_tokens=4, total_tokens=16)
+
+    @pytest.mark.parametrize("total", [0, 23])
+    def test_total_only_message_usage_still_takes_priority(self, total):
+        gen = self._make_generation(
+            message=AIMessage(content="hi", response_metadata={"token_usage": {"total_tokens": total}}),
+            generation_info={"usage": {"input_tokens": 12, "output_tokens": 4}},
+        )
+
+        result = extract_usage_from_llm_result(self._make_llm_result(generations=[[gen]]))
+
+        assert result == Usage(total_tokens=total)
+
     def test_skips_zero_llm_output_falls_through_to_message(self):
         """Zero values in llm_output should fall through to message strategies."""
         message = AIMessage(content="hi")
