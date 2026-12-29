@@ -1016,7 +1016,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         # cannot leak chat history across unrelated flows. See issue #13059.
         # The helper also returns [] when n_messages == 0, preserving the
         # explicit "memory disabled" contract from MemoryComponent.retrieve_messages.
-        return await aget_agent_chat_history(
+        messages = await aget_agent_chat_history(
             session_id=self.graph.session_id,
             flow_id=getattr(self.graph, "flow_id", None),
             context_id=self.context_id,
@@ -1024,6 +1024,9 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             user_id=_safe_graph_user_id(self),
             exclude_message_id=getattr(self.input_value, "id", None),
         )
+        return [
+            message for message in messages if getattr(message, "id", None) != getattr(self.input_value, "id", None)
+        ]
 
     def update_input_types(self, build_config: dotdict) -> dotdict:
         """Update input types for all fields in build_config."""

@@ -558,7 +558,11 @@ class TestExcludeCurrentInputMessageId:
         async def fake_aget_messages(*, limit, **_kwargs):
             return persisted_desc[:limit]
 
-        with patch("lfx.components.models_and_agents.memory.aget_messages", side_effect=fake_aget_messages) as mock_get:
+        with patch(
+            "lfx.components.models_and_agents.memory.aget_messages",
+            new_callable=AsyncMock,
+            side_effect=fake_aget_messages,
+        ) as mock_get:
             history = await aget_agent_chat_history(
                 session_id="sess-1",
                 flow_id=flow_id,

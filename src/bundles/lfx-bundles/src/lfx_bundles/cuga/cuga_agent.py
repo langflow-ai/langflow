@@ -581,7 +581,9 @@ class CugaComponent(ToolCallingAgentComponent):
             exclude_message_id=getattr(self.input_value, "id", None),
         )
         logger.debug(f"[CUGA] Retrieved {len(messages)} messages from memory")
-        return messages
+        return [
+            message for message in messages if getattr(message, "id", None) != getattr(self.input_value, "id", None)
+        ]
 
     async def get_llm(self):
         """Get language model for the Cuga agent.
