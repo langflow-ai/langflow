@@ -34,7 +34,7 @@ def test_editor_supplying_original_variable_name_can_only_change_layout() -> Non
         "model_name": {"value": "original"},
     }
     stored = {"nodes": [{"id": "one", "data": {"node": {"template": fields}}}], "edges": []}
-    incoming = deepcopy(stored)
+    incoming: dict = deepcopy(stored)
     incoming["nodes"][0]["position"] = {"x": 20, "y": 30}
     assert restore_redacted_flow_values(incoming, stored) == incoming
 
