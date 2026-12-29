@@ -201,8 +201,11 @@ class CSVAgentComponent(LCAgentComponent):
             # local-storage branch below applies.
             csv_bytes = run_until_complete(read_file_bytes(file_path, resolve_path=self._confine_local_path))
 
+            # Pandas infers compression from the suffix. Keep only known compression suffixes.
+            suffix = Path(file_path).suffix.lower()
+            filename = f"data.csv{suffix}" if suffix in {".gz", ".bz2", ".zip", ".xz", ".zst", ".tar"} else "data.csv"
             with tempfile.TemporaryDirectory() as directory:
-                local_path = Path(directory) / "data.csv"
+                local_path = Path(directory) / filename
                 local_path.write_bytes(csv_bytes)
                 yield str(local_path)
         else:

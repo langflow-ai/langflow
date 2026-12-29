@@ -1,8 +1,10 @@
+import gzip
 import sys
 import tempfile
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pandas as pd
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from lfx.components.langchain_utilities.csv_agent import CSVAgentComponent
@@ -325,6 +327,37 @@ class TestCSVAgentComponent:
             assert created_path.endswith(".csv")
             # Temp file should be cleaned up after execution
             assert not Path(created_path).exists()
+
+    @pytest.mark.parametrize("output", ["build_agent", "build_agent_response"])
+    @pytest.mark.parametrize("as_message", [False, True])
+    def test_s3_csv_preserves_gzip_inference(
+        self, component_class, default_kwargs, mock_langchain_experimental, output, as_message
+    ):
+        key = "flow_123/report.csv.gz"
+        component = component_class()
+        source = Message(text=key) if as_message else key
+        component.set_attributes({**default_kwargs, "path": source, "pandas_kwargs": {}})
+
+        def load_csv(*, path, pandas_kwargs, **_kwargs):
+            frame = pd.read_csv(path, **pandas_kwargs)
+            assert frame["amount"].tolist() == [2, 3]
+            return mock_langchain_experimental.return_value
+
+        mock_langchain_experimental.side_effect = load_csv
+        mock_langchain_experimental.return_value.invoke.return_value = {"output": "5"}
+        with (
+            patch("lfx.components.langchain_utilities.csv_agent.get_settings_service") as settings,
+            patch("lfx.components.langchain_utilities.csv_agent.read_file_bytes", new_callable=AsyncMock) as read,
+            patch.object(component, "_get_llm", return_value=MagicMock()),
+        ):
+            settings.return_value.settings.storage_type = "s3"
+            read.return_value = gzip.compress(b"amount\n2\n3\n")
+            getattr(component, output)()
+
+        read.assert_awaited_once_with(key, resolve_path=component._confine_local_path)
+        local_path = Path(mock_langchain_experimental.call_args.kwargs["path"])
+        assert local_path.parent.parent == Path(tempfile.gettempdir())
+        assert not local_path.parent.exists()
 
     def test_build_agent_response_cleans_up_on_error(self, component_class, model_value, mock_langchain_experimental):
         """Test that temp file is cleaned up even when agent execution fails."""
