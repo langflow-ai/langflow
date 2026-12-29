@@ -134,6 +134,18 @@ def _s3_service(tmp_path, client):
 
 @pytest.mark.asyncio
 class TestS3DeleteNamespace:
+    @pytest.mark.parametrize("occupied", [False, True])
+    async def test_namespace_check_reads_later_pages_without_deleting_objects(self, tmp_path, occupied):
+        namespace = f"flow-{uuid4()}"
+        prefix = f"files/{namespace}/"
+        second_page = [{"Key": f"{prefix}nested/attachment.txt"}] if occupied else []
+        client = _FakeS3Client([{"Contents": [{"Key": prefix}]}, {"Contents": second_page}])
+        service = _s3_service(tmp_path, client)
+
+        assert await service.namespace_in_use(namespace) is occupied
+        assert client.paginator.prefixes == [prefix]
+        assert client.deleted == []
+
     async def test_should_delete_every_page_when_keys_are_nested(self, tmp_path):
         namespace = str(uuid4())
         pages = [
