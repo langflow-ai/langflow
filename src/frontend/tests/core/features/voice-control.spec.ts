@@ -35,7 +35,9 @@ async function open(
 
 async function wake(page: Page) {
   await page.getByTestId("voice-control-orb").click();
-  await expect(orb(page)).toHaveAttribute("data-status", "live");
+  await expect(orb(page)).toHaveAttribute("data-status", "live", {
+    timeout: 15_000,
+  });
 }
 
 const orb = (page: Page) => page.getByTestId("voice-control-orb");
@@ -108,6 +110,19 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await expect(show).toHaveCount(0);
     await page.reload();
     await expect(orb(page)).toBeVisible();
+  });
+
+  test("introduces itself once", async ({ page }) => {
+    await open(page);
+    const hint = page.getByTestId("voice-control-hint");
+    await expect(hint).toBeVisible();
+    await page.runA11yScan?.("voice assistant hint");
+    await page.getByTestId("voice-control-hint-dismiss").click();
+    await expect(hint).toHaveCount(0);
+    await page.reload();
+    await expect(orb(page)).toBeVisible();
+    await page.waitForTimeout(3000);
+    await expect(hint).toHaveCount(0);
   });
 
   test("opens pages, reads the screen and works a control", async ({

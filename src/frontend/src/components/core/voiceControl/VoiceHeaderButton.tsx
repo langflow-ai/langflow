@@ -15,7 +15,6 @@ function ShowButton() {
     <ShadTooltip content={t("voiceControl.show")} side="bottom">
       <Button
         unstyled
-        className="-ml-1 mr-2"
         aria-label={t("voiceControl.show")}
         onClick={() => setDismissed(false)}
         data-testid="voice-control-show"

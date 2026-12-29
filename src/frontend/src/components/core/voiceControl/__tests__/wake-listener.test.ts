@@ -2,6 +2,7 @@ import { WakeListener } from "../wake-listener";
 import { afterWakePhrase } from "../wake-phrase";
 
 type Fake = {
+  lang: string;
   start: jest.Mock;
   abort: jest.Mock;
   onresult: (event: unknown) => void;
@@ -22,6 +23,7 @@ describe("afterWakePhrase", () => {
     ["嘿助手，打开设置", "打开设置"],
     ["Rei assistant abre as configurações", "abre as configurações"],
     ["Ei assiste", ""],
+    ["Ehi Assistant Apri le impostazioni", "Apri le impostazioni"],
   ])("hears the phrase in %s", (said, command) => {
     expect(afterWakePhrase(said)).toBe(command);
   });
@@ -85,32 +87,6 @@ describe("WakeListener", () => {
     expect(heard).toHaveLength(2);
   });
 
-  it("asks for on-device speech only in Google Chrome", async () => {
-    const available = jest.fn().mockResolvedValue("available");
-    const speech = window as unknown as {
-      SpeechRecognition: { available: unknown };
-    };
-    speech.SpeechRecognition.available = available;
-    await new WakeListener(jest.fn()).start();
-    expect(available).not.toHaveBeenCalled();
-
-    Object.defineProperty(navigator, "userAgentData", {
-      configurable: true,
-      value: { brands: [{ brand: "Google Chrome" }] },
-    });
-    await new WakeListener(jest.fn()).start();
-    expect(heard.at(-1)).toMatchObject({ processLocally: true });
-    Reflect.deleteProperty(navigator, "userAgentData");
-  });
-
-  it("stays quiet when it was stopped while the browser answered", async () => {
-    const listener = new WakeListener(jest.fn());
-    const starting = listener.start();
-    listener.stop();
-    await starting;
-    expect(heard).toHaveLength(0);
-  });
-
   it("gives up when the browser refuses", async () => {
     await new WakeListener(jest.fn()).start();
     heard[0].onerror({ error: "not-allowed" });
@@ -130,5 +106,85 @@ describe("WakeListener", () => {
     expect(tries).toBeLessThan(11);
     await jest.advanceTimersByTimeAsync(40_000);
     expect(heard.length).toBeGreaterThan(tries);
+  });
+
+  describe("in a browser that is not in English", () => {
+    const track = { stop: jest.fn() };
+    const getUserMedia = jest.fn();
+    const hears = (lang: string, transcript: string) =>
+      heard
+        .find((ear) => ear.lang === lang)
+        ?.onresult({ results: [[{ transcript }]] });
+    const shareMicrophone = () =>
+      Object.assign(
+        (window as unknown as { SpeechRecognition: object }).SpeechRecognition,
+        { available: jest.fn() },
+      );
+
+    beforeEach(() => {
+      jest.clearAllMocks();
+      jest.spyOn(navigator, "language", "get").mockReturnValue("it-IT");
+      getUserMedia.mockResolvedValue({
+        getTracks: () => [track],
+        getAudioTracks: () => [track],
+      });
+      Object.defineProperty(navigator, "mediaDevices", {
+        configurable: true,
+        value: { getUserMedia },
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+      Reflect.deleteProperty(navigator, "mediaDevices");
+    });
+
+    it("hears the English phrase and takes the request in the person's language", async () => {
+      shareMicrophone();
+      const onWake = jest.fn();
+      const listener = new WakeListener(onWake);
+      await listener.start();
+      expect(heard.map((ear) => ear.lang)).toEqual(["en-US", "it-IT"]);
+      expect(heard[1].start).toHaveBeenCalledWith(track);
+
+      hears("en-US", "hey assistant");
+      hears("en-US", "hey assistant I really important");
+      hears("it-IT", "Ehi Assistant Apri le impostazioni");
+      const command = listener.handOver();
+      await jest.advanceTimersByTimeAsync(1000);
+
+      await expect(command).resolves.toBe("Apri le impostazioni");
+      expect(onWake).toHaveBeenCalledTimes(1);
+      expect(track.stop).toHaveBeenCalled();
+    });
+
+    it("sends no request when only the English recognizer understood", async () => {
+      shareMicrophone();
+      const listener = new WakeListener(jest.fn());
+      await listener.start();
+      hears("it-IT", "Jay Assistant adrians Configura");
+      expect(listener.woke).toBe(false);
+      hears("en-US", "hey assistant Andreas configur");
+      expect(listener.woke).toBe(true);
+      const command = listener.handOver();
+      await jest.advanceTimersByTimeAsync(1000);
+      await expect(command).resolves.toBe("");
+    });
+
+    it("listens only for the phrase where recognizers cannot share a microphone", async () => {
+      await new WakeListener(jest.fn()).start();
+      expect(heard.map((ear) => ear.lang)).toEqual(["en-US"]);
+      expect(getUserMedia).not.toHaveBeenCalled();
+    });
+
+    it("closes the microphone when it was stopped while the browser opened it", async () => {
+      shareMicrophone();
+      const listener = new WakeListener(jest.fn());
+      const starting = listener.start();
+      listener.stop();
+      await starting;
+      expect(track.stop).toHaveBeenCalled();
+      expect(heard).toHaveLength(0);
+    });
   });
 });

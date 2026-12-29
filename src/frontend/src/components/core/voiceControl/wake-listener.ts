@@ -9,65 +9,36 @@ const MAX_BACKOFF_STEPS = 7;
 const QUIET_MS = 700;
 const HAND_OVER_LIMIT_MS = 4000;
 
-type OnDevice = SpeechRecognition & { processLocally?: boolean };
-type SpeechOptions = { langs: string[]; processLocally: boolean };
-type OnDeviceSupport = {
-  available?: (options: SpeechOptions) => Promise<string>;
-  install?: (options: SpeechOptions) => Promise<boolean>;
+/** The phrase is English; a recognizer of another language writes it as something else. */
+const PHRASE_LANGUAGE = "en-US";
+
+type Recognizer = Omit<SpeechRecognition, "start"> & {
+  start(microphone?: MediaStreamTrack): void;
 };
-type Brands = { userAgentData?: { brands: { brand: string }[] } };
+const ownLanguage = () => navigator.language || PHRASE_LANGUAGE;
 
-/** Asking other Chromium browsers and webviews for on-device speech can crash the tab. */
-const mayAskForOnDevice = () =>
-  (navigator as Brands).userAgentData?.brands.some(
-    ({ brand }) => brand === "Google Chrome",
-  ) ?? false;
-
-/** On-device speech keeps the room private; without it the browser uses its own speech service. */
-async function hasOnDeviceSpeech(): Promise<boolean> {
-  if (!mayAskForOnDevice()) return false;
-  const support = getSpeechRecognition() as OnDeviceSupport | undefined;
-  const options = { langs: [speechLanguage()], processLocally: true };
-  try {
-    const state = await support?.available?.(options);
-    if (state === "downloadable") {
-      // Ready for the next time the assistant sleeps; nobody waits for the download.
-      support?.install?.(options).catch(() => {});
-    }
-    return state === "available";
-  } catch {
-    return false;
-  }
-}
-
-const speechLanguage = () => navigator.language || "en-US";
+/** Two recognizers can share a microphone only as a track, which came before `available`. */
+const canShareMicrophone = () => "available" in (getSpeechRecognition() ?? {});
 
 export const canListenForWake = () => !!getSpeechRecognition();
 
-/** Listens in the browser for the wake phrase. Nothing is sent to the voice provider. */
-export class WakeListener {
-  private recognition: OnDevice | null = null;
+/** One recognizer in one language, started again each time the browser ends it. */
+class Ear {
+  private recognition: Recognizer | null = null;
   private restart: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
   private refused = false;
-  private active = false;
-  private onDevice = false;
-  /** What followed the wake phrase; null until the phrase is heard. */
-  private command: string | null = null;
-  private changedAt = 0;
+  private active = true;
 
-  constructor(private readonly onWake: () => void) {}
+  constructor(
+    private readonly lang: string,
+    private readonly microphone: MediaStreamTrack | undefined,
+    private readonly onHeard: (said: string) => void,
+    private readonly mayRestart: () => boolean,
+  ) {}
 
-  /** Whether the wake phrase was said. */
-  get woke(): boolean {
-    return this.command !== null;
-  }
-
-  async start(): Promise<void> {
-    this.active = true;
-    this.onDevice = await hasOnDeviceSpeech();
-    // The assistant may have been woken or hidden while the browser answered.
-    if (this.active) this.listen();
+  start(): void {
+    this.listen();
   }
 
   stop(): void {
@@ -75,6 +46,93 @@ export class WakeListener {
     clearTimeout(this.restart);
     this.recognition?.abort();
     this.recognition = null;
+  }
+
+  private listen(): void {
+    const Recognition = getSpeechRecognition();
+    if (!this.active || !Recognition) return;
+    const recognition = new Recognition() as Recognizer;
+    this.recognition = recognition;
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = this.lang;
+    recognition.onresult = (event) => {
+      this.failures = 0;
+      this.onHeard(
+        Array.from(event.results, (result) => result[0].transcript).join(" "),
+      );
+    };
+    recognition.onerror = ({ error }) => {
+      if (error === "no-speech") return;
+      this.refused = error === "not-allowed" || error === "service-not-allowed";
+      this.failures = Math.min(this.failures + 1, MAX_BACKOFF_STEPS);
+    };
+    // The browser ends recognition after a while; the wake phrase must keep working.
+    recognition.onend = () => {
+      if (!this.active || this.refused || !this.mayRestart()) return;
+      this.restart = setTimeout(
+        () => this.listen(),
+        RESTART_MS * 2 ** this.failures,
+      );
+    };
+    try {
+      if (this.microphone) recognition.start(this.microphone);
+      else recognition.start();
+    } catch {
+      this.refused = true;
+    }
+  }
+}
+
+/**
+ * Listens in the browser for the wake phrase. Nothing is sent to the voice provider.
+ * One recognizer hears the English phrase and another hears the request in the
+ * person's language, because a recognizer understands one language at a time.
+ */
+export class WakeListener {
+  private ears: Ear[] = [];
+  private microphone: MediaStream | null = null;
+  private active = false;
+  private heardPhrase = false;
+  /** What followed the phrase, in the person's language. */
+  private command = "";
+  private changedAt = 0;
+
+  constructor(private readonly onWake: () => void) {}
+
+  /** Whether the wake phrase was said. */
+  get woke(): boolean {
+    return this.heardPhrase;
+  }
+
+  async start(): Promise<void> {
+    this.active = true;
+    const own = ownLanguage();
+    let languages = [own];
+    if (!/^en\b/i.test(own)) {
+      languages = canShareMicrophone()
+        ? [PHRASE_LANGUAGE, own]
+        : [PHRASE_LANGUAGE];
+    }
+    if (languages.length > 1 && !(await this.openMicrophone())) return;
+    const track = this.microphone?.getAudioTracks()[0];
+    this.ears = languages.map(
+      (lang) =>
+        new Ear(
+          lang,
+          track,
+          (said) => this.hear(said, lang === own),
+          () => !this.heardPhrase,
+        ),
+    );
+    for (const ear of this.ears) ear.start();
+  }
+
+  stop(): void {
+    this.active = false;
+    for (const ear of this.ears) ear.stop();
+    for (const track of this.microphone?.getTracks() ?? []) track.stop();
+    this.microphone = null;
   }
 
   /** The command said in the same breath as the wake phrase, once the person pauses. */
@@ -87,49 +145,29 @@ export class WakeListener {
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
     this.stop();
-    return this.command ?? "";
+    return this.command;
   }
 
-  private listen(): void {
-    const Recognition = getSpeechRecognition();
-    if (!this.active || !Recognition) return;
-    const recognition: OnDevice = new Recognition();
-    this.recognition = recognition;
-    recognition.continuous = true;
-    recognition.interimResults = true;
-    recognition.lang = speechLanguage();
-    if (this.onDevice) recognition.processLocally = true;
-    recognition.onresult = (event) => {
-      this.failures = 0;
-      const said = Array.from(
-        event.results,
-        (result) => result[0].transcript,
-      ).join(" ");
-      const command = afterWakePhrase(said);
-      if (command === null) return;
-      const woke = this.command === null;
-      if (command !== this.command) this.changedAt = performance.now();
-      this.command = command;
-      if (woke) this.onWake();
-    };
-    recognition.onerror = ({ error }) => {
-      if (error === "no-speech") return;
-      this.refused = error === "not-allowed" || error === "service-not-allowed";
-      this.failures = Math.min(this.failures + 1, MAX_BACKOFF_STEPS);
-    };
-    // The browser ends recognition after a while; the wake phrase must keep working.
-    recognition.onend = () => {
-      if (!this.active || this.command !== null) return;
-      if (this.refused) return;
-      this.restart = setTimeout(
-        () => this.listen(),
-        RESTART_MS * 2 ** this.failures,
-      );
-    };
+  private async openMicrophone(): Promise<boolean> {
+    let microphone: MediaStream;
     try {
-      recognition.start();
+      microphone = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      this.refused = true;
+      return false;
     }
+    this.microphone = microphone;
+    if (!this.active) this.stop();
+    return this.active;
+  }
+
+  private hear(said: string, inOwnLanguage: boolean): void {
+    const command = afterWakePhrase(said);
+    if (this.heardPhrase) this.changedAt = performance.now();
+    if (command === null) return;
+    if (inOwnLanguage) this.command = command;
+    if (this.heardPhrase) return;
+    this.heardPhrase = true;
+    this.changedAt = performance.now();
+    this.onWake();
   }
 }

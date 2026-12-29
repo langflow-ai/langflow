@@ -48,6 +48,12 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
 
+@pytest.fixture(autouse=True)
+def _no_key_of_the_machine(monkeypatch):
+    """A key in the environment is saved as the new user's own variable, which then wins over the test's."""
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
 @pytest.fixture
 def openai(monkeypatch):
     server = FakeOpenAI()

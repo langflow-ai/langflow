@@ -3,7 +3,7 @@
  * "ei assistente", "hé assistant", "アシスタント", "嘿助手" and so on.
  */
 const GREETING =
-  "hey|hei|hi|hay|he|eh|ey|ay|ei|é|e aí|oi|ok|okay|olá|hola|oye|hé|salut|hallo|merhaba|selam|rei";
+  "hey|ehi|hei|hi|hay|he|eh|ey|ay|ei|é|e aí|oi|ok|okay|olá|hola|oye|hé|salut|hallo|merhaba|selam|rei";
 const NAME = "ass?ist[aei]n?\\p{L}*";
 const WAKE = new RegExp(
   `(?<!\\p{L})(?:${GREETING})(?!\\p{L})[\\s,.!]*(?:${NAME})` +

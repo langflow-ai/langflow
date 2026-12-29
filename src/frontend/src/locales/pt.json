@@ -4299,6 +4299,8 @@
   "modelProviders.voiceModels": "Modelos de voz",
   "modelProviders.tag.voiceAssistant": "assistente de voz",
   "voiceControl.title": "Assistente de voz",
+  "voiceControl.hint": "Experimente o novo assistente de voz! Diga “Hey assistant”.",
+  "voiceControl.closeHint": "Dispensar a dica do assistente de voz",
   "voiceControl.start": "Assistente de voz. Diga “Hey assistant” ou clique para começar.",
   "voiceControl.sleep": "Colocar o assistente de voz para dormir",
   "voiceControl.show": "Mostrar o assistente de voz",

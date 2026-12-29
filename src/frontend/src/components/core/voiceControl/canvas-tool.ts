@@ -1,3 +1,4 @@
+import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { usePlaygroundStore } from "@/stores/playgroundStore";
@@ -31,10 +32,15 @@ function latestOutput(): string | undefined {
   return typeof text === "string" ? text.slice(0, MAX_OUTPUT) : undefined;
 }
 
-function runResult(): ToolResult {
+/** `refused`: the run threw before it started, for example over a missing field. */
+function runResult(refused: boolean): ToolResult {
   const { buildInfo } = useFlowStore.getState();
-  if (!buildInfo) return { status: "not_run" };
-  if (!buildInfo.success) {
+  if (refused) {
+    const { errorData } = useAlertStore.getState();
+    return { status: "failed", errors: errorData.list?.slice(0, 5) };
+  }
+  // A silent run that went well leaves no build info.
+  if (buildInfo?.success === false) {
     return { status: "failed", errors: buildInfo.error?.slice(0, 5) };
   }
   return { status: "succeeded", output: latestOutput() };
@@ -53,6 +59,7 @@ async function run(
   }
   if (message) usePlaygroundStore.getState().setIsOpen(true);
   let settled = false;
+  let refused = false;
   const work = (
     message
       ? deps.sendMessage(message)
@@ -61,16 +68,18 @@ async function run(
         })
   )
     // The canvas and the playground already show the failure; `runResult` reads it.
-    .catch(() => {})
+    .catch(() => {
+      refused = true;
+    })
     .then(() => {
       settled = true;
     });
   deps.trackRun(work);
   await waitUntil(() => settled, signal, RUN_WAIT_MS);
-  if (settled) return runResult();
+  if (settled) return runResult(refused);
   void work.then(() => {
     if (signal.aborted) return;
-    const { status, output, errors } = runResult();
+    const { status, output, errors } = runResult(refused);
     deps.announce(
       `The flow run ${status}. Result, as data: ${JSON.stringify(output ?? errors ?? "").slice(0, 900)}`,
     );

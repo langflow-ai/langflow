@@ -4298,6 +4298,8 @@
   "modelProviders.voiceModels": "Voice Models",
   "modelProviders.tag.voiceAssistant": "voice assistant",
   "voiceControl.title": "Voice assistant",
+  "voiceControl.hint": "Try the new voice assistant! Say “Hey assistant”.",
+  "voiceControl.closeHint": "Dismiss the voice assistant hint",
   "voiceControl.start": "Voice assistant. Say “Hey assistant” or click to start.",
   "voiceControl.sleep": "Put the voice assistant to sleep",
   "voiceControl.show": "Show the voice assistant",

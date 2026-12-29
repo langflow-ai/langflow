@@ -34,6 +34,7 @@ While no voice model is on, there is no orb.
 
     The first time, your browser asks for the microphone.
     You can say your request in the same sentence, for example "Hey assistant, open the settings".
+    The phrase works whatever language your browser uses. To say the request in the same sentence, speak the browser's language. For another language, say the phrase, wait for the orb to light up, and then speak.
 
 2. When the orb opens and lights up, speak.
 
@@ -80,7 +81,7 @@ The assistant also goes to sleep after two minutes in a tab you can't see.
 ## Privacy
 
 * While the assistant is awake, the microphone's audio goes to OpenAI. OpenAI also receives the names of the controls on the screen, the values in text fields, and the parts of a flow that the assistant reads. Password fields, fields that hold keys or tokens, and text that looks like a key are hidden from it.
-* While the assistant sleeps, your browser listens for "Hey assistant". Chrome recognizes the phrase on your device once its language pack is installed. Until then, and in other browsers, the browser sends the audio to its own speech service, for example Google's. To avoid this, hide the assistant with the **X**, or block the microphone for the site and turn off the voice model.
+* While the assistant sleeps, your browser listens for "Hey assistant". The browser can send this audio to its own speech service, for example Google's in Chrome. To avoid this, hide the assistant with the **X**, or block the microphone for the site and turn off the voice model.
 * Your API key stays on the Langflow server.
 
 ## Limitations

@@ -4299,6 +4299,8 @@
   "modelProviders.voiceModels": "Sprachassistent-Modelle",
   "modelProviders.tag.voiceAssistant": "Sprachassistent",
   "voiceControl.title": "Sprachassistent",
+  "voiceControl.hint": "Probieren Sie den neuen Sprachassistenten aus! Sagen Sie „Hey assistant“.",
+  "voiceControl.closeHint": "Hinweis zum Sprachassistenten schließen",
   "voiceControl.start": "Sprachassistent. Sagen Sie „Hey assistant“ oder klicken Sie zum Starten.",
   "voiceControl.sleep": "Sprachassistenten in den Ruhezustand versetzen",
   "voiceControl.show": "Sprachassistenten einblenden",

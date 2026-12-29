@@ -7,6 +7,7 @@ import {
 } from "@/utils/local-storage-util";
 
 const DISMISSED_KEY = "langflow-voice-dismissed";
+const DISCOVERED_KEY = "langflow-voice-discovered";
 
 export type VoiceErrorCode =
   | "insecure"
@@ -35,6 +36,8 @@ type VoiceControlState = {
   speaking: boolean;
   /** The person hid the assistant; the header button brings it back. */
   dismissed: boolean;
+  /** The person used, hid or read about the assistant, so nothing introduces it again. */
+  discovered: boolean;
   /** Dictation in the playground has the microphone. */
   dictating: boolean;
   userText: string;
@@ -46,8 +49,11 @@ type VoiceControlState = {
   cursor: { x: number; y: number } | null;
   /** Earlier turns of this page visit, given to the next conversation. */
   history: VoiceTurn[];
-  patch: (state: Partial<Omit<VoiceControlState, "dismissed">>) => void;
+  patch: (
+    state: Partial<Omit<VoiceControlState, "dismissed" | "discovered">>,
+  ) => void;
   setDismissed: (dismissed: boolean) => void;
+  markDiscovered: () => void;
   reset: (error?: VoiceErrorCode | null) => void;
 };
 
@@ -67,12 +73,17 @@ export const useVoiceControlStore = create<VoiceControlState>((set) => ({
   ...SESSION,
   history: [],
   dismissed: getLocalStorage(DISMISSED_KEY) === "true",
+  discovered: getLocalStorage(DISCOVERED_KEY) === "true",
   dictating: false,
   patch: (state) => set(state),
   setDismissed: (dismissed) => {
     if (dismissed) setLocalStorage(DISMISSED_KEY, "true");
     else removeLocalStorage(DISMISSED_KEY);
     set({ dismissed });
+  },
+  markDiscovered: () => {
+    setLocalStorage(DISCOVERED_KEY, "true");
+    set({ discovered: true });
   },
   reset: (error = null) => set({ ...SESSION, error }),
 }));

@@ -4299,6 +4299,8 @@
   "modelProviders.voiceModels": "音声モデル",
   "modelProviders.tag.voiceAssistant": "音声アシスタント",
   "voiceControl.title": "音声アシスタント",
+  "voiceControl.hint": "新しい音声アシスタントをお試しください！「Hey assistant」と話しかけてください。",
+  "voiceControl.closeHint": "音声アシスタントのヒントを閉じる",
   "voiceControl.start": "音声アシスタント。「Hey assistant」と言うか、クリックして開始します。",
   "voiceControl.sleep": "音声アシスタントをスリープする",
   "voiceControl.show": "音声アシスタントを表示する",

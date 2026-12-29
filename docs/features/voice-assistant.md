@@ -57,10 +57,15 @@ The orb has no text. A screen reader gets the state from a visually hidden statu
 ### Wake phrase
 
 - The browser's `SpeechRecognition` listens for "hey assistant" while the assistant sleeps, the tab is visible, and the microphone is allowed. Langflow asks for the microphone once.
-- Recognizers write the phrase in the user's language, so the match accepts forms such as `ei assistente`. See `wake-phrase.ts`.
-- What follows the phrase in the same sentence becomes the first request.
+- A recognizer understands one language. Two run on the same microphone track: `en-US` hears the phrase, and the browser's language hears the request. An English browser runs one. A browser that can't share the track runs only `en-US`, and the person speaks the request after the orb lights up.
+- The match also accepts forms such as `ei assistente`. See `wake-phrase.ts`.
+- What follows the phrase becomes the first request only if the recognizer of the browser's language also heard the phrase.
 - One window listens at a time, through a Web Lock, so two windows don't both open a session.
-- The listener asks for on-device recognition only in Google Chrome. In Chromium builds without that service, `SpeechRecognition.available()` terminates the tab.
+- On-device recognition isn't used. In Chrome 159 it reported speech but never returned text, which left the phrase unheard.
+
+### Introduction
+
+A hint next to the orb introduces the assistant when a voice model is on. Closing it, using the assistant, or hiding the orb sets `langflow-voice-discovered` in `localStorage`, and the hint doesn't return.
 
 ### Ending a session
 

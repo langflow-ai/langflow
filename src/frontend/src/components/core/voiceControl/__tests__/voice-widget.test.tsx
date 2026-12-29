@@ -72,4 +72,49 @@ describe("VoiceWidget", () => {
     show();
     expect(screen.getByRole("alert")).not.toBeEmptyDOMElement();
   });
+
+  describe("the hint", () => {
+    const hint = () => screen.queryByTestId("voice-control-hint");
+    const wait = () => act(() => jest.advanceTimersByTime(2500));
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      localStorage.clear();
+      useVoiceControlStore.setState({ discovered: false });
+    });
+
+    afterEach(() => jest.useRealTimers());
+
+    it("never comes back after the person closes it", () => {
+      const first = show();
+      expect(hint()).not.toBeInTheDocument();
+      wait();
+      expect(hint()).toBeInTheDocument();
+      fireEvent.click(screen.getByTestId("voice-control-hint-dismiss"));
+      expect(hint()).not.toBeInTheDocument();
+      expect(localStorage.getItem("langflow-voice-discovered")).toBe("true");
+      expect(screen.getByTestId("voice-control-orb")).toBeInTheDocument();
+
+      first.unmount();
+      show();
+      wait();
+      expect(hint()).not.toBeInTheDocument();
+    });
+
+    it("leaves once the assistant is used", () => {
+      show();
+      wait();
+      act(() => store.patch({ status: "live" }));
+      expect(hint()).not.toBeInTheDocument();
+      expect(localStorage.getItem("langflow-voice-discovered")).toBe("true");
+    });
+
+    it("has no accessibility violations", async () => {
+      const { container } = show();
+      wait();
+      jest.useRealTimers();
+      expect(hint()).toBeInTheDocument();
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
 });

@@ -4298,6 +4298,8 @@
   "modelProviders.voiceModels": "음성 모델",
   "modelProviders.tag.voiceAssistant": "음성 어시스턴트",
   "voiceControl.title": "음성 어시스턴트",
+  "voiceControl.hint": "새로운 음성 어시스턴트를 써 보세요! “Hey assistant”라고 말하세요.",
+  "voiceControl.closeHint": "음성 어시스턴트 안내 닫기",
   "voiceControl.start": "음성 어시스턴트. “Hey assistant”라고 말하거나 클릭해 시작하세요.",
   "voiceControl.sleep": "음성 어시스턴트 절전",
   "voiceControl.show": "음성 어시스턴트 표시",

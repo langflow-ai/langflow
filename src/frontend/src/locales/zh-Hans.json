@@ -4298,6 +4298,8 @@
   "modelProviders.voiceModels": "语音模型",
   "modelProviders.tag.voiceAssistant": "语音助手",
   "voiceControl.title": "语音助手",
+  "voiceControl.hint": "快来试试全新的语音助手！说“Hey assistant”。",
+  "voiceControl.closeHint": "关闭语音助手提示",
   "voiceControl.start": "语音助手。说“Hey assistant”或点击开始。",
   "voiceControl.sleep": "让语音助手休眠",
   "voiceControl.show": "显示语音助手",

@@ -4298,6 +4298,8 @@
   "modelProviders.voiceModels": "Ses modelleri",
   "modelProviders.tag.voiceAssistant": "sesli asistan",
   "voiceControl.title": "Sesli asistan",
+  "voiceControl.hint": "Yeni sesli asistanı deneyin! “Hey assistant” deyin.",
+  "voiceControl.closeHint": "Sesli asistan ipucunu kapat",
   "voiceControl.start": "Sesli asistan. Başlamak için “Hey assistant” deyin veya tıklayın.",
   "voiceControl.sleep": "Sesli asistanı uyku moduna al",
   "voiceControl.show": "Sesli asistanı göster",

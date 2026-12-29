@@ -10,6 +10,7 @@ import {
 import { cn } from "@/utils/utils";
 import { AssistantCursor } from "./AssistantCursor";
 import { useVoiceControl } from "./use-voice-control";
+import { useVoiceHint, VoiceHint } from "./VoiceHint";
 import { VoiceOrb } from "./VoiceOrb";
 import { VoiceReview } from "./VoiceReview";
 
@@ -51,7 +52,9 @@ export function VoiceWidget() {
   const dismissed = useVoiceControlStore((state) => state.dismissed);
   const error = useVoiceControlStore((state) => state.error);
   const setDismissed = useVoiceControlStore((state) => state.setDismissed);
+  const markDiscovered = useVoiceControlStore((state) => state.markDiscovered);
   const errorText = useErrorText();
+  const hint = useVoiceHint();
   const playgroundOpen = usePlaygroundStore((state) => state.isOpen);
   const orb = useRef<HTMLButtonElement>(null);
   const panelHadFocus = useRef(false);
@@ -107,7 +110,8 @@ export function VoiceWidget() {
         </span>
         {!asleep && <VoiceReview onAnswer={control.answerReview} />}
         <div className="relative">
-          <ShadTooltip content={orbLabel} side="left">
+          {asleep && hint && <VoiceHint />}
+          <ShadTooltip content={orbLabel} side={hint ? "top" : "left"}>
             <button
               ref={orb}
               type="button"
@@ -129,7 +133,10 @@ export function VoiceWidget() {
             <button
               type="button"
               aria-label={t("voiceControl.hide")}
-              onClick={() => setDismissed(true)}
+              onClick={() => {
+                markDiscovered();
+                setDismissed(true);
+              }}
               data-testid="voice-control-hide"
               className="pointer-events-auto absolute -right-1 top-3 flex h-6 w-6 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/voice:opacity-100 group-hover/voice:opacity-100 pointer-coarse:opacity-100"
             >
