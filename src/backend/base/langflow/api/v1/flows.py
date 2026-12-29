@@ -1230,7 +1230,7 @@ async def create_flows(
         # every sibling flow-write route applies must run here too. Without it
         # an absolute fs_path reaches the fs sync poller, which merges any
         # readable JSON file on the host into the caller's own flow.
-        await _verify_fs_path(flow.fs_path, current_user.id, storage_service)
+        _verify_fs_path(flow.fs_path, current_user.id, storage_service)
 
     # Resolve and authorize every flow's canonical project/workspace instead of
     # trusting caller-supplied denormalized scope fields.
@@ -1440,6 +1440,7 @@ async def upload_file(
 
     try:
         flow_reads: list[FlowRead] = []
+        pending_writes: list[tuple[Flow, UUID]] = []
         for flow in flow_list.flows:
             flow.user_id = current_user.id
             stable_id = flow.id
@@ -1451,6 +1452,7 @@ async def upload_file(
                     flow=flow,
                     current_user=current_user,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                 )
             elif stable_id is not None and stable_id in foreign_existing_ids:
                 flow.id = None
@@ -1459,6 +1461,7 @@ async def upload_file(
                     flow=flow,
                     user_id=current_user.id,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                 )
             else:
                 flow_read = await _new_flow(
@@ -1466,9 +1469,13 @@ async def upload_file(
                     flow=flow,
                     user_id=current_user.id,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                     flow_id=stable_id,
                 )
             flow_reads.append(flow_read)
+        # A later ID conflict rolls back the database, but cannot undo a file write.
+        for saved_flow, owner_id in pending_writes:
+            await _save_flow_to_fs(saved_flow, owner_id, storage_service)
     except HTTPException:
         raise
     except Exception as e:
