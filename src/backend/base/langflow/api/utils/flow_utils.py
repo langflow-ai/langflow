@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from fastapi import HTTPException
 from lfx.graph.graph.base import Graph
 from lfx.log.logger import logger
+from lfx.memory.flow_context import compute_virtual_flow_id
 from lfx.services.deps import session_scope
 from lfx.utils.file_path_security import (
     FLOW_STORAGE_SCOPE_PREFIX,
@@ -358,27 +359,6 @@ def validate_public_files(files: list[str] | None, source_flow_id: uuid.UUID) ->
             raise HTTPException(status_code=400, detail="File not in this flow's namespace")
         if basename in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid filename")
-
-
-def compute_virtual_flow_id(
-    identifier: str | uuid.UUID,
-    flow_id: uuid.UUID,
-    *,
-    principal_type: Literal["user", "client"] | None = None,
-) -> uuid.UUID:
-    """Compute a deterministic virtual flow ID for session/message isolation.
-
-    Args:
-        identifier: A unique identifier (user_id for authenticated users, client_id for anonymous).
-        flow_id: The original flow ID.
-        principal_type: Optional identity domain for public-flow callers. Authenticated
-            user IDs and anonymous client IDs must never share a UUID namespace.
-
-    Returns:
-        A deterministic UUID v5 derived from the identifier and flow_id.
-    """
-    namespaced_identifier = f"{principal_type}:{identifier}" if principal_type else str(identifier)
-    return uuid.uuid5(uuid.NAMESPACE_DNS, f"{namespaced_identifier}_{flow_id}")
 
 
 def scope_session_to_namespace(session: str | None, namespace: str) -> str | None:
