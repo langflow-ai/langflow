@@ -132,10 +132,10 @@ class TestCSVAgentComponent:
             mock_settings.settings.storage_type = "local"
             mock_get_settings.return_value = mock_settings
 
-            local_path = component._get_local_path()
-            assert local_path == "/tmp/test.csv"
-            # Should not have created temp file path
-            assert not hasattr(component, "_temp_file_path")
+            with component._get_local_path() as local_path:
+                assert local_path == "/tmp/test.csv"
+                # Should not have created temp file path
+                assert not hasattr(component, "_temp_file_path")
 
     def test_get_local_path_with_s3_file(self, component_class, model_value):
         """Test _get_local_path downloads S3 files to temp."""
@@ -165,20 +165,16 @@ class TestCSVAgentComponent:
             mock_read_bytes.return_value = csv_content
 
             # Real temp file creation
-            local_path = component._get_local_path()
+            with component._get_local_path() as local_path:
+                # Verify real temp file was created (use tempfile.gettempdir() for cross-platform)
+                import tempfile
 
-            # Verify real temp file was created (use tempfile.gettempdir() for cross-platform)
-            import tempfile
+                temp_dir = tempfile.gettempdir()
+                assert local_path.startswith(temp_dir)
+                assert local_path.endswith(".csv")
+                assert Path(local_path).exists()
+                assert Path(local_path).read_bytes() == csv_content
 
-            temp_dir = tempfile.gettempdir()
-            assert local_path.startswith(temp_dir)
-            assert local_path.endswith(".csv")
-            assert Path(local_path).exists()
-            assert Path(local_path).read_bytes() == csv_content
-            assert hasattr(component, "_temp_file_path")
-
-            # Cleanup
-            component._cleanup_temp_file()
             assert not Path(local_path).exists()
 
     def test_get_local_path_with_absolute_path_no_download(self, component_class, model_value):
@@ -206,42 +202,25 @@ class TestCSVAgentComponent:
                 mock_settings.settings.storage_type = "local"
                 mock_get_settings.return_value = mock_settings
 
-                local_path = component._get_local_path()
-
-                # Should return original path without downloading
-                assert local_path == temp_file
-                assert not hasattr(component, "_temp_file_path")
+                with component._get_local_path() as local_path:
+                    # Should return original path without downloading
+                    assert local_path == temp_file
+                    assert not hasattr(component, "_temp_file_path")
         finally:
             Path(temp_file).unlink()
 
-    def test_cleanup_temp_file(self, component_class):
-        """Test that cleanup removes temp file."""
+    def test_cleanup_ignores_paths_in_component_attributes(self, component_class, tmp_path):
         component = component_class()
-
-        # Create a real temp file
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".csv", delete=False) as f:
-            f.write("test")
-            temp_file = f.name
-
-        component._temp_file_path = temp_file
-        assert Path(temp_file).exists()
-
-        component._cleanup_temp_file()
-        assert not Path(temp_file).exists()
-
-    def test_cleanup_temp_file_no_file(self, component_class):
-        """Test that cleanup does nothing if no temp file exists."""
-        component = component_class()
-        # No _temp_file_path attribute set
-        # Should not raise an error
-        component._cleanup_temp_file()
-
-    def test_cleanup_temp_file_handles_errors(self, component_class):
-        """Test that cleanup silently handles errors for non-existent files."""
-        component = component_class()
-        component._temp_file_path = "/tmp/non_existent_file_xyz.csv"
-        # Should not raise an error
-        component._cleanup_temp_file()
+        original = tmp_path / "document.csv"
+        original.write_text("unchanged")
+        component.set_attributes({"path": str(original)})
+        component._temp_file_path = str(original)
+        with patch("lfx.components.langchain_utilities.csv_agent.get_settings_service") as settings:
+            settings.return_value.settings.storage_type = "local"
+            with component._get_local_path() as local_path:
+                assert Path(local_path) == original
+        assert original.read_text() == "unchanged"
+        assert not hasattr(component, "_cleanup_temp_file")
 
     def test_build_agent_response_with_local_file(self, component_class, model_value, mock_langchain_experimental):
         """Test build_agent_response with local CSV file."""
@@ -281,7 +260,9 @@ class TestCSVAgentComponent:
                 mock_agent.invoke.return_value = {"output": "The sum is 3"}
                 mock_create_agent.return_value = mock_agent
 
+                component._temp_file_path = csv_file
                 result = component.build_agent_response()
+                assert Path(csv_file).is_file()
 
                 assert isinstance(result, Message)
                 assert result.text == "The sum is 3"
@@ -361,7 +342,6 @@ class TestCSVAgentComponent:
         )
 
         csv_content = b"col1\n1\n2"
-        temp_file_path = None
 
         with (
             patch("lfx.components.langchain_utilities.csv_agent.get_settings_service") as mock_get_settings,
@@ -380,10 +360,7 @@ class TestCSVAgentComponent:
             with pytest.raises(Exception, match="Agent creation failed"):
                 component.build_agent_response()
 
-            # Temp file should be cleaned up even after error
-            if hasattr(component, "_temp_file_path"):
-                temp_file_path = component._temp_file_path
-                assert not Path(temp_file_path).exists()
+            assert not Path(mock_create_agent.call_args.kwargs["path"]).exists()
 
     def test_build_agent(self, component_class, model_value, mock_langchain_experimental, monkeypatch):
         """Test build_agent method with allow_dangerous_code explicitly set."""
@@ -627,8 +604,8 @@ class TestCSVAgentRestrictedLocalFileAccess:
         for p in patches:
             p.start()
         try:
-            with pytest.raises(LocalFileAccessError):
-                component._get_local_path()
+            with pytest.raises(LocalFileAccessError), component._get_local_path():
+                pytest.fail("Out-of-scope path was accepted")
         finally:
             for p in patches:
                 p.stop()
@@ -646,9 +623,8 @@ class TestCSVAgentRestrictedLocalFileAccess:
         for p in patches:
             p.start()
         try:
-            local_path = component._get_local_path()
-            assert Path(local_path).read_text() == "col\nvalue\n"
+            with component._get_local_path() as local_path:
+                assert Path(local_path).read_text() == "col\nvalue\n"
         finally:
-            component._cleanup_temp_file()
             for p in patches:
                 p.stop()
