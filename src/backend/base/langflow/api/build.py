@@ -1128,9 +1128,12 @@ async def _generate_flow_events(
             _build_job_svc = get_job_service()
             # Background path already created the job; re-creating it = UNIQUE violation.
             if await _build_job_svc.get_job_by_job_id(_build_run_id) is None:
+                # Pending Human Input and resume checks use the saved flow and job owner.
+                # Anonymous playground jobs stay under the visitor's virtual ID.
+                job_flow_id = source_flow_id if source_flow_id and execution_principal.kind == "actor" else flow_id
                 await _build_job_svc.create_job(
                     job_id=_build_run_id,
-                    flow_id=flow_id,
+                    flow_id=job_flow_id,
                     user_id=current_user.id,
                     job_type=JobType.WORKFLOW,
                     # Live from insert, then kept alive by execute_with_status, so an orphan
