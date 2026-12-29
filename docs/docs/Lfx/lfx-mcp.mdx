@@ -179,6 +179,8 @@ The plugin works with Langflow 1.14 and later. Against a 1.14 server, `get_open_
 Each plugin also takes the tool groups to load, as described in [Manage your workspace from the agent](#manage-your-workspace-from-the-agent).
 The plugins live in the [langflow-agent-plugins](https://github.com/langflow-ai/langflow-agent-plugins) repository.
 
+If you already added a `langflow` server by hand, for example from **Settings** > **Langflow MCP Client**, remove it before you install the plugin, so that the agent uses one Langflow server.
+
 The first start downloads `lfx` and its dependencies, about 700 MB, which can take longer than an agent waits for an MCP server.
 Download it once before you install the plugin:
 
