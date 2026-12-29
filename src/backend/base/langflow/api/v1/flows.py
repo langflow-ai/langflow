@@ -37,7 +37,6 @@ from langflow.api.utils import (
     cascade_delete_flow,
     validate_is_component,
 )
-from langflow.api.utils.core import strip_secret_field_values
 from langflow.api.utils.flow_utils import begin_flow_deletion_transaction
 from langflow.api.utils.mcp.flow_secrets import (
     MCPSecretTarget,
@@ -61,6 +60,7 @@ from langflow.api.v1.flow_validation import flow_validation_error
 from langflow.api.v1.flows_helpers import (
     _build_flows_download_response,
     _canonicalize_flow_destination,
+    _ensure_unused_flow_storage,
     _get_safe_flow_path,
     _new_flow,
     _patch_flow,
@@ -131,6 +131,7 @@ from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deletion_hooks import VIA_REQUEST
 from langflow.services.deps import get_catalog_policy_service, get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
+from langflow.utils.flow_secrets import strip_public_flow_values, strip_secret_field_values
 from langflow.utils.i18n import translate_flow_notes, translate_starter_flows
 
 # Re-export helpers so existing ``from langflow.api.v1.flows import ...`` still works.
@@ -698,7 +699,7 @@ async def read_public_flow(
         session=session,
     )
     flow_read = PublicFlowRead.model_validate(flow, from_attributes=True, update={"public_access": capabilities})
-    flow_read.data = strip_secret_field_values(flow_read.data)
+    flow_read.data = strip_public_flow_values(flow_read.data)
     return flow_read
 
 
@@ -1230,7 +1231,7 @@ async def create_flows(
         # every sibling flow-write route applies must run here too. Without it
         # an absolute fs_path reaches the fs sync poller, which merges any
         # readable JSON file on the host into the caller's own flow.
-        await _verify_fs_path(flow.fs_path, current_user.id, storage_service)
+        _verify_fs_path(flow.fs_path, current_user.id, storage_service)
 
     # Resolve and authorize every flow's canonical project/workspace instead of
     # trusting caller-supplied denormalized scope fields.
@@ -1282,6 +1283,8 @@ async def create_flows(
     except IntegrityError as exc:
         await session.rollback()
         raise _handle_unique_constraint_error(exc, status_code=409) from exc
+    for requested_id in requested_ids:
+        await _ensure_unused_flow_storage(storage_service, requested_id)
     for db_flow, requested in zip(db_flows, flow_list.flows, strict=True):
         await session.refresh(db_flow)
         await stage_flow_succeeded(
@@ -1438,6 +1441,7 @@ async def upload_file(
 
     try:
         flow_reads: list[FlowRead] = []
+        pending_writes: list[tuple[Flow, UUID]] = []
         for flow in flow_list.flows:
             flow.user_id = current_user.id
             stable_id = flow.id
@@ -1449,6 +1453,7 @@ async def upload_file(
                     flow=flow,
                     current_user=current_user,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                 )
             elif stable_id is not None and stable_id in foreign_existing_ids:
                 flow.id = None
@@ -1457,6 +1462,7 @@ async def upload_file(
                     flow=flow,
                     user_id=current_user.id,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                 )
             else:
                 flow_read = await _new_flow(
@@ -1464,9 +1470,13 @@ async def upload_file(
                     flow=flow,
                     user_id=current_user.id,
                     storage_service=storage_service,
+                    pending_writes=pending_writes,
                     flow_id=stable_id,
                 )
             flow_reads.append(flow_read)
+        # A later ID conflict rolls back the database, but cannot undo a file write.
+        for saved_flow, owner_id in pending_writes:
+            await _save_flow_to_fs(saved_flow, owner_id, storage_service)
     except HTTPException:
         raise
     except Exception as e:

@@ -16,7 +16,7 @@ import pytest
 
 pytest.importorskip("mcp")
 
-from lfx.base.mcp.util import MCPSessionManager, MCPStreamableHttpClient
+from lfx.base.mcp.util import MCPSessionManager, MCPStreamableHttpClient, update_tools
 
 SERVER = """
 import os
@@ -132,3 +132,21 @@ async def test_should_recover_tool_call_when_the_server_restarted(manager, serve
     result = await client.run_tool("pid", {})
 
     assert result.content[0].text != old_pid
+
+
+async def test_http_sessions_are_reused_only_within_an_account(manager, server):
+    await server.start()
+    config = {"url": f"http://127.0.0.1:{server.port}/mcp"}
+    sessions = []
+    for owner in ("first", "second", "first", None, None):
+        client = _client(manager)
+        await update_tools("demo", config, mcp_streamable_http_client=client, current_user_id=owner)
+        sessions.append(client.session)
+        assert client._connection_params["headers"] == {}
+
+    first, second, repeat, unscoped, other_unscoped = sessions
+    assert first is not None
+    assert first is repeat
+    assert first is not second
+    assert first is not unscoped
+    assert unscoped is not other_unscoped

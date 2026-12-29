@@ -581,7 +581,8 @@ class ParameterHandler:
     def handle_optional_field(self, field_name: str, field: dict, params: dict[str, Any]) -> None:
         """Handle optional fields."""
         if not field.get("required") and params.get(field_name) is None:
-            if field.get("default"):
+            # Flow validation checks only the value of the component source field.
+            if field_name != "code" and field.get("default"):
                 params[field_name] = field.get("default")
             else:
                 params.pop(field_name, None)

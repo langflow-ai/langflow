@@ -54,7 +54,7 @@ from langflow.initial_setup.setup import (
     load_flows_from_directory,
     sync_flows_from_fs,
 )
-from langflow.middleware import ContentSizeLimitMiddleware
+from langflow.middleware import ContentSizeLimitMiddleware, CookieOriginMiddleware
 from langflow.plugin_routes import (
     PluginLifespanHook,
     load_plugin_routes,
@@ -1147,6 +1147,9 @@ def create_app():
         allow_credentials = False
     if isinstance(origins, str) and origins != "*":
         origins = [origins]
+
+    # CORS controls whether the browser can read a response. Check writes before routing.
+    app.add_middleware(CookieOriginMiddleware, trusted_origins=origins if allow_credentials else ())
 
     # Apply current CORS configuration (maintains backward compatibility)
     app.add_middleware(

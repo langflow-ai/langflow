@@ -1,6 +1,7 @@
 """Tests for minimal service implementations in LFX."""
 
 import os
+from uuid import uuid4
 
 import pytest
 from lfx.services.storage.local import LocalStorageService
@@ -25,6 +26,28 @@ class TestLocalStorageService:
 
         retrieved = await storage.get_file("flow_123", "test.txt")
         assert retrieved == data
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("prefix", ["flow-", ""])
+    async def test_namespace_is_reserved_while_files_remain(self, storage, prefix):
+        namespace = f"{prefix}{uuid4()}"
+        assert not await storage.namespace_in_use(namespace)
+
+        await storage.save_file(namespace, "attachment.txt", b"example")
+        assert await storage.namespace_in_use(namespace)
+
+        await storage.delete_file(namespace, "attachment.txt")
+        assert not await storage.namespace_in_use(namespace)
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(os.name == "nt", reason="Creating a directory symlink may require elevated privileges")
+    async def test_namespace_symlink_to_empty_directory_is_reserved(self, storage, tmp_path):
+        namespace = f"flow-{uuid4()}"
+        target = tmp_path / "other"
+        target.mkdir()
+        (tmp_path / namespace).symlink_to(target, target_is_directory=True)
+
+        assert await storage.namespace_in_use(namespace)
 
     @pytest.mark.asyncio
     async def test_list_files(self, storage):
