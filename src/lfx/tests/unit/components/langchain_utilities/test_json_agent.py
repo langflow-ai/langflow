@@ -209,7 +209,7 @@ class TestJsonAgentComponent:
 
                 assert agent == mock_agent
                 # Verify real file was used
-                mock_json_spec.from_file.assert_called_once_with(json_file)
+                mock_json_spec.from_file.assert_called_once_with(Path(json_file))
         finally:
             Path(json_file).unlink()
 
@@ -256,48 +256,29 @@ class TestJsonAgentComponent:
         finally:
             Path(yaml_file).unlink()
 
-    def test_build_agent_with_s3_json_file(self, component_class, mock_langchain_community):
-        """Test build_agent with S3 JSON file (downloads to temp)."""
+    def test_build_agent_with_s3_json_file(self, component_class):
+        """Read the temporary download with the real JsonSpec before cleanup."""
+        from langchain_community.tools.json.tool import JsonSpec
+
         component = component_class()
         component.set_attributes({"llm": MagicMock(), "path": "flow_456/data.json", "verbose": False})
 
-        json_content = b'{"users": []}'
-
         with (
-            patch("lfx.components.langchain_utilities.json_agent.get_settings_service") as mock_get_settings,
-            patch(
-                "lfx.components.langchain_utilities.json_agent.read_file_bytes", new_callable=AsyncMock
-            ) as mock_read_bytes,
+            patch("lfx.components.langchain_utilities.json_agent.get_settings_service") as settings,
+            patch("lfx.components.langchain_utilities.json_agent.read_file_bytes", new_callable=AsyncMock) as read,
+            patch.object(JsonSpec, "from_file", wraps=JsonSpec.from_file) as from_file,
+            patch("langchain_community.agent_toolkits.create_json_agent") as create_agent,
         ):
-            mock_settings = MagicMock()
-            mock_settings.settings.storage_type = "s3"
-            mock_get_settings.return_value = mock_settings
-            mock_read_bytes.return_value = json_content
-
-            mock_json_spec = mock_langchain_community["JsonSpec"]
-            mock_json_toolkit = mock_langchain_community["JsonToolkit"]
-            mock_create_agent = mock_langchain_community["create_json_agent"]
-
-            mock_spec = MagicMock()
-            mock_json_spec.from_file.return_value = mock_spec
-            mock_toolkit_instance = MagicMock()
-            mock_json_toolkit.return_value = mock_toolkit_instance
-            mock_agent = MagicMock()
-            mock_create_agent.return_value = mock_agent
-
+            settings.return_value.settings.storage_type = "s3"
+            read.return_value = b'{"users": ["Alice"]}'
             agent = component.build_agent()
 
-            assert agent == mock_agent
-
-            # Verify temp file was created and cleaned up
-            call_path = mock_json_spec.from_file.call_args[0][0]
-            import tempfile
-
-            temp_dir = tempfile.gettempdir()
-            assert call_path.startswith(temp_dir)
-            assert call_path.endswith(".json")
-            # Cleanup should have been called
-            assert not Path(call_path).exists()
+        assert agent == create_agent.return_value
+        assert create_agent.call_args.kwargs["toolkit"].spec.dict_ == {"users": ["Alice"]}
+        path = from_file.call_args.args[0]
+        assert path.parent.parent == Path(tempfile.gettempdir())
+        assert path.suffix == ".json"
+        assert not path.parent.exists()
 
     def test_build_agent_cleans_up_on_error(self, component_class, mock_langchain_community):
         """Test that temp file is cleaned up even when agent creation fails."""

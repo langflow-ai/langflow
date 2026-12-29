@@ -78,7 +78,7 @@ class JsonAgentComponent(LCAgentComponent):
                     yaml_dict = yaml.safe_load(file)
                 spec = JsonSpec(dict_=yaml_dict)
             else:
-                spec = JsonSpec.from_file(str(path))
+                spec = JsonSpec.from_file(path)
 
         toolkit = JsonToolkit(spec=spec)
         return create_json_agent(llm=self.llm, toolkit=toolkit, **self.get_agent_kwargs())
