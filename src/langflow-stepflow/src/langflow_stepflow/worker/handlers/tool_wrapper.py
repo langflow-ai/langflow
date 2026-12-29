@@ -39,11 +39,6 @@ def _eval_expr(node: ast.AST) -> float:
             return float(node.value)
         raise TypeError(f"Unsupported constant type: {type(node.value).__name__}")
 
-    if isinstance(node, ast.Num):  # For backwards compatibility
-        if isinstance(node.n, int | float):
-            return float(node.n)
-        raise TypeError(f"Unsupported number type: {type(node.n).__name__}")
-
     if isinstance(node, ast.BinOp):
         op_type = type(node.op)
         if op_type not in OPERATORS:
