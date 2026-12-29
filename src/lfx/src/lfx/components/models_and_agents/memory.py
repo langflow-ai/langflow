@@ -135,10 +135,7 @@ async def aget_agent_chat_history(
             extra={"event": "memory_chat_history_limit_reached"},
         )
     if exclude_id_str:
-        messages = [
-            m for m in messages
-            if (mid := getattr(m, "id", None)) is None or str(mid) != exclude_id_str
-        ]
+        messages = [m for m in messages if (mid := getattr(m, "id", None)) is None or str(mid) != exclude_id_str]
     if n_messages:
         messages = messages[:n_messages]
     # ``aget_messages`` returned DESC; reverse to ASC for the agent's prompt.
