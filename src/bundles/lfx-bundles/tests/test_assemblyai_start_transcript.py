@@ -228,3 +228,91 @@ def test_submits_uploaded_audio_from_open_handle(
     assert len(submitted_handles) == 1
     assert submitted_handles[0].closed
     assert result.data == {"transcript_id": "transcript-123"}
+
+
+def test_audio_file_input_is_optional_and_file_types_are_unique(assemblyai_module: ModuleType) -> None:
+    inputs_by_name = {field.name: field for field in assemblyai_module.AssemblyAITranscriptionJobCreator.inputs}
+    audio_file_input = inputs_by_name["audio_file"]
+    assert audio_file_input.required is False
+    assert len(audio_file_input.file_types) == len(set(audio_file_input.file_types))
+
+
+def test_submits_audio_file_url_without_uploaded_file(
+    monkeypatch: pytest.MonkeyPatch,
+    assemblyai_module: ModuleType,
+) -> None:
+    submitted_targets: list[Any] = []
+    captured_configs: list[dict[str, Any]] = []
+
+    def _fake_config(**kwargs: Any) -> object:
+        captured_configs.append(kwargs)
+        return object()
+
+    class _Transcriber:
+        def submit(self, audio: str | BinaryIO, *, config: Any) -> _Transcript:
+            del config
+            submitted_targets.append(audio)
+            return _Transcript()
+
+    monkeypatch.setattr(assemblyai_module.aai, "TranscriptionConfig", _fake_config)
+    monkeypatch.setattr(assemblyai_module.aai, "Transcriber", _Transcriber)
+
+    component = _component(
+        assemblyai_module.AssemblyAITranscriptionJobCreator,
+        Path(),
+        "flow-123",
+        "user-456",
+    )
+    component._attributes["audio_file"] = ""
+    component._attributes["audio_file_url"] = " https://example.com/sample.mp3 "
+    component._attributes["language_code"] = "   "
+
+    result = component.create_transcription_job()
+
+    assert submitted_targets == ["https://example.com/sample.mp3"]
+    assert captured_configs[0]["language_code"] is None
+    assert result.data == {"transcript_id": "transcript-123"}
+
+
+def test_requires_audio_file_or_url_when_both_blank(assemblyai_module: ModuleType) -> None:
+    component = _component(
+        assemblyai_module.AssemblyAITranscriptionJobCreator,
+        Path(),
+        "flow-123",
+        "user-456",
+    )
+    component._attributes["audio_file"] = "   "
+    component._attributes["audio_file_url"] = "   "
+
+    result = component.create_transcription_job()
+
+    assert result.data == {"error": "Error: Either an audio file or an audio URL must be specified"}
+
+
+@pytest.mark.parametrize(
+    ("raw_value", "expected_error"),
+    [
+        ("abc", "Error: Expected Number of Speakers must be a valid integer"),
+        ("0", "Error: Expected Number of Speakers must be at least 1"),
+        ("-2", "Error: Expected Number of Speakers must be at least 1"),
+    ],
+    ids=["non-integer", "zero", "negative"],
+)
+def test_rejects_invalid_speakers_expected(
+    assemblyai_module: ModuleType,
+    raw_value: str,
+    expected_error: str,
+) -> None:
+    component = _component(
+        assemblyai_module.AssemblyAITranscriptionJobCreator,
+        Path(),
+        "flow-123",
+        "user-456",
+    )
+    component._attributes["audio_file"] = ""
+    component._attributes["audio_file_url"] = "https://example.com/sample.mp3"
+    component._attributes["speakers_expected"] = raw_value
+
+    result = component.create_transcription_job()
+
+    assert result.data == {"error": expected_error}
