@@ -1,14 +1,20 @@
 //! [`FlowNumber`]: this crate's
 //! representation of a deserialized
 //! number from a flow json.
+//!
 //! When deserializing
-//! JSON text, integers above [`u64::MAX`]
-//! or below [`i64::MIN`] are decoded as [`f64`], so
-//! they can lose precision.
-//! When converting from Python ints,
-//! values outside the same range are rejected.
-//! This resembles orjson's behavior which is already
-//! used throughout Langflow.
+//! JSON text, every integer
+//! that is greater than [`u64::MAX`]
+//! or less than [`i64::MIN`]
+//! is decoded as [`f64`].
+//! So they can lose precision.
+//!
+//! OTOH, When decoding from
+//! Python ints, every integer
+//! that is greater than [`u64::MAX`]
+//! or less than [`i64::MIN`] is rejected.
+//! This resembles orjson's behavior
+//! which is already used throughout Langflow.
 
 /// representation of a JSON number
 #[derive(Debug, Clone)]
