@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, NoReturn, cast
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn, cast
 
 from lfx.graph.edge.field_mapping import (
     FIELD_MAPPING_KEY,
@@ -53,6 +53,16 @@ def types_compatible(output_types: list[str], input_types: list[str]) -> bool:
 
 
 class Edge:
+    # A new object each time an existing edge, of any graph, gets a different source or
+    # target. EdgeIndex compares it to find out that its lookup is out of date.
+    endpoints_version: ClassVar[object] = object()
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        moved = name in {"source_id", "target_id"} and name in self.__dict__ and self.__dict__[name] != value
+        super().__setattr__(name, value)
+        if moved:
+            Edge.endpoints_version = object()
+
     def __init__(self, source: Vertex, target: Vertex, edge: EdgeData):
         self.source_id: str = source.id if source else ""
         self.target_id: str = target.id if target else ""
