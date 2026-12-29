@@ -656,3 +656,126 @@ class TestNestedRunConfigIsolation:
             assert var_child_runnable_config.get() == sentinel  # restored for the caller loop
         finally:
             var_child_runnable_config.reset(token)
+
+
+class TestInternalContextInheritance:
+    """The internal child inherits the parent request context, not its session.
+
+    A parent that sets request variables, an end user and
+    ``persist_messages=False`` expects the child to route and store messages
+    the same way. Dropping them silently re-enables message storage and loses
+    routing inputs, while the session must stay isolated (see above).
+    """
+
+    async def test_child_inherits_request_context(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from lfx import helpers
+
+        seen: dict = {}
+
+        async def fake_run_flow(**kwargs):
+            seen.update(kwargs)
+            return []
+
+        monkeypatch.setattr(helpers, "run_flow", fake_run_flow)
+
+        component = A2AAgentComponent(mode="Internal", input_value="hi")
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(
+                session_id="orders",
+                context={"request_variables": {"REGION": "west"}},
+                end_user_id="planner",
+                persist_messages=False,
+            )
+        )
+        component._user_id = "user-1"
+
+        await component._run_target_isolated(graph=object(), flow_id="target-flow")
+
+        assert seen["request_variables"] == {"REGION": "west"}
+        assert seen["end_user_id"] == "planner"
+        assert seen["persist_messages"] is False
+        assert seen["session_id"] == "orders:a2a:target-flow"
+
+    async def test_non_dict_request_variables_are_not_forwarded(self, monkeypatch):
+        from types import SimpleNamespace
+
+        from lfx import helpers
+
+        seen: dict = {}
+
+        async def fake_run_flow(**kwargs):
+            seen.update(kwargs)
+            return []
+
+        monkeypatch.setattr(helpers, "run_flow", fake_run_flow)
+
+        component = A2AAgentComponent(mode="Internal", input_value="hi")
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(
+                session_id="orders",
+                context={"request_variables": "REGION=west"},
+            )
+        )
+        component._user_id = "user-1"
+
+        await component._run_target_isolated(graph=object(), flow_id="target-flow")
+
+        assert seen["request_variables"] is None
+        assert seen["end_user_id"] is None
+        assert seen["persist_messages"] is None
+
+    async def test_run_flow_applies_inherited_context(self):
+        from types import SimpleNamespace
+
+        from lfx.helpers.flow import run_flow
+
+        async def fake_arun(*_args, **_kwargs):
+            return []
+
+        graph = SimpleNamespace(
+            vertices=[],
+            session_id=None,
+            user_id=None,
+            end_user_id="target-user",
+            persist_messages=True,
+            arun=fake_arun,
+        )
+
+        await run_flow(
+            inputs={"input_value": "hi", "type": "chat"},
+            graph=graph,
+            user_id="user-1",
+            end_user_id="planner",
+            persist_messages=False,
+        )
+
+        assert graph.end_user_id == "planner"
+        assert graph.persist_messages is False
+
+    async def test_run_flow_none_preserves_target_context(self):
+        from types import SimpleNamespace
+
+        from lfx.helpers.flow import run_flow
+
+        async def fake_arun(*_args, **_kwargs):
+            return []
+
+        graph = SimpleNamespace(
+            vertices=[],
+            session_id=None,
+            user_id=None,
+            end_user_id="target-user",
+            persist_messages=False,
+            arun=fake_arun,
+        )
+
+        await run_flow(
+            inputs={"input_value": "hi", "type": "chat"},
+            graph=graph,
+            user_id="user-1",
+        )
+
+        assert graph.end_user_id == "target-user"
+        assert graph.persist_messages is False

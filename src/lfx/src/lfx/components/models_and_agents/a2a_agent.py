@@ -577,6 +577,10 @@ class A2AAgentComponent(Component):
         except ImportError:
             var_child_runnable_config = None
 
+        parent = getattr(self, "graph", None)
+        parent_context = getattr(parent, "context", None)
+        request_variables = parent_context.get("request_variables") if isinstance(parent_context, dict) else None
+
         async def _do_run():
             return await run_flow(
                 inputs={"input_value": self.input_value, "type": "chat"},
@@ -587,7 +591,14 @@ class A2AAgentComponent(Component):
                 # A nested agent run stays inside this execution: it inherits the
                 # caller graph's principal instead of the fail-closed ``unknown()``
                 # a freshly loaded target graph carries.
-                execution_principal=getattr(self.graph, "execution_principal", None),
+                execution_principal=getattr(parent, "execution_principal", None),
+                # The child is part of this request, so it inherits the caller's
+                # request variables, end user and message-storage setting while
+                # keeping its own isolated session above. run_flow still applies
+                # its ownership check before forwarding the variables.
+                request_variables=request_variables if isinstance(request_variables, dict) else None,
+                end_user_id=getattr(parent, "end_user_id", None),
+                persist_messages=getattr(parent, "persist_messages", None),
             )
 
         if var_child_runnable_config is None:
