@@ -53,6 +53,7 @@ from langflow.api.utils.execution_principal import (
     execution_principal_for,
     stamp_execution_principal,
 )
+from langflow.api.utils.flow_utils import compute_virtual_flow_id
 from langflow.api.v1.schemas import (
     CancelFlowResponse,
     FlowDataRequest,
@@ -531,7 +532,17 @@ async def _build_flow_impl(
     except RuntimeError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
+    history_flow_id = flow_id
+    source_flow_id = None
     if flow.access_type == AccessTypeEnum.PUBLIC and flow.user_id != current_user.id:
+        # Shared Monitor reads use the visitor's history ID. Keep the source ID
+        # for loading the saved graph and validating its file references.
+        source_flow_id = flow_id
+        history_flow_id = compute_virtual_flow_id(current_user.id, flow_id, principal_type="user")
+        if inputs is not None and inputs.session is not None:
+            session_id = scope_session_to_namespace(inputs.session, str(history_flow_id))
+            inputs = inputs.model_copy(update={"session": session_id})
+
         # Match anonymous public execution and pass a detached graph so the
         # worker cannot fall back to the unsanitized database payload.
         public_data = strip_secret_field_values(data.model_dump() if data is not None else flow.data)
@@ -553,7 +564,8 @@ async def _build_flow_impl(
     # through build_flow_and_stream and binds its own protocol first, which wins.
     with execution_protocol("v1.build"):
         job_id = await start_flow_build(
-            flow_id=flow_id,
+            flow_id=history_flow_id,
+            source_flow_id=source_flow_id,
             provider_policy_flow=flow,
             background_tasks=background_tasks,
             inputs=inputs,

@@ -1105,8 +1105,27 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     assert response.status_code == 200
     other_headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
 
-    response = await client.post(f"api/v1/build/{flow_id}/flow", json={}, headers=other_headers)
-    assert response.status_code == 200
+    from langflow.api.utils.flow_utils import compute_virtual_flow_id
+
+    visitor_id = compute_virtual_flow_id(user_two.id, flow_id, principal_type="user")
+    request = {"inputs": {"input_value": "visitor question", "session": "chat"}}
+    job = await build_flow(client, flow_id, other_headers, json=request)
+    events = await get_build_events(client, job["job_id"], other_headers)
+    await consume_and_assert_stream(events, job["job_id"])
+
+    visitor_history = await client.get(
+        "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=other_headers
+    )
+    assert visitor_history.status_code == codes.OK
+    assert any(message["text"] == "visitor question" for message in visitor_history.json())
+    assert {message["session_id"] for message in visitor_history.json()} == {f"{visitor_id}:chat"}
+
+    client.cookies.clear()
+    owner_history = await client.get(
+        "api/v1/monitor/messages", params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    assert owner_history.status_code == codes.OK
+    assert owner_history.json() == []
 
 
 @pytest.mark.benchmark
