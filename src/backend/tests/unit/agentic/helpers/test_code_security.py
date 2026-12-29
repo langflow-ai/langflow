@@ -325,6 +325,8 @@ class TestScanCodeSecurityDangerousAttrCalls:
             "spawnve",
             "spawnvp",
             "spawnvpe",
+            "_execvpe",
+            "_spawnvef",
             "execlpe",
             "fork",
             "forkpty",
@@ -420,6 +422,11 @@ class TestScanCodeSecurityDangerousAttrCalls:
     )
     def test_should_allow_locally_shadowed_wildcard_names(self, code):
         assert scan_code_security(code).is_safe is True
+
+    @pytest.mark.parametrize("name", ["_execvpe", "_spawnvef"])
+    def test_os_wildcard_preserves_private_local_helpers(self, name):
+        code = f"def {name}():\n    return 42\nfrom os import *\n{name}()"
+        assert scan_code_security(code).is_safe
 
     def test_should_detect_wildcard_import_overwriting_local_name(self):
         code = "def write(value):\n    return value\nfrom os import *\nwrite(1, b'x')"
@@ -1822,6 +1829,20 @@ class TestScanCodeSecurityRuntimeModuleBypass:
         result = scan_code_security(code)
         assert result.is_safe is False
         assert any("__subclasses__" in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "namespace = __builtins__",
+            "value = __builtins__.get('len')",
+            "value = dict.get(__builtins__, 'len')",
+            "value = __builtins__['len']",
+            "from os import _execvpe as launch",
+            "from os import _spawnvef as launch",
+        ],
+    )
+    def test_restricted_runtime_references_are_rejected_before_use(self, code):
+        assert not scan_code_security(code).is_safe
 
     def test_should_allow_computed_safe_getattr_on_ordinary_object(self):
         result = scan_code_security("getattr(record, 'display' + '_name', None)")
