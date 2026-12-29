@@ -21,12 +21,13 @@ const DESTRUCTIVE_STYLE = /(^|\s)(bg|text)-(destructive|status-red)\b/;
 
 let refs = new Map<string, WeakRef<Element>>();
 
-const redact = (text: string) => text.replace(SECRET_TEXT, "[hidden]");
+export const redact = (text: string) => text.replace(SECRET_TEXT, "[hidden]");
 
 const clean = (text: string | null | undefined) =>
   redact((text ?? "").replace(/\s+/g, " ").trim()).slice(0, MAX_NAME);
 
-function labelOf(element: Element): string {
+/** What the page calls this control, apart from its own content. */
+function labelsOf(element: Element): (string | null | undefined)[] {
   const labelledBy = element
     .getAttribute("aria-labelledby")
     ?.split(/\s+/)
@@ -36,10 +37,12 @@ function labelOf(element: Element): string {
     "labels" in element
       ? (element as HTMLInputElement).labels?.[0]?.textContent
       : null;
+  return [element.getAttribute("aria-label"), labelledBy, label];
+}
+
+function labelOf(element: Element): string {
   return clean(
-    element.getAttribute("aria-label") ||
-      labelledBy ||
-      label ||
+    labelsOf(element).find(Boolean) ||
       element.textContent ||
       element.getAttribute("placeholder") ||
       element.getAttribute("title") ||
@@ -51,14 +54,11 @@ export function isSecretField(element: Element): boolean {
   if (element instanceof HTMLInputElement && element.type === "password") {
     return true;
   }
+  const names = ["name", "id", "autocomplete", "data-testid", "placeholder"];
   return [
-    "name",
-    "id",
-    "autocomplete",
-    "data-testid",
-    "placeholder",
-    "aria-label",
-  ].some((name) => SECRET_FIELD.test(element.getAttribute(name) ?? ""));
+    ...names.map((name) => element.getAttribute(name)),
+    ...labelsOf(element),
+  ].some((text) => SECRET_FIELD.test(text ?? ""));
 }
 
 const isField = (
@@ -74,23 +74,36 @@ const isEditable = (element: Element): element is HTMLElement =>
   element instanceof HTMLElement &&
   element.getAttribute("contenteditable") === "true";
 
-/** In view and not covered, so a control behind a dialog is never listed or clicked. */
-function isReachable(element: Element): boolean {
+const isDisabled = (element: Element) =>
+  element.matches(":disabled") ||
+  element.getAttribute("aria-disabled") === "true";
+
+/**
+ * In view and not covered, so a control behind a dialog is never listed or clicked.
+ * `clickThrough`: the pointer may land on the container, as it does for text and disabled buttons.
+ */
+function isReachable(
+  element: Element,
+  clickThrough = isDisabled(element),
+): boolean {
   if (element.closest(`[${WIDGET_ATTRIBUTE}],[aria-hidden="true"],[inert]`)) {
     return false;
   }
-  const { left, top, width, height } = element.getBoundingClientRect();
-  if (width < 2 || height < 2) return false;
-  const x = left + width / 2;
-  const y = top + height / 2;
-  if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
-  const hit = document.elementFromPoint(x, y);
-  return (
-    !!hit &&
-    (element.contains(hit) ||
-      hit.contains(element) ||
-      !!hit.closest(`[${WIDGET_ATTRIBUTE}]`))
-  );
+  if (getComputedStyle(element).visibility === "hidden") return false;
+  // A link that wraps has one box per line, and the middle of them all can miss it.
+  return [...element.getClientRects()].some(({ left, top, width, height }) => {
+    if (width < 2 || height < 2) return false;
+    const x = left + width / 2;
+    const y = top + height / 2;
+    if (x < 0 || y < 0 || x > innerWidth || y > innerHeight) return false;
+    const hit = document.elementFromPoint(x, y);
+    return (
+      !!hit &&
+      (element.contains(hit) ||
+        (clickThrough && hit.contains(element)) ||
+        !!hit.closest(`[${WIDGET_ATTRIBUTE}]`))
+    );
+  });
 }
 
 function describe(element: Element, ref: string): string {
@@ -106,12 +119,7 @@ function describe(element: Element, ref: string): string {
     const value = element.getAttribute(`aria-${name}`);
     if (value) states.push(`${name}=${value}`);
   }
-  if (
-    element.matches(":disabled") ||
-    element.getAttribute("aria-disabled") === "true"
-  ) {
-    states.push("disabled");
-  }
+  if (isDisabled(element)) states.push("disabled");
   const details = states.length > 0 ? ` (${states.join(", ")})` : "";
   return `${ref} ${role} "${labelOf(element)}"${details}`;
 }
@@ -122,8 +130,8 @@ export function lookAtScreen(): {
   more?: number;
 } {
   refs = new Map();
-  const reachable = [...document.querySelectorAll(CONTROLS)].filter(
-    isReachable,
+  const reachable = [...document.querySelectorAll(CONTROLS)].filter((control) =>
+    isReachable(control),
   );
   const controls = reachable.slice(0, MAX_CONTROLS).map((element, index) => {
     const ref = `e${index + 1}`;
@@ -133,7 +141,7 @@ export function lookAtScreen(): {
   const headings = [
     ...document.querySelectorAll('h1,h2,h3,[role="heading"],[role="alert"]'),
   ]
-    .filter(isReachable)
+    .filter((heading) => isReachable(heading, true))
     .slice(0, 20)
     .map((heading) => clean(heading.textContent))
     .filter(Boolean);

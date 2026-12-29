@@ -36,7 +36,7 @@ from langflow.voice_control.session import (
     provider_variables,
     session_config,
 )
-from langflow.voice_control.tools import ACTS_ON_FLOW, FLOW_TOOLS, needs_review, voice_tools
+from langflow.voice_control.tools import ACTS_ON_FLOW, CREATES_FLOW, FLOW_TOOLS, needs_review, voice_tools
 
 MAX_SDP_CHARS = 64 * 1024
 MAX_RESULT_CHARS = 12_000
@@ -189,10 +189,13 @@ def _listed_flow(text: str) -> str:
     return json.dumps({key: flow[key] for key in _LISTED_FLOW_FIELDS if key in flow}, ensure_ascii=False)
 
 
-def _result_text(name: str, output: Any) -> str:
-    """The text of an MCP result, cut so that one call cannot fill the model's context."""
+def _result_parts(output: Any) -> list[str]:
     content = output[0] if isinstance(output, tuple) else output
-    parts = [item.text for item in content if getattr(item, "text", None)]
+    return [item.text for item in content if getattr(item, "text", None)]
+
+
+def _result_text(name: str, parts: list[str]) -> str:
+    """The text of an MCP result, cut so that one call cannot fill the model's context."""
     text = "\n".join(map(_listed_flow, parts) if name == "list_flows" else parts)
     if len(text) <= MAX_RESULT_CHARS:
         return text
@@ -233,7 +236,7 @@ async def run_voice_tool(
         return VoiceToolResult(result=str(exc)[:MAX_RESULT_CHARS], is_error=True, changed=changed, flow_id=flow_id)
     finally:
         await client.aclose()
-    text = _result_text(name, output)
-    return VoiceToolResult(
-        result=text, changed=changed, flow_id=flow_id or (_created_flow_id(text) if changed else None)
-    )
+    parts = _result_parts(output)
+    if name in CREATES_FLOW:
+        flow_id = _created_flow_id("\n".join(parts))
+    return VoiceToolResult(result=_result_text(name, parts), changed=changed, flow_id=flow_id)

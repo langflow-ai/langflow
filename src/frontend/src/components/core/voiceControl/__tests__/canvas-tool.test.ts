@@ -17,12 +17,25 @@ const node = (id: string, type: string) => ({
   data: { id, type },
 });
 
-const run = (sendMessage: () => Promise<void>) =>
+const send = (sendMessage: () => Promise<void>) =>
   runCanvasAction(
     { action: "run", message: "Hi" },
     { sendMessage, trackRun: jest.fn(), announce: jest.fn() },
     new AbortController().signal,
   );
+
+/** A run that starts, as the store marks it, and then does `work`. */
+const run = (work: () => Promise<void>) =>
+  send(async () => {
+    useFlowStore.setState({ isBuilding: true });
+    try {
+      await work();
+    } finally {
+      useFlowStore.setState({ isBuilding: false });
+    }
+  });
+
+const FAKE_KEY = `sk-${"a1".repeat(12)}`; // pragma: allowlist secret
 
 describe("running the open flow with a message", () => {
   beforeEach(() => {
@@ -65,6 +78,32 @@ describe("running the open flow with a message", () => {
     await expect(run(fail)).resolves.toEqual({
       status: "failed",
       errors: ["Boom"],
+    });
+  });
+
+  it("does not pass off the last answer as this one when the run is blocked", async () => {
+    const result = await send(async () => {});
+    expect(result.status).toBe("did not start");
+    expect(JSON.stringify(result)).not.toContain("Hello!");
+  });
+
+  it("hides a key in the answer and in the errors", async () => {
+    useFlowStore.setState({
+      flowPool: {
+        out: [
+          { data: { results: { message: { text: `It is ${FAKE_KEY}` } } } },
+        ],
+      },
+    } as unknown as Parameters<typeof useFlowStore.setState>[0]);
+    await expect(run(async () => {})).resolves.toMatchObject({
+      output: "It is [hidden]",
+    });
+    const fail = async () =>
+      useFlowStore.setState({
+        buildInfo: { success: false, error: [`Bad key ${FAKE_KEY}`] },
+      });
+    await expect(run(fail)).resolves.toMatchObject({
+      errors: ["Bad key [hidden]"],
     });
   });
 });

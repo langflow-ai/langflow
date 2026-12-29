@@ -59,6 +59,7 @@ describe("VoiceSession", () => {
     sent = [];
     runner.waitsForRun = false;
     run.mockResolvedValue({ ok: true });
+    answerReview.mockResolvedValue({ clicked: true });
     state().reset();
     state().patch({ history: [] });
     session = new VoiceSession(runner as unknown as ToolRunner, jest.fn());
@@ -190,6 +191,36 @@ describe("VoiceSession", () => {
     openFlow = null;
   });
 
+  it.each([
+    { interrupted: true },
+    { error: "That control left the screen." },
+    { status: "waiting_for_review" },
+  ])("does not follow the person to another flow after %j", async (outcome) => {
+    openFlow = "a";
+    event("response.created");
+    openFlow = "b";
+    run.mockResolvedValueOnce(outcome);
+    call("click", "c1");
+    call("add_component", "c2");
+    await flush();
+    expect(run.mock.calls.at(-1)?.[3]).toBe("a");
+    openFlow = null;
+  });
+
+  it("follows a click whose page opened late", async () => {
+    openFlow = null;
+    event("response.created");
+    run.mockResolvedValue({ clicked: true });
+    call("click", "c1");
+    await flush();
+    openFlow = "b";
+    call("click", "c2");
+    call("add_component", "c3");
+    await flush();
+    expect(run.mock.calls.at(-1)?.[3]).toBe("b");
+    openFlow = null;
+  });
+
   it("ends in a tab nobody sees, even with talk around it", async () => {
     const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true);
     provider.onSpeaking(true);
@@ -210,6 +241,18 @@ describe("VoiceSession", () => {
     expect(results).toContain("failed in the browser");
     expect(results).not.toContain("boom");
   });
+
+  it.each(["null", "[]", "1"])(
+    "goes on after a call whose arguments are %s",
+    async (args) => {
+      event("response.created");
+      call("canvas", "c1", args);
+      call("list_flows", "c2");
+      await flush();
+      expect(JSON.stringify(sent)).toContain("must be a JSON object");
+      expect(run).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it("keeps the last turns, short, for the next conversation", async () => {
     for (let turn = 0; turn < 20; turn += 1) {

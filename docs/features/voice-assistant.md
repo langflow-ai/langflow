@@ -79,7 +79,7 @@ A hint next to the orb introduces the assistant when a voice model is on. Closin
 
 ### Confirmation
 
-- The server marks destructive tools and returns `409 review_required` until the call carries the approval. Removing or disconnecting a component is exempt only in the flow on the canvas, where the person can undo it.
+- The server marks destructive tools and returns `409 review_required` until the call carries the approval. One review shows at a time: a second request is refused until the person answers the first. Removing or disconnecting a component is exempt only in the flow on the canvas, where the person can undo it.
 - In the browser, a click on a control whose test ID or style is destructive also waits for approval.
 - The model can't approve on its own. An approval by voice counts only if the person started a new utterance after the confirmation appeared.
 

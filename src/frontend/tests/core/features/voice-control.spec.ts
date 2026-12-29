@@ -83,7 +83,7 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
   test("wakes on the phrase and runs what follows it", async ({ page }) => {
     const provider = await open(page);
     await expect(orb(page)).toBeVisible();
-    await page.waitForFunction(() => "sayToBrowser" in window);
+    await provider.listening();
     await provider.sayToBrowser("so we ship it on Monday");
     await page.waitForTimeout(300);
     expect(provider.sessions).toHaveLength(0);
@@ -106,8 +106,9 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     const show = page.getByTestId("voice-control-show");
     await expect(show).toBeVisible();
     await expect(orb(page)).toHaveCount(0);
-    await show.click();
+    await show.press("Enter");
     await expect(show).toHaveCount(0);
+    await expect(orb(page)).toBeFocused();
     await page.reload();
     await expect(orb(page)).toBeVisible();
   });
@@ -191,6 +192,13 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
       { name: "answer_review", args: { approve: true } },
     ]);
     expect(selfApproved.error).toContain("has not answered");
+    const other = { flow_id: await createFlow(page, `Other ${Date.now()}`) };
+    const [second] = await provider.callTools([
+      { name: "delete_flow", args: other },
+    ]);
+    expect(second.error).toContain("Another review");
+    await expect(page.getByTestId("voice-control-review")).toContainText(name);
+    await expect(page.getByTestId("voice-control-decline")).toBeFocused();
     await page.getByTestId("voice-control-decline").click();
     await expect(page.getByTestId("voice-control-review")).toHaveCount(0);
     expect((await page.request.get(FLOWS + flowId)).status()).toBe(200);

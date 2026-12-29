@@ -130,7 +130,7 @@ export function useVoiceControl() {
         return;
       }
       const { currentFlow } = useFlowStore.getState();
-      if (listener) next.holdInput(microphone);
+      if (listener || isHeld()) next.holdInput(microphone);
       await next.start(microphone, (offer, signal) =>
         createVoiceSession(
           offer,
@@ -174,7 +174,7 @@ export function useVoiceControl() {
   useWakeWord(!dismissed, status === "idle" && !held, wake, wakeUp);
 
   useEffect(() => {
-    if (status !== "live" || handingOver.current) return;
+    if (status === "idle" || handingOver.current) return;
     session.current?.setInput({ enabled: !held, silent: held });
   }, [status, held]);
 

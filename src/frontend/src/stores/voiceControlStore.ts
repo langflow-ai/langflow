@@ -69,6 +69,16 @@ const SESSION = {
   cursor: null,
 } satisfies Partial<VoiceControlState>;
 
+/** The choice still holds for this visit when the browser refuses to store it. */
+function remember(key: string, on: boolean): void {
+  try {
+    if (on) setLocalStorage(key, "true");
+    else removeLocalStorage(key);
+  } catch {
+    // Storage is full or blocked.
+  }
+}
+
 export const useVoiceControlStore = create<VoiceControlState>((set) => ({
   ...SESSION,
   history: [],
@@ -77,12 +87,11 @@ export const useVoiceControlStore = create<VoiceControlState>((set) => ({
   dictating: false,
   patch: (state) => set(state),
   setDismissed: (dismissed) => {
-    if (dismissed) setLocalStorage(DISMISSED_KEY, "true");
-    else removeLocalStorage(DISMISSED_KEY);
+    remember(DISMISSED_KEY, dismissed);
     set({ dismissed });
   },
   markDiscovered: () => {
-    setLocalStorage(DISCOVERED_KEY, "true");
+    remember(DISCOVERED_KEY, true);
     set({ discovered: true });
   },
   reset: (error = null) => set({ ...SESSION, error }),

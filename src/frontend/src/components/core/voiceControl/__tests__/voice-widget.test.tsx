@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { useUtilityStore } from "@/stores/utilityStore";
 import { useVoiceControlStore } from "@/stores/voiceControlStore";
+import { VoiceHeaderButton } from "../VoiceHeaderButton";
 import { VoiceWidget } from "../VoiceWidget";
 
 const start = jest.fn();
@@ -11,6 +13,8 @@ const answerReview = jest.fn();
 jest.mock("../use-voice-control", () => ({
   useVoiceControl: () => ({ start, end, answerReview, held: false }),
 }));
+
+jest.mock("../use-voice-available", () => ({ useVoiceAvailable: () => true }));
 
 const store = useVoiceControlStore.getState();
 const show = () =>
@@ -58,6 +62,70 @@ describe("VoiceWidget", () => {
     fireEvent.click(screen.getByTestId("voice-control-approve"));
     expect(answerReview).toHaveBeenCalledWith(true);
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("puts the keyboard on Cancel and gives it back after the answer", () => {
+    show();
+    const outside = document.body.appendChild(document.createElement("button"));
+    outside.focus();
+    const ask = (id: number) =>
+      act(() =>
+        store.patch({
+          status: "live",
+          review: { id, action: "delete flow", shownAt: 0 },
+        }),
+      );
+    ask(1);
+    expect(screen.getByTestId("voice-control-decline")).toHaveFocus();
+    act(() => store.patch({ review: null }));
+    expect(outside).toHaveFocus();
+
+    ask(2);
+    outside.remove();
+    act(() => store.patch({ review: null }));
+    expect(screen.getByTestId("voice-control-orb")).toHaveFocus();
+  });
+
+  it("draws each review anew, so a press never carries over", () => {
+    show();
+    const ask = (id: number) =>
+      act(() =>
+        store.patch({
+          status: "live",
+          review: { id, action: "delete flow", shownAt: 0 },
+        }),
+      );
+    ask(1);
+    const first = screen.getByTestId("voice-control-approve");
+    ask(2);
+    expect(screen.getByTestId("voice-control-approve")).not.toBe(first);
+  });
+
+  it("gives the keyboard to the orb it brings back", () => {
+    act(() => {
+      useUtilityStore.setState({ voiceControlEnabled: true });
+      store.setDismissed(true);
+    });
+    render(
+      <TooltipProvider>
+        <VoiceHeaderButton />
+        <VoiceWidget />
+      </TooltipProvider>,
+    );
+    fireEvent.click(screen.getByTestId("voice-control-show"), { detail: 0 });
+    expect(screen.getByTestId("voice-control-orb")).toHaveFocus();
+  });
+
+  it("hides even when the browser stores nothing", () => {
+    const full = jest
+      .spyOn(Storage.prototype, "setItem")
+      .mockImplementation(() => {
+        throw new DOMException("full", "QuotaExceededError");
+      });
+    show();
+    fireEvent.click(screen.getByTestId("voice-control-hide"));
+    expect(screen.queryByTestId("voice-control")).not.toBeInTheDocument();
+    full.mockRestore();
   });
 
   it("remembers that the person hid it", () => {

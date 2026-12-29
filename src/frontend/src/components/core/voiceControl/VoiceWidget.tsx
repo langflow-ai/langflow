@@ -9,6 +9,7 @@ import {
 } from "@/stores/voiceControlStore";
 import { cn } from "@/utils/utils";
 import { AssistantCursor } from "./AssistantCursor";
+import { ORB_ID } from "./orb-focus";
 import { useVoiceControl } from "./use-voice-control";
 import { useVoiceHint, VoiceHint } from "./VoiceHint";
 import { VoiceOrb } from "./VoiceOrb";
@@ -61,7 +62,8 @@ export function VoiceWidget() {
 
   // The panel leaves with the conversation; the keyboard stays in the widget.
   useEffect(() => {
-    if (asleep && panelHadFocus.current) orb.current?.focus();
+    const lost = document.activeElement === document.body;
+    if (asleep && panelHadFocus.current && lost) orb.current?.focus();
     panelHadFocus.current = false;
   }, [asleep]);
 
@@ -114,6 +116,7 @@ export function VoiceWidget() {
           <ShadTooltip content={orbLabel} side={hint ? "top" : "left"}>
             <button
               ref={orb}
+              id={ORB_ID}
               type="button"
               aria-label={orbLabel}
               aria-pressed={!asleep}

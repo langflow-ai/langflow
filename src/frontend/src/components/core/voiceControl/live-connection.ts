@@ -64,18 +64,24 @@ export class LiveConnection {
   ): Promise<void> {
     const started = this.waitForStart(signal);
     this.meters.push(measure(this.microphone, setLevel));
-    // Awaited below; without this, a failed exchange would leave it unhandled.
-    started.catch(() => {});
     for (const track of this.microphone.getAudioTracks()) {
       this.peer.addTrack(track, this.microphone);
     }
     this.peer.ontrack = ({ track }) => this.play(new MediaStream([track]));
+    // A slow server must not outlast the start limit with the microphone on.
+    await Promise.race([this.negotiate(exchange, signal), started]);
+    await started;
+  }
+
+  private async negotiate(
+    exchange: (offer: string) => Promise<string>,
+    signal: AbortSignal,
+  ): Promise<void> {
     await this.peer.setLocalDescription(await this.peer.createOffer());
     await this.gatherCandidates();
     const answer = await exchange(this.peer.localDescription?.sdp ?? "");
     signal.throwIfAborted();
     await this.peer.setRemoteDescription({ type: "answer", sdp: answer });
-    await started;
   }
 
   send(command: LiveCommand): void {

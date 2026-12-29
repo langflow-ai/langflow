@@ -55,6 +55,10 @@ const MOVED: ToolResult = {
   error:
     "The person opened another flow since they asked, so nothing was done. Ask which flow they mean.",
 };
+const REVIEW_OPEN: ToolResult = {
+  error:
+    "Another review is still on screen, so nothing was done. Get the person's answer to it first, then try this again.",
+};
 const KEPT_EDITS =
   "The change is saved, but the person edited the canvas meanwhile, so it is not shown. They must resolve the conflict.";
 
@@ -109,7 +113,7 @@ export class ToolRunner {
       case "click":
       case "type_text":
       case "scroll":
-        return this.actOnScreen(name, args);
+        return this.actOnScreen(name, args, signal);
       default:
         return this.runFlowTool(name, args, signal, askedOn);
     }
@@ -136,7 +140,8 @@ export class ToolRunner {
     action: string,
     run: (signal: AbortSignal) => Promise<ToolResult>,
   ): ToolResult {
-    this.dropReview();
+    // Replacing it would turn a click meant for the first question into a yes to the second.
+    if (this.pendingReview) return REVIEW_OPEN;
     this.pendingReview = {
       run,
       timer: setTimeout(() => this.dropReview(), REVIEW_LIMIT_MS),
@@ -190,7 +195,11 @@ export class ToolRunner {
     };
   }
 
-  private async actOnScreen(name: string, args: Args): Promise<ToolResult> {
+  private async actOnScreen(
+    name: string,
+    args: Args,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
     if (this.personTookOver) {
       this.personTookOver = false;
       return { interrupted: true, note: "The person is using the screen." };
@@ -205,6 +214,7 @@ export class ToolRunner {
     }
     if (!element) return { error: "A ref is required." };
     await this.pointAt(element);
+    signal.throwIfAborted();
     if (name === "click") {
       return isConsequential(element)
         ? this.askReview(nameOf(element), () => this.click(element))

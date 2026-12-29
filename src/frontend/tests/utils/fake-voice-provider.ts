@@ -16,6 +16,7 @@ type FakeProvider = {
 type FakeWindow = Window & {
   voiceProvider: FakeProvider;
   sayToBrowser: (transcript: string) => void;
+  isListening: () => boolean;
 };
 
 /**
@@ -93,6 +94,7 @@ export async function mockVoiceProvider(page: Page) {
       SpeechRecognition: FakeRecognition,
       webkitSpeechRecognition: FakeRecognition,
     });
+    fake.isListening = () => !!FakeRecognition.live?.onresult;
     fake.sayToBrowser = (transcript) =>
       FakeRecognition.live?.onresult?.({
         resultIndex: 0,
@@ -138,6 +140,10 @@ export async function mockVoiceProvider(page: Page) {
       send({ type: "session.input_transcript.delta", delta }),
     says: (delta: string) =>
       send({ type: "session.output_transcript.delta", delta }),
+    listening: () =>
+      page.waitForFunction(() =>
+        (window as unknown as FakeWindow).isListening(),
+      ),
     sayToBrowser: (transcript: string) =>
       page.evaluate(
         (text) => (window as unknown as FakeWindow).sayToBrowser(text),

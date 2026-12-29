@@ -127,10 +127,14 @@ async def open_session(variables: dict[str, str], session: dict[str, Any], sdp: 
         raise VoiceSessionError(_CODE_BY_STATUS.get(response.status_code, "refused"), httpx.codes.BAD_GATEWAY)
     try:
         body = response.json()
-        return {"session_id": body["session"]["id"], "sdp": body["transport"]["sdp"]}
+        answer = {"session_id": body["session"]["id"], "sdp": body["transport"]["sdp"]}
     except (ValueError, KeyError, TypeError) as exc:
         code = "refused"
         raise VoiceSessionError(code, httpx.codes.BAD_GATEWAY) from exc
+    if not all(isinstance(value, str) for value in answer.values()):
+        code = "refused"
+        raise VoiceSessionError(code, httpx.codes.BAD_GATEWAY)
+    return answer
 
 
 def _code(response: httpx.Response) -> str:

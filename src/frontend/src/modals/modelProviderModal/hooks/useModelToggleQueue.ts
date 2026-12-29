@@ -203,7 +203,13 @@ export const useModelToggleQueue = ({
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const { mutate: updateEnabledModels, mutateAsync: updateEnabledModelsAsync } =
-    useUpdateEnabledModels({ retry: 0 });
+    useUpdateEnabledModels({
+      retry: 0,
+      // Here and not per call: those callbacks are dropped when the modal closes first.
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
+      },
+    });
   const { refreshAllModelInputs } = useRefreshModelInputs();
   const providerScope = {
     flowId,
@@ -386,7 +392,6 @@ export const useModelToggleQueue = ({
           queryClient.invalidateQueries({
             queryKey: ["useGetEnabledModels"],
           });
-          queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
           queryClient.invalidateQueries({
             queryKey: ["useGetModelProviders"],
           });
@@ -448,7 +453,6 @@ export const useModelToggleQueue = ({
       // template options, but ``useGetEnabledModels`` consumers no longer
       // depend on the caller for cache freshness.
       queryClient.invalidateQueries({ queryKey: ["useGetEnabledModels"] });
-      queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
       queryClient.invalidateQueries({ queryKey: ["useGetModelProviders"] });
     } catch (error: unknown) {
       rollbackToggleBatch(togglesToSend, previousData, queryKey, error);

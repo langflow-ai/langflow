@@ -158,8 +158,11 @@ async def test_the_assistant_is_ready_only_after_the_user_turns_a_voice_model_on
 
 
 @pytest.mark.usefixtures("voice_on")
-async def test_a_key_without_access_cannot_turn_the_voice_model_on(client: AsyncClient, logged_in_headers, openai):
-    openai.model_status = 404
+@pytest.mark.parametrize("model_status", [302, 404])
+async def test_a_key_without_access_cannot_turn_the_voice_model_on(
+    client: AsyncClient, logged_in_headers, openai, model_status
+):
+    openai.model_status = model_status
     response = await _switch(client, logged_in_headers, enabled=True)
     assert response.status_code == status.HTTP_400_BAD_REQUEST
     assert VOICE_MODEL in response.json()["detail"]
@@ -213,10 +216,19 @@ async def test_a_refused_session_says_why_without_the_provider_body(
 
 
 @pytest.mark.usefixtures("voice_on")
-async def test_a_malformed_provider_answer_is_a_refusal(client: AsyncClient, logged_in_headers, openai):
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"session": {}},
+        {"session": {"id": None}, "transport": {"sdp": "answer"}},
+        {**SESSION_ANSWER, "transport": {"sdp": []}},
+    ],
+)
+async def test_a_malformed_provider_answer_is_a_refusal(client: AsyncClient, logged_in_headers, openai, answer):
     await _switch(client, logged_in_headers, enabled=True)
-    openai.session_body = {"session": {}}
+    openai.session_body = answer
     response = await _start(client, logged_in_headers)
+    assert response.status_code == status.HTTP_502_BAD_GATEWAY
     assert response.json()["detail"] == {"code": "refused"}
 
 
@@ -266,6 +278,23 @@ async def test_flow_tools_act_with_the_callers_own_access(client: AsyncClient, l
     assert (added.json()["changed"], added.json()["flow_id"]) == (True, flow_id)
     flow = await client.get(f"api/v1/flows/{flow_id}", headers=logged_in_headers)
     assert [node["data"]["type"] for node in flow.json()["data"]["nodes"]] == ["ChatInput"]
+
+
+@pytest.mark.usefixtures("voice_on", "loopback")
+async def test_a_new_flow_is_the_one_to_open(client: AsyncClient, logged_in_headers):
+    long = "x" * (voice_control.MAX_RESULT_CHARS + 1)
+    created = (
+        await _tool(client, logged_in_headers, "create_flow", arguments={"name": "Source", "description": long})
+    ).json()
+    assert "[cut:" in created["result"]
+    source = created["flow_id"]
+    assert (await client.get(f"api/v1/flows/{source}", headers=logged_in_headers)).json()["name"] == "Source"
+
+    copied = (await _tool(client, logged_in_headers, "duplicate_flow", open_flow_id=source)).json()
+    assert copied["is_error"] is False, copied
+    assert copied["flow_id"] not in {source, None}
+    copy = await client.get(f"api/v1/flows/{copied['flow_id']}", headers=logged_in_headers)
+    assert copy.json()["name"].startswith("Source")
 
 
 @pytest.mark.usefixtures("voice_on", "loopback")

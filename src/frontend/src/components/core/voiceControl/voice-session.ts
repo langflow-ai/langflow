@@ -33,6 +33,10 @@ const MAY_MOVE = new Set([
   "duplicate_flow",
 ]);
 
+/** Whether the tool did its work, rather than fail, yield, or wait for a yes. */
+const acted = (result: ToolResult) =>
+  !["error", "interrupted", "stopped", "status"].some((key) => key in result);
+
 type Work = {
   pending: number;
   called: boolean;
@@ -342,6 +346,9 @@ export class VoiceSession {
     } catch {
       return { error: "The arguments are not valid JSON." };
     }
+    if (typeof args !== "object" || args === null || Array.isArray(args)) {
+      return { error: "The arguments must be a JSON object." };
+    }
     if (call.name === "answer_review") {
       const { review } = useVoiceControlStore.getState();
       // The model may not answer for the person: they must have spoken since the review appeared.
@@ -351,14 +358,14 @@ export class VoiceSession {
       const answered = await this.attempt(() =>
         this.runner.answerReview(args.approve === true, this.tools.signal),
       );
-      this.follow(key, call.name, work);
+      if (acted(answered)) this.follow(key, call.name, work);
       return answered;
     }
     patch({ working: true, activity: activityKey(call.name, args) });
     const result = await this.attempt(() =>
       this.runner.run(call.name, args, this.tools.signal, work.askedOn),
     );
-    this.follow(key, call.name, work);
+    if (acted(result)) this.follow(key, call.name, work);
     return result;
   }
 

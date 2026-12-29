@@ -69,6 +69,6 @@ def validate_voice_model_key(provider: str, variables: dict[str, str], model_nam
     if response.status_code == httpx.codes.UNAUTHORIZED:
         msg = f"{provider} refused the API key."
         raise ValueError(msg)
-    if response.is_error:
+    if not response.is_success:
         msg = f"This {provider} API key has no access to {model_name}."
         raise ValueError(msg)

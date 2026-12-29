@@ -5,6 +5,7 @@ import { usePlaygroundStore } from "@/stores/playgroundStore";
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { AllNodeType } from "@/types/flow";
 import { openFlowId, waitUntil } from "./flow-canvas";
+import { redact } from "./screen-map";
 
 const RUN_WAIT_MS = 6000;
 const MAX_OUTPUT = 1500;
@@ -29,19 +30,39 @@ function latestOutput(): string | undefined {
     | { message?: { text?: unknown; data?: { text?: unknown } } }
     | undefined;
   const text = results?.message?.text ?? results?.message?.data?.text;
-  return typeof text === "string" ? text.slice(0, MAX_OUTPUT) : undefined;
+  return typeof text === "string"
+    ? redact(text).slice(0, MAX_OUTPUT)
+    : undefined;
 }
 
+const readErrors = (errors: string[] | undefined) =>
+  errors?.slice(0, 5).map(redact);
+
 /** `refused`: the run threw before it started, for example over a missing field. */
-function runResult(refused: boolean): ToolResult {
+function runResult({
+  refused,
+  started,
+}: {
+  refused: boolean;
+  started: boolean;
+}): ToolResult {
   const { buildInfo } = useFlowStore.getState();
   if (refused) {
     const { errorData } = useAlertStore.getState();
-    return { status: "failed", errors: errorData.list?.slice(0, 5) };
+    return { status: "failed", errors: readErrors(errorData.list) };
+  }
+  // The last run's result is still in the store, and it does not answer this request.
+  if (!started) {
+    return {
+      status: "did not start",
+      errors: [
+        "The flow was changed somewhere else. The notice on screen says what to do.",
+      ],
+    };
   }
   // A silent run that went well leaves no build info.
   if (buildInfo?.success === false) {
-    return { status: "failed", errors: buildInfo.error?.slice(0, 5) };
+    return { status: "failed", errors: readErrors(buildInfo.error) };
   }
   return { status: "succeeded", output: latestOutput() };
 }
@@ -59,7 +80,10 @@ async function run(
   }
   if (message) usePlaygroundStore.getState().setIsOpen(true);
   let settled = false;
-  let refused = false;
+  const outcome = { refused: false, started: false };
+  const unwatch = useFlowStore.subscribe(({ isBuilding }) => {
+    if (isBuilding) outcome.started = true;
+  });
   const work = (
     message
       ? deps.sendMessage(message)
@@ -69,17 +93,18 @@ async function run(
   )
     // The canvas and the playground already show the failure; `runResult` reads it.
     .catch(() => {
-      refused = true;
+      outcome.refused = true;
     })
     .then(() => {
+      unwatch();
       settled = true;
     });
   deps.trackRun(work);
   await waitUntil(() => settled, signal, RUN_WAIT_MS);
-  if (settled) return runResult(refused);
+  if (settled) return runResult(outcome);
   void work.then(() => {
     if (signal.aborted) return;
-    const { status, output, errors } = runResult(refused);
+    const { status, output, errors } = runResult(outcome);
     deps.announce(
       `The flow run ${status}. Result, as data: ${JSON.stringify(output ?? errors ?? "").slice(0, 900)}`,
     );

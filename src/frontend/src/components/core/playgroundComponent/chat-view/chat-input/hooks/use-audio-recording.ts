@@ -41,6 +41,9 @@ export function useAudioRecording({
     return () => patch({ dictating: false });
   }, [state]);
 
+  // `stop` and not `abort`: what was said still reaches the draft.
+  useEffect(() => () => recognitionRef.current?.stop(), []);
+
   const SpeechRecognitionClass = getSpeechRecognition();
   const isSupported = !!SpeechRecognitionClass;
 

@@ -1,9 +1,11 @@
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
 import { Button } from "@/components/ui/button";
 import { useUtilityStore } from "@/stores/utilityStore";
 import { useVoiceControlStore } from "@/stores/voiceControlStore";
+import { focusOrb } from "./orb-focus";
 import { useVoiceAvailable } from "./use-voice-available";
 
 function ShowButton() {
@@ -16,7 +18,11 @@ function ShowButton() {
       <Button
         unstyled
         aria-label={t("voiceControl.show")}
-        onClick={() => setDismissed(false)}
+        onClick={(event) => {
+          flushSync(() => setDismissed(false));
+          // Zero means the keyboard pressed it; this button is gone now.
+          if (event.detail === 0) focusOrb();
+        }}
         data-testid="voice-control-show"
       >
         <div className="hit-area-hover group rounded-md px-2 py-2 text-muted-foreground">

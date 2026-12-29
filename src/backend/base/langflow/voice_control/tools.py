@@ -52,6 +52,9 @@ ACTS_ON_FLOW = FLOW_TOOLS - {
     "list_models",
 }
 
+# Their result names the flow they made, which is the one to open next.
+CREATES_FLOW = frozenset({"create_flow", "create_flow_from_spec", "use_starter_project", "duplicate_flow"})
+
 # Destructive to the MCP toolkit, which has no undo; on the canvas the person can undo them.
 _UNDOABLE = frozenset({"remove_component", "disconnect_components"})
 
