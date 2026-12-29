@@ -1,6 +1,7 @@
 use super::flow_string::{FlowString, INLINE};
 use ahash::RandomState as State;
 use hashbrown::HashSet;
+
 /// re-use string allocations
 #[derive(Debug, Default)]
 pub struct Interner {

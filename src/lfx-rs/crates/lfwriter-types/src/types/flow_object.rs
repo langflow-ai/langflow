@@ -19,18 +19,18 @@
 //! Concretely, the server could be
 //! checkpointing the flow at revision N
 //! (serialize the flow object and store
-//! the payload in the database as revision N).
+//! the payload in the database as "revision N").
 //! At the same time, the engine could
 //! be writing new updates (e.g., revisions N+1 to N+5)
 //! to the same in-memory flow object.
 //! Using Arc allows the checkpointer
 //! to create an Arc clone of the in-memory
-//! flow object under a lock, which lets
-//! it safely serialize the flow outside
-//! of the lock - the ref-counts
-//! let the writing thread know
-//! to copy the allocations
-//! it is trying to modify.
+//! flow object under a lock. This allows
+//! it to safely serialize the flow (which
+//! is slower than cloning) outside the lock
+//! because the ref-counts let the
+//! writing thread know to copy
+//! the allocations it is trying to modify.
 
 use super::{FlowString, FlowValue};
 use ahash::RandomState as State;
@@ -373,6 +373,8 @@ impl PartialEq for FlowObject {
             || (self.len() == other.len() && self.iter().eq(other.iter()))
     }
 }
+
+impl Eq for FlowObject {}
 
 impl IntoIterator for FlowObject {
     type Item = (FlowString, FlowValue);

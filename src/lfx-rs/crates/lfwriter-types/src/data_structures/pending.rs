@@ -6,10 +6,9 @@ use std::convert::Infallible;
 use super::ordered::OrderedMap;
 use crate::types::FlowString;
 
-/// When `GraphState` commits or discards a batch of node and edge
-/// operations, it clears the pending maps. Release their storage
-/// if their capacity exceeds this many entries.
-const PENDING_MAP_MAX_CAPACITY: usize = 256;
+/// Reuse storage for up to this many
+/// entries in [`PendingMap::pending`].
+const MAX_RETAINED_CAPACITY: usize = 256;
 
 /// A map that stages every
 /// write to its base values.
@@ -243,11 +242,11 @@ impl<V, C> PendingMap<V, C> {
             }
         }
         self.base.clear_garbage();
-        self.shrink_large_pending();
+        self.shrink_pending();
     }
 
-    fn shrink_large_pending(&mut self) {
-        if self.pending.capacity() > PENDING_MAP_MAX_CAPACITY {
+    fn shrink_pending(&mut self) {
+        if self.pending.capacity() > MAX_RETAINED_CAPACITY {
             self.pending.shrink_to_fit();
         }
     }
@@ -255,7 +254,7 @@ impl<V, C> PendingMap<V, C> {
     /// Drop the batch's changes.
     pub fn drop_pending(&mut self) {
         self.pending.clear();
-        self.shrink_large_pending();
+        self.shrink_pending();
     }
 }
 
@@ -395,13 +394,13 @@ mod tests {
     #[test]
     fn large_batch_maps_are_not_retained_after_success_or_rollback() {
         let mut layer = PendingMap::default();
-        for i in 0..=PENDING_MAP_MAX_CAPACITY {
+        for i in 0..=MAX_RETAINED_CAPACITY {
             layer.insert(i.to_string(), Arc::new(()));
         }
         layer.commit();
         assert_eq!(layer.pending.capacity(), 0);
-        assert_eq!(layer.base.len(), PENDING_MAP_MAX_CAPACITY + 1);
-        for i in 0..=PENDING_MAP_MAX_CAPACITY {
+        assert_eq!(layer.base.len(), MAX_RETAINED_CAPACITY + 1);
+        for i in 0..=MAX_RETAINED_CAPACITY {
             layer.delete(&i.to_string());
         }
         layer.commit();
@@ -410,7 +409,7 @@ mod tests {
         let payload = Arc::new(());
         let weak = Arc::downgrade(&payload);
         layer.insert("refused", payload);
-        for i in 0..=PENDING_MAP_MAX_CAPACITY {
+        for i in 0..=MAX_RETAINED_CAPACITY {
             layer.insert(i.to_string(), Arc::new(()));
         }
         layer.drop_pending();
