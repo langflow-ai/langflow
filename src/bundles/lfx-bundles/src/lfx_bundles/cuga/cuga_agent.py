@@ -578,11 +578,10 @@ class CugaComponent(ToolCallingAgentComponent):
             session_id=str(self.graph.session_id),
             flow_id=getattr(self.graph, "flow_id", None),
             n_messages=self.n_messages,
+            exclude_message_id=getattr(self.input_value, "id", None),
         )
         logger.debug(f"[CUGA] Retrieved {len(messages)} messages from memory")
-        return [
-            message for message in messages if getattr(message, "id", None) != getattr(self.input_value, "id", None)
-        ]
+        return messages
 
     async def get_llm(self):
         """Get language model for the Cuga agent.
