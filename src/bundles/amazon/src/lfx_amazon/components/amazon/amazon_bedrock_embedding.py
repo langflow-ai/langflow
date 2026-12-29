@@ -4,6 +4,8 @@ from lfx.field_typing import Embeddings
 from lfx.inputs.inputs import SecretStrInput
 from lfx.io import DropdownInput, MessageTextInput, Output
 
+from lfx_amazon.credentials import check_bedrock_destination
+
 
 class AmazonBedrockEmbeddingsComponent(LCModelComponent):
     display_name: str = "Amazon Bedrock Embeddings"
@@ -72,6 +74,13 @@ class AmazonBedrockEmbeddingsComponent(LCModelComponent):
     ]
 
     def build_embeddings(self) -> Embeddings:
+        check_bedrock_destination(
+            self.endpoint_url,
+            self.region_name,
+            self.aws_access_key_id,
+            self.aws_secret_access_key,
+            self.aws_session_token,
+        )
         try:
             from langchain_aws import BedrockEmbeddings
         except ImportError as e:

@@ -13,6 +13,7 @@ import httpx
 import validators
 
 from lfx.base.curl.parse import parse_context
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, is_env_sourced_credential
 from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import TabInput
 from lfx.io import (
@@ -593,6 +594,8 @@ class APIRequestComponent(Component):
         headers = {k: unwrap_secret_value(v) for k, v in self._process_headers(headers).items() if v is not None}
         body = {k: unwrap_secret_value(v) for k, v in self._process_body(body).items()}
         url = self.add_query_params(url, query_params)
+        for value in headers.values():
+            ensure_credential_endpoint_allowed(value, url)
 
         # ============================================================================
         # Execute the request (re-validating any redirects when SSRF protection is on)
@@ -715,7 +718,9 @@ class APIRequestComponent(Component):
             return headers
         # Any credential-named header, not only Authorization: a header bound to a variable
         # carries the real value, and ``X-API-Key`` is as much the caller's secret.
-        return {k: v for k, v in headers.items() if not is_credential_header_name(k)}
+        return {
+            k: v for k, v in headers.items() if not is_credential_header_name(k) and not is_env_sourced_credential(v)
+        }
 
     async def _follow_redirects_with_validation(
         self,

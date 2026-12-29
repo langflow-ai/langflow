@@ -4,6 +4,8 @@ from lfx.field_typing import LanguageModel
 from lfx.inputs.inputs import MessageTextInput, SecretStrInput
 from lfx.io import DictInput, DropdownInput
 
+from lfx_amazon.credentials import check_bedrock_destination
+
 
 class AmazonBedrockComponent(LCModelComponent):
     display_name: str = "Amazon Bedrock"
@@ -83,6 +85,13 @@ class AmazonBedrockComponent(LCModelComponent):
     ]
 
     def build_model(self) -> LanguageModel:  # type: ignore[type-var]
+        check_bedrock_destination(
+            self.endpoint_url,
+            self.region_name,
+            self.aws_access_key_id,
+            self.aws_secret_access_key,
+            self.aws_session_token,
+        )
         try:
             from langchain_aws import ChatBedrock
         except ImportError as e:

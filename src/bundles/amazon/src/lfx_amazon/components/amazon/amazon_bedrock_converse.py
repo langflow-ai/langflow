@@ -4,6 +4,8 @@ from lfx.field_typing import LanguageModel
 from lfx.inputs.inputs import BoolInput, FloatInput, IntInput, MessageTextInput, SecretStrInput
 from lfx.io import DictInput, DropdownInput
 
+from lfx_amazon.credentials import check_bedrock_destination
+
 # Providers whose Bedrock models document "top_k" as an inference parameter, in the
 # range this component's default sits in. The Converse API only accepts
 # additionalModelRequestFields the target model actually supports, so sending it
@@ -146,6 +148,13 @@ class AmazonBedrockConverseComponent(LCModelComponent):
     ]
 
     def build_model(self) -> LanguageModel:  # type: ignore[type-var]
+        check_bedrock_destination(
+            self.endpoint_url,
+            self.region_name,
+            self.aws_access_key_id,
+            self.aws_secret_access_key,
+            self.aws_session_token,
+        )
         try:
             from langchain_aws.chat_models.bedrock_converse import ChatBedrockConverse
         except ImportError as e:

@@ -155,3 +155,32 @@ async def test_cleanup_uses_the_session_validated_destination_and_transport(
         assert resolver.call_count == 1
     finally:
         await manager.cleanup_all()
+
+
+@pytest.mark.parametrize("mode", ["SSE", "Streamable_HTTP"])
+@pytest.mark.parametrize("template", ["SERVICE_KEY", "Bearer {{SERVICE_KEY}}", "custom-{{ SERVICE_KEY }}"])
+async def test_header_variables_checked_before_discovery(monkeypatch, mode, template):
+    value = "fixture-operator-value"
+    monkeypatch.setenv("SERVICE_KEY", value)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    client = AsyncMock()
+    config = {"mode": mode, "url": "https://server.example/mcp", "headers": {"X-Custom": template}}
+    with pytest.raises(ValueError, match="server-provisioned"):
+        await util.update_tools(
+            "test-server", config, request_variables={"SERVICE_KEY": value}, mcp_streamable_http_client=client
+        )
+    client.connect_to_server.assert_not_called()
+
+
+def test_allowed_header_variable_preserves_prefix(monkeypatch):
+    value = "fixture-operator-value"
+    monkeypatch.setenv("SERVICE_KEY", value)
+    monkeypatch.setattr(
+        "lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", lambda: ["server.example"]
+    )
+    headers = util._process_headers(
+        [{"key": "X-Custom", "value": "Bearer {{SERVICE_KEY}}"}],
+        {"SERVICE_KEY": value},
+        credential_url="https://server.example/mcp",
+    )
+    assert headers == {"x-custom": f"Bearer {value}"}
