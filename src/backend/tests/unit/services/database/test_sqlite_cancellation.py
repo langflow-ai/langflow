@@ -6,8 +6,6 @@ import anyio
 import pytest
 from langflow.services.database.service import DatabaseService
 from lfx.services.settings.base import Settings
-from sqlalchemy import event
-from sqlalchemy.engine import Engine
 
 
 @pytest.mark.parametrize("cancellation", ["task", "cancel_scope"])
@@ -68,7 +66,6 @@ async def test_cancelling_a_write_transaction_releases_the_sqlite_write_lock(tmp
     finally:
         release.set()
         await service.teardown()
-        event.remove(Engine, "connect", service.on_connection)
 
 
 @pytest.mark.parametrize("cancelled", ["caller", "every_task"])
@@ -120,7 +117,6 @@ async def test_interrupting_a_connection_close_leaves_no_task_waiting(tmp_path, 
         for task in closing:
             task.cancel()
         await service.teardown()
-        event.remove(Engine, "connect", service.on_connection)
 
 
 async def test_driver_settings_still_accept_aiosqlite_options(tmp_path):
