@@ -66,8 +66,11 @@ These connections never convert:
   and the conversion.
 - A connection that converts has a badge. Hover over the connection or select
   the badge to see the conversion.
+- Components cover the badge, as they cover the connection. Move the component to
+  reveal it.
 - The explanation opens by itself after a conversion is created, until the user
-  selects **Got it**. The browser remembers that choice.
+  selects **Got it**. The browser remembers that choice. If a component covers the
+  badge, the explanation waits until the badge is revealed.
 - **Insert Type Convert component** replaces the connection with the component,
   wired inline. Nodes to the right move if there isn't enough room.
 - **Auto-convert types**, in the canvas zoom menu, controls whether new

@@ -19,24 +19,15 @@ import {
   TYPE_CONVERT_COMPONENT,
 } from "@/utils/insert-type-convert";
 import { nodeColorsName } from "@/utils/styleUtils";
-import { cn } from "@/utils/utils";
 
-const BADGE_RADIUS = 14;
-/** The toolbar above a selected node: `-top-12`, `h-10`, and centered. */
-const TOOLBAR = { top: -48, bottom: -8, maxWidth: 320 };
-
-/** Whether a badge centered at x, y touches the toolbar of a selected node. */
-function isOverToolbar(nodes: AllNodeType[], x: number, y: number): boolean {
+/** Whether a card hides the point x, y. An unselected note paints below the edges. */
+function isCovered(nodes: AllNodeType[], x: number, y: number): boolean {
   return nodes.some((node) => {
-    if (!node.selected) return false;
-    const fromCenter =
-      x - (node.position.x + (node.measured?.width ?? TOOLBAR.maxWidth) / 2);
-    const fromTop = y - node.position.y;
-    return (
-      Math.abs(fromCenter) < TOOLBAR.maxWidth / 2 + BADGE_RADIUS &&
-      fromTop > TOOLBAR.top - BADGE_RADIUS &&
-      fromTop < TOOLBAR.bottom + BADGE_RADIUS
-    );
+    if (node.type === "noteNode" && !node.selected) return false;
+    const { width = 0, height = 0 } = node.measured ?? {};
+    const left = x - node.position.x;
+    const top = y - node.position.y;
+    return left > 0 && left < width && top > 0 && top < height;
   });
 }
 
@@ -75,13 +66,19 @@ export default function AutoConvertBadge({
   const [isPinned, setIsPinned] = useState(false);
 
   const introSeen = useAutoConvertStore((state) => state.introSeen);
-  const isIntro = useAutoConvertStore((state) => state.introEdgeId === edgeId);
+  const isIntroEdge = useAutoConvertStore(
+    (state) => state.introEdgeId === edgeId,
+  );
+  // The explanation waits while a card hides the badge, or is being moved.
+  const canShowIntro = useFlowStore(
+    (state) =>
+      !state.nodes.some((node) => node.dragging) &&
+      !isCovered(state.nodes, x, y),
+  );
+  const isIntro = isIntroEdge && canShowIntro;
   const markIntroSeen = useAutoConvertStore((state) => state.markIntroSeen);
   const setIntroEdgeId = useAutoConvertStore((state) => state.setIntroEdgeId);
 
-  const isBehindToolbar = useFlowStore((state) =>
-    isOverToolbar(state.nodes, x, y),
-  );
   const flowId = useFlowStore((state) => state.currentFlow?.id);
   const isFlowLocked = useFlowStore((state) => state.currentFlow?.locked);
   const isPermissionReadOnly = useIsFlowReadOnly(flowId);
@@ -93,7 +90,7 @@ export default function AutoConvertBadge({
   const close = () => {
     setIsPinned(false);
     onHoverChange(false);
-    if (isIntro) setIntroEdgeId(null);
+    if (isIntroEdge) setIntroEdgeId(null);
   };
 
   const handleGotIt = () => {
@@ -125,11 +122,7 @@ export default function AutoConvertBadge({
             aria-haspopup="dialog"
             aria-expanded={isPinned || isIntro || isHovered}
             data-testid="auto-convert-badge"
-            className={cn(
-              "nodrag nopan pointer-events-auto absolute flex h-7 w-7 items-center justify-center rounded-full border border-border bg-muted text-foreground hover:bg-accent",
-              // React Flow puts a selected node, and the toolbar inside it, at 1000.
-              isBehindToolbar ? "z-[999]" : "z-[1001]",
-            )}
+            className="nodrag nopan pointer-events-auto absolute flex h-7 w-7 items-center justify-center rounded-full border border-border bg-muted text-foreground hover:bg-accent"
             style={{
               transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`,
             }}

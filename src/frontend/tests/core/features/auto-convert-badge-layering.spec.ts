@@ -103,37 +103,56 @@ const selectParser = (page: Page) =>
     .getByTestId("title-Parser")
     .click();
 
+const moveParser = async (page: Page, x: number, y: number) => {
+  const title = (await page
+    .locator(`.react-flow__node[data-id="${PARSER}"]`)
+    .getByTestId("title-Parser")
+    .boundingBox())!;
+  const start = { x: title.x + title.width + 40, y: title.y + 5 };
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + x, start.y + y, { steps: 10 });
+  await page.mouse.up();
+};
+
 test(
-  "the conversion badge paints above a component but below its open menu",
+  "a component hides the conversion badge until it is moved away",
   { tag: ["@release", "@components"] },
   async ({ page }) => {
     await awaitBootstrapTest(page, { skipModal: true });
-    await openFlow(page, { x: 300, y: -244 });
-    expect(await isBadgePainted(page)).toBe(true);
+    await openFlow(page, { x: 200, y: -244 });
+    expect(await isBadgePainted(page)).toBe(false);
 
     await selectParser(page);
     await expect(page.getByTestId("more-options-modal")).toBeVisible();
-    expect(await isBadgePainted(page)).toBe(true);
+    expect(await isBadgePainted(page)).toBe(false);
 
-    await page.getByTestId("more-options-modal").click();
-    await expect(page.getByRole("listbox")).toBeVisible();
-    await expect.poll(() => isBadgePainted(page)).toBe(false);
-
-    await page.keyboard.press("Escape");
+    await moveParser(page, -350, 100);
     await expect.poll(() => isBadgePainted(page)).toBe(true);
+    await page.getByTestId("auto-convert-badge").click();
+    await expect(page.getByTestId("auto-convert-popover")).toBeVisible();
   },
 );
 
 test(
-  "the conversion badge paints below the toolbar of a selected component",
+  "a component's toolbar and menu paint above the conversion badge",
   { tag: ["@release", "@components"] },
   async ({ page }) => {
     await awaitBootstrapTest(page, { skipModal: true });
+
+    // Above Parser, where its toolbar opens.
     await openFlow(page, { x: 0, y: -420 });
     expect(await isBadgePainted(page)).toBe(true);
-
     await selectParser(page);
     await expect(page.getByTestId("more-options-modal")).toBeVisible();
+    await expect.poll(() => isBadgePainted(page)).toBe(false);
+
+    // Right of Parser, where its menu opens.
+    await openFlow(page, { x: 480, y: -244 });
+    await selectParser(page);
+    expect(await isBadgePainted(page)).toBe(true);
+    await page.getByTestId("more-options-modal").click();
+    await expect(page.getByRole("listbox")).toBeVisible();
     await expect.poll(() => isBadgePainted(page)).toBe(false);
   },
 );

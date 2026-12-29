@@ -188,13 +188,6 @@ textarea[class^="ag-"] {
   z-index: 1001 !important;
 }
 
-/* Some menus and dropdowns render inside their node, so they can't paint above
-   anything the node itself is below. While one is open, its node paints above the
-   automatic conversion badges (1001, see AutoConvertBadge). */
-.react-flow__node:has([data-radix-popper-content-wrapper]) {
-  z-index: 1002 !important;
-}
-
 /* WCAG 2.4.7 — nodes and edges are tab stops, but React Flow's own stylesheet
    clears their outline (.react-flow__node.selectable:focus-visible and
    .react-flow__edge:focus-visible in @xyflow/react/dist/style.css), which also
