@@ -37,7 +37,6 @@ from langflow.api.utils import (
     cascade_delete_flow,
     validate_is_component,
 )
-from langflow.api.utils.core import strip_secret_field_values
 from langflow.api.utils.flow_utils import begin_flow_deletion_transaction
 from langflow.api.utils.mcp.flow_secrets import (
     MCPSecretTarget,
@@ -132,6 +131,7 @@ from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deletion_hooks import VIA_REQUEST
 from langflow.services.deps import get_catalog_policy_service, get_settings_service, get_storage_service
 from langflow.services.storage.service import StorageService
+from langflow.utils.flow_secrets import strip_public_flow_values, strip_secret_field_values
 from langflow.utils.i18n import translate_flow_notes, translate_starter_flows
 
 # Re-export helpers so existing ``from langflow.api.v1.flows import ...`` still works.
@@ -699,7 +699,7 @@ async def read_public_flow(
         session=session,
     )
     flow_read = PublicFlowRead.model_validate(flow, from_attributes=True, update={"public_access": capabilities})
-    flow_read.data = strip_secret_field_values(flow_read.data)
+    flow_read.data = strip_public_flow_values(flow_read.data)
     return flow_read
 
 
