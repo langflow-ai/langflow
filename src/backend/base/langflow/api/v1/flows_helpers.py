@@ -205,21 +205,24 @@ def _ensure_api_flow_update_allowed(
         raise HTTPException(status_code=423, detail=str(exc)) from exc
 
 
-async def _verify_fs_path(path: str | None, user_id: UUID, storage_service: StorageService) -> None:
-    """Verify and prepare the filesystem path for flow storage."""
+def _verify_fs_path(path: str | None, user_id: UUID, storage_service: StorageService) -> None:
+    """Validate without creating files that could outlive a rejected request."""
     if path is not None:
-        # Empty strings should be rejected (None is allowed, empty string is not)
-        if path == "":
-            raise HTTPException(status_code=400, detail="fs_path cannot be empty")
-        safe_path = _get_safe_flow_path(path, user_id, storage_service)
-        await safe_path.parent.mkdir(parents=True, exist_ok=True)
-        if not await safe_path.exists():
-            await safe_path.touch()
+        _get_safe_flow_path(path, user_id, storage_service)
 
 
-async def _save_flow_to_fs(flow: Flow, user_id: UUID, storage_service: StorageService) -> None:
-    """Save flow data to the filesystem at the validated path."""
+async def _save_flow_to_fs(
+    flow: Flow,
+    user_id: UUID,
+    storage_service: StorageService,
+    *,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
+) -> None:
+    """Save under the owner's ID, or queue the write until the upload passes validation."""
     if not flow.fs_path:
+        return
+    if pending_writes is not None:
+        pending_writes.append((flow, user_id))
         return
 
     try:
@@ -515,6 +518,7 @@ async def _new_flow(
     widen_for_authz: bool = False,
     propagate_unhandled_errors: bool = False,
     save_to_fs: bool = True,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
     reconcile_triggers: bool = True,
     update_webhook: bool = False,
 ):
@@ -534,6 +538,7 @@ async def _new_flow(
         widen_for_authz: Preserve a cross-user destination that the route already authorized.
         propagate_unhandled_errors: Let the caller own retry and sanitization of unexpected failures.
         save_to_fs: Write flow JSON to the owner-scoped filesystem after saving.
+        pending_writes: Collect owner-scoped file writes for a multi-flow upload.
         reconcile_triggers: Reconcile trigger rows after saving the flow.
         update_webhook: Recompute the webhook flag from the saved flow data.
     """
@@ -552,7 +557,7 @@ async def _new_flow(
             widen_for_authz=widen_for_authz,
         )
 
-        await _verify_fs_path(flow.fs_path, owner_id, storage_service)
+        _verify_fs_path(flow.fs_path, owner_id, storage_service)
 
         if validate_folder and flow.folder_id is not None:
             folder = await _get_flow_destination_folder(
@@ -617,7 +622,7 @@ async def _new_flow(
                 flow_data=db_flow.data,
             )
         if save_to_fs:
-            await _save_flow_to_fs(db_flow, owner_id, storage_service)
+            await _save_flow_to_fs(db_flow, owner_id, storage_service, pending_writes=pending_writes)
 
         return FlowRead.model_validate(db_flow, from_attributes=True)
     except ValidationError as exc:
@@ -685,6 +690,7 @@ async def _update_existing_flow(
     current_user: User,
     storage_service: StorageService,
     save_to_fs: bool = True,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
     reconcile_triggers: bool = True,
     preserve_explicit_nulls: bool = False,
     locked_flow_persisted_values: Mapping[str, Any] | None = None,
@@ -758,7 +764,7 @@ async def _update_existing_flow(
     # Path safety is scoped to the *owner* — fs_path lives under the owner's
     # storage namespace, so we must not authorize it against the actor's.
     if flow.fs_path is not None:
-        await _verify_fs_path(flow.fs_path, owner_user_id, storage_service)
+        _verify_fs_path(flow.fs_path, owner_user_id, storage_service)
 
     # Validate folder_id if provided — scoped to the owner so a non-owner
     # cannot land the flow in their own default folder via this code path.
@@ -880,7 +886,7 @@ async def _update_existing_flow(
         )
     if save_to_fs:
         # Writes happen under the owner's storage namespace, not the actor's.
-        await _save_flow_to_fs(existing_flow, owner_user_id, storage_service)
+        await _save_flow_to_fs(existing_flow, owner_user_id, storage_service, pending_writes=pending_writes)
 
     return FlowRead.model_validate(existing_flow, from_attributes=True)
 
@@ -992,7 +998,7 @@ async def _patch_flow(
     # fs_path lives under the owner's storage namespace, so the owner id
     # gates the safe-path check.
     if "fs_path" in update_data:
-        await _verify_fs_path(db_flow.fs_path, owner_user_id, storage_service)
+        _verify_fs_path(db_flow.fs_path, owner_user_id, storage_service)
 
     webhook_component = get_webhook_component_in_flow(db_flow.data) if db_flow.data else None
     db_flow.webhook = webhook_component is not None
