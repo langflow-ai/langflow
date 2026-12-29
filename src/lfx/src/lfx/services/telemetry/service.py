@@ -2,41 +2,28 @@
 
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import hashlib
 import os
 import platform
 import traceback
-import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, get_args
 
-import httpx
-
-from lfx.log.logger import logger
 from lfx.services.telemetry.base import BaseTelemetryService
-from lfx.services.telemetry.constants import (
-    DEFAULT_SEGMENT_WRITE_KEY,
-    IBM_PRODUCT_PROPERTIES,
-    SUB_PRODUCT_MCP,
-    Edition,
-    get_ibm_common_event,
-)
-from lfx.services.telemetry.identity import get_hashed_user_id, get_or_create_anonymous_id
-from lfx.services.telemetry.plan import to_plan_properties
-from lfx.services.telemetry.privacy import get_safe_payload_properties
+from lfx.services.telemetry.constants import DEFAULT_SEGMENT_WRITE_KEY, SUB_PRODUCT_MCP, Edition
 from lfx.services.telemetry.schema import (
     ExceptionPayload,
     MCPToolPayload,
     ShutdownPayload,
     VersionPayload,
 )
+from lfx.services.telemetry.transport import SegmentTransport
 
 if TYPE_CHECKING:
     from pydantic import BaseModel
 
 _DEFAULT_BASE_URL = "https://api.segment.io/v1/track"
+_FLUSH_TIMEOUT_SECONDS = 5.0
 
 
 class TelemetryService(BaseTelemetryService):
@@ -51,28 +38,22 @@ class TelemetryService(BaseTelemetryService):
         edition: str | None = None,
     ):
         super().__init__()
-        self.base_url = base_url or os.environ.get("LANGFLOW_SEGMENT_API_URL", _DEFAULT_BASE_URL)
-        self.write_key = write_key or os.environ.get("LANGFLOW_SEGMENT_WRITE_KEY") or DEFAULT_SEGMENT_WRITE_KEY
         edition = edition or os.environ.get("LANGFLOW_EDITION", "")
-        self.edition = edition if edition in get_args(Edition) else "opensource"
-
         if do_not_track is None:
             do_not_track = os.environ.get("DO_NOT_TRACK", "false").lower() in {"1", "true"}
-        self.do_not_track = do_not_track
-        self.anonymous_id = get_or_create_anonymous_id() if self.write_key and not self.do_not_track else ""
-
-        self._queue: asyncio.Queue[tuple] = asyncio.Queue()
-        self._client: httpx.AsyncClient | None = None
-        self._worker_task: asyncio.Task | None = None
-        self._running = False
-        self._stopping = False
+        self.transport = SegmentTransport(
+            base_url=base_url or os.environ.get("LANGFLOW_SEGMENT_API_URL", _DEFAULT_BASE_URL),
+            write_key=write_key or os.environ.get("LANGFLOW_SEGMENT_WRITE_KEY") or DEFAULT_SEGMENT_WRITE_KEY,
+            do_not_track=do_not_track,
+            edition=edition if edition in get_args(Edition) else "opensource",
+            common_fields={
+                "productVersion": self._get_version(),
+                "subProductTitle": SUB_PRODUCT_MCP,
+                "osName": platform.system().lower(),
+            },
+            deliver=self._deliver_queued,
+        )
         self._start_time = datetime.now(timezone.utc)
-
-        self._common_fields = {
-            "productVersion": self._get_version(),
-            "subProductTitle": SUB_PRODUCT_MCP,
-            "osName": platform.system().lower(),
-        }
         self.set_ready()
 
     @property
@@ -84,33 +65,16 @@ class TelemetryService(BaseTelemetryService):
     # ------------------------------------------------------------------
 
     def start(self) -> None:
-        if self._running or self.do_not_track or not self.write_key:
+        if self.transport.running or not self.transport.enabled:
             return
-        self._running = True
         self._start_time = datetime.now(timezone.utc)
-        self._client = httpx.AsyncClient(timeout=10.0)
-        self._worker_task = asyncio.create_task(self._worker())
+        self.transport.start()
 
     async def stop(self) -> None:
-        if not self._running or self._stopping:
-            return
-        self._stopping = True
-        await self.flush()
-        self._running = False
-        if self._worker_task:
-            self._worker_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await self._worker_task
-        if self._client:
-            await self._client.aclose()
-            self._client = None
-        self._stopping = False
+        await self.transport.stop(flush_timeout=_FLUSH_TIMEOUT_SECONDS)
 
     async def flush(self) -> None:
-        if self.do_not_track:
-            return
-        with contextlib.suppress(Exception):
-            await asyncio.wait_for(self._queue.join(), timeout=5.0)
+        await self.transport.flush(_FLUSH_TIMEOUT_SECONDS)
 
     async def teardown(self) -> None:
         await self.stop()
@@ -120,36 +84,7 @@ class TelemetryService(BaseTelemetryService):
     # ------------------------------------------------------------------
 
     async def send_telemetry_data(self, payload: BaseModel, path: str | None = None) -> None:
-        if self.do_not_track or not self.write_key or self._client is None:
-            return
-        try:
-            properties = to_plan_properties(get_safe_payload_properties(payload))
-            for key, value in self._common_fields.items():
-                properties.setdefault(key, value)
-            properties.update(IBM_PRODUCT_PROPERTIES)
-            properties["productPlanName"] = self.edition
-            properties["instanceId"] = self.anonymous_id
-            properties["subscriptionId"] = self.anonymous_id
-            event, process_type, legacy_event = get_ibm_common_event(path)
-            properties["object"] = legacy_event
-            if process_type is not None:
-                properties["processType"] = process_type
-            else:
-                properties.update({"action": "registered", "name": "Email", "namespace": "Langflow"})
-            body = {
-                "anonymousId": self.anonymous_id,
-                "userId": get_hashed_user_id(self.anonymous_id),
-                "event": event,
-                "messageId": str(uuid.uuid4()),
-                "properties": properties,
-                "timestamp": datetime.now(timezone.utc).isoformat(),
-            }
-
-            resp = await self._client.post(self.base_url, auth=(self.write_key, ""), json=body)
-            if not resp.is_success:
-                await logger.awarning(f"Telemetry request failed with status {resp.status_code}")
-        except Exception:  # noqa: BLE001
-            await logger.adebug("Telemetry send failed")
+        await self.transport.send(payload, path)
 
     # ------------------------------------------------------------------
     # Public log methods
@@ -202,25 +137,10 @@ class TelemetryService(BaseTelemetryService):
     # ------------------------------------------------------------------
 
     async def _enqueue(self, payload: BaseModel, path: str | None) -> None:
-        if self.do_not_track or not self.write_key or self._stopping:
-            return
-        await self._queue.put((payload, path))
+        await self.transport.enqueue(payload, path)
 
-    async def _worker(self) -> None:
-        while self._running:
-            got_item = False
-            try:
-                payload, path = await self._queue.get()
-                got_item = True
-                await self.send_telemetry_data(payload, path)
-            except asyncio.CancelledError:
-                break
-            except Exception:  # noqa: BLE001
-                with contextlib.suppress(Exception):
-                    await logger.adebug("Telemetry worker error")
-            finally:
-                if got_item:
-                    self._queue.task_done()
+    async def _deliver_queued(self, payload: BaseModel, path: str | None, _user_id: str | None) -> None:
+        await self.send_telemetry_data(payload, path)
 
     @staticmethod
     def _get_version() -> str:

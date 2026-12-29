@@ -22,7 +22,9 @@ while the gate is off, since it is the only tool that reaches the assistant's
 code-generating endpoints.
 """
 
+import os
 from contextvars import ContextVar
+from functools import lru_cache
 from http.cookies import SimpleCookie
 from typing import Any
 
@@ -32,6 +34,10 @@ from lfx.log.logger import logger
 from lfx.mcp.client import LangflowClient
 from lfx.mcp.server import client_scope
 from lfx.mcp.server import mcp as lfx_mcp
+from lfx.mcp.tool_meta import server_version
+from lfx.mcp.tools.evals import EVAL_TOOLS
+from lfx.mcp.toolsets import DEFAULT_TOOLSETS, TOOLSETS_ENV_VAR, ToolsetError, parse_toolsets, tools_outside
+from lfx.services.settings.feature_flags import FEATURE_FLAGS
 from lfx.utils.ssrf_transport import pin_host_for_url
 from mcp import types
 from mcp.server import Server
@@ -46,25 +52,50 @@ router = APIRouter(prefix="/agentic/mcp", tags=["agentic-mcp"], include_in_schem
 
 # login() would accept credentials and an arbitrary server_url from tool
 # arguments; the route already authenticates the caller, so keep it stdio-only.
-_HTTP_EXCLUDED_TOOLS = frozenset({"login"})
+# create_api_key mints a credential: stdio-only until this mount checks Origin.
+_HTTP_EXCLUDED_TOOLS = frozenset({"login", "create_api_key"})
 
 # run_assistant drives the assistant's codegen endpoints, which agentic_experience gates.
 _AGENTIC_GATED_TOOLS = frozenset({"run_assistant"})
 
 
+@lru_cache(maxsize=4)
+def _tools_outside_toolsets(raw: str | None) -> frozenset[str]:
+    """Tools whose group ``LANGFLOW_MCP_TOOLSETS`` leaves off; a bad value serves the default groups."""
+    try:
+        selected = parse_toolsets(raw)
+    except ToolsetError as exc:
+        logger.warning("%s; serving the default toolsets", exc)
+        selected = DEFAULT_TOOLSETS
+    return frozenset(tools_outside(selected))
+
+
+def _disabled_feature_tools() -> frozenset[str]:
+    """Tools whose Langflow feature is turned off on this server."""
+    return frozenset() if FEATURE_FLAGS.evals else frozenset(EVAL_TOOLS)
+
+
 def _excluded_tools() -> frozenset[str]:
     """Tools hidden from this transport for the current request."""
+    excluded = (
+        _HTTP_EXCLUDED_TOOLS | _disabled_feature_tools() | _tools_outside_toolsets(os.environ.get(TOOLSETS_ENV_VAR))
+    )
     if get_settings_service().settings.agentic_experience:
-        return _HTTP_EXCLUDED_TOOLS
-    return _HTTP_EXCLUDED_TOOLS | _AGENTIC_GATED_TOOLS
+        return excluded
+    return excluded | _AGENTIC_GATED_TOOLS
 
 
 current_loopback_client_ctx: ContextVar[LangflowClient | None] = ContextVar("current_loopback_client_ctx", default=None)
 
-server: Server = Server("langflow-mcp")
+_HTTP_INSTRUCTIONS = (
+    f"{lfx_mcp.instructions}\n\nOn this HTTP endpoint every call uses the request's own credentials: "
+    "login and create_api_key are not available, and file tools take content or file ids, not local paths."
+)
+
+server: Server = Server("langflow-mcp", version=server_version(), instructions=_HTTP_INSTRUCTIONS)
 
 
-async def _loopback_client(request: Request) -> LangflowClient:
+async def _loopback_client(request: Request, *, post_events: bool = True) -> LangflowClient:
     """Build a REST client using the same credentials as MCP authentication.
 
     Tokens (Bearer, cookie, or external) take precedence over API keys, and
@@ -115,6 +146,7 @@ async def _loopback_client(request: Request) -> LangflowClient:
         use_env_api_key=False,
         use_env_proxies=False,
         pinned_ips={pin_host_for_url(str(server_url)): [host]},
+        post_events=post_events,
     )
 
 
@@ -137,6 +169,12 @@ async def handle_list_tools() -> list[types.Tool]:
 def _ensure_tool_allowed(name: str) -> None:
     if name in _HTTP_EXCLUDED_TOOLS:
         msg = f"Tool '{name}' is not available over HTTP"
+        raise ValueError(msg)
+    if name in _tools_outside_toolsets(os.environ.get(TOOLSETS_ENV_VAR)):
+        msg = f"Tool '{name}' is in a toolset this server does not serve ({TOOLSETS_ENV_VAR})"
+        raise ValueError(msg)
+    if name in _disabled_feature_tools():
+        msg = f"Tool '{name}' needs evals, which are turned off on this server (LANGFLOW_FEATURE_EVALS)"
         raise ValueError(msg)
     if name in _excluded_tools():
         msg = (

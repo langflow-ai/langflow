@@ -19,7 +19,13 @@ const useApplyFlowToCanvas = () => {
   const { refreshAllModelInputs } = useRefreshModelInputs();
 
   const applyFlowToCanvas = useCallback(
-    (flow: FlowType, { fitView = true }: { fitView?: boolean } = {}) => {
+    (
+      flow: FlowType,
+      {
+        fitView = true,
+        refreshModels = true,
+      }: { fitView?: boolean; refreshModels?: boolean } = {},
+    ) => {
       // Clone so processFlows' in-place mutations don't corrupt the caller's data.
       const clonedFlow = cloneDeep(flow);
       const hadNodes = (clonedFlow.data?.nodes?.length ?? 0) > 0;
@@ -43,12 +49,16 @@ const useApplyFlowToCanvas = () => {
       if (fitView && clonedFlow.data?.nodes?.length) {
         useFlowStore.getState().requestFitView();
       }
-      refreshAllModelInputs({ silent: true, origin: "load" }).catch((err) => {
-        console.error(
-          "useApplyFlowToCanvas: failed to refresh model inputs",
-          err,
-        );
-      });
+      // A repaint while an outside agent works skips it: the reload when the
+      // work settles refreshes the models once.
+      if (refreshModels) {
+        refreshAllModelInputs({ silent: true, origin: "load" }).catch((err) => {
+          console.error(
+            "useApplyFlowToCanvas: failed to refresh model inputs",
+            err,
+          );
+        });
+      }
     },
     [setCurrentFlow, refreshAllModelInputs],
   );
