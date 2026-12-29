@@ -29,6 +29,41 @@ def dataframe_to_records(df: pd.DataFrame) -> list[dict]:
     return target.to_dict(orient="records")
 
 
+def replace_column_value(column: pd.Series, value: object, replacement: object) -> pd.Series:
+    """Keep integer cells exact when a replacement needs a wider column."""
+    if not pd.api.types.is_integer_dtype(column.dtype):
+        return column.replace(value, replacement)
+
+    # Series.replace distinguishes booleans from 0 and 1, unlike equality.
+    if value is None or pd.api.types.is_bool(value):
+        return column
+
+    matches = column.isna() if pd.isna(value) else column.eq(value).fillna(value=False)
+    if not matches.any():
+        return column
+
+    # pandas cannot promote signed columns to hold Python integers beyond int64.
+    if isinstance(replacement, int) and replacement >= 2**63 and pd.api.types.is_signed_integer_dtype(column.dtype):
+        return column.astype(object).mask(matches, replacement)
+
+    try:
+        result = column.replace(value, replacement)
+    except (TypeError, OverflowError):
+        # Nullable integers reject fractions and text instead of widening automatically.
+        result = column.astype("Float64" if pd.api.types.is_float(replacement) else object).mask(matches, replacement)
+
+    if pd.api.types.is_integer_dtype(result.dtype) and not pd.isna(replacement):
+        # Nullable integer assignment can silently wrap an out-of-range replacement.
+        if int(result.iloc[matches.argmax()]) != replacement:
+            return column.astype(object).mask(matches, replacement)
+    elif pd.api.types.is_float_dtype(result.dtype):
+        # Widening to float can also round untouched IDs above 2**53.
+        exact = column.astype(object).mask(matches, replacement)
+        if not result.astype(object).equals(exact):
+            return exact
+    return result
+
+
 def _normalize_explicit_columns(kwargs: dict) -> None:
     if "columns" in kwargs and kwargs["columns"] is not None and not isinstance(kwargs["columns"], pd.Index):
         explicit_cols = list(kwargs["columns"])

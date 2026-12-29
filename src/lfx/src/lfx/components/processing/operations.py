@@ -36,7 +36,7 @@ from lfx.io import (
 )
 from lfx.log.logger import logger
 from lfx.schema import Data
-from lfx.schema.dataframe import DataFrame
+from lfx.schema.dataframe import DataFrame, replace_column_value
 from lfx.schema.dotdict import dotdict
 from lfx.schema.message import Message
 from lfx.utils.jq_security import validate_jq_program
@@ -1250,21 +1250,7 @@ class OperationsComponent(Component):
         column = df[self.column_name]
         replace_val = self._comparable_filter_value(column, self.replace_value)
         replacement_val = self._comparable_filter_value(column, self.replacement_value)
-        try:
-            result = column.replace(replace_val, replacement_val)
-        except TypeError:
-            if not (
-                isinstance(column.dtype, pd.api.extensions.ExtensionDtype)
-                and pd.api.types.is_integer_dtype(column.dtype)
-            ):
-                raise
-            # Nullable integers reject fractional/text replacements instead of widening like NumPy columns.
-            widened = column.astype("Float64" if pd.api.types.is_float(replacement_val) else object)
-            # A float cannot represent every Int64 value. Preserve unrelated large integers exactly.
-            if not widened.astype(object).equals(column.astype(object)):
-                widened = column.astype(object)
-            result = widened.mask(column.eq(replace_val).fillna(value=False), replacement_val)
-        df[self.column_name] = result
+        df[self.column_name] = replace_column_value(column, replace_val, replacement_val)
         return DataFrame(df)
 
     def drop_duplicates(self, df: DataFrame) -> DataFrame:
