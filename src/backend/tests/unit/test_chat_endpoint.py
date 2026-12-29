@@ -1102,8 +1102,9 @@ async def public_build_visitor(client, json_memory_chatbot_no_llm, logged_in_hea
 @pytest.mark.benchmark
 @pytest.mark.security
 @pytest.mark.parametrize("auto_login", [False, True])
+@pytest.mark.parametrize(("session_input", "session_suffix"), [({"session": "chat"}, ":chat"), ({}, "")])
 async def test_build_flow_public_flow_accessible_by_other_user(
-    client, public_build_visitor, logged_in_headers, user_two, monkeypatch, auto_login
+    client, public_build_visitor, logged_in_headers, user_two, monkeypatch, auto_login, session_input, session_suffix
 ):
     """The owner can't read visitor history, even when both routes use the same session name."""
     from langflow.api.utils.flow_utils import compute_virtual_flow_id
@@ -1117,7 +1118,7 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     visitor_id = compute_virtual_flow_id(user_two.id, flow_id, principal_type="user")
     client_id = compute_virtual_flow_id(str(user_two.id), flow_id, principal_type="client")
     public_id = client_id if auto_login else visitor_id
-    request = {"inputs": {"input_value": "visitor question", "session": "chat"}}
+    request = {"inputs": {"input_value": "visitor question", **session_input}}
     job = await build_flow(client, flow_id, other_headers, json=request)
     events = await get_build_events(client, job["job_id"], other_headers)
     await consume_and_assert_stream(events, job["job_id"])
@@ -1125,7 +1126,7 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     # The public playground uses client history when auto-login is enabled.
     public = await client.post(
         f"api/v1/build_public_tmp/{flow_id}/flow",
-        json={"inputs": {"input_value": "follow-up", "session": "chat"}},
+        json={"inputs": {"input_value": "follow-up", **session_input}},
         headers=other_headers,
     )
     assert public.status_code == codes.OK, public.text
@@ -1138,12 +1139,12 @@ async def test_build_flow_public_flow_accessible_by_other_user(
 
     # Monitor filters by flow ID alone. Memory also requires a matching owner.
     messages = await aget_messages(
-        flow_id=visitor_id, session_id=f"{visitor_id}:chat", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+        flow_id=visitor_id, session_id=f"{visitor_id}{session_suffix}", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
     )
     expected = ["visitor question"] if auto_login else ["visitor question", "follow-up"]
     assert [message.text for message in messages if message.sender == "User"] == expected
     client_messages = await aget_messages(
-        flow_id=client_id, session_id=f"{client_id}:chat", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+        flow_id=client_id, session_id=f"{client_id}{session_suffix}", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
     )
     expected_client = ["follow-up"] if auto_login else []
     assert [message.text for message in client_messages if message.sender == "User"] == expected_client
@@ -1153,7 +1154,7 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     )
     assert visitor_history.status_code == codes.OK
     assert [m["text"] for m in visitor_history.json() if m["sender"] == "User"] == expected
-    assert {message["session_id"] for message in visitor_history.json()} == {f"{visitor_id}:chat"}
+    assert {message["session_id"] for message in visitor_history.json()} == {f"{visitor_id}{session_suffix}"}
 
     client.cookies.clear()
     owner_history = await client.get(
