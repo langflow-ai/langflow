@@ -252,7 +252,8 @@ The tools come in groups, and only `builder` and `core` load by default, so the 
 To choose the groups, set `LANGFLOW_MCP_TOOLSETS` in the server's environment to `default`, `all`, or a comma-separated list such as `default,data,evals`.
 For an agent that should only look, use `read`: it serves the tools of every group that change nothing, such as listing and reading flows, files and versions, run traces, and the security scan, but no tool that builds, runs, saves or deletes. Listed with groups, such as `read,builder`, it adds the reading tools of the other groups to them.
 On the local server, an unknown group name stops the server with a message that lists the valid names.
-`login` is served with any groups, so a server without an API key can still sign in.
+Without `LANGFLOW_API_KEY`, `login` is served with any groups, so the server can still sign in.
+When the key is set, the local server doesn't serve `login`, because the key already signs in.
 For example, in Claude Code:
 
 ```bash

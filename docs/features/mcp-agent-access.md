@@ -112,7 +112,8 @@ Feature: Workspace access for agents
     Then create_dataset, run_evaluation and get_evaluation_results are not listed
 
   Scenario: Toolsets keep the default load small
-    Given LANGFLOW_MCP_TOOLSETS is unset
+    Given LANGFLOW_API_KEY is unset
+    And LANGFLOW_MCP_TOOLSETS is unset
     Then the local server lists 45 tools
     Given LANGFLOW_MCP_TOOLSETS=all
     Then the local server lists 57 tools
@@ -120,6 +121,13 @@ Feature: Workspace access for agents
     Then the local server lists the 23 tools that change nothing, and login
     Given LANGFLOW_MCP_TOOLSETS=evalz
     Then the local server stops with the valid toolset names
+
+  Scenario: An API key hides login
+    Given LANGFLOW_API_KEY is set
+    Then the local server does not list login with any toolsets
+    And a call to login fails as an unknown tool
+    Given LANGFLOW_API_KEY is unset or blank
+    Then login is listed with any toolsets
 
   Scenario: Create an API key from an agent
     When the agent calls create_api_key with expires_in_days 7
@@ -250,7 +258,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 - **Migrations:** none.
 - **Rollback:** revert the feature commits; no data migration to undo. API keys created through the feature stay until they expire or are deleted in Settings > API Keys.
 - **Smoke tests:**
-  - [ ] `lfx-mcp` lists 45 tools by default and 57 with `LANGFLOW_MCP_TOOLSETS=all`
+  - [ ] Without an API key, `lfx-mcp` lists 45 tools by default and 57 with `LANGFLOW_MCP_TOOLSETS=all`; with `LANGFLOW_API_KEY` set, it lists one fewer, without `login`
   - [ ] Save, edit, restore a flow version; a UI save in between returns a conflict
   - [ ] Upload a file with `attach_to_*` and build the flow
   - [ ] `schedule_flow` with an interval runs the flow; `pause_trigger` stops it
