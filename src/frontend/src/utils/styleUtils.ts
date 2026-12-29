@@ -560,6 +560,7 @@ export const SIDEBAR_BUNDLES = [
     name: "wolframalpha",
     icon: "WolframAlphaAPI",
   },
+  { display_name: "WxPusher", name: "wxpusher", icon: "Bell" },
   { display_name: "xAI", name: "xai", icon: "xAI" },
   { display_name: "Yahoo! Finance", name: "yahoosearch", icon: "trending-up" },
   { display_name: "YouTube", name: "youtube", icon: "YouTube" },

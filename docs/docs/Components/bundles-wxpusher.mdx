@@ -1,0 +1,40 @@
+---
+title: WxPusher
+slug: /bundles-wxpusher
+---
+
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+## WxPusher Send Notification
+
+Use this component to send a plain-text status update to one WxPusher recipient.
+For example, connect the output of an indexing flow to a short message that tells you how many documents were processed.
+
+1. In WxPusher, generate a personal Simple Push Token (SPT) for the recipient.
+2. Add **WxPusher Send Notification** to your flow.
+3. Store the token in a [global variable](/configuration-global-variables) of type **Credential**, then select it in **Simple Push Token**.
+4. Enter a short **Message** or connect a text output from the preceding step.
+5. Run the flow and check the **Result** output.
+
+Each run sends the token and the message to WxPusher.
+Keep sensitive content out of the message.
+If you enable **Tool Mode**, the agent can choose the message and send a real notification to the configured recipient.
+
+The [`Data`](/data-types#json) result contains `accepted` and a short `text` status.
+A value of `true` means that WxPusher accepted the request for this recipient.
+It doesn't confirm delivery.
+If acceptance is unconfirmed, the result also contains an `error`.
+Check whether the notification arrived before retrying after a timeout.
+
+### WxPusher Send Notification parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Simple Push Token (`spt`) | SecretString | Input parameter. One personal token starting with `SPT_`. |
+| Message (`message_text`) | String | Input parameter. Plain text to send. |
+| Result (`result`) | Data | Output parameter. The acceptance status and a short explanation. |
