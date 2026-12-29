@@ -1200,6 +1200,47 @@ async def test_unique_filename_counter_handles_gaps(files_client, files_created_
     assert len([name for name in file_names if name.startswith("gaptest")]) == 3
 
 
+async def test_upload_name_ignores_prefixes_and_keeps_renamed_files(files_client, files_created_api_key):
+    headers = {"x-api-key": files_created_api_key.api_key}
+
+    async def upload(filename, content):
+        response = await files_client.post("api/v2/files", files={"file": (filename, content)}, headers=headers)
+        assert response.status_code == 201
+        return response.json()
+
+    await upload("report_old.txt", b"old")
+    original = await upload("report.txt", b"original")
+    assert original["name"] == "report"
+
+    renamed = await files_client.put(f"api/v2/files/{original['id']}", params={"name": "january"}, headers=headers)
+    assert renamed.status_code == 200
+    assert (await upload("report.txt", b"new"))["name"] == "report (1)"
+    assert (await upload("Report.txt", b"new"))["name"] == "Report (2)"
+
+    download = await files_client.get(f"api/v2/files/{original['id']}", headers=headers)
+    assert download.content == b"original"
+
+
+async def test_upload_without_extension_skips_stored_name_containing_dots(files_client, files_created_api_key):
+    headers = {"x-api-key": files_created_api_key.api_key}
+
+    async def upload(content):
+        response = await files_client.post("api/v2/files", files={"file": ("archive.tar.", content)}, headers=headers)
+        assert response.status_code == 201
+        return response.json()
+
+    await upload(b"first")
+    second = await upload(b"second")
+    renamed = await files_client.put(
+        f"api/v2/files/{second['id']}", params={"name": "archive.tar (1).txt"}, headers=headers
+    )
+    assert renamed.status_code == 200
+    assert (await upload(b"third"))["name"] == "archive.tar (2)"
+
+    download = await files_client.get(f"api/v2/files/{second['id']}", headers=headers)
+    assert download.content == b"second"
+
+
 async def test_unique_filename_path_storage(files_client, files_created_api_key):
     """Test that files with unique names are stored with unique paths."""
     headers = {"x-api-key": files_created_api_key.api_key}
