@@ -35,6 +35,32 @@ async def test_untrusted_cookie_post_never_reaches_handler(app, cookie, content)
 
 
 @pytest.mark.parametrize(
+    ("origin", "expected"),
+    [
+        ("http://app.example.org:3000", 200),
+        ("http://app.example.org:4000", 403),
+        ("http://other.example.org:3000", 403),
+        ("https://app.example.org:3000", 403),
+    ],
+)
+async def test_proxied_cookie_write_without_fetch_metadata(app, origin, expected):
+    # An HTTP proxy preserves the browser-facing Host, even when the upstream URL differs.
+    headers = {
+        "Host": "app.example.org:3000",
+        "Origin": origin,
+        "Cookie": "access_token_lf=test",
+        "X-Forwarded-Host": "other.example.org:3000",
+        "X-Forwarded-Proto": "https",
+        "Forwarded": "host=other.example.org:3000",
+    }
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://backend:7860") as client:
+        response = await client.post("/resource", headers=headers)
+    assert response.status_code == expected
+    assert app.state.calls == (1 if expected == 200 else 0)
+
+
+@pytest.mark.parametrize("method", ["POST", "PATCH", "PUT", "DELETE"])
+@pytest.mark.parametrize(
     ("headers", "expected"),
     [
         ({"Origin": "https://other.example.org"}, 403),
@@ -50,16 +76,15 @@ async def test_untrusted_cookie_post_never_reaches_handler(app, cookie, content)
         ({}, 200),
     ],
 )
-async def test_cookie_origin_policy(app, headers, expected):
+async def test_cookie_origin_policy(app, method, headers, expected):
     app.root_path = "/prefix"
     async with AsyncClient(
         transport=ASGITransport(app=app),
         base_url="https://api.example.org",
         cookies={"access_token_lf_%2Fprefix": "test"},
     ) as client:
-        for method in ("POST", "PATCH", "PUT", "DELETE"):
-            response = await client.request(method, "/resource", headers=headers)
-            assert response.status_code == expected
+        response = await client.request(method, "/resource", headers=headers)
+    assert response.status_code == expected
 
 
 @pytest.mark.parametrize(
