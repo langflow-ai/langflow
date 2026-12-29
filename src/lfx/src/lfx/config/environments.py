@@ -110,7 +110,8 @@ def _find_config_file(override: Path | None) -> Path | None:
             if candidate.is_file():
                 return candidate
         # Stop walking at a git root or the filesystem root
-        if (directory / ".git").is_dir() or directory.parent == directory:
+        git_marker = directory / ".git"
+        if git_marker.is_dir() or git_marker.is_file() or directory.parent == directory:
             break
 
     # User-level YAML

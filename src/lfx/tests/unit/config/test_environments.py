@@ -1,13 +1,16 @@
 """Unit tests for lfx.config.environments — environment resolution.
 
-All tests run entirely in-process; no real Langflow instance or SDK required.
+No running Langflow instance or SDK is required; the worktree test uses local Git.
 """
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 from typing import TYPE_CHECKING
 
 import pytest
+from lfx.cli.create import _is_lfx_project
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -225,6 +228,69 @@ class TestFindConfigFile:
         # Also check no TOML fallback
         result = _find_config_file(None)
         assert result is None
+
+    @pytest.mark.skipif(shutil.which("git") is None, reason="Git is required to create a linked worktree")
+    def test_environment_lookup_respects_linked_worktree_boundary(self, tmp_path, monkeypatch):
+        """A worktree's .git file is a repository boundary, just like a normal .git directory."""
+        parent = tmp_path / "parent"
+        parent.mkdir()
+        parent_config = _write(parent, ".lfx/environments.yaml", _MINIMAL_YAML)
+        home = tmp_path / "home"
+        home.mkdir()
+        monkeypatch.setattr("lfx.config.environments.Path.home", lambda: home)
+        git = shutil.which("git")
+        assert git is not None
+
+        def run_git(*args):
+            subprocess.run([git, *args], check=True, capture_output=True)  # noqa: S603 - fixed local test repository
+
+        # Make fixture commits independent of signing, hooks, and user Git settings.
+        gitconfig = _write(tmp_path, "gitconfig", "")
+        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
+        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        origin = parent / "origin"
+        run_git("init", "--quiet", str(origin))
+        run_git(
+            "-C",
+            str(origin),
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.invalid",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "fixture",
+        )
+        worktree = parent / "worktree"
+        run_git("-C", str(origin), "worktree", "add", "--detach", "--quiet", str(worktree))
+        assert (origin / ".git").is_dir()
+        assert (worktree / ".git").is_file()
+
+        for project in (origin, worktree):
+            nested = project / "nested"
+            nested.mkdir()
+            monkeypatch.chdir(nested)
+            assert _find_config_file(None) is None
+            assert not _is_lfx_project()
+            with pytest.raises(ConfigError, match="no config file was found"):
+                resolve_environment("local")
+
+        # A directory with no Git boundary can still inherit the parent config.
+        plain = parent / "plain"
+        plain.mkdir()
+        monkeypatch.chdir(plain)
+        assert _find_config_file(None) == parent_config
+        assert _is_lfx_project()
+        assert resolve_environment("local").url == "http://localhost:7860"
+
+        # A config actually inside the worktree still wins.
+        local_config = _write(worktree, ".lfx/environments.yaml", _MINIMAL_YAML.replace("7860", "8765"))
+        monkeypatch.chdir(worktree / "nested")
+        assert _find_config_file(None) == local_config
+        assert _is_lfx_project()
+        assert resolve_environment("local").url == "http://localhost:8765"
 
     def test_toml_fallback_when_no_yaml(self, tmp_path, monkeypatch):
         monkeypatch.chdir(tmp_path)
