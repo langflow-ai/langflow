@@ -99,3 +99,19 @@ class TestDynamicCreateDataComponent:
 
         assert "dynamic_valid_field" in result
         assert "dynamic_another_field" in result
+
+    def test_extract_simple_value_preserves_data_fields_beside_text(self):
+        """A Data payload containing "text" keeps its remaining fields."""
+        component = DynamicCreateDataComponent()
+
+        result = component._extract_simple_value(Data(data={"text": "hello", "count": 2}))
+
+        assert result == {"text": "hello", "count": 2}
+
+    def test_extract_simple_value_message_still_extracts_text_only(self):
+        """Message (a Data subclass) still reduces to its text."""
+        component = DynamicCreateDataComponent()
+
+        result = component._extract_simple_value(Message(text="hello", sender="User"))
+
+        assert result == "hello"
