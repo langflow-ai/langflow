@@ -98,7 +98,7 @@ _FORMAT_FIELD_DUNDER_RE = re.compile(r"\{[^{}]*__")
 # ``type(x).__name__`` and ``err.__class__.__name__``, which ordinary component
 # code uses constantly for logging and error messages.
 _INERT_DUNDER_ATTRS: frozenset[str] = frozenset({"__name__", "__qualname__", "__module__", "__doc__"})
-_RUNTIME_LOADER_NAMES: frozenset[str] = frozenset({"__loader__", "__spec__"})
+_RESTRICTED_RUNTIME_NAMES: frozenset[str] = frozenset({"__builtins__", "__loader__", "__spec__"})
 _PLATFORM_SERVICE_PACKAGES: tuple[str, ...] = ("langflow", "lfx")
 _PLATFORM_SERVICE_ACCESSORS: frozenset[str] = frozenset(
     {
@@ -336,7 +336,9 @@ DANGEROUS_ATTR_CALLS: list[tuple[str, str, str]] = [
     ("os", "execv", "os.execv() is forbidden"),
     ("os", "execve", "os.execve() is forbidden"),
     ("os", "execvp", "os.execvp() is forbidden"),
+    ("os", "_execvpe", "os._execvpe() is forbidden"),
     ("os", "execvpe", "os.execvpe() is forbidden"),
+    ("os", "_spawnvef", "os._spawnvef() is forbidden"),
     ("os", "spawn", "os.spawn*() is forbidden"),
     ("os", "spawnl", "os.spawnl() is forbidden"),
     ("os", "spawnle", "os.spawnle() is forbidden"),
@@ -594,6 +596,8 @@ RESTRICTED_IMPORT_NAMES: dict[str, set[str]] = {
         "execve",
         "execvp",
         "execvpe",
+        "_execvpe",
+        "_spawnvef",
         "spawn",
         "spawnl",
         "spawnle",
@@ -921,6 +925,11 @@ def _build_dangerous_members() -> tuple[dict[str, set[str]], dict[str, set[str]]
 
 
 _DANGEROUS_CALL_MEMBERS, _DANGEROUS_READ_MEMBERS = _build_dangerous_members()
+# os.__all__ omits these private helpers. Keep them restricted for explicit imports and calls.
+_WILDCARD_CALL_MEMBERS = {
+    **_DANGEROUS_CALL_MEMBERS,
+    "os": _DANGEROUS_CALL_MEMBERS["os"] - {"_execvpe", "_spawnvef"},
+}
 
 # Importing arbitrary packages to inspect ``__all__`` would execute code during
 # the scan. These are verified star exports from packages with nested sinks;
@@ -1765,8 +1774,8 @@ class _SecurityChecker(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom):
         for alias in node.names:
-            if alias.name in _RUNTIME_LOADER_NAMES:
-                self.violations.append(f"Import of '{alias.name}' is forbidden in components (runtime loader)")
+            if alias.name in _RESTRICTED_RUNTIME_NAMES:
+                self.violations.append(f"Import of '{alias.name}' is forbidden in components (restricted runtime name)")
         if not node.module:
             return self.generic_visit(node)
 
@@ -1796,9 +1805,9 @@ class _SecurityChecker(ast.NodeVisitor):
                 # wildcard import from any module absent from the call table
                 # (``from typing import *``) crashed the scan out to the caller.
                 for name in (
-                    _DANGEROUS_CALL_MEMBERS.get(root_module, set())
+                    _WILDCARD_CALL_MEMBERS.get(root_module, set())
                     | _DANGEROUS_READ_MEMBERS.get(root_module, set())
-                    | _DANGEROUS_CALL_MEMBERS.get(node.module, set())
+                    | _WILDCARD_CALL_MEMBERS.get(node.module, set())
                     | _DANGEROUS_READ_MEMBERS.get(node.module, set())
                 ):
                     self._bind_name(name, frozenset({f"{node.module}.{name}"}))
@@ -2386,12 +2395,14 @@ class _SecurityChecker(ast.NodeVisitor):
     def visit_Name(self, node: ast.Name):
         """Catch wildcard-imported reads (``from os import *``; ``environ[...]``)."""
         if isinstance(node.ctx, ast.Load):
-            if node.id in _RUNTIME_LOADER_NAMES:
-                self.violations.append(f"Access to '{node.id}' is forbidden in components (runtime loader)")
+            if node.id in _RESTRICTED_RUNTIME_NAMES:
+                self.violations.append(f"Access to '{node.id}' is forbidden in components (restricted runtime name)")
                 return self.generic_visit(node)
             for resolved_name in self._resolved_names(node.id):
-                if resolved_name.rsplit(".", 1)[-1] in _RUNTIME_LOADER_NAMES:
-                    self.violations.append(f"Access to '{resolved_name}' is forbidden in components (runtime loader)")
+                if resolved_name.rsplit(".", 1)[-1] in _RESTRICTED_RUNTIME_NAMES:
+                    self.violations.append(
+                        f"Access to '{resolved_name}' is forbidden in components (restricted runtime name)"
+                    )
                     break
                 if _is_forbidden_module_reference(resolved_name):
                     self.violations.append(f"Access to '{resolved_name}' is forbidden in components")
@@ -2517,7 +2528,7 @@ class _SecurityChecker(ast.NodeVisitor):
         if name in self.shadowed_aliases:
             return
         for mod in self.wildcard_modules:
-            if name in _DANGEROUS_CALL_MEMBERS.get(mod, ()):
+            if name in _WILDCARD_CALL_MEMBERS.get(mod, ()):
                 self.violations.append(f"Use of '{name}()' (via 'from {mod} import *') is forbidden in components")
                 return
 
