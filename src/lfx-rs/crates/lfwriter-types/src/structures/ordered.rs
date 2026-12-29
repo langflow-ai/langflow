@@ -28,7 +28,7 @@ use std::hash::Hash;
 use hashbrown::HashTable;
 use hashbrown::hash_table;
 
-use crate::data_structures::hash::State;
+use crate::structures::hash::State;
 use crate::types::FlowString;
 
 /// Map preserving insert order.
