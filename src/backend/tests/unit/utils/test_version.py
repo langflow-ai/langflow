@@ -400,7 +400,7 @@ class TestDevReleaseExclusion:
         mock_response = Mock()
         mock_response.json.return_value = {"releases": {"1.14.0": [], "1.15.0.dev20261230": [], "1.15.0rc1": []}}
         with patch("langflow.utils.version.httpx.get", return_value=mock_response):
-            assert fetch_latest_version("langflow") == "1.14.0"
+            assert fetch_latest_version("langflow", include_prerelease=False) == "1.14.0"
 
     def test_fetch_latest_version_includes_dev_when_prerelease_requested(self):
         mock_response = Mock()
