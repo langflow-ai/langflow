@@ -1,25 +1,27 @@
 //! [`OrderedMap`]: a map that preserves insert order.
 //! We considered using the
-//! well known `IndexMap` crate
+//! well known `IndexMap` crate,
 //! but deletions that preserve
-//! order are O(n) so we
+//! order are O(n). We
 //! build a simplified version
-//! of such order-preserving map
+//! of an order-preserving map,
 //! which can delete entries
-//! in O(1) time on average
-//! and preserve order
+//! in O(1) time on average.
+//! It preserves order
 //! by retaining deleted entries
-//! until they outnumber live ones.
+//! and by marking them as deleted,
+//! and discards them
+//! later rather than eagerly.
 //!
 //! The tradeoff is that
 //! this map does not support
-//! "smooth" indexing and iteration
-//! of its entries as
-//! `IndexMap` does (e.g.,
-//! get the entry at index i,
-//! or iterate the first N keys),
-//! but this can be implemented
-//! in the future.
+//! contiguous indexing
+//! of its entries as `IndexMap`
+//! (e.g., in the backing list,
+//! there are no gaps between entries)
+//! but an interface that mimics
+//! similar behavior can be
+//! implemented in the future.
 use std::borrow::Borrow;
 use std::hash::Hash;
 
