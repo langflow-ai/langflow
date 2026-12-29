@@ -1,3 +1,4 @@
+import { isEqual, omit } from "lodash";
 import i18n from "@/i18n";
 import type { APITemplateType, InputFieldType } from "@/types/api";
 import type { AllNodeType, EdgeType } from "@/types/flow";
@@ -27,6 +28,8 @@ export type FlowChange = {
   targetId: string;
   /** The template field a field change touched; absent for node, move and edge changes. */
   fieldName?: string;
+  /** The move also carries edits that have no field-value row in the dialog. */
+  hasUnlistedEdits?: boolean;
   badge: ChangeBadge;
   label: string;
   /** The component the change belongs to, which is what the reader chooses. */
@@ -181,8 +184,9 @@ const diffNodeFields = (
 ): void => {
   // Layout is work too. Leaving it out told people who had only rearranged the
   // canvas that they had no changes, right as they were deciding what to keep.
+  let move: FlowChange | undefined;
   if (movedOnCanvas(base, next)) {
-    changes.push({
+    move = {
       id: `node:${next.id}:position`,
       targetKey: `node:${next.id}`,
       targetKind: "node",
@@ -191,7 +195,13 @@ const diffNodeFields = (
       label: changeOwnerName(next),
       owner: changeOwnerName(next),
       sentence: { key: "multiEdit.change.nodeMoved", params: {} },
-    });
+      // Note text, for example, lives in the description outside the template.
+      hasUnlistedEdits: !isEqual(
+        omit(nodeInner(base), "template"),
+        omit(nodeInner(next), "template"),
+      ),
+    };
+    changes.push(move);
   }
 
   const baseTemplate = nodeTemplate(base);
@@ -211,7 +221,12 @@ const diffNodeFields = (
     const nextEntry = nextTemplate[name];
     const before = renderValue(baseEntry?.value);
     const after = renderValue(nextEntry?.value);
-    if (before === after) continue;
+    if (before === after) {
+      // Options can change without changing the displayed value. Compare here
+      // while the baseline is available, without copying field data into the diff.
+      if (move && !isEqual(baseEntry, nextEntry)) move.hasUnlistedEdits = true;
+      continue;
+    }
 
     const secret = isSecretEntry(nextEntry) || isSecretEntry(baseEntry);
     const label = fieldLabel(nextEntry ?? baseEntry, name);
@@ -401,7 +416,12 @@ export const applySelectedChanges = (
       } else if (theirNode) {
         // A move alone keeps my fields. An edit alone keeps my position.
         const myNode = nodes.get(targetId);
-        if (myNode && group.changes.every(isPositionOnly)) {
+        if (
+          myNode &&
+          group.changes.every(
+            (change) => isPositionOnly(change) && !change.hasUnlistedEdits,
+          )
+        ) {
           nodes.set(targetId, { ...myNode, position: theirNode.position });
         } else if (myNode && !group.changes.some(isPositionOnly)) {
           nodes.set(targetId, { ...theirNode, position: myNode.position });
