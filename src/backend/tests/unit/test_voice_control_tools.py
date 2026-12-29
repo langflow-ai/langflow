@@ -26,10 +26,11 @@ def _policy(*, blocked=(), allowed=("openai",)):
 
 
 def test_a_destructive_tool_needs_review_unless_the_canvas_can_undo_it():
-    reviewed = {name for name in FLOW_TOOLS if needs_review(name)}
+    reviewed = {name for name in FLOW_TOOLS if needs_review(name, on_canvas=True)}
     destructive = {name for name in FLOW_TOOLS if TOOL_META[name].destructive}
     assert "delete_flow" in reviewed
     assert destructive - reviewed == {"remove_component", "disconnect_components"}
+    assert {name for name in FLOW_TOOLS if needs_review(name, on_canvas=False)} == destructive
 
 
 async def test_every_flow_tool_exists_and_no_name_repeats():

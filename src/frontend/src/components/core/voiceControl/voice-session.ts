@@ -3,6 +3,7 @@ import {
   type VoiceErrorCode,
 } from "@/stores/voiceControlStore";
 import { activityKey } from "./activity";
+import { openFlowId } from "./flow-canvas";
 import { LiveConnection } from "./live-connection";
 import type { BackendEvent, FunctionCall, LiveEvent } from "./live-events";
 import type { ToolResult, ToolRunner } from "./tool-runner";
@@ -17,9 +18,28 @@ const HISTORY_CHARS = 500;
 const NEW_TURN_MS = 2500;
 /** Under the provider's 500-token limit for one append. */
 const MAX_APPEND = 1400;
+/** A pause this long starts a new utterance, which may answer a review. */
+const NEW_UTTERANCE_MS = 1000;
 const TYPED = "typed";
+/** After these the assistant itself may have changed the open flow. */
+const MAY_MOVE = new Set([
+  "go_to_page",
+  "click",
+  "type_text",
+  "answer_review",
+  "create_flow",
+  "create_flow_from_spec",
+  "use_starter_project",
+  "duplicate_flow",
+]);
 
-type Work = { pending: number; called: boolean; answered: boolean };
+type Work = {
+  pending: number;
+  called: boolean;
+  answered: boolean;
+  /** The flow the request is about: the one open when it was made. */
+  askedOn: string | null;
+};
 
 const { patch, reset } = useVoiceControlStore.getState();
 
@@ -45,7 +65,9 @@ export class VoiceSession {
   private sleepTimer: ReturnType<typeof setInterval> | undefined;
   private lastActive = 0;
   private wasBusy = false;
+  private seenAt = 0;
   private heardAt = Number.NEGATIVE_INFINITY;
+  private utteranceAt = Number.NEGATIVE_INFINITY;
   private spokeAt = Number.NEGATIVE_INFINITY;
   private finished = false;
 
@@ -53,6 +75,7 @@ export class VoiceSession {
     private readonly runner: ToolRunner,
     /** Called when the assistant has nothing left to do. */
     private readonly onSettled: () => void,
+    private readonly onEnded: () => void = () => {},
   ) {}
 
   async start(
@@ -68,6 +91,7 @@ export class VoiceSession {
     await this.connection.open((offer) => exchange(offer, signal), signal);
     patch({ status: "live" });
     this.lastActive = performance.now();
+    this.seenAt = this.lastActive;
     this.sleepTimer = setInterval(() => this.sleepWhenQuiet(), SLEEP_CHECK_MS);
   }
 
@@ -81,7 +105,12 @@ export class VoiceSession {
     if (speaking || busy !== this.wasBusy) this.touch();
     this.wasBusy = busy;
     const limit = busy ? AWAY_AFTER_MS : SLEEP_AFTER_MS;
-    if (performance.now() - this.lastActive > limit) this.end();
+    const now = performance.now();
+    // Talk near a tab nobody sees would otherwise keep it billed.
+    if (!document.hidden) this.seenAt = now;
+    if (now - this.lastActive > limit || now - this.seenAt > AWAY_AFTER_MS) {
+      this.end();
+    }
   }
 
   /** Keeps the turn that just ended for the next conversation. */
@@ -117,6 +146,7 @@ export class VoiceSession {
     this.runner.dropReview();
     this.connection?.close();
     reset(error);
+    this.onEnded();
   }
 
   holdInput(microphone: MediaStream): void {
@@ -201,6 +231,7 @@ export class VoiceSession {
         const now = performance.now();
         const { userText } = useVoiceControlStore.getState();
         const continues = now - this.heardAt < NEW_TURN_MS;
+        if (now - this.heardAt > NEW_UTTERANCE_MS) this.utteranceAt = now;
         this.heardAt = now;
         this.touch();
         if (!continues) this.remember();
@@ -242,7 +273,14 @@ export class VoiceSession {
     this.touch();
     switch (event.type) {
       case "response.created":
-        this.works.set(key, { pending: 0, called: false, answered: false });
+        this.works.set(key, {
+          pending: 0,
+          called: false,
+          answered: false,
+          askedOn: this.works.has(key)
+            ? (this.works.get(key)?.askedOn ?? null)
+            : openFlowId(),
+        });
         if (!this.stopped.has(key)) patch({ working: true });
         return;
       case "response.output_item.done":
@@ -264,6 +302,7 @@ export class VoiceSession {
       pending: 0,
       called: false,
       answered: false,
+      askedOn: openFlowId(),
     };
     this.works.set(key, work);
     work.pending += 1;
@@ -287,11 +326,15 @@ export class VoiceSession {
       return;
     }
     this.queue = this.queue.then(async () => {
-      if (!this.finished) finish(await this.execute(key, call));
+      if (!this.finished) finish(await this.execute(key, call, work));
     });
   }
 
-  private async execute(key: string, call: FunctionCall): Promise<ToolResult> {
+  private async execute(
+    key: string,
+    call: FunctionCall,
+    work: Work,
+  ): Promise<ToolResult> {
     if (this.stopped.has(key)) return STOPPED;
     let args: Record<string, unknown>;
     try {
@@ -302,17 +345,30 @@ export class VoiceSession {
     if (call.name === "answer_review") {
       const { review } = useVoiceControlStore.getState();
       // The model may not answer for the person: they must have spoken since the review appeared.
-      if (review && this.heardAt < review.shownAt) {
+      if (review && this.utteranceAt < review.shownAt) {
         return { error: "The person has not answered yet. Wait for them." };
       }
-      return this.attempt(() =>
+      const answered = await this.attempt(() =>
         this.runner.answerReview(args.approve === true, this.tools.signal),
       );
+      this.follow(key, call.name, work);
+      return answered;
     }
     patch({ working: true, activity: activityKey(call.name, args) });
-    return this.attempt(() =>
-      this.runner.run(call.name, args, this.tools.signal),
+    const result = await this.attempt(() =>
+      this.runner.run(call.name, args, this.tools.signal, work.askedOn),
     );
+    this.follow(key, call.name, work);
+    return result;
+  }
+
+  /** "Create a flow and add an agent" means the new flow, so the request follows the assistant there. */
+  private follow(key: string, name: string, work: Work): void {
+    if (!MAY_MOVE.has(name)) return;
+    const open = openFlowId();
+    work.askedOn = open;
+    const current = this.works.get(key);
+    if (current) current.askedOn = open;
   }
 
   private async attempt(run: () => Promise<ToolResult>): Promise<ToolResult> {

@@ -12,6 +12,9 @@ type Handlers = {
 let provider: Handlers;
 let sent: LiveCommand[];
 const close = jest.fn();
+let openFlow: string | null = null;
+
+jest.mock("../flow-canvas", () => ({ openFlowId: () => openFlow }));
 
 jest.mock("../live-connection", () => ({
   LiveConnection: class {
@@ -147,6 +150,52 @@ describe("VoiceSession", () => {
     call("answer_review", "c2", '{"approve":true}');
     await flush();
     expect(answerReview).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not take the end of the request for an answer", async () => {
+    const hear = (delta: string) =>
+      provider.onEvent({ type: "session.input_transcript.delta", delta });
+    hear("delete");
+    state().patch({
+      review: { id: 1, action: "Delete flow", shownAt: performance.now() + 1 },
+    });
+    await jest.advanceTimersByTimeAsync(300);
+    hear(" the flow");
+    event("response.created");
+    call("answer_review", "c1", '{"approve":true}');
+    await flush();
+    expect(answerReview).not.toHaveBeenCalled();
+  });
+
+  it("keeps a request on the flow it was made on, and follows the assistant", async () => {
+    openFlow = "a";
+    event("response.created");
+    openFlow = "b";
+    call("add_component", "c1");
+    event("response.completed");
+    await flush();
+    event("response.created");
+    call("add_component", "c2");
+    await flush();
+    expect(run.mock.calls.map((args) => args[3])).toEqual(["a", "a"]);
+
+    run.mockImplementationOnce(async () => {
+      openFlow = "new";
+      return {};
+    });
+    call("create_flow", "c3");
+    call("add_component", "c4");
+    await flush();
+    expect(run.mock.calls.at(-1)?.[3]).toBe("new");
+    openFlow = null;
+  });
+
+  it("ends in a tab nobody sees, even with talk around it", async () => {
+    const hidden = jest.spyOn(document, "hidden", "get").mockReturnValue(true);
+    provider.onSpeaking(true);
+    await jest.advanceTimersByTimeAsync(AWAY_AFTER_MS + 1000);
+    expect(state().status).toBe("idle");
+    hidden.mockRestore();
   });
 
   it("survives arguments that are not JSON and a tool that throws", async () => {

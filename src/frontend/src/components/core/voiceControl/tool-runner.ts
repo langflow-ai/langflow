@@ -51,6 +51,13 @@ const OPENS_ITS_FLOW = new Set([
   "duplicate_flow",
 ]);
 
+const MOVED: ToolResult = {
+  error:
+    "The person opened another flow since they asked, so nothing was done. Ask which flow they mean.",
+};
+const KEPT_EDITS =
+  "The change is saved, but the person edited the canvas meanwhile, so it is not shown. They must resolve the conflict.";
+
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const patch = useVoiceControlStore.getState().patch;
@@ -76,11 +83,14 @@ export class ToolRunner {
     name: string,
     args: Args,
     signal: AbortSignal,
+    /** The flow that was open when the person asked. */
+    askedOn: string | null,
   ): Promise<ToolResult> {
     switch (name) {
       case "go_to_page":
         return this.goToPage(text(args.page), text(args.flow_id), signal);
       case "canvas":
+        if (askedOn !== openFlowId()) return MOVED;
         return runCanvasAction(
           args,
           {
@@ -101,7 +111,7 @@ export class ToolRunner {
       case "scroll":
         return this.actOnScreen(name, args);
       default:
-        return this.runFlowTool(name, args, signal);
+        return this.runFlowTool(name, args, signal, askedOn);
     }
   }
 
@@ -235,6 +245,7 @@ export class ToolRunner {
     name: string,
     args: Args,
     signal: AbortSignal,
+    target: string | null,
     approved = false,
   ): Promise<ToolResult> {
     const { saveFlow, applyFlow, navigate } = this.deps();
@@ -244,7 +255,6 @@ export class ToolRunner {
           "The open flow has edits that conflict with another save. The person must resolve them first.",
       };
     }
-    const target = openFlowId();
     let outcome: Awaited<ReturnType<typeof runVoiceTool>>;
     try {
       outcome = await runVoiceTool(
@@ -252,7 +262,10 @@ export class ToolRunner {
         {
           arguments: args,
           approved,
-          ...(target && { open_flow_id: target }),
+          ...(target && {
+            open_flow_id: target,
+            on_canvas: target === openFlowId(),
+          }),
         },
         signal,
       );
@@ -267,7 +280,7 @@ export class ToolRunner {
           const action = await this.reviewText(name, fixed);
           signal.throwIfAborted();
           return this.askReview(action, (next) =>
-            this.runFlowTool(name, fixed, next, true),
+            this.runFlowTool(name, fixed, next, target, true),
           );
         }
         return { error: `Refused with HTTP ${error.response.status}.` };
@@ -286,15 +299,15 @@ export class ToolRunner {
     }
     if (name === "delete_flow") {
       const { flows, setFlows } = useFlowsManagerStore.getState();
-      if (flowId === target) navigate("/flows");
+      if (flowId === openFlowId()) navigate("/flows");
       if (flows) setFlows(flows.filter((flow) => flow.id !== flowId));
     } else if (OPENS_ITS_FLOW.has(name)) {
       return {
         ...result,
         ...(await this.goToPage("flow", flowId, signal)),
       };
-    } else {
-      await paintOpenFlow(flowId, applyFlow);
+    } else if (!(await paintOpenFlow(flowId, applyFlow))) {
+      return { ...result, note: KEPT_EDITS };
     }
     return result;
   }

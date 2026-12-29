@@ -37,6 +37,8 @@ export async function runVoiceTool(
   body: {
     arguments: Record<string, unknown>;
     open_flow_id?: string;
+    /** Whether that flow is on the canvas, where the person can undo. */
+    on_canvas?: boolean;
     approved?: boolean;
   },
   signal: AbortSignal,

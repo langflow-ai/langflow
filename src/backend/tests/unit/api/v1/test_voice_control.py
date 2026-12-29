@@ -306,3 +306,26 @@ async def test_the_assistant_can_find_a_flow_among_many(client: AsyncClient, log
     result = response.json()["result"]
     assert "[cut:" not in result
     assert all(flow_id in result for flow_id in flow_ids)
+
+
+@pytest.mark.usefixtures("voice_on", "loopback")
+async def test_removing_a_component_from_a_flow_that_is_not_open_waits_for_approval(
+    client: AsyncClient, logged_in_headers
+):
+    ids = [
+        json.loads((await _tool(client, logged_in_headers, "create_flow", arguments={"name": name})).json()["result"])[
+            "id"
+        ]
+        for name in ("Open", "Other")
+    ]
+    component = {"component_id": "ChatInput-x"}
+    for body in (
+        {"arguments": {**component, "flow_id": ids[1]}, "open_flow_id": ids[0], "on_canvas": True},
+        {"arguments": component, "open_flow_id": ids[0], "on_canvas": False},
+    ):
+        response = await _tool(client, logged_in_headers, "remove_component", **body)
+        assert response.status_code == status.HTTP_409_CONFLICT, response.text
+    on_canvas = await _tool(
+        client, logged_in_headers, "remove_component", arguments=component, open_flow_id=ids[0], on_canvas=True
+    )
+    assert on_canvas.status_code == status.HTTP_200_OK

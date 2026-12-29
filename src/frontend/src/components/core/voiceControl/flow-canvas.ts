@@ -1,7 +1,10 @@
 import { queryClient } from "@/contexts";
 import { api } from "@/controllers/API/api";
 import { getURL } from "@/controllers/API/helpers/constants";
-import { holdsUnsavedEdit } from "@/hooks/flows/agent-repaint-guard";
+import {
+  holdsUnsavedEdit,
+  mayRepaintAgentChange,
+} from "@/hooks/flows/agent-repaint-guard";
 import { agentTouchedNodeIds } from "@/hooks/flows/agent-touched-nodes";
 import { queueTail } from "@/hooks/flows/use-autosave-flow";
 import { useAgentActivityStore } from "@/stores/agentActivityStore";
@@ -41,14 +44,19 @@ export async function saveOpenEdits(
   return useFlowConflictStore.getState().conflict?.flowId !== flowId;
 }
 
-/** Repaints the canvas with what the server saved, as one step the person can undo. */
+/**
+ * Repaints the canvas with what the server saved, as one step the person can undo.
+ * False when the person edited meanwhile: their work stays, and the conflict dialog offers the rest.
+ */
 export async function paintOpenFlow(
   flowId: string,
   applyFlow: ApplyFlow,
-): Promise<void> {
-  if (openFlowId() !== flowId) return;
+): Promise<boolean> {
+  if (openFlowId() !== flowId) return true;
+  if (!(await mayRepaintAgentChange(flowId))) return false;
   const { data } = await api.get<FlowType>(`${getURL("FLOWS")}/${flowId}`);
-  if (openFlowId() !== flowId) return;
+  if (openFlowId() !== flowId) return true;
+  if (holdsUnsavedEdit(flowId)) return mayRepaintAgentChange(flowId);
   const { nodes, edges } = useFlowStore.getState();
   useFlowsManagerStore.getState().takeSnapshot();
   applyFlow(data, {
@@ -64,6 +72,7 @@ export async function paintOpenFlow(
         { nodes: painted.nodes, edges: painted.edges },
       ),
     );
+  return true;
 }
 
 export function refreshFlowLists(): void {

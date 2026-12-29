@@ -66,17 +66,24 @@ The orb has no text. A screen reader gets the state from a visually hidden statu
 
 - Five seconds with no speech from either side ends the session.
 - Work, a running flow, or a pending confirmation keeps it open for up to two minutes without any sign of life. A forgotten session therefore stops billing.
+- Two minutes in a hidden tab, or closing the page, also ends the session.
+- One window at a time holds a session, through a second Web Lock. A click takes the session over from another window. The wake phrase doesn't.
 - The last 12 turns go into the next session as text, so the conversation continues. They are cleared when the page unloads.
 
 ### Confirmation
 
-- The server marks destructive tools and returns `409 review_required` until the call carries the approval. Component removal is exempt, because the canvas can undo it.
+- The server marks destructive tools and returns `409 review_required` until the call carries the approval. Removing or disconnecting a component is exempt only in the flow on the canvas, where the person can undo it.
 - In the browser, a click on a control whose test ID or style is destructive also waits for approval.
-- The model can't approve on its own. An approval by voice counts only if the person spoke after the confirmation appeared.
+- The model can't approve on its own. An approval by voice counts only if the person started a new utterance after the confirmation appeared.
+
+### Which flow a request changes
+
+A request keeps the flow that was open when the person made it, even if they open another one while the assistant works. It follows the assistant when the assistant itself opens a flow.
+If the person edits the canvas while a server-side edit runs, their work stays and the conflict dialog offers the other version.
 
 ### Secrets
 
-The screen reader leaves out the values of password, key, and token fields, and text that looks like a key. The assistant refuses to type into those fields.
+The screen reader leaves out the values of password, key, and token fields, and text that looks like a key. `get_component_info` masks every field that the UI masks. The assistant refuses to type into those fields.
 
 ## Decisions
 

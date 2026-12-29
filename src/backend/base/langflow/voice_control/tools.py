@@ -58,9 +58,9 @@ _UNDOABLE = frozenset({"remove_component", "disconnect_components"})
 _DESCRIPTION_MAX_CHARS = 900
 
 
-def needs_review(name: str) -> bool:
-    """Whether the person must approve this call before it runs."""
-    return TOOL_META[name].destructive and name not in _UNDOABLE
+def needs_review(name: str, *, on_canvas: bool) -> bool:
+    """Whether the person must approve this call. ``on_canvas``: its flow is open, so they can undo there."""
+    return TOOL_META[name].destructive and not (on_canvas and name in _UNDOABLE)
 
 
 def _screen_tool(name: str, description: str, properties: dict[str, Any], required: list[str]) -> dict[str, Any]:

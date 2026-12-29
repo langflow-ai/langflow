@@ -221,6 +221,16 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await wake(page);
   });
 
+  test("keeps one conversation across two windows", async ({ page }) => {
+    await open(page);
+    await wake(page);
+    const other = await page.context().newPage();
+    await open(other);
+    await wake(other);
+    await expect(orb(page)).toHaveAttribute("data-status", "idle");
+    await other.close();
+  });
+
   test("has no accessibility violations asleep or awake", async ({ page }) => {
     const provider = await open(page);
     await expect(orb(page)).toBeVisible();

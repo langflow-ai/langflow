@@ -119,13 +119,16 @@ describe("WakeListener", () => {
     expect(heard).toHaveLength(1);
   });
 
-  it("backs off and stops when the speech service keeps failing", async () => {
+  it("backs off while the speech service fails and works again after", async () => {
     await new WakeListener(jest.fn()).start();
     for (let tries = 0; tries < 10; tries += 1) {
       heard.at(-1)?.onerror({ error: "network" });
       heard.at(-1)?.onend();
       await jest.advanceTimersByTimeAsync(30_000);
     }
-    expect(heard).toHaveLength(5);
+    const tries = heard.length;
+    expect(tries).toBeLessThan(11);
+    await jest.advanceTimersByTimeAsync(40_000);
+    expect(heard.length).toBeGreaterThan(tries);
   });
 });

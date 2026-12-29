@@ -16,7 +16,7 @@ const SECRET_TEXT =
 
 /** Test ids stay in English whatever language the page shows; the button style covers the rest. */
 const CONSEQUENTIAL =
-  /delete|remove|trash|destroy|revoke|logout|log-out|sign-?out|regenerate|publish|deploy/i;
+  /delete|remove|trash|destroy|revoke|logout|log-out|sign-?out|regenerate|publish|deploy|overwrite|clear-chat/i;
 const DESTRUCTIVE_STYLE = /(^|\s)(bg|text)-(destructive|status-red)\b/;
 
 let refs = new Map<string, WeakRef<Element>>();

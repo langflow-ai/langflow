@@ -16,6 +16,7 @@ import {
 import { useVoiceStore } from "@/stores/voiceStore";
 import { openFlowId } from "./flow-canvas";
 import { WIDGET_ATTRIBUTE } from "./screen-map";
+import { takeSession } from "./session-lock";
 import { type RunnerDeps, ToolRunner } from "./tool-runner";
 import { useScreenNotes } from "./use-screen-notes";
 import { useWakeWord } from "./use-wake-word";
@@ -97,17 +98,29 @@ export function useVoiceControl() {
     reset();
     setDismissed(false);
     patch({ status: "connecting" });
-    const next = new VoiceSession(runner.current as ToolRunner, () => {
-      if (openFlowId()) {
-        void refreshModels.current({ silent: true, origin: "load" });
-      }
-    });
+    let release: (() => void) | null = null;
+    const next = new VoiceSession(
+      runner.current as ToolRunner,
+      () => {
+        if (openFlowId()) {
+          void refreshModels.current({ silent: true, origin: "load" });
+        }
+      },
+      () => release?.(),
+    );
     session.current = next;
     const listener = wake.current?.woke ? wake.current : null;
     wake.current = null;
     handingOver.current = !!listener;
     let microphone: MediaStream | null = null;
     try {
+      release = await takeSession(!listener, () => next.end());
+      if (!release) next.end();
+      if (next.ended) {
+        release?.();
+        listener?.stop();
+        return;
+      }
       microphone = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
       });
@@ -147,13 +160,15 @@ export function useVoiceControl() {
   const end = useCallback(() => session.current?.end(), []);
   const stop = useCallback(() => session.current?.stop(), []);
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // The provider bills until it hears the end, so a closing tab says it.
+    window.addEventListener("pagehide", end);
+    return () => {
+      window.removeEventListener("pagehide", end);
       end();
       patch({ history: [] });
-    },
-    [end],
-  );
+    };
+  }, [end]);
 
   const wakeUp = useCallback(() => void start(), [start]);
   useWakeWord(!dismissed, status === "idle" && !held, wake, wakeUp);

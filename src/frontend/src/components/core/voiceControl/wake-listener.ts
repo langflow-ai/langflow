@@ -5,7 +5,7 @@ import {
 import { afterWakePhrase } from "./wake-phrase";
 
 const RESTART_MS = 300;
-const MAX_FAILURES = 5;
+const MAX_BACKOFF_STEPS = 7;
 const QUIET_MS = 700;
 const HAND_OVER_LIMIT_MS = 4000;
 
@@ -49,6 +49,7 @@ export class WakeListener {
   private recognition: OnDevice | null = null;
   private restart: ReturnType<typeof setTimeout> | undefined;
   private failures = 0;
+  private refused = false;
   private active = false;
   private onDevice = false;
   /** What followed the wake phrase; null until the phrase is heard. */
@@ -113,15 +114,13 @@ export class WakeListener {
     };
     recognition.onerror = ({ error }) => {
       if (error === "no-speech") return;
-      this.failures =
-        error === "not-allowed" || error === "service-not-allowed"
-          ? MAX_FAILURES
-          : this.failures + 1;
+      this.refused = error === "not-allowed" || error === "service-not-allowed";
+      this.failures = Math.min(this.failures + 1, MAX_BACKOFF_STEPS);
     };
     // The browser ends recognition after a while; the wake phrase must keep working.
     recognition.onend = () => {
       if (!this.active || this.command !== null) return;
-      if (this.failures >= MAX_FAILURES) return;
+      if (this.refused) return;
       this.restart = setTimeout(
         () => this.listen(),
         RESTART_MS * 2 ** this.failures,
@@ -130,7 +129,7 @@ export class WakeListener {
     try {
       recognition.start();
     } catch {
-      this.failures = MAX_FAILURES;
+      this.refused = true;
     }
   }
 }

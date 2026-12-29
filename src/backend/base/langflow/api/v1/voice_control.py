@@ -97,6 +97,8 @@ class VoiceToolRequest(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     # The flow on the person's canvas, for a call that names none.
     open_flow_id: str | None = Field(default=None, max_length=64)
+    # Whether that flow is on the canvas, where the person can undo an edit.
+    on_canvas: bool = False
     # Set by the browser after the person approved the call on screen, never by the model.
     approved: bool = False
 
@@ -208,14 +210,16 @@ async def run_voice_tool(
     """Run one flow tool with the caller's own credentials, so the API authorizes every operation."""
     if name not in FLOW_TOOLS or name in _excluded_tools():
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Unknown tool")
-    if needs_review(name) and not body.approved:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "review_required"})
     arguments = {**body.arguments}
     if body.open_flow_id and name in ACTS_ON_FLOW:
         arguments.setdefault("flow_id", body.open_flow_id)
+    on_canvas = body.on_canvas and arguments.get("flow_id") == body.open_flow_id
+    reviewed = needs_review(name, on_canvas=on_canvas)
+    if reviewed and not body.approved:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={"code": "review_required"})
     flow_id = arguments.get("flow_id") if isinstance(arguments.get("flow_id"), str) else None
     changed = not TOOL_META[name].read_only
-    if needs_review(name):
+    if reviewed:
         await logger.ainfo("User %s approved %s in the voice assistant", current_user.id, name)
     # The tool calls this server back. On SQLite that call waits for the connection this request holds.
     await session.close()
