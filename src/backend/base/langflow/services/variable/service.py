@@ -710,6 +710,15 @@ class DatabaseVariableService(VariableService, Service):
             msg = "Cannot change a credential variable to a generic variable without providing a new value."
             raise ValueError(msg)
 
+        # A Generic value is stored as typed. Encrypt it when the row becomes a Credential without a new value.
+        if (
+            resulting_type == CREDENTIAL_TYPE
+            and variable.value is None
+            and db_variable.value
+            and formats.ciphertext_prefix(db_variable.value) is None
+        ):
+            db_variable.value = auth_utils.encrypt_api_key(db_variable.value, settings_service=self.settings_service)
+
         # Handle value encryption based on variable type (consistent with update_variable and create_variable)
         if variable.value is not None:
             variable_type = variable.type if variable.type is not None else db_variable.type

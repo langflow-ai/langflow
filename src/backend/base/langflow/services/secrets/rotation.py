@@ -209,6 +209,10 @@ def _set(value: Any, path: tuple[str | int, ...], replacement: str) -> Any:
 _UNREADABLE = (InvalidToken, InvalidTag, ValueError, TypeError, KeyError, IndexError, AttributeError)
 
 
+class _NotEncryptedError(TypeError):
+    """A value was stored without encryption in a location that never supported that. No key is missing."""
+
+
 def _structured(location: SecretLocation) -> bool:
     return location.selector in {"folder", "mcp", "job"} or bool(location.json_path)
 
@@ -247,11 +251,13 @@ def _open_path(
         msg = "Invalid secret value type"
         raise TypeError(msg)
     if location.codec == "fernet" and not looks_like_ciphertext(encrypted):
-        # A damaged value keeps its prefix, so only a value with neither prefix is legacy plaintext.
-        if location.allow_plaintext and not encrypted.startswith(("gAAAA", V2_PREFIX)):
-            return _Opened(path, encrypted, None, None)
         msg = "Expected ciphertext"
-        raise TypeError(msg)
+        # A damaged value keeps its prefix, so only a value with neither prefix is plaintext.
+        if encrypted.startswith(("gAAAA", V2_PREFIX)):
+            raise TypeError(msg)
+        if not location.allow_plaintext:
+            raise _NotEncryptedError(msg)
+        return _Opened(path, encrypted, None, None)
     if location.codec == "sso":
         plaintext, opened_by = decrypt_sso_secret_with_keys(encrypted, keys)
         encryption_format = SSO_AES_256_GCM
@@ -328,7 +334,7 @@ def _scan(
                 report.failures.append(Finding(**safe, reason="unreadable_secret"))
                 continue
             # Count every value on its own, so one unreadable value never hides another under a fallback key.
-            unreadable = changed = False
+            unreadable = unencrypted = changed = False
             for path in paths:
                 try:
                     opened = _open_path(location, value, path, keys)
@@ -350,11 +356,14 @@ def _scan(
                     # The ID tells an operator which retired key a restored backup needs. IDs are not secret.
                     report.missing_key_ids[exc.key_id] = report.missing_key_ids.get(exc.key_id, 0) + 1
                     unreadable = True
+                except _NotEncryptedError:
+                    unencrypted = True
                 except _UNREADABLE:
                     unreadable = True
-            if unreadable:
-                # One finding per row; a row holding an unreadable value is never rewritten.
-                report.failures.append(Finding(**safe, reason="unreadable_secret"))
+            if unreadable or unencrypted:
+                # One finding per row; a row holding a value that fails is never rewritten.
+                reason = "unreadable_secret" if unreadable else "not_encrypted"
+                report.failures.append(Finding(**safe, reason=reason))
             elif changed:
                 conn.execute(
                     update(table)

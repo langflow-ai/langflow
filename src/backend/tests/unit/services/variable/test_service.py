@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from cryptography.fernet import Fernet
 from langflow.services.auth.refresh_tokens import create_refresh_session
 from langflow.services.auth.service import AuthService
-from langflow.services.auth.utils import encrypt_api_key, ensure_fernet_key
+from langflow.services.auth.utils import decrypt_api_key, encrypt_api_key, ensure_fernet_key
 from langflow.services.database.models.auth.refresh_token import RefreshTokenSession
 from langflow.services.database.models.user.crud import update_user_last_login_at
 from langflow.services.database.models.user.model import User
@@ -1401,6 +1401,38 @@ async def test_create_credential_variable_with_fernet_signature_succeeds(service
 # A Fernet token always starts with this prefix. We use a synthetic one so the tests are
 # deterministic regardless of whether the auth service in the test env actually encrypts.
 _FERNET_TOKEN = "gAAAAABthis-stands-in-for-an-encrypted-credential"  # noqa: S105  # pragma: allowlist secret
+
+
+async def test_generic_to_credential_type_flip_without_value_encrypts_the_stored_value(service, session: AsyncSession):
+    """A Generic value is stored as typed, so it has to be encrypted when the row becomes a Credential."""
+    user_id = uuid4()
+    variable = await service.create_variable(user_id, "BECOMES_SECRET", "typed", type_=GENERIC_TYPE, session=session)
+
+    await service.update_variable_fields(
+        user_id=user_id,
+        variable_id=variable.id,
+        variable=VariableUpdate(id=variable.id, type=CREDENTIAL_TYPE),
+        session=session,
+    )
+
+    stored = await service.get_variable_by_id(user_id, variable.id, session=session)
+    assert stored.value != "typed"
+    assert decrypt_api_key(stored.value) == "typed"
+
+
+async def test_credential_edit_without_value_leaves_the_stored_ciphertext(service, session: AsyncSession):
+    user_id = uuid4()
+    variable = await service.create_variable(user_id, "RENAMED", "secret", type_=CREDENTIAL_TYPE, session=session)
+    before = variable.value
+
+    await service.update_variable_fields(
+        user_id=user_id,
+        variable_id=variable.id,
+        variable=VariableUpdate(id=variable.id, name="RENAMED_AGAIN"),
+        session=session,
+    )
+
+    assert (await service.get_variable_by_id(user_id, variable.id, session=session)).value == before
 
 
 async def test_credential_to_generic_type_flip_without_value_is_rejected(service, session: AsyncSession):

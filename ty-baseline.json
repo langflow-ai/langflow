@@ -2469,12 +2469,6 @@
         "startColumn": 22,
         "endColumn": 17,
         "lineCount": 3
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 30,
-        "endColumn": 71,
-        "lineCount": 1
       }
     ],
     "src/backend/base/langflow/api/utils/migration_jobs.py": [

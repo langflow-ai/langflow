@@ -401,6 +401,7 @@ Extend `langflow secrets audit`:
 - Without `--require-active`, any unreadable value still makes it exit 1, as today.
 - The report always adds `by_format`, a map from format name to a count of readable values. Its possible keys are `aes-256-gcm`, `fernet`, and `sso-aes-256-gcm` for the SSO client secret's envelope. A format with no readable values is left out of the map.
 - The report always adds `missing_key_ids`, a map from key ID to the number of `lf:v2:` values that name a key not in the keyring. Those values also count as unreadable. The map tells an operator which retired key a restored backup needs.
+- A value with no ciphertext prefix, in a location that never supported plaintext, fails with the reason `not_encrypted` instead of `unreadable_secret`. No key can fix it. A **Generic** variable changed to **Credential** without a new value used to leave one. That change now encrypts the stored value.
 - New option `--require-format <format>` adds an exit rule: exit 1 when any value is in the other of `aes-256-gcm` and `fernet`. SSO values never count against it. `--require-format aes-256-gcm` is the evidence that no stored value is in the 128-bit format. It combines with `--require-active`, and then both rules must pass.
 
 `services/secrets/crypto.py` gets `decrypt_with_keys(encrypted, keys) -> tuple[str, int]`, returning the plaintext and the index of the key that opened it, plus an SSO equivalent. `_scan` uses them.
@@ -408,11 +409,11 @@ Extend `langflow secrets audit`:
 ### Other places that read the secret key
 
 - `langflow secrets rotate`, the offline command: reads both formats. It takes an optional `--encryption-format`. Without it, each value keeps the format it had, so an existing script neither converts a database by accident nor hands a participant a format it can't read. Nothing else about it changes.
-- `cli/integrity.py` (credentials check): count values a fallback opens as readable, and report how many there are.
+- `cli/integrity.py` (credentials check): count values a fallback opens as readable, and report how many there are in the check's problems. The summary stays the same, because instance migration compares it before and after the values are re-encrypted.
 - `cli/migration_preflight.py`: `_settings_with_key` builds the target's settings with no fallback keys, so the target-key check tries only the key the target will receive.
-- Instance migration checks every secret location before copying the database. Unreadable values and values under fallback keys both stop the copy. Configured but unused fallback keys are allowed.
+- Instance migration checks every secret location before copying the database. Unreadable values and values under fallback keys both stop the copy. An instance that is already on PostgreSQL has no database copy, so the check of the copied data asks the same question. Configured but unused fallback keys are allowed.
 - Instance migration, the new instance's settings (`start_settings` in `api/utils/migration_target.py`): when this instance has a token-signing key, list `LANGFLOW_TOKEN_SIGNING_KEY` as a value the admin fills in, as `LANGFLOW_SECRET_KEY` is. Without it, every session ends at cutover. When this instance runs in `legacy` mode, list `LANGFLOW_SECRET_KEY_MODE=legacy`. Token-signing fallbacks are not carried, so a session still under one signs in again.
-- Instance migration, the scrubbed environments (`migration_target.py` and `migration_copies.py`): keep `LANGFLOW_SECRET_KEY_MODE` beside `LANGFLOW_SECRET_KEY`, so a command that writes a value writes the format this instance writes. Those commands verify no token, so they get no token-signing key.
+- Instance migration, the scrubbed environments (`migration_target.py` and `migration_copies.py`): keep `LANGFLOW_SECRET_KEY_MODE` beside `LANGFLOW_SECRET_KEY`, so a command that writes a value writes the format this instance writes. The copy commands also keep `LANGFLOW_SECRET_KEY_FALLBACKS`, because a knowledge base copy reads credentials that can still be under a fallback key. Those commands verify no token, so they get no token-signing key.
 
 ### Rotation runbooks
 

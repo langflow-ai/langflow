@@ -533,6 +533,11 @@ Langflow checks its keys and key settings at startup and refuses to start if one
 The error names the setting and, for a fallback, the position of the entry.
 Common causes:
 
+* `LANGFLOW_SECRET_KEY` isn't a usable key.
+  A key of 32 or more characters must be 32 bytes in URL-safe base64, such as a key from `Fernet.generate_key`.
+  The 64 hexadecimal characters that `openssl rand -hex 32` prints aren't a usable key.
+  Earlier versions started with such a key, but they couldn't save a credential with it.
+  Set a new key. Every user must sign in again.
 * A secret key fallback isn't a usable key.
 * A fallback is the same as the active key.
 * A token-signing fallback is the same as `LANGFLOW_TOKEN_SIGNING_KEY`, or the same as `LANGFLOW_SECRET_KEY` when no token-signing key is set.
@@ -577,12 +582,16 @@ For a value in the `aes-256-gcm` format, the `missing_key_ids` field names the k
 The recovery option `--allow-missing-key-ids` lets you convert the readable values. It doesn't certify that you can remove the old key.
 Keep the fallback keys and restore any missing keys before retrying. If a value is damaged, recover it from a verified backup.
 
+A failure with the reason `not_encrypted` isn't a key problem.
+The value was stored without encryption, for example when a **Generic** global variable was changed to **Credential** in an earlier version without a new value.
+To encrypt a `variable` row, edit the variable in Langflow and save its value again.
+
 When the application can't decrypt a stored credential, it raises an error. With metrics enabled, monitor `langflow_secret_decryption_failures_total` for increases. The `reason` label is `missing_key` or `invalid_ciphertext`.
 
 ### Instance migration doesn't start the copy
 
-[Instance migration](./instance-migration.mdx) refuses to copy the database if a stored secret is unreadable or still needs a fallback key. Run `langflow secrets audit` and resolve any failures first.
-Run the `langflow secrets reencrypt` command from the [scheduled rotation](#rotate-the-secret-key-on-a-schedule), with the key IDs that the processes' startup lines show, until it exits with `0`, and then copy again.
+[Instance migration](./instance-migration.mdx) refuses to copy the database if a stored secret is unreadable or still needs a fallback key. If the instance already uses PostgreSQL, there is no database to copy, and the migration refuses the check of the copied data instead. Run `langflow secrets audit` and resolve any failures first.
+Run the `langflow secrets reencrypt` command from the [scheduled rotation](#rotate-the-secret-key-on-a-schedule), with the key IDs that the processes' startup lines show, until it exits with `0`, and then try again.
 
 ## See also
 

@@ -605,6 +605,9 @@ async def start_check(admin: Superuser) -> dict[str, str]:
     # The new instance has written to the destination since, so it no longer reads as the copies left it.
     _require_not_started(record)
     needed, skipped = _needs(state["instance"])
+    if skipped["copy_database"]:
+        # The copy of the database asks this. An instance that is already on PostgreSQL has no such copy.
+        await _require_no_values_under_fallback()
     let_in = _check_reads(record, needed)
     # The knowledge base store has no secret of its own: it is the destination database.
     if not _destination_secrets_available(let_in["destination"]):
@@ -723,7 +726,7 @@ async def confirm_start(admin: Superuser) -> dict[str, Any]:
 
 
 async def _require_no_values_under_fallback() -> None:
-    """Refuse a database copy while a stored value is under a fallback key: the copy carries ciphertext as it is."""
+    """Refuse while a stored value is under a fallback key: the new instance is started with the active key alone."""
     try:
         # The read-only scope logs nothing, where session_scope would log the error with its text first.
         async with session_scope_readonly() as session:

@@ -189,9 +189,10 @@ async def validate_mcp_server_for_project(
     server_name = candidate_names[0]
 
     try:
-        existing_servers = (await get_server_list(user, session, storage_service, settings_service)).get(
-            "mcpServers", {}
-        )
+        # One unreadable credential must not hide the other servers: the caller would take a name that is in use.
+        existing_servers = (
+            await get_server_list(user, session, storage_service, settings_service, keep_unreadable=True)
+        ).get("mcpServers", {})
 
         for candidate_name in candidate_names:
             candidate_config = existing_servers.get(candidate_name)

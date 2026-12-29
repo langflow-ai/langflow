@@ -42,6 +42,7 @@ from langflow.services.database.models.memory_base.model import MemoryBase
 from langflow.services.database.models.variable.model import Variable
 from langflow.services.deployment_artifacts.activation import snapshot_execution_account
 from langflow.services.deps import get_settings_service, get_variable_service
+from langflow.services.secrets.formats import ciphertext_prefix
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 from langflow.utils.canonical_json import canonical_json_bytes
 from langflow.utils.flow_files import FileKeyCollisionError, rewrite_flow_file_keys_in_place
@@ -2031,15 +2032,23 @@ async def load_registered_mcp_servers(session: AsyncSession, owner_id: UUID | No
     Decrypted because the url is what has to be read, and it is stored inside the same
     encrypted blob as the credentials. Nothing decrypted here is carried anywhere: the
     callers take the url, and replace every credential with the name of the variable
-    that resolves it on the target.
+    that resolves it on the target. So a credential that no key opens is still declared.
     """
     if owner_id is None:
         return {}
     rows = (await session.exec(select(MCPServer).where(MCPServer.user_id == owner_id))).all()
     servers: dict[str, dict[str, Any]] = {}
     for row in rows:
-        config = decrypt_mcp_config(row.config or {})
+        config = decrypt_mcp_config(row.config or {}, keep_unreadable=True)
         if isinstance(config, dict):
+            headers = config.get("headers")
+            if isinstance(headers, dict):
+                # These headers are carried as they are, so one that no key opens would carry its ciphertext.
+                config["headers"] = {
+                    key: value
+                    for key, value in headers.items()
+                    if str(key).lower() not in NON_SECRET_HEADERS or ciphertext_prefix(value) is None
+                }
             servers[row.name] = config
     return servers
 

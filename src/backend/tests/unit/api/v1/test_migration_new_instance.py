@@ -59,6 +59,7 @@ from .test_migration_copy_runs import (
     _send_to,
     _start,
     _states,
+    _store_under_fallback_key,
     _three_copies_made,
     _to_its_end,
     at_the_door,
@@ -378,6 +379,26 @@ async def test_the_check_of_an_instance_whose_files_are_in_its_own_bucket_reads_
     kept = (await _migration(client, headers))["record"]["steps"][CHECK]
     assert (kept["destination"], kept["needed"]) == ({}, [])
     assert kept["skipped"] == {**NOTHING_TO_MOVE["skipped"], "copy_files": "files_in_s3"}
+
+
+async def test_the_check_of_an_instance_on_postgresql_is_refused_while_values_are_under_a_fallback_key(
+    client, logged_in_headers_super_user, active_super_user, config_dir, monkeypatch
+):
+    """No copy of the database asked, and the new instance is started with the active key alone."""
+    headers = logged_in_headers_super_user
+    monkeypatch.setattr(get_db_service(), "database_url", f"postgresql://{NOWHERE}/langflow")
+    monkeypatch.setattr(get_settings_service().settings, "storage_type", "s3")
+    monkeypatch.setattr(get_settings_service().settings, "object_storage_bucket_name", "own-bucket")
+    _checked(config_dir, [PASSING], secret_key=PREPARED["secret_key"], pause=PAUSED_BEFORE_THE_CHECK, backup=BACKED_UP)
+    await _store_under_fallback_key(active_super_user, monkeypatch)
+    given = _stand_in(monkeypatch, {"event": "report", "ok": True, "checks": []})
+
+    refused = await client.post(RUNS.format(CHECK), headers=headers)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"code": "values_under_fallback_key", "count": 1}
+    assert given == {}
+    assert CHECK not in (await _migration(client, headers))["record"]["steps"]
 
 
 async def test_the_check_needs_the_keys_of_the_bucket_that_is_saved(

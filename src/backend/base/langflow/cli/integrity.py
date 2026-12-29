@@ -194,7 +194,8 @@ async def check_credentials(session: AsyncSession, settings_service: SettingsSer
 
     Count unreadable values without exposing their contents. Pass ``settings_service`` to
     ask the same question of another key, such as the one a migration target holds.
-    A value that only a fallback key opens is readable, and the summary says how many.
+    A value that only a fallback key opens is readable, and the problems say how many. The summary
+    doesn't: a migration compares it with the copy's, which is made after they are re-encrypted.
     """
     from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, secret_keys
     from langflow.services.auth.utils import get_fernet_for_decryption
@@ -227,18 +228,19 @@ async def check_credentials(session: AsyncSession, settings_service: SettingsSer
             problems.append(f"{column} row {row}")
         else:
             under_fallback += opened_by > 0
-    ok_summary = f"{counted} encrypted values, all open with the configured secret key"
-    if under_fallback:
-        ok_summary = (
-            f"{counted} encrypted values, all open; {under_fallback} open only with a fallback key "
-            "and need re-encrypting before that key is removed"
-        )
-    return _result(
+    result = _result(
         "credentials",
         problems,
-        ok_summary,
+        f"{counted} encrypted values, all open with the configured secret key",
         f"{len(problems)} of {counted} encrypted values do not open with the configured secret key",
     )
+    if result.status == "ok" and under_fallback:
+        opens, needs = ("opens", "needs") if under_fallback == 1 else ("open", "need")
+        result.problems.append(
+            f"{under_fallback} of them {opens} only with a fallback key and {needs} re-encrypting "
+            "before that key is removed"
+        )
+    return result
 
 
 async def count_values_under_fallback(session: AsyncSession, settings_service: SettingsService | None = None) -> int:

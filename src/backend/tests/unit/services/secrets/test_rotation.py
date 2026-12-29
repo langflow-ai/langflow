@@ -527,3 +527,19 @@ def test_rotate_refuses_an_unknown_encryption_format(database, keys, target):
     with database[0].connect() as conn:
         assert audit(conn, keys[0]).failures == []
         assert conn.execute(text("SELECT count(*) FROM secret_rotation")).scalar_one() == 0
+
+
+def test_audit_tells_an_unencrypted_credential_from_one_no_key_opens(database, keys):
+    """Checking the keys can't fix a value that was never encrypted, so its reason has to say so."""
+    engine = database[0]
+    store_variable(engine, "3", encrypt_with_key("private-3", Fernet.generate_key().decode(), AES_256_GCM))
+    store_variable(engine, "4", "typed-in-plaintext")
+
+    with engine.connect() as conn:
+        report = audit(conn, keys[0])
+
+    assert [(item.table, item.row_id, item.reason) for item in report.failures] == [
+        ("variable", "3", "unreadable_secret"),
+        ("variable", "4", "not_encrypted"),
+    ]
+    assert "typed-in-plaintext" not in repr(report)

@@ -194,6 +194,8 @@ async def get_server_list(
     session: DbSession,
     storage_service: Annotated[StorageService, Depends(get_storage_service)],  # noqa: ARG001
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],  # noqa: ARG001
+    *,
+    keep_unreadable: bool = False,
 ):
     """Return the user's MCP servers as ``{"mcpServers": {name: config}}``.
 
@@ -201,9 +203,14 @@ async def get_server_list(
     JSON file. Secret-bearing values are decrypted on the way out so the response
     stays a runnable ``mcpServers`` map. ``storage_service`` / ``settings_service``
     are retained for signature compatibility with every caller.
+
+    A credential that no configured key opens raises ``InvalidToken``. A caller that never
+    runs the servers passes ``keep_unreadable=True`` to read past it (see ``decrypt_mcp_config``).
     """
     rows = await _list_server_rows(current_user, session)
-    return {"mcpServers": {row.name: decrypt_mcp_config(row.config or {}) for row in rows}}
+    return {
+        "mcpServers": {row.name: decrypt_mcp_config(row.config or {}, keep_unreadable=keep_unreadable) for row in rows}
+    }
 
 
 async def _list_server_rows(current_user: CurrentActiveUser, session: DbSession):

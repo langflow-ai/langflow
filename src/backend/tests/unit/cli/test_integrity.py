@@ -244,7 +244,7 @@ class TestCredentials:
 
         assert check.status == "ok", check.problems
         assert int(check.summary.split()[0]) == int(before.summary.split()[0]) + 2
-        assert "1 open only with a fallback key" in check.summary
+        assert "1 of them opens only with a fallback key" in check.problems[0]
 
     async def test_credentials_check_reports_a_v2_value_no_key_opens(self, active_user, storage_dir, kb_root):  # noqa: ARG002
         # One value names a key ID the keyring does not have; the other has the prefix but is damaged.
@@ -1009,7 +1009,22 @@ class TestCredentialsUnderFallbackKeys:
         check = _check(await check_instance(), "credentials")
 
         assert check.status == "ok"
-        assert "1 open only with a fallback key" in check.summary
+        assert "1 of them opens only with a fallback key" in check.problems[0]
+
+    async def test_reencrypting_leaves_the_summary_as_it_was(self, user, monkeypatch):
+        """The migration compares this summary before and after a copy, which needs the values re-encrypted."""
+        old = _under_fallback_key(monkeypatch)
+        row = Variable(name=f"OLD_{uuid.uuid4().hex[:6]}", value=old, type=CREDENTIAL_TYPE, user_id=user.id)
+        await _add(row)
+        before = _check(await check_instance(), "credentials")
+
+        active = get_settings_service().auth_settings.SECRET_KEY.get_secret_value()
+        async with session_scope() as session:
+            (await session.get(Variable, row.id)).value = encrypt_with_key("sk-old", active, AES_256_GCM)
+        after = _check(await check_instance(), "credentials")
+
+        assert (after.status, after.summary) == (before.status, before.summary)
+        assert after.problems == []
 
     async def test_an_unusable_fallback_fails_the_check_by_position(self, monkeypatch):
         monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr("x" * 40))
