@@ -136,30 +136,6 @@ def strip_secret_field_values(flow_data: dict | None) -> dict | None:
     return strip_secret_field_values_in_place(deepcopy(flow_data))
 
 
-def _has_owner_variable_binding(data: dict) -> bool:
-    """Check the final graph for lookups that would run under the owner's account."""
-    for template, _ in iter_node_templates(data):
-        for field in template.values():
-            if not isinstance(field, dict):
-                continue
-            if field.get("load_from_db") or field.get(DICT_LOAD_FROM_DB_KEYS):
-                return True
-            columns = _table_reference_columns(field)
-            rows = field.get("value")
-            if (
-                columns
-                and isinstance(rows, list)
-                and any(
-                    _cell_loads_from_db(row.get(_TABLE_LOAD_FROM_DB_FIELDS), column) is not False
-                    for row in rows
-                    if isinstance(row, dict)
-                    for column in columns & row.keys()
-                )
-            ):
-                return True
-    return False
-
-
 def restore_redacted_flow_values(incoming_data: dict, stored_data: dict | None) -> dict:
     """Restore hidden values in a shared editor's detached graph for save or run.
 
@@ -286,6 +262,30 @@ def restore_redacted_flow_values(incoming_data: dict, stored_data: dict | None) 
     if restored_hidden_value_anywhere or _has_owner_variable_binding(restored):
         _ensure_shared_graph_execution_unchanged(restored, stored_data)
     return restored
+
+
+def _has_owner_variable_binding(data: dict) -> bool:
+    """Check the final graph for lookups that would run under the owner's account."""
+    for template, _ in iter_node_templates(data):
+        for field in template.values():
+            if not isinstance(field, dict):
+                continue
+            if field.get("load_from_db") or field.get(DICT_LOAD_FROM_DB_KEYS):
+                return True
+            columns = _table_reference_columns(field)
+            rows = field.get("value")
+            if (
+                columns
+                and isinstance(rows, list)
+                and any(
+                    _cell_loads_from_db(row.get(_TABLE_LOAD_FROM_DB_FIELDS), column) is not False
+                    for row in rows
+                    if isinstance(row, dict)
+                    for column in columns & row.keys()
+                )
+            ):
+                return True
+    return False
 
 
 def restore_request_variable_references(
