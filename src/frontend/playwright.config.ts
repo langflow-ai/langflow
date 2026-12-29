@@ -151,9 +151,6 @@ export default defineConfig({
       env: {
         LANGFLOW_DATABASE_URL: "sqlite:///./temp",
         LANGFLOW_AUTO_LOGIN: "true",
-        // route.fetch() drops Sec-Fetch-Site and Vite rewrites Host. Trust the
-        // frontend origin that Playwright keeps on the replayed request.
-        LANGFLOW_CORS_ORIGINS: `http://localhost:${FRONTEND_PORT}`,
         LANGFLOW_SUPERUSER: "langflow",
         LANGFLOW_SUPERUSER_PASSWORD: "test-superuser-password", // pragma: allowlist secret
         LANGFLOW_DEACTIVATE_TRACING: "true",
