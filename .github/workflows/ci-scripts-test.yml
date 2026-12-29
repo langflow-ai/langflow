@@ -32,6 +32,7 @@ on:
       - ".github/workflows/python_test_experimental.yml"
       - ".github/workflows/store_pytest_durations.yml"
       - ".github/workflows/test-coverage-advisor.yml"
+      - ".github/workflows/typescript_test.yml"
       - ".github/workflows/release.yml"
       - ".github/workflows/docker-build-v2.yml"
       - "pyproject.toml"
