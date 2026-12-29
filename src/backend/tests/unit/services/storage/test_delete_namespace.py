@@ -41,6 +41,15 @@ def test_should_accept_typed_uuid_namespaces(prefix):
 
 @pytest.mark.asyncio
 class TestLocalDeleteNamespace:
+    async def test_nested_entries_reserve_a_flow_namespace(self, tmp_path):
+        service = LocalStorageService(Mock(), _settings(tmp_path))
+        namespace = f"flow-{uuid4()}"
+        assert not await service.namespace_in_use(namespace)
+        (tmp_path / namespace).mkdir()
+        assert not await service.namespace_in_use(namespace)
+        (tmp_path / namespace / "nested").mkdir()
+        assert await service.namespace_in_use(namespace)
+
     async def test_should_remove_nested_files_when_namespace_exists(self, tmp_path):
         service = LocalStorageService(Mock(), _settings(tmp_path))
         namespace = str(uuid4())

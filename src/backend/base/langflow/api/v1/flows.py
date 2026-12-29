@@ -60,6 +60,7 @@ from langflow.api.v1.flow_validation import flow_validation_error
 from langflow.api.v1.flows_helpers import (
     _build_flows_download_response,
     _canonicalize_flow_destination,
+    _ensure_unused_flow_storage,
     _get_safe_flow_path,
     _new_flow,
     _patch_flow,
@@ -1281,6 +1282,8 @@ async def create_flows(
     except IntegrityError as exc:
         await session.rollback()
         raise _handle_unique_constraint_error(exc, status_code=409) from exc
+    for requested_id in requested_ids:
+        await _ensure_unused_flow_storage(storage_service, requested_id)
     for db_flow, requested in zip(db_flows, flow_list.flows, strict=True):
         await session.refresh(db_flow)
         await stage_flow_succeeded(

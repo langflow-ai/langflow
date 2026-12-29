@@ -18,6 +18,7 @@ from anyio import Path
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from lfx.log import logger
+from lfx.utils.file_path_security import flow_storage_scope
 from pydantic import ValidationError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -487,6 +488,20 @@ async def _validate_new_flow_id(session: AsyncSession, flow_id: UUID | None) -> 
         raise HTTPException(status_code=400, detail="Flow IDs must not collide with a user ID.")
 
 
+async def _ensure_unused_flow_storage(storage_service: StorageService, flow_id: UUID | None) -> None:
+    """Reserve caller-selected IDs only when both file namespaces are empty."""
+    if flow_id is None:
+        return
+    try:
+        occupied = await storage_service.namespace_in_use(flow_storage_scope(flow_id))
+        if not occupied:
+            occupied = await storage_service.namespace_in_use(str(flow_id))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not verify flow storage availability.") from exc
+    if occupied:
+        raise HTTPException(status_code=409, detail="Flow ID unavailable. Choose a different ID.")
+
+
 async def _new_flow(
     *,
     session: AsyncSession,
@@ -578,6 +593,8 @@ async def _new_flow(
 
         session.add(db_flow)
         await session.flush()
+        # Check while the new row holds the ID, before publishing it to readers.
+        await _ensure_unused_flow_storage(storage_service, effective_id)
         await session.refresh(db_flow)
         await stage_flow_succeeded(
             session,
