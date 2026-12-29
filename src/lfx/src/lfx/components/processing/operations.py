@@ -1189,6 +1189,25 @@ class OperationsComponent(Component):
                 return filter_value
         return filter_value
 
+    @staticmethod
+    def _order_mask(column: pd.Series, filter_value: Any, *, greater: bool) -> pd.Series:
+        """Compare cells with a greater/less than filter value.
+
+        A number in a text column (one ``TBD`` cell keeps the column text) is compared as a number,
+        not as text where ``"10" < "6"``; cells that aren't numbers then never match.
+        """
+        try:
+            value = pd.to_numeric(filter_value)
+            if pd.api.types.is_object_dtype(column) or pd.api.types.is_string_dtype(column):
+                numbers = pd.to_numeric(column, errors="coerce")
+                if numbers.notna().any():
+                    column = numbers
+            mask = column > value if greater else column < value
+        except (ValueError, TypeError):
+            text, value = column.astype(str), str(filter_value)
+            mask = text > value if greater else text < value
+        return mask
+
     def filter_rows_by_value(self, df: DataFrame) -> DataFrame:
         column = df[self.column_name]
         filter_value = self.filter_value
@@ -1206,18 +1225,8 @@ class OperationsComponent(Component):
             mask = column.astype(str).str.startswith(str(filter_value), na=False)
         elif operator == "ends with":
             mask = column.astype(str).str.endswith(str(filter_value), na=False)
-        elif operator == "greater than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column > numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) > str(filter_value)
-        elif operator == "less than":
-            try:
-                numeric_value = pd.to_numeric(filter_value)
-                mask = column < numeric_value
-            except (ValueError, TypeError):
-                mask = column.astype(str) < str(filter_value)
+        elif operator in ("greater than", "less than"):
+            mask = self._order_mask(column, filter_value, greater=operator == "greater than")
         else:
             mask = column == self._comparable_filter_value(column, filter_value)
 

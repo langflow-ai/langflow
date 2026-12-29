@@ -407,6 +407,26 @@ class TestTableOperations:
         result = component.as_dataframe()
         assert result["name"].tolist() == expected_names
 
+    @pytest.mark.parametrize(
+        ("operator", "value", "expected_names"),
+        [
+            ("greater than", "6", ["pen", "cup"]),
+            ("less than", "6", ["hat"]),
+            ("greater than", "M", ["map"]),
+        ],
+    )
+    def test_filter_order_on_numbers_stored_as_text(self, operator, value, expected_names):
+        """Number filters compare a text column of numbers as numbers; a text filter still compares text."""
+        component = OperationsComponent(
+            df=DataFrame(pd.DataFrame({"name": ["pen", "cup", "hat", "map"], "price": ["10", "9", "5", "TBD"]})),
+            operation=[{"name": "Filter"}],
+            column_name="price",
+            filter_operator=operator,
+            filter_value=value,
+        )
+        result = component.as_dataframe()
+        assert result["name"].tolist() == expected_names
+
     def test_filter_contains(self, sample_dataframe):
         component = OperationsComponent(
             df=sample_dataframe,
