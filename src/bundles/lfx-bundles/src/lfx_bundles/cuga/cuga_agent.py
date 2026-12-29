@@ -578,6 +578,7 @@ class CugaComponent(ToolCallingAgentComponent):
             session_id=str(self.graph.session_id),
             flow_id=getattr(self.graph, "flow_id", None),
             n_messages=self.n_messages,
+            exclude_message_id=getattr(self.input_value, "id", None),
         )
         logger.debug(f"[CUGA] Retrieved {len(messages)} messages from memory")
         return [

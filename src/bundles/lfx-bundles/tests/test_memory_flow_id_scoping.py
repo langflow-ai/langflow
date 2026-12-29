@@ -540,3 +540,80 @@ class TestCugaGetMemoryDataIntegration:
 
         assert result == []
         mock_get.assert_not_awaited()
+
+
+class TestExcludeCurrentInputMessageId:
+    """Regression tests for https://github.com/langflow-ai/langflow/issues/17385."""
+
+    @pytest.mark.asyncio
+    async def test_n_messages_one_preserves_prior_reply_when_current_input_persisted(self):
+        flow_id = uuid4()
+        q1_id, a1_id, q2_id = uuid4(), uuid4(), uuid4()
+        persisted_desc = [
+            SimpleNamespace(id=q2_id, text="What is the launch code?"),
+            SimpleNamespace(id=a1_id, text="BLUE-ORCHID-731"),
+            SimpleNamespace(id=q1_id, text="What is the launch code?"),
+        ]
+
+        async def fake_aget_messages(*, limit, **_kwargs):
+            return persisted_desc[:limit]
+
+        with patch(
+            "lfx.components.models_and_agents.memory.aget_messages",
+            new_callable=AsyncMock,
+            side_effect=fake_aget_messages,
+        ) as mock_get:
+            history = await aget_agent_chat_history(
+                session_id="sess-1",
+                flow_id=flow_id,
+                n_messages=1,
+                exclude_message_id=str(q2_id),
+            )
+
+        assert mock_get.await_args.kwargs["limit"] == 2
+        assert [m.id for m in history] == [a1_id]
+
+    @pytest.mark.asyncio
+    async def test_repeated_identical_question_only_excludes_current_turn_by_id(self):
+        flow_id = uuid4()
+        q1_id, a1_id, q2_id = uuid4(), uuid4(), uuid4()
+        persisted_desc = [
+            SimpleNamespace(id=q2_id, text="What is the launch code?"),
+            SimpleNamespace(id=a1_id, text="BLUE-ORCHID-731"),
+            SimpleNamespace(id=q1_id, text="What is the launch code?"),
+        ]
+
+        async def fake_aget_messages(*, limit, **_kwargs):
+            return persisted_desc[:limit]
+
+        with patch("lfx.components.models_and_agents.memory.aget_messages", side_effect=fake_aget_messages):
+            history = await aget_agent_chat_history(
+                session_id="sess-1",
+                flow_id=flow_id,
+                n_messages=2,
+                exclude_message_id=q2_id,
+            )
+
+        assert [m.id for m in history] == [q1_id, a1_id]
+
+    @pytest.mark.asyncio
+    async def test_unpersisted_current_input_still_respects_n_messages_cap(self):
+        flow_id = uuid4()
+        q1_id, a1_id, q2_id = uuid4(), uuid4(), uuid4()
+        unpersisted_desc = [
+            SimpleNamespace(id=a1_id, text="BLUE-ORCHID-731"),
+            SimpleNamespace(id=q1_id, text="What is the launch code?"),
+        ]
+
+        async def fake_aget_messages(*, limit, **_kwargs):
+            return unpersisted_desc[:limit]
+
+        with patch("lfx.components.models_and_agents.memory.aget_messages", side_effect=fake_aget_messages):
+            history = await aget_agent_chat_history(
+                session_id="sess-1",
+                flow_id=flow_id,
+                n_messages=1,
+                exclude_message_id=q2_id,
+            )
+
+        assert [m.id for m in history] == [a1_id]

@@ -1022,6 +1022,7 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
             context_id=self.context_id,
             n_messages=self.n_messages,
             user_id=_safe_graph_user_id(self),
+            exclude_message_id=getattr(self.input_value, "id", None),
         )
         return [
             message for message in messages if getattr(message, "id", None) != getattr(self.input_value, "id", None)
