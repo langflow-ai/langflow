@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import aiofiles
-import orjson
 import yaml
 from pydantic_settings import BaseSettings, EnvSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict
 from typing_extensions import override
@@ -46,6 +45,7 @@ from lfx.services.settings.groups import (
     UiSettings,
     VariablesSettings,
 )
+from lfx.utils.json_decoding import decode_json
 
 if TYPE_CHECKING:
     from pydantic.fields import FieldInfo
@@ -132,7 +132,7 @@ class Settings(
                 # value might be a '[something]' string
                 value_ = value
                 with contextlib.suppress(json.decoder.JSONDecodeError):
-                    value_ = orjson.loads(str(value))
+                    value_ = decode_json(str(value))
                 if isinstance(value_, list):
                     for item in value_:
                         item_ = str(item) if isinstance(item, Path) else item
