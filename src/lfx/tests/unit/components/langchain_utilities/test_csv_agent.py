@@ -240,8 +240,25 @@ class TestCSVAgentComponent:
         """Test that cleanup silently handles errors for non-existent files."""
         component = component_class()
         component._temp_file_path = "/tmp/non_existent_file_xyz.csv"
-        # Should not raise an error
-        component._cleanup_temp_file()
+        with patch("lfx.components.langchain_utilities.csv_agent.logger") as mock_logger:
+            # Should not raise an error
+            component._cleanup_temp_file()
+
+        mock_logger.warning.assert_not_called()
+
+    def test_cleanup_temp_file_logs_a_failed_deletion(self, component_class, tmp_path):
+        """The copy holds the user's data, so nobody should believe that it is gone."""
+        component = component_class()
+        component._temp_file_path = str(tmp_path / "copy.csv")
+
+        with (
+            patch.object(Path, "unlink", side_effect=PermissionError("denied")),
+            patch("lfx.components.langchain_utilities.csv_agent.logger") as mock_logger,
+        ):
+            component._cleanup_temp_file()
+
+        mock_logger.warning.assert_called_once()
+        assert component._temp_file_path in mock_logger.warning.call_args.args
 
     def test_build_agent_response_with_local_file(self, component_class, model_value, mock_langchain_experimental):
         """Test build_agent_response with local CSV file."""
@@ -438,6 +455,52 @@ class TestCSVAgentComponent:
                 assert call_kwargs["path"] == csv_file
         finally:
             Path(csv_file).unlink()
+
+    @pytest.mark.parametrize("failing_step", [None, "write", "llm", "agent"])
+    def test_build_agent_removes_s3_temp_file(
+        self, component_class, model_value, mock_langchain_experimental, tmp_path, monkeypatch, failing_step
+    ):
+        """The downloaded CSV is read while the agent is created and must not outlive build_agent."""
+        monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+        component = component_class()
+        component.set_attributes(
+            {
+                "model": model_value,
+                "path": "flow_123/data.csv",
+                "agent_type": "openai-tools",
+                "input_value": "test",
+                "handle_parsing_errors": True,
+                "pandas_kwargs": {},
+            }
+        )
+        csv_content = b"col1,col2\n1,2"
+        agent = MagicMock()
+
+        def create_agent(**kwargs):
+            assert Path(kwargs["path"]).read_bytes() == csv_content
+            if failing_step == "agent":
+                raise ValueError(failing_step)
+            return agent
+
+        mock_langchain_experimental.side_effect = create_agent
+
+        with (
+            patch("lfx.components.langchain_utilities.csv_agent.get_settings_service") as mock_get_settings,
+            patch(
+                "lfx.components.langchain_utilities.csv_agent.read_file_bytes", new_callable=AsyncMock
+            ) as mock_read_bytes,
+            patch.object(component, "_get_llm", side_effect=ValueError("llm") if failing_step == "llm" else None),
+        ):
+            mock_get_settings.return_value.settings.storage_type = "s3"
+            mock_read_bytes.return_value = None if failing_step == "write" else csv_content
+
+            if failing_step:
+                with pytest.raises((TypeError, ValueError)):
+                    component.build_agent()
+            else:
+                assert component.build_agent() is agent
+
+        assert list(tmp_path.iterdir()) == []
 
     def test_security_default_safe_no_warning(self, component_class, model_value, mock_langchain_experimental):
         """Test that allow_dangerous_code defaults to False and no warning is logged."""

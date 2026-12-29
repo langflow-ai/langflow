@@ -1,4 +1,3 @@
-import contextlib
 import tempfile
 from pathlib import Path
 
@@ -16,6 +15,7 @@ from lfx.inputs.inputs import (
     ModelInput,
 )
 from lfx.io import BoolInput, SecretStrInput, StrInput
+from lfx.log.logger import logger
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
 from lfx.services.tracing.base import callback_invocation_scope
@@ -206,23 +206,24 @@ class CSVAgentComponent(LCAgentComponent):
             "allow_dangerous_code": allow_dangerous,
         }
 
-        # Get local path (downloads from S3 if needed)
-        local_path = self._get_local_path()
-        llm = self._get_llm()
+        try:
+            # Get local path (downloads from S3 if needed)
+            local_path = self._get_local_path()
+            llm = self._get_llm()
 
-        agent_csv = create_csv_agent(
-            llm=llm,
-            path=local_path,
-            agent_type=self.agent_type,
-            handle_parsing_errors=self.handle_parsing_errors,
-            pandas_kwargs=self.pandas_kwargs,
-            **agent_kwargs,
-        )
+            agent_csv = create_csv_agent(
+                llm=llm,
+                path=local_path,
+                agent_type=self.agent_type,
+                handle_parsing_errors=self.handle_parsing_errors,
+                pandas_kwargs=self.pandas_kwargs,
+                **agent_kwargs,
+            )
+        finally:
+            # create_csv_agent loads the CSV into a DataFrame, so the agent does not need the file
+            self._cleanup_temp_file()
 
         self.status = Message(text=str(agent_csv))
-
-        # Note: Temp file will be cleaned up when the component is destroyed or
-        # when build_agent_response is called
         return agent_csv
 
     def _get_local_path(self) -> str:
@@ -244,12 +245,11 @@ class CSVAgentComponent(LCAgentComponent):
             # Create temp file with .csv extension
             suffix = Path(file_path.split("/")[-1]).suffix or ".csv"
             with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as tmp_file:
+                # Store temp path for cleanup, before a write that can fail
+                self._temp_file_path = tmp_file.name
                 tmp_file.write(csv_bytes)
-                temp_path = tmp_file.name
 
-            # Store temp path for cleanup
-            self._temp_file_path = temp_path
-            return temp_path
+            return self._temp_file_path
 
         # Local storage - confine tenant-controlled path to the storage dir when
         # LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS is enabled (blocks /etc/passwd etc.).
@@ -262,5 +262,8 @@ class CSVAgentComponent(LCAgentComponent):
     def _cleanup_temp_file(self) -> None:
         """Clean up temporary file if one was created."""
         if hasattr(self, "_temp_file_path"):
-            with contextlib.suppress(Exception):
-                Path(self._temp_file_path).unlink()  # Ignore cleanup errors
+            try:
+                Path(self._temp_file_path).unlink(missing_ok=True)
+            except OSError as e:
+                # Not worth failing the run, but the copy holds the user's data
+                logger.warning("Could not delete the temporary copy %s of the CSV file: %s", self._temp_file_path, e)
