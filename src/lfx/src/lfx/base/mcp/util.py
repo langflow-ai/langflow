@@ -558,7 +558,7 @@ def _try_convert_value(value: Any, expected_type: type, field_name: str, tool_na
 
 
 def _normalize_arguments_for_mcp(
-    arguments: dict[str, Any], arg_schema: type[BaseModel], tool_name: str, *, expand_paths: bool = False
+    arguments: dict[str, Any], arg_schema: type[BaseModel], tool_name: str
 ) -> dict[str, Any]:
     """Normalize tool arguments for MCP: try-convert when value type != schema expected type.
 
@@ -566,22 +566,16 @@ def _normalize_arguments_for_mcp(
     ValueError with clear user-facing message.
     """
     arguments = arguments.copy()
-    fields = arg_schema.model_fields
-    for field_name, model_field in fields.items():
+    result: dict[str, Any] = {}
+    schema_field_names = set(arg_schema.model_fields.keys())
+    for field_name, model_field in arg_schema.model_fields.items():
         # Resolve wire aliases before filling missing values or converting types.
         # Consume alternate spellings so extras cannot overwrite the validated
         # value when the model is serialized back to its wire names.
         if isinstance(model_field.validation_alias, AliasChoices):
             for alias in model_field.validation_alias.choices:
-                if isinstance(alias, str) and alias not in fields and alias in arguments:
+                if isinstance(alias, str) and alias not in schema_field_names and alias in arguments:
                     arguments.setdefault(field_name, arguments.pop(alias))
-
-    # Expand only undeclared paths after aliases like "_trace.userId" resolve to model fields.
-    if expand_paths:
-        arguments = maybe_unflatten_dict(arguments, literal_keys=fields.keys())
-
-    result: dict[str, Any] = {}
-    for field_name, model_field in fields.items():
         value = arguments.get(field_name)
         if value is None:
             if not (model_field.is_required() or field_name in arguments):
@@ -622,7 +616,7 @@ def _normalize_arguments_for_mcp(
             continue
         result[field_name] = _try_convert_value(value, expected, field_name, tool_name)
     # Preserve extra keys so Pydantic validation can report them
-    result.update({k: v for k, v in arguments.items() if k not in fields})
+    result.update({k: v for k, v in arguments.items() if k not in schema_field_names})
     return result
 
 
@@ -3292,7 +3286,18 @@ async def update_tools(
 
                     schema = cast("type[BaseModel]", self.args_schema)
                     arguments = _convert_camel_case_to_snake_case(input_dict, schema)
-                    return _normalize_arguments_for_mcp(arguments, schema, self.name, expand_paths=True)
+
+                    # Protect whole aliases like "_trace.userId". A path like "_options.limit"
+                    # still needs expansion before the parent alias can be resolved.
+                    literal_keys = set(schema.model_fields)
+                    for field in schema.model_fields.values():
+                        if isinstance(field.validation_alias, AliasChoices):
+                            literal_keys.update(
+                                alias for alias in field.validation_alias.choices if isinstance(alias, str)
+                            )
+
+                    unflattened = maybe_unflatten_dict(arguments, literal_keys=literal_keys)
+                    return _normalize_arguments_for_mcp(unflattened, schema, self.name)
 
             if not MCPStructuredTool.__pydantic_complete__:
                 MCPStructuredTool.model_rebuild(
