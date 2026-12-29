@@ -1631,9 +1631,13 @@ export function syncNodeTranslations(): void {
       }
     }
 
-    // Update output display_names and info
-    const updatedOutputs = node.data.node!.outputs?.map((output, i) => {
-      const freshOut = freshDef.outputs?.[i];
+    // Update output display_names and info by output name rather than index,
+    // so components with dynamic outputs (e.g. Type Convert) keep their labels.
+    const freshOutputsByName = new Map(
+      freshDef.outputs?.map((o) => [o.name, o]) ?? [],
+    );
+    const updatedOutputs = node.data.node!.outputs?.map((output) => {
+      const freshOut = freshOutputsByName.get(output.name);
       return freshOut
         ? {
             ...output,
