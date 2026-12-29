@@ -95,10 +95,10 @@ class TestJsonAgentComponent:
                 mock_settings.settings.storage_type = "local"
                 mock_get_settings.return_value = mock_settings
 
-                local_path = component._get_local_path()
-                assert isinstance(local_path, Path)
-                assert str(local_path) == json_file
-                assert not hasattr(component, "_temp_file_path")
+                with component._get_local_path() as local_path:
+                    assert isinstance(local_path, Path)
+                    assert str(local_path) == json_file
+                    assert not hasattr(component, "_temp_file_path")
         finally:
             Path(json_file).unlink()
 
@@ -123,21 +123,17 @@ class TestJsonAgentComponent:
             mock_read_bytes.return_value = json_content
 
             # Real temp file creation
-            local_path = component._get_local_path()
+            with component._get_local_path() as local_path:
+                # Verify real temp file was created
+                assert isinstance(local_path, Path)
+                import tempfile
 
-            # Verify real temp file was created
-            assert isinstance(local_path, Path)
-            import tempfile
+                temp_dir = tempfile.gettempdir()
+                assert str(local_path).startswith(temp_dir)
+                assert str(local_path).endswith(".json")
+                assert local_path.exists()
+                assert local_path.read_bytes() == json_content
 
-            temp_dir = tempfile.gettempdir()
-            assert str(local_path).startswith(temp_dir)
-            assert str(local_path).endswith(".json")
-            assert local_path.exists()
-            assert local_path.read_bytes() == json_content
-            assert hasattr(component, "_temp_file_path")
-
-            # Cleanup
-            component._cleanup_temp_file()
             assert not local_path.exists()
 
     def test_get_local_path_with_s3_yaml_file(self, component_class):
@@ -159,35 +155,24 @@ class TestJsonAgentComponent:
             mock_get_settings.return_value = mock_settings
             mock_read_bytes.return_value = yaml_content
 
-            local_path = component._get_local_path()
+            with component._get_local_path() as local_path:
+                # Verify .yml suffix was used
+                assert str(local_path).endswith(".yml")
+                assert local_path.read_bytes() == yaml_content
+            assert not local_path.exists()
 
-            # Verify .yml suffix was used
-            assert str(local_path).endswith(".yml")
-            assert local_path.read_bytes() == yaml_content
-
-            # Cleanup
-            component._cleanup_temp_file()
-
-    def test_cleanup_temp_file(self, component_class):
-        """Test that cleanup removes temp file."""
+    def test_cleanup_ignores_paths_in_component_attributes(self, component_class, tmp_path):
         component = component_class()
-
-        # Create real temp file
-        with tempfile.NamedTemporaryFile(mode="w", suffix=".json", delete=False) as f:
-            f.write('{"test": "data"}')
-            temp_file = f.name
-
-        component._temp_file_path = temp_file
-        assert Path(temp_file).exists()
-
-        component._cleanup_temp_file()
-        assert not Path(temp_file).exists()
-
-    def test_cleanup_temp_file_no_file(self, component_class):
-        """Test that cleanup does nothing if no temp file exists."""
-        component = component_class()
-        # Should not raise an error
-        component._cleanup_temp_file()
+        original = tmp_path / "document.json"
+        original.write_text("unchanged")
+        component.set_attributes({"path": str(original)})
+        component._temp_file_path = str(original)
+        with patch("lfx.components.langchain_utilities.json_agent.get_settings_service") as settings:
+            settings.return_value.settings.storage_type = "local"
+            with component._get_local_path() as local_path:
+                assert Path(local_path) == original
+        assert original.read_text() == "unchanged"
+        assert not hasattr(component, "_cleanup_temp_file")
 
     def test_build_agent_with_local_json_file(self, component_class, mock_langchain_community):
         """Test build_agent with local JSON file."""
@@ -218,11 +203,13 @@ class TestJsonAgentComponent:
                 mock_agent = MagicMock()
                 mock_create_agent.return_value = mock_agent
 
+                component._temp_file_path = json_file
                 agent = component.build_agent()
+                assert Path(json_file).is_file()
 
                 assert agent == mock_agent
                 # Verify real file was used
-                mock_json_spec.from_file.assert_called_once_with(json_file)
+                mock_json_spec.from_file.assert_called_once_with(Path(json_file))
         finally:
             Path(json_file).unlink()
 
@@ -269,48 +256,29 @@ class TestJsonAgentComponent:
         finally:
             Path(yaml_file).unlink()
 
-    def test_build_agent_with_s3_json_file(self, component_class, mock_langchain_community):
-        """Test build_agent with S3 JSON file (downloads to temp)."""
+    def test_build_agent_with_s3_json_file(self, component_class):
+        """Read the temporary download with the real JsonSpec before cleanup."""
+        from langchain_community.tools.json.tool import JsonSpec
+
         component = component_class()
         component.set_attributes({"llm": MagicMock(), "path": "flow_456/data.json", "verbose": False})
 
-        json_content = b'{"users": []}'
-
         with (
-            patch("lfx.components.langchain_utilities.json_agent.get_settings_service") as mock_get_settings,
-            patch(
-                "lfx.components.langchain_utilities.json_agent.read_file_bytes", new_callable=AsyncMock
-            ) as mock_read_bytes,
+            patch("lfx.components.langchain_utilities.json_agent.get_settings_service") as settings,
+            patch("lfx.components.langchain_utilities.json_agent.read_file_bytes", new_callable=AsyncMock) as read,
+            patch.object(JsonSpec, "from_file", wraps=JsonSpec.from_file) as from_file,
+            patch("langchain_community.agent_toolkits.create_json_agent") as create_agent,
         ):
-            mock_settings = MagicMock()
-            mock_settings.settings.storage_type = "s3"
-            mock_get_settings.return_value = mock_settings
-            mock_read_bytes.return_value = json_content
-
-            mock_json_spec = mock_langchain_community["JsonSpec"]
-            mock_json_toolkit = mock_langchain_community["JsonToolkit"]
-            mock_create_agent = mock_langchain_community["create_json_agent"]
-
-            mock_spec = MagicMock()
-            mock_json_spec.from_file.return_value = mock_spec
-            mock_toolkit_instance = MagicMock()
-            mock_json_toolkit.return_value = mock_toolkit_instance
-            mock_agent = MagicMock()
-            mock_create_agent.return_value = mock_agent
-
+            settings.return_value.settings.storage_type = "s3"
+            read.return_value = b'{"users": ["Alice"]}'
             agent = component.build_agent()
 
-            assert agent == mock_agent
-
-            # Verify temp file was created and cleaned up
-            call_path = mock_json_spec.from_file.call_args[0][0]
-            import tempfile
-
-            temp_dir = tempfile.gettempdir()
-            assert call_path.startswith(temp_dir)
-            assert call_path.endswith(".json")
-            # Cleanup should have been called
-            assert not Path(call_path).exists()
+        assert agent == create_agent.return_value
+        assert create_agent.call_args.kwargs["toolkit"].spec.dict_ == {"users": ["Alice"]}
+        path = from_file.call_args.args[0]
+        assert path.parent.parent == Path(tempfile.gettempdir())
+        assert path.suffix == ".json"
+        assert not path.parent.exists()
 
     def test_build_agent_cleans_up_on_error(self, component_class, mock_langchain_community):
         """Test that temp file is cleaned up even when agent creation fails."""
@@ -333,13 +301,11 @@ class TestJsonAgentComponent:
             mock_get_settings.return_value = mock_settings
             mock_read_bytes.return_value = json_content
 
-            with pytest.raises(Exception):  # noqa: B017, PT011
+            with pytest.raises(Exception, match="Invalid JSON"):
                 component.build_agent()
 
-            # Temp file should be cleaned up even after error
-            if hasattr(component, "_temp_file_path"):
-                temp_file_path = component._temp_file_path
-                assert not Path(temp_file_path).exists()
+            call = mock_langchain_community["JsonSpec"].from_file.call_args
+            assert not Path(call.args[0]).exists()
 
 
 class TestJsonAgentRestrictedLocalFileAccess:
@@ -386,8 +352,8 @@ class TestJsonAgentRestrictedLocalFileAccess:
         for p in patches:
             p.start()
         try:
-            with pytest.raises(LocalFileAccessError):
-                component._get_local_path()
+            with pytest.raises(LocalFileAccessError), component._get_local_path():
+                pytest.fail("Out-of-scope path was accepted")
         finally:
             for p in patches:
                 p.stop()
@@ -405,9 +371,8 @@ class TestJsonAgentRestrictedLocalFileAccess:
         for p in patches:
             p.start()
         try:
-            local_path = component._get_local_path()
-            assert Path(local_path).read_text() == '{"a": 1}'
+            with component._get_local_path() as local_path:
+                assert Path(local_path).read_text() == '{"a": 1}'
         finally:
-            component._cleanup_temp_file()
             for p in patches:
                 p.stop()
