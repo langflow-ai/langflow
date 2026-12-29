@@ -49,7 +49,7 @@ Component
    - Use `getURL()` for constructing API paths.
    - Type the hook with `useQueryFunctionType` or `useMutationFunctionType`.
 3. Preserve Langflow conventions.
-   - Query keys are arrays with the hook name: `["useGetFlows"]`.
+   - Query keys are arrays with the hook name (e.g., `["useGetRefreshFlowsQuery", params]` or `["useGetTypes", ...]`).
    - Mutations invalidate related queries in `onSettled`.
    - Zustand store updates happen in the query/mutation function, not in components.
    - `UseRequestProcessor` provides default retry (5 for queries, 3 for mutations) with exponential backoff.
