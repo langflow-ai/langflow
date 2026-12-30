@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import tomllib
+from packaging.requirements import Requirement
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -347,6 +348,7 @@ name = "lfx"
 version = "{lfx_version}"
 
 [project.optional-dependencies]
+cassandra = ["lfx-datastax>=0.4.0,<1.0.0"]
 toolguard = ["lfx-toolguard>=0.2.5,<1.0.0"]
 bundles = ["lfx-bundles[all]>=1.2.13,<2.0"]
 """,
@@ -355,6 +357,9 @@ bundles = ["lfx-bundles[all]>=1.2.13,<2.0"]
 
     prepare_lfx_bundle_extras(base_dir=tmp_path)
     prepared = path.read_text(encoding="utf-8")
+    (cassandra,) = tomllib.loads(prepared)["project"]["optional-dependencies"]["cassandra"]
+    assert cassandra == f"lfx-datastax>=0.4.0{suffix},<1.0.0"
+    assert Requirement(cassandra).specifier.contains("0.4.0rc1", prereleases=True) is bool(suffix)
     assert f'"lfx-toolguard>=0.2.5{suffix},<1.0.0"' in prepared
     assert f'"lfx-bundles[all]>=1.2.13{suffix},<2.0"' in prepared
     prepare_lfx_bundle_extras(base_dir=tmp_path)

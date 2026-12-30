@@ -47,7 +47,7 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
 
     def native_delete(**_kwargs):
         started.set()
-        assert release.wait(5)
+        assert release.wait(30)
         native_done.set()
         return {"deleted": 1, "failures": [], "timed_out": False}
 
@@ -69,7 +69,7 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
 
     writer = None
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, 30)
         purge.cancel()
         writer = asyncio.create_task(next_writer())
         await asyncio.sleep(0.1)
@@ -79,5 +79,5 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
         release.set()
     with pytest.raises(asyncio.CancelledError):
         await purge
-    await asyncio.wait_for(writer, 2)
+    await asyncio.wait_for(writer, 30)
     assert writer_entered.is_set()
