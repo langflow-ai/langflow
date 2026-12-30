@@ -68,6 +68,7 @@ Before it calls the decision model, the selector checks each connected model:
 * A component that sends something other than a language model to **Language Models** stops the run with an error that names the component.
 * A model component that didn't run, such as one on a branch that an **If-Else** component didn't take, is skipped and recorded as unavailable.
 * A model that a model provider policy blocks stops the run, even when a fallback model is set, so no billed request is made.
+The run usually stops on the blocked model's own component, before the selector starts. The error is on that component, and the selector records nothing.
 * If only one model can run, the selector uses it without calling the decision model.
 
 Then the selector applies **Minimum Probability** to the decision model's answer:
