@@ -1,0 +1,32 @@
+---
+title: Xindu
+slug: /bundles-xindu
+---
+
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+## Xindu text generation
+
+Use the **Xindu** component to generate a [`Message`](/data-types#message) or supply a [`LanguageModel`](/data-types#languagemodel) to an **Agent**.
+
+1. Install the bundle with `uv pip install "lfx-bundles[xindu]"` in your Langflow environment and restart Langflow.
+2. Add **Xindu** to your flow. [Get an API key](https://xindu.xyz) and enter it in **Xindu API Key**.
+3. Select a model or refresh **Model** to list the model IDs available to your key.
+   If the refresh fails, the component keeps your previous selection.
+4. Connect **Language Model** to an **Agent**, or enter a prompt in **Input** and use **Model Response**.
+
+The component uses the fixed base URL `https://xindu.xyz/v1`.
+It sends `gpt-6.3-astra` requests to the Responses API and uses Chat Completions for other models, including `claude-opus-5-6` and `gemini-4-argon`.
+The initial choices are examples. Availability depends on your key.
+
+### Parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+| --- | --- | --- |
+| xindu_api_key | SecretString | Required Xindu API key for inference and model discovery. The component does not use `OPENAI_API_KEY`. |
+| model_name | Dropdown | Model ID to use. Defaults to `gpt-6.3-astra` in this component. |

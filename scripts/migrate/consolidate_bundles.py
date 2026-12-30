@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"atomicmail", "figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"atomicmail", "figranium", "keenable", "mrscraper", "olostep", "socialscrape", "xindu"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -131,6 +131,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "novita": ["langchain-openai>=1.1.6", "requests>=2.32.0"],
     "openrouter": ["langchain-openai>=1.1.6"],
     "xai": ["langchain-openai>=1.1.6", "openai>=1.68.2,<3.0.0", "requests>=2.32.0"],
+    "xindu": ["langchain-openai>=1.1.6"],
     # --- tranche 4: remaining single-SDK providers (post core-tail audit) ---
     "cleanlab": ["cleanlab-tlm>=1.1.2,<2.0.0; python_version < '3.15'"],
     "twelvelabs": ["twelvelabs>=0.4.7,<1.0.0"],

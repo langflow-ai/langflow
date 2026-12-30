@@ -561,6 +561,8 @@ export const lazyIconsMapping = {
   Wolfram: () =>
     import("@/icons/Wolfram/Wolfram").then((mod) => ({ default: mod.default })),
   xAI: () => import("@/icons/xAI").then((mod) => ({ default: mod.XAIIcon })),
+  Xindu: () =>
+    import("@/icons/Xindu").then((mod) => ({ default: mod.XinduIcon })),
   YouTube: () =>
     import("@/icons/Youtube").then((mod) => ({ default: mod.YoutubeIcon })),
   ZepMemory: () =>
