@@ -23,7 +23,7 @@ enum WriteError<'a> {
 }
 
 impl PathError {
-    fn offset(self, start: usize) -> Self {
+    pub(super) fn offset(self, start: usize) -> Self {
         match self {
             Self::Empty => Self::Empty,
             Self::Deleted(i) => Self::Deleted(start + i),
@@ -128,13 +128,13 @@ fn write_in_tree<'a>(
         // an intermediate key is not found.
         // Instead, let `parent_value` become None
         parent_value = if parent_node.is_walk() {
-            parent_value.and_then(|parent| parent.lookup(key))
+            parent_value.and_then(|value| value.lookup(key))
         } else {
             None
         };
     }
 
-    let last_index = rest.len();
+    let last_index = path.len() - 1;
     let previous = match (&mut *parent_node, last_key) {
         // failure cases
         (WriteNode::Delete, _) => return Err(Invalid(PathError::Deleted(last_index - 1))),
@@ -152,27 +152,29 @@ fn write_in_tree<'a>(
             // add the new node and extract the previous
             // child node held under the same `key`, if there is one.
             // Return such previous child node, if found, as a FlowValue.
-            let old = node.insert_child(key.clone(), new_child);
+            let prev_child_node = node.insert_child(key.clone(), new_child);
             // fallback to the base object
             // to see if the `path` held a value
             // at this `last_key`
-            previous_value(old, || parent_value?.lookup(last_key))
+            let prev_child_value = parent_value.and_then(|value| value.lookup(last_key));
+            previous_value(prev_child_node, prev_child_value)
         }
         (WriteNode::SetObject(node), Key::ObjectKey(key)) => {
-            let old = node.insert_child(key.clone(), write_value.into());
-            old.and_then(WriteNode::into_replacement) // no fallback to base object
+            let prev_child_node = node.insert_child(key.clone(), write_value.into());
+            prev_child_node.and_then(WriteNode::into_replacement) // no fallback to base object
         }
         (WriteNode::WalkList(list), Key::ListIndex(index)) => {
-            let old = list
+            let prev_child_node = list
                 .set(*index, write_value)
                 .map_err(|_| Invalid(PathError::InvalidIndex(last_index)))?;
-            previous_value(old, || parent_value?.lookup(last_key))
+            let prev_child_value = parent_value.and_then(|value| value.lookup(last_key));
+            previous_value(prev_child_node, prev_child_value)
         }
         (WriteNode::SetList(list), Key::ListIndex(index)) => {
-            let old = list
+            let prev_child_node = list
                 .set(*index, write_value)
                 .map_err(|_| Invalid(PathError::InvalidIndex(last_index)))?;
-            old.and_then(WriteNode::into_replacement) // no fallback to base object
+            prev_child_node.and_then(WriteNode::into_replacement) // no fallback to base object
         }
         // in this case, second-last node
         // in the path is a SetScalar node
@@ -285,7 +287,7 @@ fn write_with_tree(
     }
 }
 
-fn write_node_from_flow_value(value: &FlowValue) -> WriteNode {
+pub(super) fn write_node_from_flow_value(value: &FlowValue) -> WriteNode {
     match value {
         FlowValue::Object(_) => WriteNode::new_walk_object(),
         FlowValue::Array(list) => WriteNode::new_walk_list(list.len()),
@@ -293,7 +295,7 @@ fn write_node_from_flow_value(value: &FlowValue) -> WriteNode {
     }
 }
 
-fn get_child_value<'a>(
+pub(super) fn get_child_value<'a>(
     parent: &WriteNode,
     parent_value: Option<&'a FlowValue>,
     key: &Key,

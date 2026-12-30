@@ -151,7 +151,9 @@ pub enum PathError {
     InvalidIndex(usize),
 }
 
-// Each queued pair links a node to the value it fills in the result.
+// Each queued pair is a node
+// and the corresponding
+// value in the object.
 // Reads borrow nodes. Standalone conversion takes ownership of them.
 // A replacement already contains all its children in insertion order.
 // Insert all fields before borrowing their values for the next level.
@@ -345,9 +347,22 @@ impl Root {
         result
     }
 
-    /// Delete a field.
-    /// Return its value if it existed.
-    /// For a list item, keep its index reserved until the edits are applied.
+    /// Mark the field at `path`
+    /// (found by traversing `base`
+    /// and this tree) for deletion,
+    /// and return the previous value
+    /// stored there, if any.
+    ///
+    /// Note: deletion
+    /// of `path` does not undo
+    /// earlier edits to `path`.
+    /// For every field that exists
+    /// in `base` and is marked for deletion
+    /// by this function, subsequently
+    /// calling [`Self::apply`] will
+    /// remove it from `base`
+    /// even if an earlier edit was
+    /// made at that field.
     ///
     /// # Errors
     ///
@@ -358,156 +373,13 @@ impl Root {
         base: &FlowObject,
         path: &[Key],
     ) -> Result<Option<FlowValue>, PathError> {
-        let (first, rest) = path.split_first().ok_or(PathError::Empty)?;
-        let Key::ObjectKey(first) = first else {
-            return Err(PathError::ExpectedList(0));
-        };
-
-        // Validate before inserting walks. A missing leaf is a no-op.
-        let mut node = self.node.get_child(first);
-        let mut value = if rest.is_empty() || node.is_none_or(WriteNode::is_walk) {
-            base.get(first)
-        } else {
-            None
-        };
-        let mut first_inherited_parent = None;
-        for (parent_index, key) in rest.iter().enumerate() {
-            let key_index = parent_index + 1;
-            let accepts_key = if let Some(parent) = node {
-                match parent {
-                    WriteNode::Delete => return Err(PathError::Deleted(parent_index)),
-                    WriteNode::WalkObject(_) | WriteNode::SetObject(_) => {
-                        matches!(key, Key::ObjectKey(_))
-                    }
-                    WriteNode::WalkList(list) | WriteNode::SetList(list) => {
-                        let Key::ListIndex(index) = key else {
-                            return Err(PathError::ExpectedObject(key_index));
-                        };
-                        if !list.contains_index(*index) {
-                            return if key_index == rest.len() {
-                                Ok(None)
-                            } else {
-                                Err(PathError::MissingItem(key_index))
-                            };
-                        }
-                        true
-                    }
-                    WriteNode::SetScalar(_) => false,
-                }
-            } else {
-                let Some(parent) = value else {
-                    return Err(match path[parent_index] {
-                        Key::ObjectKey(_) => PathError::MissingKey(parent_index),
-                        Key::ListIndex(_) => PathError::MissingItem(parent_index),
-                    });
-                };
-                // From here on, we only have base values. Remember where to
-                // start building walks if the target exists.
-                if first_inherited_parent.is_none() {
-                    first_inherited_parent = Some(parent);
-                }
-                match key {
-                    Key::ObjectKey(_) => parent.is_object(),
-                    Key::ListIndex(_) => parent.is_array(),
-                }
-            };
-            if !accepts_key {
-                return Err(match key {
-                    Key::ObjectKey(_) => PathError::ExpectedObject(key_index),
-                    Key::ListIndex(_) => PathError::ExpectedList(key_index),
-                });
-            }
-
-            node = node.and_then(|parent| parent.get_child(key));
-            // A replacement hides its base. At the final object key we still
-            // need to know whether removing it would reveal an original field.
-            let final_field = key_index == rest.len() && matches!(key, Key::ObjectKey(_));
-            value = if final_field || node.is_none_or(WriteNode::is_walk) {
-                value.and_then(|parent| parent.lookup(key))
-            } else {
-                None
-            };
-        }
-        if matches!(node, Some(WriteNode::Delete)) || (node.is_none() && value.is_none()) {
-            return Ok(None);
-        }
-        let removed = self.record_delete(path, value.is_some(), first_inherited_parent);
-        Ok(previous_value(removed, || value))
-    }
-
-    // Only called for a validated path with a visible value.
-    fn record_delete(
-        &mut self,
-        path: &[Key],
-        in_base: bool,
-        mut inherited: Option<&FlowValue>,
-    ) -> Option<WriteNode> {
-        let (target_key, parents) = path
-            .split_last()
-            .expect("record_delete: delete already rejected an empty path");
         let mut root = WriteNode::WalkObject(std::mem::take(&mut self.node));
-        let mut parent = &mut root;
-        for (index, key) in parents.iter().enumerate() {
-            // Check before borrowing the child mutably so a miss leaves
-            // the parent free for insertion below.
-            if parent.get_child(key).is_some() {
-                parent = parent
-                    .get_child_mut(key)
-                    .expect("record_delete: mutable lookup failed for a child found by get_child");
-                continue;
-            }
-
-            // We reached the target during validation. With no pending edit
-            // here, the base must contain the object or list we went through.
-            let walk = match inherited {
-                Some(FlowValue::Object(_)) => WriteNode::new_walk_object(),
-                Some(FlowValue::Array(items)) => WriteNode::new_walk_list(items.len()),
-                _ => unreachable!(
-                    "record_delete: path[{index}] has children but the base value is missing or scalar"
-                ),
-            };
-            // Only intermediate keys need walk nodes. We already know the leaf.
-            if let Some(next_key) = parents.get(index + 1) {
-                inherited = inherited.and_then(|value| value.lookup(next_key));
-            }
-            // SetObject and SetList already store every child. Only WalkObject
-            // and WalkList can have a child that exists solely in the base.
-            parent = match (parent, key) {
-                (WriteNode::WalkObject(fields), Key::ObjectKey(key)) => {
-                    fields.insert_child_and_get_mut(key.clone(), walk)
-                }
-                (WriteNode::WalkList(list), Key::ListIndex(pos)) => list
-                    .insert_existing(*pos, walk)
-                    .expect("delete already validated the parent index"),
-                _ => unreachable!(
-                    "record_delete: expected a WalkObject for a field or a WalkList for an index at path[{index}]"
-                ),
-            };
-        }
-        let removed = match (parent, target_key) {
-            (WriteNode::WalkObject(fields), Key::ObjectKey(key)) if in_base => {
-                // A new field can disappear entirely. An inherited field needs
-                // a deletion marker so it won't reappear on the next read.
-                fields.insert_child(key.clone(), WriteNode::Delete)
-            }
-            (WriteNode::WalkObject(fields) | WriteNode::SetObject(fields), Key::ObjectKey(key)) => {
-                fields.remove_child(key)
-            }
-            (WriteNode::WalkList(list) | WriteNode::SetList(list), Key::ListIndex(index)) => {
-                // Keep indexes stable until the batch is applied.
-                list.delete(*index)
-            }
-            // delete checked the key type before this pass. Creating the
-            // missing walk nodes above preserves each container's type.
-            _ => {
-                unreachable!("record_delete: the final key no longer matches its parent container")
-            }
-        };
+        let result = super::delete::delete(path, &mut root, &FlowValue::Object(base.clone()));
         let WriteNode::WalkObject(node) = root else {
-            unreachable!("record_delete replaced the root object instead of deleting a child")
+            unreachable!("delete replaced the root object instead of deleting a child")
         };
         self.node = node;
-        removed
+        result
     }
 
     /// Fold the writes into the same
@@ -535,15 +407,16 @@ impl FlowValue {
     }
 }
 
-/// Return the value displaced by a write or deletion. Look up the base only
-/// when the field was untouched or has pending edits to its children.
-pub(super) fn previous_value<'a>(
-    old: Option<WriteNode>,
-    base: impl FnOnce() -> Option<&'a FlowValue>,
+/// Return the value displaced by a write or deletion.
+/// Only use this when node and base represent
+/// the same part along a path
+pub(super) fn previous_value(
+    node: Option<WriteNode>,
+    base: Option<&FlowValue>,
 ) -> Option<FlowValue> {
-    match old {
-        None => base().cloned(),
-        Some(node) if node.is_walk() => node.read(base()),
+    match node {
+        None => base.cloned(),
+        Some(node) if node.is_walk() => node.read(base),
         Some(node) => node.into_replacement(),
     }
 }
@@ -791,12 +664,9 @@ mod tests {
     }
 
     #[test]
-    fn replacements_and_deletions_skip_the_base_lookup() {
-        let mut lookups = 0;
-        let mut lookup = || {
-            lookups += 1;
-            None
-        };
+    fn replacements_and_deletions_override_the_base_value() {
+        let base = FlowValue::Bool(true);
+        assert_eq!(previous_value(None, Some(&base)), Some(base.clone()));
         let replacements = [
             FlowValue::Null,
             FlowValue::from(vec![true, false]),
@@ -804,15 +674,14 @@ mod tests {
         ];
         for value in replacements {
             let child = WriteNode::from(value.clone());
-            assert_eq!(previous_value(Some(child), &mut lookup), Some(value));
+            assert_eq!(previous_value(Some(child), Some(&base)), Some(value));
         }
-        assert_eq!(previous_value(Some(WriteNode::Delete), &mut lookup), None);
-        assert_eq!(lookups, 0);
+        assert_eq!(previous_value(Some(WriteNode::Delete), Some(&base)), None);
     }
 
     #[test]
     fn deleting_a_replacement_keeps_the_original_field_hidden() {
-        let mut base = object([("record", object([("rows", vec![false].into())]).into())]);
+        let mut base = object([("record", object([("rows", vec!["original"].into())]).into())]);
         let mut root = Root::default();
         let rows = [key("record"), key("rows")];
         let item = [key("record"), key("rows"), Key::ListIndex(0)];
@@ -824,6 +693,110 @@ mod tests {
         assert_eq!(root.delete(&base, &rows), Ok(None));
         root.apply(&mut base);
         assert!(base["record"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn deleting_any_replacement_removes_the_base_field() {
+        let position = [key("position")];
+        for replacement in [
+            FlowValue::Null,
+            vec![2_i64].into(),
+            object([("y", 2_i64.into())]).into(),
+        ] {
+            let mut base = object([("position", object([("x", 1_i64.into())]).into())]);
+            let mut root = Root::default();
+            root.set(&base, &position, replacement.clone()).unwrap();
+            assert_eq!(root.delete(&base, &position), Ok(Some(replacement)));
+            assert_eq!(tree(&root), vec![("position", Delete)]);
+            assert_eq!(root.construct(&base, &position), None);
+            assert_eq!(root.delete(&base, &position), Ok(None));
+            root.apply(&mut base);
+            assert!(base.is_empty());
+        }
+    }
+
+    #[test]
+    fn deleting_replaced_and_appended_items_keeps_their_indexes_until_apply() {
+        let mut base = object([("rows", vec!["original"].into())]);
+        let mut root = Root::default();
+        let at = |i| [key("rows"), Key::ListIndex(i)];
+        let row = FlowValue::from(object([("a", true.into())]));
+        for i in [0, 1] {
+            root.set(&base, &at(i), row.clone()).unwrap();
+            assert_eq!(root.delete(&base, &at(i)), Ok(Some(row.clone())));
+            assert_eq!(root.construct(&base, &at(i)), None);
+        }
+        assert_eq!(
+            tree(&root),
+            vec![("rows", WalkList(vec![(0, Delete), (1, Delete)]))]
+        );
+        root.apply(&mut base);
+        assert_eq!(base["rows"], FlowValue::from(Vec::<FlowValue>::new()));
+    }
+
+    #[test]
+    fn deleting_inside_a_replacement_uses_only_its_children() {
+        let original = object([("x", 1_i64.into()), ("y", 2_i64.into())]);
+        let mut base = object([("position", original.into())]);
+        let replacement = object([("x", 3_i64.into())]);
+        let mut root = Root::default();
+        let x = [key("position"), key("x")];
+        root.set(&base, &x[..1], replacement.into()).unwrap();
+
+        assert_eq!(root.delete(&base, &[key("position"), key("y")]), Ok(None));
+        assert_eq!(
+            root.delete(&base, &[key("position"), key("y"), key("z")]),
+            Err(PathError::MissingKey(1))
+        );
+        assert_eq!(root.delete(&base, &x), Ok(Some(3_i64.into())));
+        assert_eq!(root.delete(&base, &x), Ok(None));
+        assert_eq!(tree(&root), vec![("position", SetObject(vec![]))]);
+        root.apply(&mut base);
+        assert_eq!(base["position"], FlowValue::from(FlowObject::new()));
+    }
+
+    #[test]
+    fn deleting_a_new_field_cancels_its_pending_write() {
+        let base = FlowObject::new();
+        let mut root = Root::default();
+        let path = [key("new")];
+        root.set(&base, &path, true.into()).unwrap();
+        assert_eq!(root.delete(&base, &path), Ok(Some(true.into())));
+        assert!(root.is_empty());
+    }
+
+    #[test]
+    fn a_failed_delete_leaves_an_inherited_branch_unattached() {
+        let row = object([("details", object([("name", FlowValue::Null)]).into())]);
+        let base = object([("record", object([("rows", vec![row].into())]).into())]);
+        let mut root = Root::default();
+        root.set(&base, &[key("record"), key("active")], true.into())
+            .unwrap();
+        let mut path = vec![
+            key("record"),
+            key("rows"),
+            Key::ListIndex(0),
+            key("details"),
+            key("missing"),
+        ];
+        assert_eq!(root.delete(&base, &path), Ok(None));
+        assert!(root.get(&path[..2]).is_none());
+        path.push(key("field"));
+        assert_eq!(root.delete(&base, &path), Err(PathError::MissingKey(4)));
+        path[4] = key("name");
+        assert_eq!(root.delete(&base, &path), Err(PathError::ExpectedObject(5)));
+        path[2] = Key::ListIndex(1);
+        assert_eq!(root.delete(&base, &path), Err(PathError::MissingItem(2)));
+        assert_eq!(
+            tree(&root),
+            vec![(
+                "record",
+                WalkObject(vec![("active", SetScalar(true.into()))])
+            )]
+        );
+        path[2] = Key::ListIndex(0);
+        assert_eq!(root.delete(&base, &path[..5]), Ok(Some(FlowValue::Null)));
+        assert_eq!(root.delete(&base, &path[..5]), Ok(None));
     }
 
     #[test]
@@ -1107,7 +1080,8 @@ mod tests {
                 vec![object([("v", 2_i64.into())])].into()
             )]))
         );
-        root.delete(&base, &a).unwrap();
+        let edited = root.construct(&base, &a);
+        assert_eq!(root.delete(&base, &a), Ok(edited));
         assert_eq!(tree(&root), vec![("a", Delete)]);
         assert!(root.get(&cell).is_none());
         root.apply(&mut base);
