@@ -31,6 +31,8 @@ export function ChatHeader({
   logsModalTriggerRef,
   onRenameSession,
   onClearChat,
+  showApiSessions = false,
+  onShowApiSessionsChange,
 }: ChatHeaderProps & { sessions: string[] }) {
   // State to coordinate menu open/close
   const { t } = useTranslation();
@@ -131,6 +133,8 @@ export function ChatHeader({
               onNewChat={onNewChat}
               onSessionSelect={onSessionSelect}
               currentSessionId={currentSessionId}
+              showApiSessions={showApiSessions}
+              onShowApiSessionsChange={onShowApiSessionsChange}
               open={sessionsDropdownOpen}
               onOpenChange={(open) => {
                 setSessionsDropdownOpen(open);

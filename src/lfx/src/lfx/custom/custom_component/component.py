@@ -2516,6 +2516,11 @@ class Component(CustomComponent):
         user_id: str | None = None
         session_metadata = dict(message.session_metadata or {})
         if hasattr(self, "graph"):
+            graph_session_metadata = getattr(self.graph, "session_metadata", None)
+            if isinstance(graph_session_metadata, dict):
+                # Runtime provenance is server-controlled and takes precedence
+                # over component-provided values for the same key.
+                session_metadata.update(graph_session_metadata)
             from lfx.memory.flow_context import resolve_message_owner_id
 
             # Convert UUID to str if needed

@@ -39,9 +39,13 @@ jest.mock("@/controllers/API/helpers/constants", () => ({
 
 const sessionIds = (count: number) =>
   Array.from({ length: count }, (_, i) => `session-${i}`);
+const sessionInfos = (ids: string[]) =>
+  ids.map((id) => ({ id, isLocal: false }));
 
 // Serves `sessions` (newest first) the way the backend pages them.
-function serve(sessions: string[]) {
+function serve(
+  sessions: (string | { id: string; source?: "api" | "playground" })[],
+) {
   mockApiGet.mockImplementation(
     async (
       _url: string,
@@ -76,9 +80,11 @@ describe("useGetSessionsFromFlowQuery - routing", () => {
 
     const { result } = renderSessions();
 
-    await waitFor(() => expect(result.current.data).toEqual(["session-a"]));
+    await waitFor(() =>
+      expect(result.current.data).toEqual(sessionInfos(["session-a"])),
+    );
     expect(mockApiGet).toHaveBeenCalledWith("api/v1/messages/sessions", {
-      params: { limit: 101, offset: 0, flow_id: FLOW_ID },
+      params: { limit: 101, offset: 0, include_source: true, flow_id: FLOW_ID },
     });
   });
 
@@ -91,7 +97,12 @@ describe("useGetSessionsFromFlowQuery - routing", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(mockApiGet).toHaveBeenCalledWith("api/v1/messages/shared/sessions", {
-      params: { limit: 101, offset: 0, source_flow_id: SOURCE_FLOW_ID },
+      params: {
+        limit: 101,
+        offset: 0,
+        source_flow_id: SOURCE_FLOW_ID,
+        include_source: true,
+      },
     });
   });
 
@@ -103,11 +114,9 @@ describe("useGetSessionsFromFlowQuery - routing", () => {
     const { result } = renderSessions();
 
     await waitFor(() =>
-      expect(result.current.data).toEqual([
-        FLOW_ID,
-        "other-session",
-        "another",
-      ]),
+      expect(result.current.data).toEqual(
+        sessionInfos([FLOW_ID, "other-session", "another"]),
+      ),
     );
   });
 
@@ -119,7 +128,25 @@ describe("useGetSessionsFromFlowQuery - routing", () => {
     const { result } = renderSessions();
 
     await waitFor(() =>
-      expect(result.current.data).toEqual([FLOW_ID, "session-a", "session-b"]),
+      expect(result.current.data).toEqual(
+        sessionInfos([FLOW_ID, "session-a", "session-b"]),
+      ),
+    );
+  });
+
+  it("should_preserve_api_source_metadata_for_the_session_filter", async () => {
+    serve([
+      { id: "api-session", source: "api" },
+      { id: "playground-session", source: "playground" },
+    ]);
+
+    const { result } = renderSessions();
+
+    await waitFor(() =>
+      expect(result.current.data).toEqual([
+        { id: "api-session", isLocal: false, source: "api" },
+        { id: "playground-session", isLocal: false, source: "playground" },
+      ]),
     );
   });
 
@@ -138,7 +165,9 @@ describe("useGetSessionsFromFlowQuery - routing", () => {
     const { result } = renderSessions();
 
     await waitFor(() =>
-      expect(result.current.data).toEqual([FLOW_ID, "session-a", "session-b"]),
+      expect(result.current.data).toEqual(
+        sessionInfos([FLOW_ID, "session-a", "session-b"]),
+      ),
     );
     expect(result.current.hasNextPage).toBe(false);
     expect(mockApiGet).not.toHaveBeenCalled();
@@ -161,7 +190,7 @@ describe("useGetSessionsFromFlowQuery - pagination", () => {
     const { result } = renderSessions();
 
     await waitFor(() => expect(result.current.hasNextPage).toBe(true));
-    expect(result.current.data).toEqual(sessionIds(100));
+    expect(result.current.data).toEqual(sessionInfos(sessionIds(100)));
   });
 
   it("should_load_older_pages_by_offset_until_the_last_one", async () => {
@@ -173,7 +202,9 @@ describe("useGetSessionsFromFlowQuery - pagination", () => {
     await waitFor(() => expect(result.current.data).toHaveLength(200));
     await act(() => result.current.fetchNextPage());
 
-    await waitFor(() => expect(result.current.data).toEqual(sessionIds(250)));
+    await waitFor(() =>
+      expect(result.current.data).toEqual(sessionInfos(sessionIds(250))),
+    );
     expect(result.current.hasNextPage).toBe(false);
     expect(
       mockApiGet.mock.calls.map(([, config]) => config.params.offset),
@@ -190,6 +221,8 @@ describe("useGetSessionsFromFlowQuery - pagination", () => {
     sessions.unshift("brand-new");
     await act(() => result.current.fetchNextPage());
 
-    await waitFor(() => expect(result.current.data).toEqual(sessionIds(150)));
+    await waitFor(() =>
+      expect(result.current.data).toEqual(sessionInfos(sessionIds(150))),
+    );
   });
 });

@@ -10,13 +10,14 @@ import { useUpdateSessionName } from "@/controllers/API/queries/messages/use-ren
 import useAlertStore from "@/stores/alertStore";
 import { useMessagesStore } from "@/stores/messagesStore";
 import { useSessionManagerStore } from "@/stores/sessionManagerStore";
+import type { SessionInfo } from "@/types/zustand/sessionManager";
 import { clearSessionMessages } from "../chat-view/utils/message-utils";
 
 interface UseSessionManagerProps {
   flowId?: string;
 }
 
-const NO_SESSIONS: string[] = [];
+const NO_SESSIONS: SessionInfo[] = [];
 
 // Candidates step by doubling (see createSession), so 21 checks reach names up
 // to 2^19 (524,288) above the first candidate before giving up.
@@ -51,6 +52,10 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
   const activeSessionIdFromStore = useSessionManagerStore(
     (s) => s.activeSessionId,
   );
+  const showApiSessions = useSessionManagerStore((s) => s.showApiSessions);
+  const setShowApiSessions = useSessionManagerStore(
+    (s) => s.setShowApiSessions,
+  );
 
   const deleteSessionFromMessagesStore = useMessagesStore(
     (state) => state.deleteSession,
@@ -60,6 +65,7 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
 
   const sessionsQuery = useGetSessionsFromFlowQuery({ id: flowId });
   const fetchedSessions = sessionsQuery.data ?? NO_SESSIONS;
+  const fetchedSessionIds = fetchedSessions.map((session) => session.id);
   const allSessionsLoaded =
     sessionsQuery.isSuccess &&
     !sessionsQuery.isPlaceholderData &&
@@ -271,7 +277,9 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
   return {
     activeSessionId,
     sessions,
-    fetchedSessions,
+    showApiSessions,
+    setShowApiSessions,
+    fetchedSessions: fetchedSessionIds,
     sessionsPagination: sessionsQuery,
     createSession,
     deleteSession,

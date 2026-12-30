@@ -18,4 +18,6 @@ export interface ChatHeaderProps {
   logsModalTriggerRef?: RefObject<HTMLElement | null>;
   onRenameSession?: (oldId: string, newId: string) => Promise<void>;
   onClearChat?: () => void;
+  showApiSessions?: boolean;
+  onShowApiSessionsChange?: (show: boolean) => void;
 }

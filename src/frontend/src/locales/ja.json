@@ -402,6 +402,7 @@
   "chat.selectAllLoaded": "読み込み済みをすべて選択",
   "chat.showMoreSessions": "さらにセッションを表示",
   "chat.sessions": "セッション",
+  "chat.showApiSessions": "API 経由で開いたセッションを表示",
   "chat.sessionsDeletedSuccess_one": "{{count}} セッションが正常に削除されました",
   "chat.sessionsDeletedSuccess_other": "{{count}} セッションが正常に削除されました",
   "chat.speechRecognitionError": "音声認識エラー： {{error}}",

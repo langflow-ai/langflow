@@ -34,6 +34,7 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
     flowId: undefined,
     activeSessionId: undefined,
     sessions: [],
+    showApiSessions: false,
 
     initialize: (flowId: string) => {
       const current = get();
@@ -94,15 +95,20 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
     // server id goes right below the known id before it in server order, or
     // above the saved sessions if none precedes it (a new newest session lands
     // on top, an older page at the bottom; the first sync is server order).
-    syncFromServer: (serverSessionIds: string[]) => {
+    syncFromServer: (serverSessions: SessionInfo[] | string[]) => {
+      const normalizedSessions: SessionInfo[] = serverSessions.map((session) =>
+        typeof session === "string" ? { id: session, isLocal: false } : session,
+      );
       const { sessions, flowId, activeSessionId } = get();
       const known = new Set(sessions.map((s) => s.id));
-      const serverSet = new Set(serverSessionIds);
+      const serverSet = new Set(
+        normalizedSessions.map((session) => session.id),
+      );
 
       let newOnTop: string[] = [];
       const newAfter = new Map<string, string[]>();
       let previousKnown: string | undefined;
-      for (const id of serverSessionIds) {
+      for (const { id } of normalizedSessions) {
         // Skip the flowId itself — it's the default session, not in the list
         if (id === flowId) continue;
         if (known.has(id)) {
@@ -115,8 +121,17 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
           else newAfter.set(previousKnown, [id]);
         }
       }
+      const serverById = new Map(
+        normalizedSessions.map((session) => [session.id, session]),
+      );
       const fromServer = (ids: string[] = []): SessionInfo[] =>
-        ids.map((id) => ({ id, isLocal: false }));
+        ids.map((id) => ({
+          id,
+          isLocal: false,
+          ...(serverById.get(id)?.source
+            ? { source: serverById.get(id)?.source }
+            : {}),
+        }));
 
       const merged: SessionInfo[] = [];
       for (const s of sessions) {
@@ -124,7 +139,13 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
           merged.push(...fromServer(newOnTop));
           newOnTop = [];
           // Promote: was local, now on server
-          merged.push({ id: s.id, isLocal: false });
+          merged.push({
+            id: s.id,
+            isLocal: false,
+            ...(serverById.get(s.id)?.source
+              ? { source: serverById.get(s.id)?.source }
+              : {}),
+          });
           merged.push(...fromServer(newAfter.get(s.id)));
         } else if (s.isLocal || s.id === activeSessionId) {
           // Still local-only, or open in the chat — keep
@@ -138,13 +159,19 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
       set({ sessions: merged });
       if (flowId) saveLocalSessions(flowId, merged);
     },
+    setShowApiSessions: (show: boolean) => set({ showApiSessions: show }),
 
     getOrderedSessionIds: () => {
-      const { flowId, sessions } = get();
+      const { flowId, sessions, showApiSessions, activeSessionId } = get();
       const ids: string[] = [];
       if (flowId) ids.push(flowId);
       for (const s of sessions) {
-        if (s.id !== flowId) ids.push(s.id);
+        if (
+          s.id !== flowId &&
+          (showApiSessions || s.source !== "api" || s.id === activeSessionId)
+        ) {
+          ids.push(s.id);
+        }
       }
       return ids;
     },
@@ -154,6 +181,7 @@ export const useSessionManagerStore = create<SessionManagerStoreType>(
         flowId: undefined,
         activeSessionId: undefined,
         sessions: [],
+        showApiSessions: false,
       });
     },
   }),

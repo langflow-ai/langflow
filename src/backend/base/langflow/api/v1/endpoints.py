@@ -577,6 +577,7 @@ async def simple_run_flow(
                 authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
             )
         stamp_execution_principal(graph, execution_principal)
+        graph.session_metadata = {"source": "api"}
         graph.expose_error_details = expose_error_details
         # Forward the caller-supplied identifier to tracing providers without
         # affecting authn/authz. The API-key owner remains the effective user
@@ -1807,6 +1808,7 @@ async def experimental_run_flow(
         execution_principal_for(FAMILY_V1_RUN, user=api_key_user, flow_owner_id=flow.user_id),
     )
     graph.expose_error_details = expose_error_details
+    graph.session_metadata = {"source": "api"}
 
     # Graph execution below can run for minutes; end any request transaction
     # opened by dependency resolution so it does not pin a pooled connection

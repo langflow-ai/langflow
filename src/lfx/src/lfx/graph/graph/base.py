@@ -214,6 +214,9 @@ class Graph:
         # on the editor plane and for anonymous/feature-off runs, so those paths are
         # byte-for-byte unchanged.
         self.end_user_id: str | None = None
+        # Server-set provenance for persisted messages. This is intentionally
+        # runtime-only metadata and is never read from flow JSON or request data.
+        self.session_metadata: dict | None = None
         self._is_input_vertices: list[str] = []
         self._is_output_vertices: list[str] = []
         self._is_state_vertices: list[str] | None = None

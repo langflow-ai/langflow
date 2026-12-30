@@ -148,6 +148,7 @@
   "chat.inputTokens": "Input tokens:",
   "chat.outputTokens": "Output tokens:",
   "chat.sessions": "Sessions",
+  "chat.showApiSessions": "Show sessions opened via API",
   "chat.newChat": "New Chat",
   "chat.noSessionsYet": "No sessions yet.",
   "chat.selectAll": "Select All",

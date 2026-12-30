@@ -2,6 +2,10 @@ import { type InfiniteData, keepPreviousData } from "@tanstack/react-query";
 import { isAuthenticatedPlayground } from "@/modals/IOModal/helpers/playground-auth";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import type {
+  SessionInfo,
+  SessionSource,
+} from "@/types/zustand/sessionManager";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
 import {
@@ -12,14 +16,27 @@ import {
 const SESSIONS_PAGE_SIZE = 100;
 
 interface SessionsPage {
-  sessions: string[];
+  sessions: SessionInfo[];
   nextOffset?: number;
 }
 
+interface SessionResponse {
+  id: string;
+  source?: SessionSource | null;
+}
+
+type SessionResponseItem = SessionResponse | string;
+
 // Moves the default session (the flow id) to the front, adding it if absent.
-function pinDefaultSession(sessionIds: string[], id?: string): string[] {
-  if (!id) return sessionIds;
-  return [id, ...sessionIds.filter((sessionId) => sessionId !== id)];
+function pinDefaultSession(
+  sessions: SessionInfo[],
+  id?: string,
+): SessionInfo[] {
+  if (!id) return sessions;
+  return [
+    { id, isLocal: false },
+    ...sessions.filter((session) => session.id !== id),
+  ];
 }
 
 async function getSessionsPage(
@@ -37,22 +54,43 @@ async function getSessionsPage(
     const sessionIds = new Set(
       stored.flatMap(({ session_id }) => (session_id ? [session_id] : [])),
     );
-    return { sessions: pinDefaultSession([...sessionIds], id) };
+    return {
+      sessions: pinDefaultSession(
+        [...sessionIds].map((sessionId) => ({ id: sessionId, isLocal: false })),
+        id,
+      ),
+    };
   }
 
   // One lookahead row detects the last page without a count or an empty-page click.
   const page = { limit: SESSIONS_PAGE_SIZE + 1, offset };
   const { data } = isPlaygroundPage
-    ? await api.get<string[]>(`${getURL("MESSAGES")}/shared/sessions`, {
+    ? await api.get<SessionResponseItem[]>(
+        `${getURL("MESSAGES")}/shared/sessions`,
+        {
+          params: {
+            ...page,
+            source_flow_id: useFlowsManagerStore.getState().currentFlowId,
+            include_source: true,
+          },
+        },
+      )
+    : await api.get<SessionResponseItem[]>(`${getURL("MESSAGES")}/sessions`, {
         params: {
           ...page,
-          source_flow_id: useFlowsManagerStore.getState().currentFlowId,
+          include_source: true,
+          ...(id ? { flow_id: id } : {}),
         },
-      })
-    : await api.get<string[]>(`${getURL("MESSAGES")}/sessions`, {
-        params: { ...page, ...(id ? { flow_id: id } : {}) },
       });
-  const sessions = data.slice(0, SESSIONS_PAGE_SIZE);
+  const sessions = data.slice(0, SESSIONS_PAGE_SIZE).map((item) => {
+    const { id: sessionId, source } =
+      typeof item === "string" ? { id: item, source: undefined } : item;
+    return {
+      id: sessionId,
+      isLocal: false,
+      ...(source ? { source } : {}),
+    };
+  });
 
   return {
     // The shared playground lists the virtual default session first.
@@ -69,12 +107,16 @@ async function getSessionsPage(
 
 // A session created while paging shifts later pages by one, so the same id
 // can arrive twice; keep its first (most recent) position.
-const flattenSessions = (data: InfiniteData<SessionsPage>) => [
-  ...new Set(data.pages.flatMap((page) => page.sessions)),
-];
+const flattenSessions = (data: InfiniteData<SessionsPage>): SessionInfo[] => {
+  const sessions = new Map<string, SessionInfo>();
+  for (const session of data.pages.flatMap((page) => page.sessions)) {
+    if (!sessions.has(session.id)) sessions.set(session.id, session);
+  }
+  return [...sessions.values()];
+};
 
 /**
- * Session ids of a flow, most recent activity first, one page of
+ * Sessions of a flow, most recent activity first, one page of
  * `SESSIONS_PAGE_SIZE` at a time (`fetchNextPage` loads older ones). `data` is
  * the de-duplicated list of every loaded page.
  */
@@ -87,7 +129,7 @@ export function useGetSessionsFromFlowQuery({
 }) {
   const { infiniteQuery } = UseRequestProcessor();
 
-  return infiniteQuery<SessionsPage, string[]>({
+  return infiniteQuery<SessionsPage, SessionInfo[]>({
     queryKey: ["useGetSessionsFromFlowQuery", { id }],
     queryFn: ({ pageParam }) => getSessionsPage(id, pageParam),
     initialPageParam: 0,

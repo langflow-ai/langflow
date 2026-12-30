@@ -4,6 +4,7 @@ import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuGroup,
   DropdownMenuItem,
@@ -26,6 +27,8 @@ interface ChatSessionsDropdownProps {
   currentSessionId?: string;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  showApiSessions?: boolean;
+  onShowApiSessionsChange?: (show: boolean) => void;
 }
 
 export function ChatSessionsDropdown({
@@ -36,6 +39,8 @@ export function ChatSessionsDropdown({
   currentSessionId,
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
+  showApiSessions = false,
+  onShowApiSessionsChange,
 }: ChatSessionsDropdownProps) {
   const { t } = useTranslation();
   const currentFlowId = useGetFlowId();
@@ -88,6 +93,13 @@ export function ChatSessionsDropdown({
             <DropdownMenuSeparator className="!my-0" />
             <div className="p-1">
               <DropdownMenuGroup>
+                <DropdownMenuCheckboxItem
+                  checked={showApiSessions}
+                  onSelect={(event) => event.preventDefault()}
+                  onCheckedChange={onShowApiSessionsChange}
+                >
+                  {t("chat.showApiSessions")}
+                </DropdownMenuCheckboxItem>
                 <DropdownMenuItem
                   className="gap-2 text-sm"
                   onSelect={() => {
@@ -96,13 +108,20 @@ export function ChatSessionsDropdown({
                   }}
                 >
                   <ForwardedIconComponent name="Plus" className="h-4 w-4" />
-                  New Session
+                  {t("chat.newChat")}
                 </DropdownMenuItem>
               </DropdownMenuGroup>
             </div>
           </>
         ) : (
           <div className="p-1">
+            <DropdownMenuCheckboxItem
+              checked={showApiSessions}
+              onSelect={(event) => event.preventDefault()}
+              onCheckedChange={onShowApiSessionsChange}
+            >
+              {t("chat.showApiSessions")}
+            </DropdownMenuCheckboxItem>
             <DropdownMenuItem
               className="gap-2 text-sm"
               onSelect={() => {
@@ -111,7 +130,7 @@ export function ChatSessionsDropdown({
               }}
             >
               <ForwardedIconComponent name="Plus" className="h-4 w-4" />
-              New Session
+              {t("chat.newChat")}
             </DropdownMenuItem>
           </div>
         )}
