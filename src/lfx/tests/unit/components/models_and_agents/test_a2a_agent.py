@@ -658,6 +658,65 @@ class TestNestedRunConfigIsolation:
             var_child_runnable_config.reset(token)
 
 
+class TestExternalContextReuse:
+    """A second external call from the same component continues the first exchange's context.
+
+    The remote agent keys its conversation history on the A2A ``contextId`` it returns.
+    Dropping it made every ``send_to_agent()`` start a new context, so a follow-up question
+    landed in an empty history (#17454). The component must store the returned contextId
+    and send it on the next call to the same agent, without carrying it to a different one.
+    """
+
+    async def test_second_call_reuses_returned_context_id(self, monkeypatch):
+        from lfx.components.models_and_agents import a2a_agent as a2a_module
+
+        sent: list[tuple[str, str | None]] = []
+
+        class _FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        async def fake_call(agent_url, _message, *, context_id=None, **_kwargs):
+            sent.append((agent_url, context_id))
+            return "ok", f"ctx-for-{agent_url}"
+
+        monkeypatch.setattr(a2a_module, "validate_and_resolve_connector_url", lambda url: (url, []))
+        monkeypatch.setattr(a2a_module, "build_a2a_client", lambda *_args, **_kwargs: _FakeClient())
+        monkeypatch.setattr(a2a_module, "_call_a2a_agent", fake_call)
+
+        component = A2AAgentComponent(
+            mode="External", agent_url="http://agent-a.example", input_value="remember RIVER-42"
+        )
+        await component.send_to_agent()
+        component.input_value = "what did I ask you to remember?"
+        await component.send_to_agent()
+
+        # Pointing the same component at another agent must not leak agent A's context,
+        # and switching back resumes agent A's conversation.
+        component.agent_url = "http://agent-b.example"
+        await component.send_to_agent()
+        component.agent_url = "http://agent-a.example"
+        await component.send_to_agent()
+
+        # A different caller session on the same component instance starts fresh rather
+        # than inheriting the previous session's conversation.
+        from types import SimpleNamespace
+
+        component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="another-session"))
+        await component.send_to_agent()
+
+        assert sent == [
+            ("http://agent-a.example", None),
+            ("http://agent-a.example", "ctx-for-http://agent-a.example"),
+            ("http://agent-b.example", None),
+            ("http://agent-a.example", "ctx-for-http://agent-a.example"),
+            ("http://agent-a.example", None),
+        ]
+
+
 def test_agent_client_checks_operator_key_before_use(monkeypatch):
     key = "fixture-operator-key"  # pragma: allowlist secret
     monkeypatch.setenv("AGENT_KEY", key)
