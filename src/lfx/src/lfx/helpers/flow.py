@@ -345,5 +345,11 @@ async def run_flow(
         outputs=outputs,
         inputs_components=inputs_components,
         types=types,
+        # Forward the session into the run itself, not just graph.session_id:
+        # Graph._run stamps it onto every vertex with a session_id input, and
+        # without it that stamp is "" -- a nested Run Flow node then passes an
+        # empty session to its own child, whose chat-history lookup queries
+        # every session instead of the parent's (#17455).
+        session_id=session_id,
         fallback_to_env_vars=fallback_to_env_vars,
     )
