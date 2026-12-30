@@ -28,7 +28,7 @@ use std::hash::Hash;
 use hashbrown::HashTable;
 use hashbrown::hash_table;
 
-use crate::structures::hash::State;
+use super::hash::State;
 use crate::types::FlowString;
 
 /// Map preserving insert order.
@@ -80,7 +80,7 @@ fn has_key<'a, K: Borrow<Q>, V, Q: Eq + ?Sized>(
 }
 
 impl<K, V> OrderedMap<K, V> {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             data: Vec::new(),
             index: HashTable::new(),
@@ -144,7 +144,7 @@ impl<K, V> OrderedMap<K, V> {
 
     /// Add a key or replace its value in place.
     /// Return the old value, if any.
-    pub(super) fn insert(&mut self, key: K, value: V) -> Option<V>
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V>
     where
         K: Hash + Eq,
     {
