@@ -22,7 +22,7 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
-from lfx.graph.graph.cycle_control import check_cycles_are_controlled
+from lfx.graph.graph.cycle_control import IF_ELSE_TYPE, check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
@@ -67,6 +67,9 @@ except ImportError:
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+# Routers that record what they skip for the whole run, so a list input can tell which sources to leave out.
+_RECORDING_ROUTER_TYPES = frozenset({IF_ELSE_TYPE, "SmartRouter"})
 
 
 def _has_configured_tracer_provider() -> bool:
@@ -266,6 +269,9 @@ class Graph:
         self._cycle_vertices: set[str] | None = None
         # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
         self.branch_skipped_vertices: set[str] = set()
+        # Vertices a router's skip left running, to schedule when that router completes. None of the
+        # vertices it skipped will complete to do it.
+        self._kept_after_skip: dict[str, set[str]] = defaultdict(set)
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
@@ -1583,6 +1589,70 @@ class Graph:
             return set()
         return self._collect_branch_vertices(vertex_id, other_output_names)
 
+    def _still_fed_through_lists(self, router_id: str, stopped_outputs: set[str], skipped: set[str]) -> set[str]:
+        """Return the vertices in ``skipped`` that keep running on the sources ``router_id`` left alone.
+
+        A list input takes whatever its sources send. So a vertex keeps running when the stopped outputs
+        reach it only through list inputs, and each of those lists still has a source that isn't skipped.
+
+        This applies only to routers that record what they skip for the whole run. Guardrails, Human Input
+        and Loop only call ``stop()``, and everything after the output they stop stays skipped.
+        """
+        if self.get_vertex(router_id).vertex_type not in _RECORDING_ROUTER_TYPES:
+            return set()
+        # A resumed run knows what was skipped before the pause, but not by which router.
+        skipped_by_others = self.conditionally_excluded_vertices - self.conditional_exclusion_sources.get(
+            router_id, set()
+        )
+        skipped_by_others = skipped_by_others.union(
+            *(excluded for source_id, excluded in self.conditional_exclusion_sources.items() if source_id != router_id)
+        )
+        # A vertex that leads back to the router is inside its loop, which the router ends by skipping it.
+        leads_back: set[str] = set()
+        to_visit = [router_id]
+        while to_visit:
+            sources = set(self.predecessor_map.get(to_visit.pop(), ())) - leads_back
+            leads_back |= sources
+            to_visit.extend(sources)
+        candidates = skipped - leads_back
+        kept: set[str] = set()
+
+        def is_skipped(edge: CycleEdge) -> bool:
+            if edge.source_id == router_id:
+                return edge.source_handle.name in stopped_outputs
+            return edge.source_id in (skipped - kept) or edge.source_id in skipped_by_others
+
+        def is_still_fed(vertex_id: str) -> bool:
+            sources_by_field: dict[str | None, list[bool]] = defaultdict(list)
+            for edge in self.edges:
+                if edge.target_id == vertex_id:
+                    sources_by_field[edge.target_param].append(is_skipped(edge))
+            template = self.get_vertex(vertex_id).data["node"]["template"]
+            return all(
+                not any(sources) or (not all(sources) and bool((template.get(field) or {}).get("list")))
+                for field, sources in sources_by_field.items()
+            )
+
+        # Keeping one vertex can give the next one a source again, so repeat until nothing changes.
+        while newly_kept := {vertex_id for vertex_id in candidates - kept if is_still_fed(vertex_id)}:
+            kept |= newly_kept
+        self._kept_after_skip[router_id] |= kept
+        return kept
+
+    def sends_nothing(self, vertex: Vertex, output_name: str | None) -> bool:
+        """Whether ``vertex`` has nothing to add to a list input in this run.
+
+        That is a vertex a router or a ``stop()`` skipped, even after the stop was released, or a router's
+        own output that it did not take.
+        """
+        if output_name in self.conditional_exclusion_outputs.get(vertex.id, ()):
+            return True
+        return not vertex.built and (
+            vertex.id in self.conditionally_excluded_vertices
+            or vertex.id in self.branch_skipped_vertices
+            or vertex.state == VertexStates.INACTIVE
+        )
+
     def _mark_branch(
         self,
         vertex_id: str,
@@ -1613,11 +1683,14 @@ class Graph:
         return visited
 
     def mark_branch(self, vertex_id: str, state: str, output_name: str | None = None) -> None:
-        protected_vertices = (
-            self._get_vertices_reachable_from_other_outputs(vertex_id, {output_name})
-            if state == VertexStates.INACTIVE and output_name
-            else None
-        )
+        protected_vertices = None
+        if state == VertexStates.INACTIVE and output_name:
+            protected_vertices = self._get_vertices_reachable_from_other_outputs(vertex_id, {output_name})
+            stopped = self._collect_branch_vertices(vertex_id, {output_name}) - protected_vertices
+            protected_vertices |= self._still_fed_through_lists(vertex_id, {output_name}, stopped)
+            # An If-Else at Max Iterations stops its other output without recording an exclusion.
+            if self.get_vertex(vertex_id).vertex_type == IF_ELSE_TYPE:
+                self.conditional_exclusion_outputs[vertex_id] = {output_name}
         visited = self._mark_branch(
             vertex_id=vertex_id,
             state=state,
@@ -1747,6 +1820,8 @@ class Graph:
         for output_name in output_names:
             excluded.update(self._collect_branch_vertices(vertex_id, {output_name}))
         excluded -= self._get_vertices_reachable_from_other_outputs(vertex_id, output_names_set)
+        # A list input that still has another source keeps running too.
+        excluded -= self._still_fed_through_lists(vertex_id, output_names_set, excluded)
         self._replace_conditional_exclusions(vertex_id, excluded, output_names_set)
 
     def get_edge(self, source_id: str, target_id: str) -> CycleEdge | None:
@@ -1965,6 +2040,12 @@ class Graph:
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
         state.setdefault("branch_skipped_vertices", set())
+        # __getstate__ omits these too, so a restored graph starts with nothing skipped by a router.
+        state.setdefault("conditionally_excluded_vertices", set())
+        state.setdefault("conditional_exclusion_sources", {})
+        state.setdefault("conditional_exclusion_outputs", {})
+        # Filled and used up within one vertex build, so __getstate__ omits it.
+        state.setdefault("_kept_after_skip", defaultdict(set))
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
@@ -2850,7 +2931,7 @@ class Graph:
             A list of vertex IDs that are ready to be executed next.
         """
         v_id = vertex.id
-        v_successors_ids = vertex.successors_ids
+        v_successors_ids = [*vertex.successors_ids, *self._kept_after_skip.pop(v_id, ())]
         self.run_manager.ran_at_least_once.add(v_id)
         async with lock:
             self.run_manager.remove_vertex_from_runnables(v_id)

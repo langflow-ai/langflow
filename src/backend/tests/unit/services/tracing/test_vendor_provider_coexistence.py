@@ -35,7 +35,8 @@ import pytest
 # real credential is needed.
 _VENDORS = {
     "arize_phoenix": {
-        "requires": "phoenix",
+        # langflow-base omits the instrumentation package on Python 3.15, which it does not support.
+        "requires": ("phoenix", "openinference.instrumentation.langchain"),
         "module": "langflow.services.tracing.arize_phoenix",
         "cls": "ArizePhoenixTracer",
         "env": {
@@ -44,7 +45,7 @@ _VENDORS = {
         },
     },
     "langfuse": {
-        "requires": "langfuse",
+        "requires": ("langfuse",),
         "module": "langflow.services.tracing.langfuse",
         "cls": "LangFuseTracer",
         "env": {
@@ -54,7 +55,7 @@ _VENDORS = {
         },
     },
     "langsmith": {
-        "requires": "langsmith",
+        "requires": ("langsmith",),
         "module": "langflow.services.tracing.langsmith",
         "cls": "LangSmithTracer",
         "env": {
@@ -63,7 +64,7 @@ _VENDORS = {
         },
     },
     "langsmith_otel": {
-        "requires": "langsmith",
+        "requires": ("langsmith",),
         "module": "langflow.services.tracing.langsmith",
         "cls": "LangSmithTracer",
         "env": {
@@ -73,7 +74,7 @@ _VENDORS = {
         },
     },
     "langsmith_hybrid": {
-        "requires": "langsmith",
+        "requires": ("langsmith",),
         "module": "langflow.services.tracing.langsmith",
         "cls": "LangSmithTracer",
         "env": {
@@ -83,7 +84,7 @@ _VENDORS = {
         },
     },
     "langwatch": {
-        "requires": "langwatch",
+        "requires": ("langwatch",),
         "module": "langflow.services.tracing.langwatch",
         "cls": "LangWatchTracer",
         "env": {
@@ -92,7 +93,7 @@ _VENDORS = {
         },
     },
     "openlayer": {
-        "requires": "openlayer",
+        "requires": ("openlayer",),
         "module": "langflow.services.tracing.openlayer",
         "cls": "OpenlayerTracer",
         "env": {
@@ -102,7 +103,7 @@ _VENDORS = {
         },
     },
     "opik": {
-        "requires": "opik",
+        "requires": ("opik",),
         "module": "langflow.services.tracing.opik",
         "cls": "OpikTracer",
         "env": {
@@ -277,9 +278,16 @@ def _vendor_params():
     ``langwatch`` is declared ``python_version < "3.14"``, so on 3.14 it is legitimately
     absent and its tracer can never report ready.
     """
+
+    def installed(module: str) -> bool:
+        try:
+            return importlib.util.find_spec(module) is not None
+        except ModuleNotFoundError:  # A parent package of a dotted name is missing.
+            return False
+
     for name in sorted(_VENDORS):
-        missing = importlib.util.find_spec(_VENDORS[name]["requires"]) is None
-        marks = [pytest.mark.skip(reason=f"{_VENDORS[name]['requires']} is not installed")] if missing else []
+        missing = [module for module in _VENDORS[name]["requires"] if not installed(module)]
+        marks = [pytest.mark.skip(reason=f"{', '.join(missing)} is not installed")] if missing else []
         yield pytest.param(name, marks=marks)
 
 

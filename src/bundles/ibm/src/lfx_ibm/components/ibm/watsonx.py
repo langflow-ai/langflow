@@ -1,7 +1,6 @@
 import json
 from typing import Any
 
-from langchain_ibm import ChatWatsonx
 from lfx.base.models.model import LCModelComponent
 from lfx.base.models.model_utils import get_watsonx_llm_models
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, validate_provider_base_url
@@ -12,6 +11,20 @@ from lfx.io import Output
 from lfx.log.logger import logger
 from lfx.schema.dotdict import dotdict
 from lfx.utils.secrets import secret_value_to_str
+
+
+def _load_chat_watsonx():
+    try:
+        from langchain_ibm import ChatWatsonx
+    except ModuleNotFoundError as exc:
+        if exc.name == "langchain_ibm":
+            msg = (
+                "IBM watsonx.ai requires 'langchain-ibm', which is not installed. "
+                "langchain-ibm does not support Python 3.15 yet; use Python 3.11-3.14."
+            )
+            raise ModuleNotFoundError(msg, name="langchain_ibm") from exc
+        raise
+    return ChatWatsonx
 
 
 class WatsonxAIComponent(LCModelComponent):
@@ -235,7 +248,8 @@ class WatsonxAIComponent(LCModelComponent):
             )
             validate_provider_base_url(self.base_url)
 
-        return ChatWatsonx(
+        chat_watsonx_cls = _load_chat_watsonx()
+        return chat_watsonx_cls(
             apikey=api_key_value,
             url=self.base_url,
             project_id=self.project_id,

@@ -408,7 +408,8 @@ def _require_allowed_model_providers(providers: set[str]) -> None:
         providers=[*get_registry_snapshot().provider_ids, *providers],
         purpose=ModelProviderPolicyPurpose.CONFIGURE,
     )
-    for provider in providers:
+    # Sorted, so the error names the same provider every time when several are blocked.
+    for provider in sorted(providers):
         policy.require(provider)
 
 
