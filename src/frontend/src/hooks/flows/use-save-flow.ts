@@ -243,9 +243,19 @@ const useSaveFlow = () => {
             reject(e);
           };
           const persistFlow = () => {
-            mutateAsync(updatePayload).then((response) => {
+            mutateAsync(updatePayload).then((response: FlowType) => {
+              const { mcp_schema_warnings: warnings, ...savedFlow } = response;
+              if (warnings?.length) {
+                setNoticeData({
+                  title: t("mcp.schemaChangeWarning"),
+                  list: warnings.map(
+                    ({ detail, witness }) =>
+                      `${detail} ${JSON.stringify(witness)}`,
+                  ),
+                });
+              }
               const updatedFlow = keepBuiltOnGraph(
-                response,
+                savedFlow,
                 updatePayload,
                 useFlowsManagerStore.getState().currentFlow,
               );

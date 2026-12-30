@@ -949,6 +949,7 @@
   "messages.column.files": "files",
   "settings.title": "Settings",
   "settings.description": "Manage the general settings for Langflow.",
+  "mcp.schemaChangeWarning": "MCP tool input changed; existing callers may fail",
   "mcp.saveServer": "Save server",
   "mcp.servers.title": "MCP Servers",
   "mcp.servers.description": "Manage MCP Servers for use in your flows.",

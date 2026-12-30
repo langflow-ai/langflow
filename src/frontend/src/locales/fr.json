@@ -1463,6 +1463,7 @@
   "mainPage.timeElapsed.month_other": "{{count}} mois",
   "mainPage.timeElapsed.year_one": "{{count}} année",
   "mainPage.timeElapsed.year_other": "{{count}} ans",
+  "mcp.schemaChangeWarning": "L’entrée de l’outil MCP a changé ; les appels existants risquent d’échouer",
   "mcp.addAuth": "Ajouter une authentification",
   "mcp.addServer": "Ajouter un serveur MCP",
   "mcp.auth": "Auteur :",

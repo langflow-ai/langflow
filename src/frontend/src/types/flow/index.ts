@@ -42,6 +42,12 @@ export type FlowType = {
    */
   public_access?: PublicFlowAccess;
   mcp_enabled?: boolean;
+  mcp_schema_warnings?: {
+    field: string;
+    kind: string;
+    detail: string;
+    witness: Record<string, unknown>;
+  }[];
   flow_type?: "workflow" | "agent";
   a2a_enabled?: boolean;
   a2a_card_overrides?: A2ACardOverrides | null;

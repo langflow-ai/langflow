@@ -30,6 +30,7 @@ from langflow.api.utils import (
     strip_flow_secrets,
 )
 from langflow.api.v1.flow_conflict import claim_version_token
+from langflow.helpers.mcp_schema_compatibility import MCPInputSchemaWarning, compare_mcp_input_schemas
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import stage_flow_succeeded
 from langflow.services.authorization.fetch import authorized_or_owner_scoped
@@ -682,6 +683,28 @@ async def _read_flow(
     )
 
 
+def _mcp_schema_warnings(
+    flow: Flow, update_data: dict[str, Any], *, graph_changed: bool
+) -> list[MCPInputSchemaWarning]:
+    """Compare the last live schema with the graph about to become live."""
+    if not graph_changed or not flow.mcp_enabled or not update_data.get("mcp_enabled", flow.mcp_enabled):
+        return []
+    if not flow.data or not update_data.get("data"):
+        return []
+    # Import locally to avoid a flow model / helper import cycle.
+    from langflow.helpers.flow import json_schema_from_flow
+
+    try:
+        published_schema = json_schema_from_flow(flow)
+        draft_schema = json_schema_from_flow(flow.model_copy(update={"data": update_data["data"]}))
+        return compare_mcp_input_schemas(published_schema, draft_schema)
+    except Exception as exc:  # noqa: BLE001
+        # Schema derivation may fail for an incomplete canvas. Never block a save
+        # on an advisory check, or log graph data that may contain secrets.
+        logger.warning("Could not compare MCP input schemas: {}", type(exc).__name__)
+        return []
+
+
 async def _update_existing_flow(
     *,
     session: AsyncSession,
@@ -844,6 +867,7 @@ async def _update_existing_flow(
         update_data = remove_api_keys(update_data)
 
     graph_changed = "data" in update_data and update_data["data"] != existing_flow.data
+    mcp_schema_warnings = _mcp_schema_warnings(existing_flow, update_data, graph_changed=graph_changed)
 
     await _update_anonymous_access(session, existing_flow, update_data)
     _apply_update_data(existing_flow, update_data)
@@ -888,7 +912,9 @@ async def _update_existing_flow(
         # Writes happen under the owner's storage namespace, not the actor's.
         await _save_flow_to_fs(existing_flow, owner_user_id, storage_service, pending_writes=pending_writes)
 
-    return FlowRead.model_validate(existing_flow, from_attributes=True)
+    flow_read = FlowRead.model_validate(existing_flow, from_attributes=True)
+    flow_read.mcp_schema_warnings = mcp_schema_warnings
+    return flow_read
 
 
 async def _patch_flow(
@@ -983,6 +1009,7 @@ async def _patch_flow(
     # Only a graph change takes the writer's turn. A rename or a no-op save leaves
     # the token alone on purpose — see the scope note in ``flow_conflict``.
     graph_changed = "data" in update_data and update_data["data"] != db_flow.data
+    mcp_schema_warnings = _mcp_schema_warnings(db_flow, update_data, graph_changed=graph_changed)
 
     await _update_anonymous_access(session, db_flow, update_data)
     _apply_update_data(db_flow, update_data)
@@ -1031,7 +1058,9 @@ async def _patch_flow(
     # Writes happen under the owner's storage namespace, not the actor's.
     await _save_flow_to_fs(db_flow, owner_user_id, storage_service)
 
-    return FlowRead.model_validate(db_flow, from_attributes=True)
+    flow_read = FlowRead.model_validate(db_flow, from_attributes=True)
+    flow_read.mcp_schema_warnings = mcp_schema_warnings
+    return flow_read
 
 
 def _sanitize_flow_filename(raw_name: str, fallback_id: str = "flow") -> str:

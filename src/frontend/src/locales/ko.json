@@ -949,6 +949,7 @@
   "messages.column.files": "파일",
   "settings.title": "설정",
   "settings.description": "Langflow의 일반 설정을 관리합니다.",
+  "mcp.schemaChangeWarning": "MCP 도구 입력이 변경되어 기존 호출이 실패할 수 있습니다",
   "mcp.saveServer": "서버 저장",
   "mcp.servers.title": "MCP Server",
   "mcp.servers.description": "Flow에서 쓸 MCP Server를 관리합니다.",

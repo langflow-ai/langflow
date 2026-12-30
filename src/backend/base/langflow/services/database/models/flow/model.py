@@ -12,10 +12,12 @@ from lfx.log.logger import logger
 from lfx.schema.validators import ensure_utc
 from lfx.utils.flow_code import normalize_code_for_import
 from pydantic import BaseModel, ValidationInfo, field_serializer, field_validator
+from pydantic import Field as PydanticField
 from sqlalchemy import Boolean, String, Text, UniqueConstraint, cast, false, func, or_, text
 from sqlalchemy import Enum as SQLEnum
 from sqlmodel import JSON, Column, Field, Relationship, SQLModel
 
+from langflow.helpers.mcp_schema_compatibility import MCPInputSchemaWarning
 from langflow.schema.data import Data
 
 if TYPE_CHECKING:
@@ -329,6 +331,7 @@ class FlowRead(FlowBase):
     tags: list[str] | None = Field(None, description="The tags of the flow")
     name_key: str | None = Field(None, description="Stable i18n key derived from the original English name")
     version_token: UUID | None = Field(None, description="Token identifying the version this response carries")
+    mcp_schema_warnings: list[MCPInputSchemaWarning] = PydanticField(default_factory=list, exclude_if=lambda v: not v)
 
 
 class FlowHeader(BaseModel):

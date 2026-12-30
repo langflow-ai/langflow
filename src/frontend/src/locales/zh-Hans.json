@@ -1463,6 +1463,7 @@
   "mainPage.timeElapsed.month_other": "{{count}} 个月",
   "mainPage.timeElapsed.year_one": "{{count}} 年",
   "mainPage.timeElapsed.year_other": "{{count}} 年",
+  "mcp.schemaChangeWarning": "MCP 工具的输入已更改，现有调用可能失败",
   "mcp.addAuth": "添加身份验证",
   "mcp.addServer": "添加 MCP 服务器",
   "mcp.auth": "作者：",

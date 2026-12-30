@@ -4,6 +4,7 @@ import useSaveFlow from "../use-save-flow";
 
 const mockSetFlows = jest.fn();
 const mockSetErrorData = jest.fn();
+const mockSetNoticeData = jest.fn();
 const mockSetSaveLoading = jest.fn();
 const mockSetCurrentFlow = jest.fn();
 const mockGetFlow = jest.fn();
@@ -32,6 +33,7 @@ jest.mock("@/stores/alertStore", () => ({
   default: (selector: any) =>
     selector({
       setErrorData: mockSetErrorData,
+      setNoticeData: mockSetNoticeData,
     }),
 }));
 
@@ -113,6 +115,32 @@ describe("useSaveFlow", () => {
         },
       });
     });
+  });
+
+  it("shows a non-blocking notice for an MCP schema change without storing it in the flow", async () => {
+    mockMutate.mockImplementation((_payload, options) => {
+      options.onSuccess({
+        ...flowStoreState.currentFlow,
+        mcp_schema_warnings: [
+          {
+            field: "region",
+            kind: "new_required_field",
+            detail: "'region' is now required.",
+            witness: { query: "example" },
+          },
+        ],
+      });
+    });
+    const { result } = renderHook(() => useSaveFlow());
+    await expect(result.current()).resolves.toBeUndefined();
+    expect(mockSetNoticeData).toHaveBeenCalledWith({
+      title: "MCP tool input changed; existing callers may fail",
+      list: ['\'region\' is now required. {"query":"example"}'],
+    });
+    expect(mockSetCurrentFlow.mock.calls[0][0]).not.toHaveProperty(
+      "mcp_schema_warnings",
+    );
+    expect(mockSetErrorData).not.toHaveBeenCalled();
   });
 
   it("persists empty-node flows instead of leaving the save promise pending", async () => {

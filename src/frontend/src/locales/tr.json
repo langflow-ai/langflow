@@ -949,6 +949,7 @@
   "messages.column.files": "Dosyalar",
   "settings.title": "Ayarlar",
   "settings.description": "Langflow'un genel ayarlarını yönetin.",
+  "mcp.schemaChangeWarning": "MCP aracı girdisi değişti; mevcut çağrılar başarısız olabilir",
   "mcp.saveServer": "Sunucuyu kaydet",
   "mcp.servers.title": "MCP Server'lar",
   "mcp.servers.description": "Flow'larınızda kullanılacak MCP Server'ları yönetin.",
