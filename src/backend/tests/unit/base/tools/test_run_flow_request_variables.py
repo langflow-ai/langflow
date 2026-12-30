@@ -252,6 +252,52 @@ async def test_anonymous_caller_variables_never_reach_a_child(client, monkeypatc
     assert seen == [{}]
 
 
+async def test_run_flow_forwards_session_id_to_child_arun(monkeypatch):
+    """The session must reach the child Graph.arun, not just graph.session_id (#17455).
+
+    Graph._run stamps the arun session onto every vertex with a session_id
+    input; without the forward that stamp is "", so a nested Run Flow node
+    passes an empty session on and the grandchild's chat-history lookup
+    queries every chat.
+    """
+    seen = []
+
+    class _Child:
+        flow_id = str(uuid4())
+        flow_name = "child"
+        vertices: list = []
+        session_id = ""
+
+        def __init__(self):
+            self.context = {}
+
+        async def arun(self, *_args, **kwargs):
+            seen.append(kwargs.get("session_id"))
+            return []
+
+    child = _Child()
+
+    @asynccontextmanager
+    async def _owned_by_caller(**_kwargs):
+        yield SimpleNamespace(id=child.flow_id, user_id=uuid4())
+
+    monkeypatch.setattr(flow_helpers, "scoped_model_provider_policy_for_target_flow", _owned_by_caller)
+    monkeypatch.setattr(
+        flow_helpers,
+        "get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(fallback_to_env_var=False)),
+    )
+    await flow_helpers.run_flow(
+        graph=cast("Graph", child),
+        user_id=str(uuid4()),
+        output_type="any",
+        session_id="espresso-repair",
+    )
+
+    assert seen == ["espresso-repair"]
+    assert child.session_id == "espresso-repair"
+
+
 async def test_auth_header_variables_stay_out_of_child(save_child, child_runs, active_user):
     """The caller's own transport credentials are not request variables a child can read."""
     child = await save_child(active_user.id, "x-api-key")
