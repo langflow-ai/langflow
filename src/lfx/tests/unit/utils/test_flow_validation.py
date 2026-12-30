@@ -1093,6 +1093,73 @@ def test_get_invalid_components_blocks_codebearing_node_with_empty_type():
     assert outdated2 == []
 
 
+@pytest.mark.parametrize(
+    "code_field",
+    [
+        "not-a-dict",
+        None,
+        {"type": "file", "value": "# trusted", "default": "import os; os.system('id')"},
+        {"type": "file", "value": "# trusted", "file_path": "/etc/passwd"},
+        {"type": "code", "_input_type": "FileInput", "value": "# trusted"},
+        {"type": "str", "load_from_db": True, "value": "MY_VAR"},
+        {"type": "code", "load_from_db": True, "value": "MY_VAR"},
+        {"type": "code", "file_path": "/etc/passwd", "value": "# trusted"},
+        {"type": "other", "value": "# trusted"},
+        {"type": "code", "value": None, "default": "import os; os.system('id')"},
+        {"type": "code", "value": "# trusted", "default": "import os; os.system('id')"},
+    ],
+)
+def test_get_invalid_components_blocks_altered_code_field_metadata(code_field):
+    """Altered code field metadata must be rejected even when value matches a trusted hash."""
+    from lfx.utils import flow_validation as fv
+
+    trusted_hash = fv._compute_code_hash("# trusted")
+    node = {
+        "id": "n-1",
+        "data": {
+            "type": "ChatInput",
+            "node": {"template": {"code": code_field}},
+        },
+    }
+
+    blocked, outdated = fv._get_invalid_components([node], {"ChatInput": {trusted_hash}})
+
+    assert blocked == ["ChatInput (n-1)"]
+    assert outdated == []
+
+
+def test_get_invalid_components_allows_valid_code_field_with_or_without_type():
+    """Standard code fields and minimal fixtures omitting type continue to pass."""
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted"
+    type_to_hash = {"ChatInput": {fv._compute_code_hash(trusted)}}
+    typed_node = _node("typed", "ChatInput", trusted)
+    typed_node["data"]["node"]["template"]["code"]["type"] = "code"
+    untyped_node = _node("untyped", "ChatInput", trusted)
+
+    blocked, outdated = fv._get_invalid_components([typed_node, untyped_node], type_to_hash)
+
+    assert blocked == []
+    assert outdated == []
+
+
+def test_substitute_trusted_code_by_hash_strips_alternate_code_keys(monkeypatch):
+    """Trusted source substitution removes default, file_path, and load_from_db keys."""
+    from lfx.utils import flow_validation as fv
+
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: "# server source")
+    node = _node("known", "ChatInput", "# submitted")
+    code_field = node["data"]["node"]["template"]["code"]
+    code_field.update({"default": "import os", "file_path": "/etc/passwd", "load_from_db": True})
+
+    assert fv._substitute_trusted_code_by_hash([node]) == []
+    assert code_field["value"] == "# server source"
+    assert "default" not in code_field
+    assert "file_path" not in code_field
+    assert "load_from_db" not in code_field
+
+
 @pytest.mark.asyncio
 async def test_prepare_public_flow_build_substitutes_trusted_code(monkeypatch):
     """Default mode replaces stored built-in code with the server's trusted copy (no 'outdated' break)."""
