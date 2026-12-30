@@ -210,13 +210,17 @@ codex plugin add langflow@langflow
 ```
 
 Codex passes only the variables the plugin lists to the server: these two, `LANGFLOW_MCP_TOOLSETS`, and `DO_NOT_TRACK`.
+Codex also saves the variables exported in your shell to a file in `~/.codex/shell_snapshots/`. To keep the key out of that file, add `exclude = ["LANGFLOW_API_KEY"]` under `[shell_environment_policy]` in `~/.codex/config.toml`; the server still receives the key.
+Codex asks you every time before the tools that delete or overwrite your work.
 
 </TabItem>
 <TabItem value="gemini" label="Gemini CLI">
 
 ```bash
-gemini extensions install https://github.com/langflow-ai/langflow-agent-plugins
+gemini extensions install https://github.com/langflow-ai/langflow-agent-plugins --ref main
 ```
+
+`--ref main` installs the same plugin version as the other agents. Without it, Gemini CLI installs the newest stable GitHub release, which can be older.
 
 Gemini CLI asks for the server URL, the API key, and the tool groups during the install, and stores the key in the system keychain.
 Answer `default` for the tool groups to load the default groups.
