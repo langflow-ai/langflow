@@ -310,6 +310,10 @@ export const lazyIconsMapping = {
     import("@/icons/IBM").then((mod) => ({
       default: mod.IBMIcon,
     })),
+  IBMBob: () =>
+    import("@/icons/IBM").then((mod) => ({
+      default: mod.IBMBobIcon,
+    })),
   DB2: () =>
     import("@/icons/IBM").then((mod) => ({
       default: mod.DB2Icon,

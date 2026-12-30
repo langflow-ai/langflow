@@ -132,6 +132,32 @@ export interface AgenticFileWrittenEvent {
   content?: string;
 }
 
+/** An action outside the open canvas that the person must approve in a card. */
+export const AGENTIC_ACTION_KINDS = [
+  "create_flow",
+  "restore_flow_version",
+  "create_api_key",
+  "schedule_flow",
+] as const;
+
+export type AgenticActionKind = (typeof AGENTIC_ACTION_KINDS)[number];
+
+export function isAgenticActionKind(
+  value: unknown,
+): value is AgenticActionKind {
+  return (
+    typeof value === "string" &&
+    (AGENTIC_ACTION_KINDS as readonly string[]).includes(value)
+  );
+}
+
+export interface AgenticActionProposalEvent {
+  event: "action_proposal";
+  id: string;
+  kind: AgenticActionKind;
+  payload: Record<string, unknown>;
+}
+
 export interface FlowAction {
   id: string;
   type: "edit_field";
@@ -197,6 +223,7 @@ export type AgenticSSEEvent =
   | AgenticFlowUpdateEvent
   | AgenticToolStartEvent
   | AgenticFileWrittenEvent
+  | AgenticActionProposalEvent
   | AgenticErrorEvent
   | AgenticCancelledEvent;
 

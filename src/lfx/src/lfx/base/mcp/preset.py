@@ -267,11 +267,13 @@ class MCPPresetComponent(ComponentWithCache):
         if spec is not None:
             server_config = self._pinned_server_config(spec, server_config)
             pin_options = {"pinned_spec": spec, "pinned_provider": self._pinned_provider()}
+        graph = getattr(self, "graph", None)
         _, tools, tool_cache = await update_tools(
             server_name,
             server_config,
             mcp_streamable_http_client=self._streamable_http_client,
             tool_execution_timeout=self._resolved_timeout(),
+            current_user_id=getattr(self, "_user_id", None) or getattr(graph, "user_id", None),
             **pin_options,
         )
         if spec is None:
