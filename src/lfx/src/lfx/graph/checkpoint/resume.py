@@ -226,6 +226,9 @@ def restore_graph_from_checkpoint(
         for source, vertices in checkpoint.branch_inactivation_sources.items()
     }
     graph.conditionally_excluded_vertices = {str(v) for v in checkpoint.conditionally_excluded_vertices}
+    graph.conditional_exclusion_outputs = {
+        router: set(outputs) for router, outputs in checkpoint.conditional_exclusion_outputs.items()
+    }
     graph.human_input_decisions = dict(checkpoint.human_input_decisions)
     graph.activated_vertices = list(checkpoint.activated_vertices)
     # Built-at-checkpoint vertices must not have their async generators re-consumed; the output loop skips this set.

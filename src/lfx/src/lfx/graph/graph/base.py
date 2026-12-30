@@ -1633,6 +1633,8 @@ class Graph:
         def is_skipped(edge: CycleEdge) -> bool:
             if edge.source_id == router_id:
                 return edge.source_handle.name in stopped_outputs
+            if edge.source_handle.name in self.conditional_exclusion_outputs.get(edge.source_id, ()):
+                return True
             return edge.source_id in (skipped - kept) or edge.source_id in skipped_by_others
 
         def is_still_fed(vertex_id: str) -> bool:
@@ -1652,18 +1654,36 @@ class Graph:
         self._kept_after_skip[router_id] |= kept
         return kept
 
-    def sends_nothing(self, vertex: Vertex, output_name: str | None) -> bool:
-        """Whether ``vertex`` has nothing to add to a list input in this run.
+    def sends_nothing(self, vertex: Vertex, output_name: str | None, target_id: str) -> bool:
+        """Whether ``vertex`` has nothing to add to a list input of ``target_id`` in this run.
 
         That is a vertex a router or a ``stop()`` skipped, even after the stop was released, or a router's
         own output that it did not take.
         """
         if output_name in self.conditional_exclusion_outputs.get(vertex.id, ()):
             return True
-        return not vertex.built and (
+        if vertex.built:
+            return self._is_from_an_earlier_pass(vertex.id, target_id)
+        return (
             vertex.id in self.conditionally_excluded_vertices
             or vertex.id in self.branch_skipped_vertices
             or vertex.state == VertexStates.INACTIVE
+        )
+
+    def _is_from_an_earlier_pass(self, source_id: str, target_id: str) -> bool:
+        """Whether ``source_id`` ran on an earlier loop pass, and ``target_id`` now runs without it.
+
+        That is when a router skipped the source and left the target running only on its other sources.
+        A target that the router's taken output reaches still gets the earlier result: an If-Else ends a
+        loop by skipping its body, and the body's last result is what the loop produced.
+        """
+        return any(
+            source_id in excluded
+            and target_id
+            not in self._get_vertices_reachable_from_other_outputs(
+                router_id, self.conditional_exclusion_outputs.get(router_id, set())
+            )
+            for router_id, excluded in self.conditional_exclusion_sources.items()
         )
 
     def _mark_branch(
