@@ -1161,6 +1161,72 @@ def test_substitute_trusted_code_by_hash_strips_alternate_code_keys(monkeypatch)
 
 
 @pytest.mark.asyncio
+async def test_prepare_flow_build_for_user_admin_only_allows_inert_code_metadata(monkeypatch):
+    """Admin-only sanitization aligns restored code metadata with the validated executable copy."""
+    from lfx.services.catalog_policy import CatalogPolicySnapshot
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted ChatInput code"
+    hashes = {"ChatInput": {fv._compute_code_hash(trusted)}}
+    monkeypatch.setattr(
+        "lfx.services.deps.get_settings_service",
+        lambda: SimpleNamespace(
+            settings=SimpleNamespace(
+                allow_custom_components=True,
+                block_code_interpreter_components=False,
+                custom_component_admin_only=True,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "lfx.services.deps.get_catalog_policy_service",
+        lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
+    )
+    monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: trusted)
+
+    node = _node("known", "ChatInput", trusted)
+    node["data"]["node"]["template"]["code"].update({"type": "code", "file_path": "", "load_from_db": False})
+    flow = {"nodes": [node], "edges": []}
+
+    sanitized = await fv.prepare_flow_build_for_user(flow, is_superuser=False)
+
+    assert sanitized is not None
+    restored_code = sanitized["nodes"][0]["data"]["node"]["template"]["code"]
+    assert restored_code["value"] == trusted
+    assert "file_path" not in restored_code
+    assert "load_from_db" not in restored_code
+    # The caller's original flow payload is left unchanged.
+    assert node["data"]["node"]["template"]["code"]["file_path"] == ""
+    assert node["data"]["node"]["template"]["code"]["load_from_db"] is False
+
+
+@pytest.mark.asyncio
+async def test_prepare_public_flow_build_preserves_inert_code_metadata(monkeypatch):
+    """Default-mode public sanitization keeps file_path and load_from_db when the executable copy keeps them."""
+    from lfx.utils import flow_validation as fv
+
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: _public_settings())
+    monkeypatch.setattr(
+        fv,
+        "_ensure_public_component_lookup_snapshot",
+        AsyncMock(return_value=_public_lookup_snapshot({"ChatInput": "# trusted"})),
+    )
+
+    node = _node("a", "ChatInput", "stored old code")
+    node["data"]["node"]["template"]["code"].update({"type": "code", "file_path": "", "load_from_db": False})
+    flow = {"nodes": [node], "edges": []}
+
+    sanitized = await fv.prepare_public_flow_build(flow)
+
+    assert sanitized is not None
+    restored_code = sanitized["nodes"][0]["data"]["node"]["template"]["code"]
+    assert restored_code["value"] == "# trusted"
+    assert restored_code["file_path"] == ""
+    assert restored_code["load_from_db"] is False
+
+
+@pytest.mark.asyncio
 async def test_prepare_public_flow_build_substitutes_trusted_code(monkeypatch):
     """Default mode replaces stored built-in code with the server's trusted copy (no 'outdated' break)."""
     from lfx.utils import flow_validation as fv

@@ -826,6 +826,9 @@ def get_trusted_code_and_hashes_for_validation(code: str) -> tuple[str | None, d
         return (code_by_hash.get(code_hash) if code_by_hash else None, component_cache.type_to_current_hash)
 
 
+_CODE_FIELD_METADATA_KEYS = ("default", "file_path", "load_from_db")
+
+
 def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | None = None) -> list[str]:
     """Replace code-bearing nodes with the matching server-trusted source.
 
@@ -852,9 +855,8 @@ def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | 
         template = node_info.get("template")
         code_field = template.get("code") if isinstance(template, dict) else None
         if isinstance(code_field, dict):
-            code_field.pop("default", None)
-            code_field.pop("file_path", None)
-            code_field.pop("load_from_db", None)
+            for key in _CODE_FIELD_METADATA_KEYS:
+                code_field.pop(key, None)
         code = code_field.get("value") if isinstance(code_field, dict) else None
         if isinstance(code, str) and code:
             trusted = get_trusted_code_for_validation(code, cache)
@@ -1719,11 +1721,11 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
                 collect(nested)
 
     collect(result["nodes"])
-    executable_code = {}
+    executable_code_fields: dict[str, dict[str, Any]] = {}
     for node in executable["nodes"]:
         code = node.get("data", {}).get("node", {}).get("template", {}).get("code")
         if isinstance(code, dict) and isinstance(node.get("id"), str):
-            executable_code[node["id"]] = code.get("value")
+            executable_code_fields[node["id"]] = code
 
     def resolved_code(node_id: str, field_name: str) -> Any | None:
         seen = set()
@@ -1739,7 +1741,8 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
             if isinstance(proxy, dict) and isinstance(proxy.get("id"), str) and isinstance(proxy.get("field"), str):
                 node_id, field_name = proxy["id"], proxy["field"]
             else:
-                return executable_code.get(node_id) if field_name == "code" else None
+                exec_code = executable_code_fields.get(node_id)
+                return exec_code.get("value") if exec_code is not None and field_name == "code" else None
         return None
 
     for node_id, node in nodes_by_id.items():
@@ -1747,8 +1750,12 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
         if not isinstance(template, dict):
             continue
         code = template.get("code")
-        if isinstance(code, dict) and node_id in executable_code:
-            code["value"] = executable_code[node_id]
+        if isinstance(code, dict) and node_id in executable_code_fields:
+            exec_code = executable_code_fields[node_id]
+            code["value"] = exec_code.get("value")
+            for key in _CODE_FIELD_METADATA_KEYS:
+                if key not in exec_code:
+                    code.pop(key, None)
         for field in template.values():
             if not isinstance(field, dict) or not isinstance(field.get("proxy"), dict):
                 continue
