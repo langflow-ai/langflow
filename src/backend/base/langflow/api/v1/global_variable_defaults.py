@@ -23,6 +23,7 @@ import copy
 from typing import TYPE_CHECKING, Any
 
 from lfx.log.logger import logger
+from lfx.utils.flow_validation import is_protected_tweak_field
 
 from langflow.api.global_variable_fields import is_global_variable_eligible_field
 from langflow.services.deps import get_variable_service, session_scope
@@ -86,11 +87,30 @@ def apply_unavailable_fields_to_graph(
     for node in new_graph_data.get("nodes", []):
         if not isinstance(node, dict):
             continue
-        template = (node.get("data") or {}).get("node", {}).get("template")
+        node_data = node.get("data")
+        if not isinstance(node_data, dict):
+            continue
+        component_data = node_data.get("node")
+        template = component_data.get("template") if isinstance(component_data, dict) else None
         if not isinstance(template, dict):
             continue
+        raw_component_type = node_data.get("type")
+        component_type = raw_component_type if isinstance(raw_component_type, str) else None
         for field_name, field in template.items():
-            if field_name == "_type" or not is_global_variable_eligible_field(field):
+            field_type = field.get("type", "") if isinstance(field, dict) else ""
+            if (
+                field_name in {"_type", "code"}
+                or is_protected_tweak_field(
+                    component_type,
+                    field_name,
+                    field_type if isinstance(field_type, str) else "",
+                )
+                or not is_global_variable_eligible_field(
+                    field,
+                    field_name=field_name,
+                    component_type=component_type,
+                )
+            ):
                 continue
             display_name = field.get("display_name")
             if not isinstance(display_name, str):
