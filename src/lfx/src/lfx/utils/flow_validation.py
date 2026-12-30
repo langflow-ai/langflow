@@ -587,14 +587,29 @@ def _get_invalid_components(
         if not isinstance(node_template, dict):
             blocked.append(f"malformed component ({node_id})")
             continue
-        node_code_field = node_template.get("code", {})
+        has_code_field = "code" in node_template
+        node_code_field = node_template.get("code") if has_code_field else None
+        display_name = node_info.get("display_name") or component_type or "unknown"
+        node_id = node_data.get("id") or node_id
+        label = f"{display_name} ({node_id})"
+
+        if has_code_field:
+            if not isinstance(node_code_field, dict):
+                blocked.append(label)
+                continue
+            if (
+                node_code_field.get("type") not in (None, "code")
+                or node_code_field.get("_input_type") == "FileInput"
+                or node_code_field.get("load_from_db")
+                or node_code_field.get("file_path")
+                or node_code_field.get("default")
+            ):
+                blocked.append(label)
+                continue
+
         node_code = node_code_field.get("value") if isinstance(node_code_field, dict) else None
 
         if node_code:
-            display_name = node_info.get("display_name") or component_type or "unknown"
-            node_id = node_data.get("id") or node_id
-            label = f"{display_name} ({node_id})"
-
             if not isinstance(node_code, str):
                 blocked.append(label)
                 continue
@@ -836,6 +851,10 @@ def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | 
 
         template = node_info.get("template")
         code_field = template.get("code") if isinstance(template, dict) else None
+        if isinstance(code_field, dict):
+            code_field.pop("default", None)
+            code_field.pop("file_path", None)
+            code_field.pop("load_from_db", None)
         code = code_field.get("value") if isinstance(code_field, dict) else None
         if isinstance(code, str) and code:
             trusted = get_trusted_code_for_validation(code, cache)
