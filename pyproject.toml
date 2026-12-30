@@ -42,6 +42,7 @@ dependencies = [
     "lfx-oracle>=0.4.1,<1.0.0",
     "lfx-vllm>=0.2.1,<1.0.0",
     "lfx-openai-compatible>=0.2.1,<1.0.0",
+    "lfx-llmtr>=0.1.0,<1.0.0",
     "lfx-google>=0.4.2,<1.0.0",
     "lfx-gitlab>=0.1.1,<1.0.0",
     "lfx-microsoft>=0.2.0,<1.0.0",
@@ -133,6 +134,7 @@ lfx-paddle = { workspace = true }
 lfx-vllm = { workspace = true }
 lfx-empiriolabs = { workspace = true }
 lfx-openai-compatible = { workspace = true }
+lfx-llmtr = { workspace = true }
 lfx-exa = { workspace = true }
 lfx-valkey = { workspace = true }
 lfx-google = { workspace = true }
@@ -182,6 +184,7 @@ members = [
     "src/bundles/vllm",
     "src/bundles/empiriolabs",
     "src/bundles/openai-compatible",
+    "src/bundles/llmtr",
     "src/bundles/exa",
     "src/bundles/valkey",
     "src/bundles/google",

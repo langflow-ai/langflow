@@ -1,0 +1,38 @@
+[project]
+name = "lfx-llmtr"
+version = "0.1.0"
+description = "LLMTR as a first-class Langflow model provider, packaged as a standalone Extension Bundle."
+requires-python = ">=3.10,<3.16"
+license = { text = "MIT" }
+authors = [
+    { name = "Langflow", email = "contact@langflow.org" },
+]
+keywords = ["langflow", "lfx", "extension", "bundle", "model-provider", "llmtr"]
+
+dependencies = [
+    "lfx>=1.15.0.dev0,<2.0.0",
+    "langchain-openai>=1.1.6",
+    "httpx>=0.24.0,<1.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/langflow-ai/langflow"
+Documentation = "https://docs.langflow.org/extensions"
+Repository = "https://github.com/langflow-ai/langflow"
+
+[project.entry-points."langflow.extensions"]
+lfx-llmtr = "lfx_llmtr"
+
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lfx_llmtr"]
+include = ["src/lfx_llmtr/extension.json", "src/lfx_llmtr/*.py"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "src/lfx_llmtr",
+    "pyproject.toml",
+]

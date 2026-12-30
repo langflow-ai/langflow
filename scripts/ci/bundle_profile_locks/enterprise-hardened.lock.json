@@ -143,6 +143,16 @@
       "resolved_version": "0.1.1"
     },
     {
+      "distribution": "lfx-llmtr",
+      "extras": [],
+      "providers": [
+        "lfx-llmtr"
+      ],
+      "requested": ">=0.1.0,<1.0.0",
+      "requirement": "lfx-llmtr==0.1.0",
+      "resolved_version": "0.1.0"
+    },
+    {
       "distribution": "lfx-microsoft",
       "extras": [],
       "providers": [
@@ -270,7 +280,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:30d341b64a6dd3d2",
+  "profile_digest": "sha256:46466cb96669c18e",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
@@ -285,6 +295,7 @@
     "lfx-google",
     "lfx-ibm",
     "lfx-jira",
+    "lfx-llmtr",
     "lfx-microsoft",
     "lfx-ollama",
     "lfx-openai",

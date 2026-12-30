@@ -189,6 +189,14 @@
           ]
         },
         {
+          "distribution": "lfx-llmtr",
+          "extras": [],
+          "version": ">=0.1.0,<1.0.0",
+          "providers": [
+            "lfx-llmtr"
+          ]
+        },
+        {
           "distribution": "lfx-salesforce",
           "extras": [],
           "version": ">=0.1.0,<1.0.0",
