@@ -1,7 +1,7 @@
 import contextlib
 import os
 import re
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from langchain_classic.agents import (
@@ -232,36 +232,61 @@ def safe_cache_set(cache: CacheService, key, value):
         logger.warning(f"Failed to set cache key '{key}'", exc_info=e)
 
 
-def maybe_unflatten_dict(flat: dict[str, Any], *, literal_keys: Collection[str] = ()) -> dict[str, Any]:
-    """Expand dotted and indexed paths, preserving explicitly declared top-level keys."""
-    # Quick check: do we have any nested keys?
-    if not any(re.search(r"\.|\[\d+\]", key) for key in flat):
+_PATH_SEPARATOR = re.compile(r"\.|\[\d+\]")
+_ARRAY_ITEM = re.compile(r"^(.+)\[(\d+)\]$")
+
+
+def _argument_path(key: str, parents: list[tuple[str, type]]) -> list[tuple[str, int | None]]:
+    """Split a flattened argument, keeping a declared parent as a single path segment."""
+    path: list[tuple[str, int | None]] = []
+    for name, kind in parents:
+        if not key.startswith(name):
+            continue
+        suffix, dot, rest = key[len(name) :].partition(".")
+        if kind is dict and not suffix and dot:
+            path.append((name, None))
+        elif kind is list and (index := re.fullmatch(r"\[(\d+)\]", suffix)):
+            path.append((name, int(index[1])))
+            if not dot:
+                return path
+        else:
+            continue
+        key = rest
+        break
+
+    for part in key.split("."):
+        match = _ARRAY_ITEM.match(part)
+        path.append((match[1], int(match[2])) if match else (part, None))
+    return path
+
+
+def maybe_unflatten_dict(
+    flat: dict[str, Any], *, field_types: Mapping[str, type | None] | None = None
+) -> dict[str, Any]:
+    """Expand dotted and indexed paths while respecting declared top-level fields."""
+    if not any(_PATH_SEPARATOR.search(key) for key in flat):
         return flat
 
-    # Otherwise, unflatten into dicts/lists
+    field_types = field_types or {}
+    # Prefer "customer.options" over "customer" when expanding "customer.options.limit".
+    parents = [(name, kind) for name, kind in field_types.items() if kind in (dict, list)]
+    parents.sort(key=lambda item: len(item[0]), reverse=True)
     nested: dict[str, Any] = {}
-    array_re = re.compile(r"^(.+)\[(\d+)\]$")
-
     for key, val in flat.items():
-        if key in literal_keys:
+        if key in field_types:
             nested[key] = val
             continue
-        parts = key.split(".")
+        parts = _argument_path(key, parents)
         cur = nested
-        for i, part in enumerate(parts):
-            m = array_re.match(part)
-            # Array segment?
-            if m:
-                name, idx = m.group(1), int(m.group(2))
-                lst = cur.setdefault(name, [])
-                # Ensure list is big enough
+        for i, (part, idx) in enumerate(parts):
+            if idx is not None:
+                lst = cur.setdefault(part, [])
                 while len(lst) <= idx:
                     lst.append({})
                 if i == len(parts) - 1:
                     lst[idx] = val
                 else:
                     cur = lst[idx]
-            # Normal object key
             elif i == len(parts) - 1:
                 cur[part] = val
             else:

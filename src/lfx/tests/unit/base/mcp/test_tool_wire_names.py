@@ -119,6 +119,17 @@ async def test_tool_keeps_colliding_properties_distinct(use_async):
     assert client.calls == [{"_foo": "private", "foo": "public"}]
 
 
+async def _assert_order_arguments(schema, arguments, expected):
+    client = AsyncMock(_connected=True)
+    client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
+    client.run_tool.return_value = CallToolResult(content=[])
+    _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
+
+    await tool.ainvoke(arguments)
+
+    client.run_tool.assert_awaited_once_with("orders", arguments=expected)
+
+
 @pytest.mark.parametrize("trace_key", ["trace.user_id", "_trace.user_id", "_trace.userId"])
 async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key):
     schema = {
@@ -131,15 +142,38 @@ async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key
         },
         "required": ["_trace.user_id", "sku_id[0]", "_labels", "_options"],
     }
-    client = AsyncMock(_connected=True)
-    client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
-    client.run_tool.return_value = CallToolResult(content=[])
-    _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
-
-    await tool.ainvoke(
-        {trace_key: "T135", "sku_id[0]": "A01", "skuId[0]": "B02", "_options.limit": 3, "_labels[0]": "a"}
+    await _assert_order_arguments(
+        schema,
+        {trace_key: "T135", "sku_id[0]": "A01", "skuId[0]": "B02", "_options.limit": 3, "_labels[0]": "a"},
+        {"_trace.user_id": "T135", "sku_id[0]": "A01", "_options": {"limit": 3}, "_labels": ["a"]},
     )
 
-    client.run_tool.assert_awaited_once_with(
-        "orders", arguments={"_trace.user_id": "T135", "sku_id[0]": "A01", "_options": {"limit": 3}, "_labels": ["a"]}
+
+async def test_flattened_paths_use_the_longest_declared_container():
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "customer.options": {"type": "object"},
+            "customer.options.page": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+            "_customer.tag_ids": {"type": "array", "items": {"type": "string"}},
+            "line[0]": {"type": "object"},
+        },
+    }
+    await _assert_order_arguments(
+        schema,
+        {"customer.options.page.limit": 3, "_customer.tagIds[0]": "VIP", "line[0].sku": "A01"},
+        {"customer.options.page": {"limit": 3}, "_customer.tag_ids": ["VIP"], "line[0]": {"sku": "A01"}},
     )
+
+
+@pytest.mark.parametrize(("field_type", "explicit"), [("string", {}), ("object", {"line[0]": {"id": "marker"}})])
+async def test_indexed_path_skips_scalar_or_already_supplied_parents(field_type, explicit):
+    schema = {
+        "type": "object",
+        "properties": {
+            "line": {"type": "array", "items": {"type": "object"}},
+            "line[0]": {"type": field_type},
+        },
+    }
+    await _assert_order_arguments(schema, {**explicit, "line[0].sku": "A01"}, {**explicit, "line": [{"sku": "A01"}]})
