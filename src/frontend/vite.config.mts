@@ -38,7 +38,8 @@ export default defineConfig(({ command, mode }) => {
       : `${basePath}${route}`;
     proxyObj[prefixedRoute] = {
       target: target,
-      changeOrigin: true,
+      // The API compares Origin to the browser-facing Host, including its port.
+      changeOrigin: false,
       secure: false,
       ws: true,
       rewrite: (requestPath: string) =>

@@ -140,8 +140,8 @@ def terminal_decision_provider(request: dict[str, Any]) -> dict[str, Any]:
     """Interactive CLI provider: print the prompt + options, read the human's pick.
 
     Prints to stderr (stdout is captured for the structured result) and reads a 1-based
-    option number from stdin. Returns ``{"action_id", "values": {}}``. An empty/invalid
-    entry defaults to the first option.
+    option number from stdin. Returns ``{"action_id", "values": {}}``. Pressing Enter
+    selects the displayed default. End of input cancels the run.
     """
     prompt = request.get("prompt") or "Human input required"
     options = request.get("options") or []
@@ -149,14 +149,21 @@ def terminal_decision_provider(request: dict[str, Any]) -> dict[str, Any]:
     for index, option in enumerate(options, start=1):
         label = option.get("label") or option.get("action_id")
         sys.stderr.write(f"  {index}. {label}\n")
-    sys.stderr.write("Choose an option [1]: ")
-    sys.stderr.flush()
-    raw = sys.stdin.readline().strip()
-    choice = 0
-    if raw.isdigit() and 1 <= int(raw) <= len(options):
-        choice = int(raw) - 1
-    action_id = options[choice].get("action_id") if options else raw
-    return {"action_id": action_id, "values": {}}
+    if not options:
+        msg = "Human Input has no options to choose from."
+        raise ValueError(msg)
+    choices = {str(index): option for index, option in enumerate(options, start=1)}
+    while True:
+        sys.stderr.write("Choose an option [1]: ")
+        sys.stderr.flush()
+        line = sys.stdin.readline()
+        if not line:
+            msg = "Input ended before a Human Input decision was made."
+            raise EOFError(msg)
+        choice = line.strip() or "1"
+        if choice in choices:
+            return {"action_id": choices[choice]["action_id"], "values": {}}
+        sys.stderr.write(f"Enter a number from 1 to {len(options)}.\n")
 
 
 def flow_has_pausing_node(graph: Graph) -> bool:

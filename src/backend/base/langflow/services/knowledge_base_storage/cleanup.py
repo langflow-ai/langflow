@@ -17,6 +17,7 @@ from langflow.services.deletion_hooks import (
 )
 from langflow.services.deps import session_scope
 from langflow.services.knowledge_base_storage.runtime import (
+    RETRY,
     StorageUnavailableError,
     delete_storage_for_record,
     operation,
@@ -62,12 +63,14 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import CursorResult
 
 
-async def retry_pending_cleanup(kb_id: UUID, *, expected_generation: int) -> bool:
+async def retry_pending_cleanup(kb_id: UUID, *, expected_generation: int, data_is_gone: bool = False) -> bool:
     """Finish one pending deletion, retaining its UUID fence through metadata removal.
 
     A missing UUID is an idempotent success. A live Memory Base must be deleted
     through its existing service so its ingestion jobs and history stay linked.
     Neither a name nor a path supplied by a caller selects the storage target.
+    A store that doesn't have the recorded chunks refuses the retry, since an open erase may be
+    waiting for them, until ``data_is_gone`` confirms that they no longer exist.
     """
     async with session_scope() as session:
         record = await session.get(KnowledgeBaseRecord, kb_id)
@@ -88,7 +91,7 @@ async def retry_pending_cleanup(kb_id: UUID, *, expected_generation: int) -> boo
                 if await session.scalar(select(memory_reference)):
                     msg = "This KB still backs a Memory Base. Retry the linked Memory Base deletion instead."
                     raise StorageUnavailableError(msg)
-            await delete_storage_for_record(current)
+            await delete_storage_for_record(current, via=RETRY, data_is_gone=data_is_gone)
             async with session_scope() as session:
                 # The exact identity/generation and its completed storage fence
                 # must still match. A name reused by another KB is never deleted.

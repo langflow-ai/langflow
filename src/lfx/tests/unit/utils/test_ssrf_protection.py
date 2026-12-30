@@ -15,6 +15,7 @@ from lfx.utils.ssrf_protection import (
     is_ssrf_protection_enabled,
     resolve_hostname,
     validate_and_resolve_url,
+    validate_connector_database_url_for_ssrf,
     validate_connector_hostname_for_ssrf,
     validate_connector_url_for_ssrf,
     validate_database_url_for_ssrf,
@@ -648,6 +649,45 @@ class TestDatabaseURLValidation:
             pytest.raises(SSRFProtectionError, match="connection target"),
         ):
             validate_database_url_for_ssrf(f"postgresql://db.example.com:5432/app?{query}")
+
+    @pytest.mark.parametrize("key", ["conninfo", "CONNINFO", "conn%69nfo"])
+    @pytest.mark.parametrize(("enabled", "files"), [(True, False), (False, True), (True, True)])
+    def test_nested_connection_options_rejected_by_either_policy(self, key, enabled, files):
+        with (
+            mock_ssrf_settings(enabled=enabled, restrict_files=files),
+            pytest.raises(SSRFProtectionError, match="conninfo"),
+        ):
+            validate_connector_database_url_for_ssrf(f"postgresql+psycopg://db.example/app?{key}=options")
+
+    @pytest.mark.parametrize("key", ["http_proxy", "https_proxy", "interface", "alt_hosts"])
+    def test_clickhouse_target_options_rejected(self, key):
+        with mock_ssrf_settings(enabled=True), pytest.raises(SSRFProtectionError, match=key):
+            validate_connector_database_url_for_ssrf(f"clickhousedb://db.example/app?{key}=override")
+
+    @pytest.mark.parametrize("key", ["ca_cert", "client_cert", "client_cert_key"])
+    def test_clickhouse_file_options_rejected_independently(self, key):
+        with mock_ssrf_settings(restrict_files=True), pytest.raises(SSRFProtectionError, match=key):
+            validate_connector_database_url_for_ssrf(f"clickhousedb://db.example/app?{key}=file")
+
+    @pytest.mark.parametrize("scheme", ["clickhousedb", "clickhousedb+connect", "clickhouse", "clickhouse+http"])
+    def test_driver_redirects_require_network_opt_out(self, scheme):
+        uri = f"{scheme}://db.example/app"
+        with mock_ssrf_settings(enabled=True), pytest.raises(SSRFProtectionError, match="ClickHouse HTTP"):
+            validate_connector_database_url_for_ssrf(uri)
+        with mock_ssrf_settings(enabled=True, restrict_files=True, connector_validation=False):
+            validate_connector_database_url_for_ssrf(uri)
+
+    def test_nested_connection_options_require_both_opt_outs(self):
+        with mock_ssrf_settings(enabled=False, restrict_files=False):
+            validate_connector_database_url_for_ssrf("postgresql+psycopg://db.example/app?conninfo=options")
+
+    def test_native_clickhouse_still_checks_host(self):
+        with (
+            mock_ssrf_settings(enabled=True),
+            patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]) as resolve,
+        ):
+            validate_connector_database_url_for_ssrf("clickhouse+native://db.example/app")
+            resolve.assert_called_once_with("db.example")
 
     def test_non_target_query_options_allowed(self):
         """Connection options that cannot redirect the target remain supported."""

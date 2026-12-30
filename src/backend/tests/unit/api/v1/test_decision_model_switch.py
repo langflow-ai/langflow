@@ -74,3 +74,24 @@ async def test_switching_off_the_chat_model_of_the_same_name_doesnt_stop_decisio
     await asyncio.to_thread(_evaluate, active_user.id)
 
     transport.assert_called_once()
+
+
+async def test_the_editor_can_tell_a_switched_off_model_from_one_never_switched_on(
+    client, logged_in_headers, transport
+):
+    """A run refuses only a switched-off one, so the editor keeps only that one in the field (LE-3438)."""
+    del transport  # Only needed for the key check that switching on makes.
+
+    async def _status() -> tuple[bool, dict[str, bool]]:
+        response = await client.get("api/v1/models/enabled_models", headers=logged_in_headers)
+        assert response.status_code == status.HTTP_200_OK, response.text
+        body = response.json()
+        enabled = body["enabled_models_by_type"]["OpenAI"]["decision"]["gpt-6-luna"]
+        return enabled, body["disabled_models_by_type"].get("OpenAI", {}).get("decision", {})
+
+    assert await _status() == (False, {})
+    await _switch(client, logged_in_headers, enabled=False)
+    assert await _status() == (False, {"gpt-6-luna": True})
+    await _switch(client, logged_in_headers, enabled=True)
+    # Whether it now reads as on depends on whether OpenAI is set up for this user.
+    assert (await _status())[1] == {}
