@@ -273,6 +273,7 @@ class Graph:
         self.checkpointing_enabled = False
         self.pause_requested = False
         self.pause_info: dict[str, Any] | None = None
+        self._superseded_pause_request_ids: set[str] = set()
         self.checkpoint_store: CheckpointStore | None = None
         self.job_id: str | None = None
         self.resumed_from_checkpoint = False
@@ -929,6 +930,9 @@ class Graph:
         if reason == "human_input_required" and not self.checkpointing_enabled:
             msg = "This run cannot pause for Human Input. Use a run mode that supports human decisions."
             raise ValueError(msg)
+        replaced_request_id = ((self.pause_info or {}).get("data") or {}).get("request_id")
+        if replaced_request_id and replaced_request_id != (data or {}).get("request_id"):
+            self._superseded_pause_request_ids.add(replaced_request_id)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -986,6 +990,25 @@ class Graph:
             if non_chosen:
                 self.exclude_branches_conditionally(vertex.id, non_chosen)
 
+    def _unbuild_superseded_pauses(self) -> None:
+        """Mark every vertex whose pause request was replaced as not built.
+
+        A checkpoint reports one pause request, but each paused vertex (two Human Inputs in one
+        layer, say) finished its build with an empty placeholder. Left built, the vertex whose
+        request was replaced would look answered on resume and its branch would run with that
+        placeholder. Unbuilt, it runs again on resume and pauses with its own request.
+        """
+        from lfx.run.hitl import request_id_targets_vertex
+
+        superseded = self._superseded_pause_request_ids
+        if not superseded:
+            return
+        run_id = str(self.run_id)
+        for vertex in self.vertices:
+            if any(request_id_targets_vertex(request_id, vertex.id, run_id) for request_id in superseded):
+                vertex.built = False
+        superseded.clear()
+
     async def _check_for_pause_signal(self) -> None:
         if self.pause_probe is None or self.job_id is None:
             return
@@ -1006,6 +1029,7 @@ class Graph:
         if not (self.checkpointing_enabled and self.pause_requested):
             return
         self._persist_resolved_branch_exclusions()
+        self._unbuild_superseded_pauses()
         checkpoint = self.build_checkpoint()
         store = self.checkpoint_store
         if store is None:
