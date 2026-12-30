@@ -420,23 +420,16 @@ def _camel_to_snake(name: str) -> str:
 
 def _convert_camel_case_to_snake_case(provided_args: dict[str, Any], arg_schema: type[BaseModel]) -> dict[str, Any]:
     """Convert camelCase field names to snake_case if the schema expects snake_case fields."""
-    schema_fields = set(arg_schema.model_fields.keys())
+    schema_fields = arg_schema.model_fields
     converted_args = {}
-
     for key, value in provided_args.items():
-        # If the key already exists in schema, use it as-is
-        if key in schema_fields:
-            converted_args[key] = value
-        else:
-            # Try converting camelCase to snake_case
+        if key not in schema_fields:
             snake_key = _camel_to_snake(key)
             if snake_key in schema_fields:
-                converted_args[snake_key] = value
-            else:
-                # If neither the original nor converted key exists, keep original
-                # The validation will catch this error
-                converted_args[key] = value
-
+                # An explicit field wins over its camelCase alias in either input order.
+                converted_args[snake_key] = provided_args.get(snake_key, value)
+                continue
+        converted_args[key] = value
     return converted_args
 
 

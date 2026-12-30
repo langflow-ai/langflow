@@ -125,19 +125,21 @@ async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key
         "type": "object",
         "properties": {
             "_trace.user_id": {"type": "string"},
-            "status[0]": {"type": "string"},
+            "sku_id[0]": {"type": "string"},
             "_labels": {"type": "array", "items": {"type": "string"}},
             "_options": {"type": "object", "properties": {"limit": {"type": "integer"}}},
         },
-        "required": ["_trace.user_id", "status[0]", "_labels", "_options"],
+        "required": ["_trace.user_id", "sku_id[0]", "_labels", "_options"],
     }
     client = AsyncMock(_connected=True)
     client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
     client.run_tool.return_value = CallToolResult(content=[])
     _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
 
-    await tool.ainvoke({trace_key: "T135", "status[0]": "paid", "_options.limit": 3, "_labels[0]": "a"})
+    await tool.ainvoke(
+        {trace_key: "T135", "sku_id[0]": "A01", "skuId[0]": "B02", "_options.limit": 3, "_labels[0]": "a"}
+    )
 
     client.run_tool.assert_awaited_once_with(
-        "orders", arguments={"_trace.user_id": "T135", "status[0]": "paid", "_options": {"limit": 3}, "_labels": ["a"]}
+        "orders", arguments={"_trace.user_id": "T135", "sku_id[0]": "A01", "_options": {"limit": 3}, "_labels": ["a"]}
     )
