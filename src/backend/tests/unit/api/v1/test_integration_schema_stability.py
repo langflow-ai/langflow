@@ -22,6 +22,7 @@ from langflow.api.v1.integrations import (
     IntegrationListRead,
     IntegrationProviderRead,
     ManualTokenProfileRead,
+    RestrictedIntegrationProviderRead,
 )
 from langflow.services.database.models.connection.schemas import (
     ConnectionCreate,
@@ -88,6 +89,7 @@ def test_manual_token_expiry_requirement_is_explicit_and_defaults_to_false() -> 
         IntegrationCapabilityRead,
         IntegrationProviderRead,
         IntegrationListRead,
+        RestrictedIntegrationProviderRead,
         EffectiveIntegrationPolicyRead,
         OAuthStartResponse,
         ExecutingIdentityDescriptor,
@@ -228,8 +230,15 @@ def test_integration_catalog_schemas_are_frozen() -> None:
     # scopes a profile needs that no single action requires.
     assert _fields(AuthProfileRead) == {"id", "default_scopes"}
     # ``deployment_context`` (TRG-5) is additive: the connection dialog reads it
-    # to keep Slack's app-level-token option off hosted.
-    assert _fields(IntegrationListRead) == {"providers", "deployment_context"}
+    # to keep Slack's app-level-token option off hosted. ``restricted_providers``
+    # is additive too: the builder sidebar explains a provider an administrator
+    # turned off.
+    assert _fields(IntegrationListRead) == {"providers", "restricted_providers", "deployment_context"}
+    # A restricted provider names the provider and nothing about its actions or
+    # the configured ceiling.
+    assert _fields(RestrictedIntegrationProviderRead) == {"provider_id", "display_name", "icon", "reason"}
+    reason = RestrictedIntegrationProviderRead.model_fields["reason"].annotation
+    assert set(get_args(reason)) == {"organization_policy"}
 
 
 def test_effective_policy_schema_is_frozen() -> None:

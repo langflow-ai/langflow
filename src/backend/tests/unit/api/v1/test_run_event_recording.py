@@ -45,12 +45,12 @@ def _assert_recorded_run(telemetry_service, *, success, completed_at):
     event = events[0]
     assert event.run_success is success
     assert event.run_completed_at == completed_at
-    if telemetry_service.do_not_track or not telemetry_service.segment_write_key:
-        assert telemetry_service.telemetry_queue.empty()
+    if telemetry_service.transport.do_not_track or not telemetry_service.transport.write_key:
+        assert telemetry_service.transport.queue.empty()
     else:
-        assert telemetry_service.telemetry_queue.qsize() == 1
-        _, queued_payload, path, _ = telemetry_service.telemetry_queue.get_nowait()
-        telemetry_service.telemetry_queue.task_done()
+        assert telemetry_service.transport.queue.qsize() == 1
+        queued_payload, path, _ = telemetry_service.transport.queue.get_nowait()
+        telemetry_service.transport.queue.task_done()
         assert queued_payload is event
         assert path == "run"
     # Completion timestamps belong to local metering, not outbound analytics.
@@ -149,7 +149,7 @@ async def test_rejected_v1_request_does_not_record_run(telemetry_service, v1_run
     assert response.json()["detail"] == "request rejected"
     assert response.headers["X-Rejected"] == "true"
     assert run_event_store.peek_all() == []
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
 
 
 @pytest.mark.parametrize("telemetry_service", ["enabled"], indirect=True)
@@ -175,7 +175,7 @@ async def test_telemetry_failure_preserves_http_result(
         monkeypatch.setattr(telemetry_module, "append_run_event", failing_step)
     else:
         failing_step = AsyncMock(side_effect=recording_error)
-        monkeypatch.setattr(telemetry_service.telemetry_queue, "put", failing_step)
+        monkeypatch.setattr(telemetry_service.transport.queue, "put", failing_step)
     # Keep structlog's real argument formatting; mocking awarning would hide a bad template.
     sink = io.StringIO()
     warning_logger = wrap_logger(
@@ -203,7 +203,7 @@ async def test_telemetry_failure_preserves_http_result(
     assert run.await_args.kwargs["run_id"] in logged
     assert "RuntimeError" in logged
     assert str(recording_error) not in logged
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
     events = run_event_store.pop_all()
     if failure_stage == "append":
         assert events == []

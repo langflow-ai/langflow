@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import aiofiles
-from lfx.services.storage.namespace import remove_namespace_tree
+from lfx.services.storage.namespace import local_namespace_in_use, remove_namespace_tree
 
 from langflow.logging.logger import logger
 from langflow.services.storage.service import StorageService, _refuse_bad_move
@@ -285,6 +285,9 @@ class LocalStorageService(StorageService):
                 if not chunk:
                     break
                 yield chunk
+
+    async def namespace_in_use(self, namespace: str) -> bool:
+        return await local_namespace_in_use(self.data_dir, namespace)
 
     async def list_files(self, flow_id: str) -> list[str]:
         """List all files in a specific flow directory.

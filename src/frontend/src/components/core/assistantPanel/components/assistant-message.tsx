@@ -4,8 +4,12 @@ import langflowAssistantIcon from "@/assets/langflow_assistant.svg";
 import MessageMetadata from "@/components/common/messageMetadataComponent";
 import { CustomProfileIcon } from "@/customization/components/custom-profile-icon";
 import { cn } from "@/utils/utils";
-import type { AssistantMessage } from "../assistant-panel.types";
+import type {
+  AssistantActionStatus,
+  AssistantMessage,
+} from "../assistant-panel.types";
 import { getRandomThinkingMessage } from "../helpers/messages";
+import { AssistantActionCard } from "./assistant-action-card";
 import { AssistantBuildTasks } from "./assistant-build-tasks";
 import { AssistantMessageBody } from "./assistant-message-body";
 import { AssistantModelNotice } from "./assistant-model-notice";
@@ -48,6 +52,12 @@ interface AssistantMessageItemProps {
   isLatestRestorePoint?: boolean;
   /** Marks the message as reverted after a successful restore. */
   onReverted?: (messageId: string) => void;
+  /** Records that the person ran or dismissed one of the message's action proposals. */
+  onResolveAction?: (
+    messageId: string,
+    proposalId: string,
+    status: AssistantActionStatus,
+  ) => void;
 }
 
 // Steps where AssistantLoadingState replaces the simple thinking dots.
@@ -103,6 +113,7 @@ export function AssistantMessageItem({
   onAcknowledgeValidation,
   isLatestRestorePoint = false,
   onReverted,
+  onResolveAction,
 }: AssistantMessageItemProps) {
   const { t } = useTranslation();
   const isUser = message.role === "user";
@@ -237,6 +248,16 @@ export function AssistantMessageItem({
               onOpenFile={(path) => setOpenFilePath(path)}
             />
           </div>
+          {!isUser &&
+            message.actionProposals?.map((proposal) => (
+              <AssistantActionCard
+                key={proposal.id}
+                proposal={proposal}
+                onResolve={(status) =>
+                  onResolveAction?.(message.id, proposal.id, status)
+                }
+              />
+            ))}
           {!isUser &&
             message.status === "complete" &&
             message.restoreVersionId &&
