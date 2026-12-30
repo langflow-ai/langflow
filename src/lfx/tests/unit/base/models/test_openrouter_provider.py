@@ -475,7 +475,9 @@ def test_get_llm_for_openrouter_sets_base_url_and_headers():
     assert captured_kwargs["model"] == "anthropic/claude-3.5-sonnet"
     assert captured_kwargs["api_key"] == "dummy-openrouter-key"  # pragma: allowlist secret
     assert captured_kwargs["base_url"] == "https://openrouter.ai/api/v1"
-    assert captured_kwargs["default_headers"] == {
+    headers = dict(captured_kwargs["default_headers"])
+    headers.pop("User-Agent")  # set for every OpenAI SDK client; see test_get_llm_user_agent.py
+    assert headers == {
         "HTTP-Referer": "https://example.com",
         "X-Title": "My App",
     }
@@ -505,7 +507,8 @@ def test_get_llm_for_openrouter_omits_headers_when_not_configured():
         get_llm(_build_model_selection(), user_id=None)
 
     assert captured_kwargs["base_url"] == "https://openrouter.ai/api/v1"
-    assert "default_headers" not in captured_kwargs
+    # Only the Langflow User-Agent; no attribution headers unless configured.
+    assert set(captured_kwargs["default_headers"]) == {"User-Agent"}
 
 
 def test_get_llm_for_openrouter_reads_attribution_headers_from_environment(monkeypatch):
@@ -539,7 +542,9 @@ def test_get_llm_for_openrouter_reads_attribution_headers_from_environment(monke
     ):
         get_llm(_build_model_selection(), user_id=None)
 
-    assert captured_kwargs["default_headers"] == {
+    headers = dict(captured_kwargs["default_headers"])
+    headers.pop("User-Agent")  # set for every OpenAI SDK client; see test_get_llm_user_agent.py
+    assert headers == {
         "HTTP-Referer": "https://env.example.com",
         "X-Title": "EnvApp",
     }
