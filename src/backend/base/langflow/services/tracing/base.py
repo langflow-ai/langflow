@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
     from uuid import UUID
 
     from langchain_core.callbacks.base import BaseCallbackHandler
@@ -69,3 +70,9 @@ class BaseTracer(ABC):
     @abstractmethod
     def get_langchain_callback(self) -> BaseCallbackHandler | None:
         raise NotImplementedError
+
+    @contextmanager
+    def component_context_scope(self, trace_id: str, trace_name: str) -> Generator[None, None, None]:
+        """Activate the component trace context for the duration of the component run."""
+        _ = trace_id, trace_name
+        yield
