@@ -1,0 +1,50 @@
+{
+  "$schema": "https://schemas.langflow.org/extension/v1.json",
+  "id": "lfx-llmtr",
+  "version": "0.1.0",
+  "name": "LLMTR",
+  "description": "LLMTR as a first-class Langflow model provider, packaged as a standalone Extension Bundle.",
+  "lfx": {
+    "compat": ["1"]
+  },
+  "providers": [
+    {
+      "name": "LLMTR",
+      "provider_id": "llmtr",
+      "metadata": {
+        "icon": "Plug",
+        "max_tokens_field_name": "max_tokens",
+        "variables": [
+          {
+            "variable_name": "LLMTR API Key",
+            "variable_key": "LLMTR_API_KEY",
+            "description": "Required API key for LLMTR.",
+            "required": true,
+            "is_secret": true,
+            "is_list": false,
+            "options": [],
+            "langchain_param": "api_key",
+            "component_metadata": {
+              "mapping_field": "api_key",
+              "required": false,
+              "advanced": true,
+              "info": "Falls back to the LLMTR_API_KEY environment variable"
+            }
+          }
+        ],
+        "api_docs_url": "https://llmtr.com",
+        "mapping": {
+          "model_class": "LLMTRChatOpenAI",
+          "model_param": "model"
+        }
+      },
+      "model_class": {
+        "module": "lfx_llmtr.chat",
+        "attr": "LLMTRChatOpenAI"
+      },
+      "api_key_required": true,
+      "live": true,
+      "live_discovery": "lfx_llmtr.discovery:fetch_live_llmtr_models"
+    }
+  ]
+}

@@ -66,6 +66,7 @@ members = [
     "lfx-google",
     "lfx-ibm",
     "lfx-jira",
+    "lfx-llmtr",
     "lfx-microsoft",
     "lfx-nextplaid",
     "lfx-ollama",
@@ -8915,6 +8916,7 @@ dependencies = [
     { name = "lfx-google" },
     { name = "lfx-ibm" },
     { name = "lfx-jira" },
+    { name = "lfx-llmtr" },
     { name = "lfx-microsoft" },
     { name = "lfx-ollama" },
     { name = "lfx-openai" },
@@ -9067,6 +9069,7 @@ requires-dist = [
     { name = "lfx-google", editable = "src/bundles/google" },
     { name = "lfx-ibm", editable = "src/bundles/ibm" },
     { name = "lfx-jira", editable = "src/bundles/jira" },
+    { name = "lfx-llmtr", editable = "src/bundles/llmtr" },
     { name = "lfx-microsoft", editable = "src/bundles/microsoft" },
     { name = "lfx-nextplaid", marker = "extra == 'bundles'", editable = "src/bundles/nextplaid" },
     { name = "lfx-ollama", editable = "src/bundles/ollama" },
@@ -11514,6 +11517,23 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27,<1" },
+    { name = "lfx", editable = "src/lfx" },
+]
+
+[[package]]
+name = "lfx-llmtr"
+version = "0.1.0"
+source = { editable = "src/bundles/llmtr" }
+dependencies = [
+    { name = "httpx" },
+    { name = "langchain-openai" },
+    { name = "lfx" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.24.0,<1.0.0" },
+    { name = "langchain-openai", specifier = ">=1.1.6" },
     { name = "lfx", editable = "src/lfx" },
 ]
 
