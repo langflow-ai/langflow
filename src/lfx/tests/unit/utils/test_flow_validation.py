@@ -1145,7 +1145,7 @@ def test_get_invalid_components_allows_valid_code_field_with_or_without_type():
 
 
 def test_substitute_trusted_code_by_hash_strips_alternate_code_keys(monkeypatch):
-    """Trusted source substitution removes default, file_path, and load_from_db keys."""
+    """Trusted source substitution removes truthy metadata keys and keeps inert falsy defaults."""
     from lfx.utils import flow_validation as fv
 
     monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: "# server source")
@@ -1153,11 +1153,19 @@ def test_substitute_trusted_code_by_hash_strips_alternate_code_keys(monkeypatch)
     code_field = node["data"]["node"]["template"]["code"]
     code_field.update({"default": "import os", "file_path": "/etc/passwd", "load_from_db": True})
 
-    assert fv._substitute_trusted_code_by_hash([node]) == []
+    inert_node = _node("inert", "ChatInput", "# submitted")
+    inert_code_field = inert_node["data"]["node"]["template"]["code"]
+    inert_code_field.update({"default": "", "file_path": "", "load_from_db": False})
+
+    assert fv._substitute_trusted_code_by_hash([node, inert_node]) == []
     assert code_field["value"] == "# server source"
     assert "default" not in code_field
     assert "file_path" not in code_field
     assert "load_from_db" not in code_field
+    assert inert_code_field["value"] == "# server source"
+    assert inert_code_field["default"] == ""
+    assert inert_code_field["file_path"] == ""
+    assert inert_code_field["load_from_db"] is False
 
 
 @pytest.mark.asyncio
@@ -1191,14 +1199,11 @@ async def test_prepare_flow_build_for_user_admin_only_allows_inert_code_metadata
 
     sanitized = await fv.prepare_flow_build_for_user(flow, is_superuser=False)
 
-    assert sanitized is not None
+    assert sanitized == flow
     restored_code = sanitized["nodes"][0]["data"]["node"]["template"]["code"]
     assert restored_code["value"] == trusted
-    assert "file_path" not in restored_code
-    assert "load_from_db" not in restored_code
-    # The caller's original flow payload is left unchanged.
-    assert node["data"]["node"]["template"]["code"]["file_path"] == ""
-    assert node["data"]["node"]["template"]["code"]["load_from_db"] is False
+    assert restored_code["file_path"] == ""
+    assert restored_code["load_from_db"] is False
 
 
 @pytest.mark.asyncio

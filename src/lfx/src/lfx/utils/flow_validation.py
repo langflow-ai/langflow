@@ -856,7 +856,8 @@ def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | 
         code_field = template.get("code") if isinstance(template, dict) else None
         if isinstance(code_field, dict):
             for key in _CODE_FIELD_METADATA_KEYS:
-                code_field.pop(key, None)
+                if code_field.get(key):
+                    code_field.pop(key, None)
         code = code_field.get("value") if isinstance(code_field, dict) else None
         if isinstance(code, str) and code:
             trusted = get_trusted_code_for_validation(code, cache)
