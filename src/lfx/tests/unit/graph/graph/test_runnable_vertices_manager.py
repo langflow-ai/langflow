@@ -206,3 +206,33 @@ def test_add_to_vertices_being_run(data):
     manager.add_to_vertices_being_run(vertex_id)
 
     assert vertex_id in manager.vertices_being_run
+
+
+def test_cycle_vertices_survive_to_dict_from_dict(data):
+    manager = RunnableVerticesManager.from_dict(data)
+    manager.cycle_vertices = {"A", "B"}
+    restored = RunnableVerticesManager.from_dict(manager.to_dict())
+    assert restored.cycle_vertices == {"A", "B"}
+
+
+def test_cycle_vertices_survive_getstate_setstate(data):
+    manager = RunnableVerticesManager.from_dict(data)
+    manager.cycle_vertices = {"A", "B"}
+    restored = RunnableVerticesManager()
+    restored.__setstate__(manager.__getstate__())
+    assert restored.cycle_vertices == {"A", "B"}
+
+
+def test_from_dict_without_cycle_vertices_defaults_to_empty(data):
+    payload = {key: value for key, value in data.items() if key != "cycle_vertices"}
+    restored = RunnableVerticesManager.from_dict(payload)
+    assert restored.cycle_vertices == set()
+
+
+def test_setstate_without_cycle_vertices_defaults_to_empty(data):
+    manager = RunnableVerticesManager.from_dict(data)
+    state = manager.__getstate__()
+    state.pop("cycle_vertices", None)
+    restored = RunnableVerticesManager()
+    restored.__setstate__(state)
+    assert restored.cycle_vertices == set()
