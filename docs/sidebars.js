@@ -591,6 +591,7 @@ module.exports = {
             "Components/bundles-figranium",
             "Components/bundles-files-ingestion",
             "Components/bundles-firecrawl",
+            "Components/bundles-funasr",
             "Components/bundles-glean",
             "Components/bundles-github",
             "Components/bundles-gitlab",
