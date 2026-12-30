@@ -38,7 +38,9 @@ The input and output components create a seamless chat interaction where you sen
 
 In this mode, if the judge LLM's reply can't be read as a model number, or names a model that isn't connected, the selector always uses the first connected model.
 **Fallback to First Model** doesn't change this.
-If the judge LLM or the selected model fails with an error, the selector uses the first connected model only when **Fallback to First Model** is enabled. Otherwise, the run stops.
+If the judge LLM or the selected model fails with an error and **Fallback to First Model** is enabled, the selector uses the first connected model, but only for some errors, such as an invalid value.
+Errors from a model provider, such as a rate limit, a rejected API key, or a timeout, usually stop the run even when **Fallback to First Model** is enabled.
+When **Fallback to First Model** is disabled, any error stops the run.
 This is the behavior of earlier releases, kept so that saved flows run as before.
 
 ## Decision Model mode
@@ -82,7 +84,8 @@ Then the selector applies **Minimum Probability** to the decision model's answer
 | The decision request times out, can't reach the provider, gets a server error, has too large an input, or gets an answer Langflow can't use | The run stops. | The fallback model answers. |
 | A missing or rejected API key, a switched-off or blocked decision model, or invalid settings | The run stops. | The run stops. |
 
-An answer Langflow can't use, such as one with a missing model or probabilities that don't add up to 1, never selects the first model.
+An answer Langflow can't use, such as one with a missing model or probabilities that don't add up to 1, follows **Selection Failure Action** like the other failures.
+It never selects the first model by default.
 
 If the selected model fails to answer, the run stops with an error that names the model and says why it was chosen.
 The selector never retries with another model, including the fallback model.
@@ -101,7 +104,7 @@ The same record is in the `decision` field of the **Selected Model Info** output
 |-------|---------|
 | `reason` | Why this model answered, or why the run stopped: `accepted`, `below_minimum_probability`, `tied_top_probability`, `refusal`, `evaluation_error`, `configuration_error`, `permission_denied`, or `only_eligible_candidate`. |
 | `selection_source` | Who chose the model that answered: `decision` for the decision model, `fallback` for the **Fallback Model**, or `only_candidate` when only one model could run. Empty when the run stopped before a model was chosen. |
-| `activated_branch` | The ID of the model selected to answer. A model's ID is the ID of its component in the flow, such as `LanguageModelComponent-a1B2c`. Empty when the run stopped before a model was chosen. |
+| `activated_branch` | The ID of the model selected to answer. A model's ID is the ID of its component in the flow, such as `LanguageModelComponent-a1B2c`. If one component sends several outputs to **Language Models**, each ID is `<component ID>:<output name>`. Empty when the run stopped before a model was chosen. |
 | `top_outcome` | The most likely model, which **Minimum Probability** was checked against. Empty on a tie. |
 | `candidates` | Every connected model, with its provider, model name, and status: `eligible`, `unavailable`, `blocked`, or `invalid`. |
 | `result` | The decision model's answer: provider, model, the probability of each model, and token usage. See [Use the Decision Model component in a flow](./decision-model.mdx#use-the-decision-model-component-in-a-flow). |
@@ -130,7 +133,7 @@ The component's token usage adds the decision request's tokens to the selected m
 | `use_openrouter_specs` | **Use OpenRouter Specs** | Input parameter. Whether to fetch model specifications from the OpenRouter API. If `false`, only the model name is provided to the judge. Default: Enabled (`true`) |
 | `timeout` | **API Timeout** | Input parameter. Set a timeout duration in seconds for requests to the OpenRouter API. Default: `10` |
 | `decision_timeout` | **Decision Timeout** | Input parameter. **Decision Model** mode only. How long to wait for the decision model, in seconds: more than 0 and at most 300. Default: `60` |
-| `fallback_to_first` | **Fallback to First Model** | Input parameter. **Language Model** mode only. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Applies only when the judge LLM or the selected model fails with an error. A judge reply that can't be read as a model number always selects the first model, whatever this setting. Default: Enabled (`true`) |
+| `fallback_to_first` | **Fallback to First Model** | Input parameter. **Language Model** mode only. Whether to use the first LLM in `models` as a backup if routing fails to reach the selected model. Applies only to some errors from the judge LLM or the selected model. A rate limit, a rejected API key, or a timeout usually stops the run, whatever this setting. A judge reply that can't be read as a model number always selects the first model, whatever this setting. Default: Enabled (`true`) |
 
 ## LLM Selector outputs
 

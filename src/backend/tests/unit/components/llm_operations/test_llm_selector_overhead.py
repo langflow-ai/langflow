@@ -58,9 +58,10 @@ PROMPTS = (
     "Explain Bayes' theorem with a medical testing example and the numbers worked out.",
     "Convert 72 degrees Fahrenheit to Celsius.",
 )
-# The live run waits at most this long for each decision call, so a slow provider still yields a report.
+# The live run waits at most this long for each network step of a decision call, such as connecting or reading,
+# so a provider that stops responding still yields a report. A call can take longer than this in total.
 LIVE_DECISION_TIMEOUT_S = 30
-# Every prompt may use its whole decision timeout; the extra minute covers setup.
+# Room for every prompt to run into its decision timeout once; the extra minute covers setup.
 LIVE_TEST_TIMEOUT_S = len(PROMPTS) * LIVE_DECISION_TIMEOUT_S + 60
 # The conftest watchdog ends the test process after this many seconds, whatever pytest-timeout allows.
 HARD_TIMEOUT_S = float(os.getenv("LANGFLOW_TEST_HARD_TIMEOUT", "120"))
