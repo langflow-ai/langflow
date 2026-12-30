@@ -4,7 +4,7 @@ import { LangflowCounts } from "@/components/core/appHeaderComponent/components/
 // narrow window. A distribution can keep its own items visible there.
 export function CustomLangflowCounts() {
   return (
-    <div className="hidden whitespace-nowrap pr-2 lg:inline-flex lg:items-center">
+    <div className="hidden whitespace-nowrap lg:inline-flex lg:items-center">
       <LangflowCounts />
     </div>
   );

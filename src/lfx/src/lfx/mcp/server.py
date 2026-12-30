@@ -1030,11 +1030,18 @@ async def get_component_info(
     flow = await _get_flow(flow_id)
     info = fb_get_component(flow, component_id)
 
-    # Redact sensitive params (checks field name against SENSITIVE_KEYWORDS)
-    from lfx.mcp.redact import is_sensitive_field
+    from lfx.mcp.redact import holds_secret
 
+    fields = next(
+        (
+            node["data"].get("node", {}).get("template", {})
+            for node in flow.get("data", {}).get("nodes", [])
+            if node.get("data", {}).get("id", node.get("id")) == component_id
+        ),
+        {},
+    )
     for key in list(info.get("params", {}).keys()):
-        if is_sensitive_field(key) and info["params"][key]:
+        if holds_secret(key, fields.get(key)) and info["params"][key]:
             info["params"][key] = "***REDACTED***"
 
     if field_name is None:

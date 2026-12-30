@@ -15,7 +15,7 @@ export const LangflowCounts = () => {
   const formattedDiscordCount = formatNumber(discordCount);
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex items-center gap-1">
       <ShadTooltip
         content={t("header.goToGithub")}
         side="bottom"
@@ -25,7 +25,7 @@ export const LangflowCounts = () => {
         <Button
           unstyled
           onClick={() => window.open(GITHUB_URL, "_blank")}
-          className="hit-area-hover flex items-center gap-2 rounded-md p-1 text-muted-foreground"
+          className="hit-area-hover flex items-center gap-2 rounded-md py-1 text-muted-foreground"
         >
           <span className="sr-only">{t("header.goToGithub")}</span>
           <div className="relative items-center rounded-md px-2 py-1 flex">
@@ -48,7 +48,7 @@ export const LangflowCounts = () => {
         <Button
           unstyled
           onClick={() => window.open(DISCORD_URL, "_blank")}
-          className="hit-area-hover flex items-center gap-2 rounded-md p-1 text-muted-foreground"
+          className="hit-area-hover flex items-center gap-2 rounded-md py-1 text-muted-foreground"
         >
           <span className="sr-only">{t("header.goToDiscord")}</span>
           <div className="relative items-center rounded-md px-2 py-1 flex">
