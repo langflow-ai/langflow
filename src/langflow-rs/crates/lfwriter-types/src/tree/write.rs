@@ -1,71 +1,25 @@
 //! Resolve writes against pending edits and the base object.
 
 use crate::{
-    tree::write_tree::{Key, PathError, PathNode, previous_value},
+    tree::write_tree::{Key, PathError, WriteNode, previous_value},
     types::FlowValue,
 };
 
-/// The result of following a write path through the pending edits.
+/// Why a write could not finish in the pending tree.
 #[derive(Debug)]
-pub enum WriteResult<'a> {
-    /// The write succeeded, returning the previous value if one existed.
-    Written(Option<FlowValue>),
+enum WriteError<'a> {
+    Invalid(PathError),
     /// The remaining path needs to be attached to the tree.
     Missing {
         /// Position of the first missing key in the path.
         index: usize,
         /// The node that will receive the new child.
-        parent: &'a mut PathNode,
+        parent: &'a mut WriteNode,
         /// The corresponding value in the base object, if present.
         parent_value: Option<&'a FlowValue>,
         /// The value to write at the end of the path.
         write_value: FlowValue,
     },
-}
-
-pub(super) fn write(
-    path: &[Key],
-    write_value: FlowValue,
-    root: &mut PathNode,
-    object: &FlowValue,
-) -> Result<Option<FlowValue>, PathError> {
-    match write_in_tree(path, write_value, root, object)? {
-        WriteResult::Written(previous) => Ok(previous),
-        WriteResult::Missing {
-            index,
-            parent,
-            parent_value,
-            write_value,
-        } => {
-            let key = &path[index];
-            let start = index + 1;
-            let suffix = &path[start..];
-            let (previous, tree) = if suffix.is_empty() {
-                (None, write_value.into())
-            } else {
-                let object = missing_child(parent, parent_value, key, index)?;
-                write_with_tree(suffix, object, write_value).map_err(|error| error.offset(start))?
-            };
-
-            // A missing intermediate key passed the type check in missing_child.
-            // A missing final key can only be a list index at or past the end.
-            match (parent, key) {
-                (PathNode::WalkObject(node), Key::ObjectKey(key)) => {
-                    node.insert_child(key.clone(), tree);
-                }
-                (PathNode::WalkList(node) | PathNode::SetList(node), Key::ListIndex(pos)) => {
-                    if *pos > node.len() {
-                        return Err(PathError::InvalidIndex(index));
-                    }
-                    node.insert_child(*pos, tree);
-                }
-                _ => unreachable!(
-                    "write: parent cannot store the child at path[{index}] after validation"
-                ),
-            }
-            Ok(previous)
-        }
-    }
 }
 
 impl PathError {
@@ -78,6 +32,46 @@ impl PathError {
             Self::ExpectedObject(i) => Self::ExpectedObject(start + i),
             Self::ExpectedList(i) => Self::ExpectedList(start + i),
             Self::InvalidIndex(i) => Self::InvalidIndex(start + i),
+        }
+    }
+}
+
+pub(super) fn write(
+    path: &[Key],
+    write_value: FlowValue,
+    root: &mut WriteNode,
+    object: &FlowValue,
+) -> Result<Option<FlowValue>, PathError> {
+    match write_in_tree(path, write_value, root, object) {
+        Ok(previous) => Ok(previous),
+        Err(WriteError::Invalid(error)) => Err(error),
+        Err(WriteError::Missing {
+            index,
+            parent,
+            parent_value,
+            write_value,
+        }) => {
+            let key = &path[index];
+            let start = index + 1;
+            let suffix = &path[start..];
+            let object = get_child_value(parent, parent_value, key, index)?;
+            let (previous, tree) = write_with_tree(suffix, object, write_value)
+                .map_err(|error| error.offset(start))?;
+
+            // A missing intermediate key passed the type check in get_child_value.
+            match (parent, key) {
+                (WriteNode::WalkObject(node), Key::ObjectKey(key)) => {
+                    node.insert_child(key.clone(), tree);
+                }
+                (WriteNode::WalkList(node), Key::ListIndex(pos)) => {
+                    node.insert_existing(*pos, tree)
+                        .ok_or(PathError::MissingItem(index))?;
+                }
+                _ => unreachable!(
+                    "write: parent cannot store the child at path[{index}] after validation"
+                ),
+            }
+            Ok(previous)
         }
     }
 }
@@ -98,26 +92,25 @@ impl PathError {
 fn write_in_tree<'a>(
     path: &[Key],
     write_value: FlowValue,
-    root: &'a mut PathNode,
+    root: &'a mut WriteNode,
     object: &'a FlowValue,
-) -> Result<WriteResult<'a>, PathError> {
+) -> Result<Option<FlowValue>, WriteError<'a>> {
+    use WriteError::Invalid;
+
     if !matches!(object, FlowValue::Object(_)) {
-        return Err(PathError::ExpectedObject(0));
+        return Err(Invalid(PathError::ExpectedObject(0)));
     }
 
     let Some((last_key, rest)) = path.split_last() else {
-        return Err(PathError::Empty);
+        return Err(Invalid(PathError::Empty));
     };
 
     let mut parent_node = &mut *root;
     let mut parent_value = Some(object);
 
     for (i, key) in rest.iter().enumerate() {
-        // Check first so we can return the mutable parent on a miss.
-        // Holding a mutable child borrow across that return would borrow
-        // the parent twice.
         if parent_node.get_child_mut(key).is_none() {
-            return Ok(WriteResult::Missing {
+            return Err(WriteError::Missing {
                 index: i,
                 parent: parent_node,
                 parent_value,
@@ -134,7 +127,6 @@ fn write_in_tree<'a>(
         // but dont terminate if
         // an intermediate key is not found.
         // Instead, let `parent_value` become None
-        // Also stop following the base at a replacement, which owns all its children.
         parent_value = if parent_node.is_walk() {
             parent_value.and_then(|parent| parent.lookup(key))
         } else {
@@ -145,17 +137,17 @@ fn write_in_tree<'a>(
     let last_index = rest.len();
     let previous = match (&mut *parent_node, last_key) {
         // failure cases
-        (PathNode::Delete, _) => return Err(PathError::Deleted(last_index - 1)),
-        (PathNode::WalkObject(_) | PathNode::SetObject(_), Key::ListIndex(_)) => {
-            return Err(PathError::ExpectedList(last_index));
+        (WriteNode::Delete, _) => return Err(Invalid(PathError::Deleted(last_index - 1))),
+        (WriteNode::WalkObject(_) | WriteNode::SetObject(_), Key::ListIndex(_)) => {
+            return Err(Invalid(PathError::ExpectedList(last_index)));
         }
-        (PathNode::WalkList(_) | PathNode::SetList(_), Key::ObjectKey(_)) => {
-            return Err(PathError::ExpectedObject(last_index));
+        (WriteNode::WalkList(_) | WriteNode::SetList(_), Key::ObjectKey(_)) => {
+            return Err(Invalid(PathError::ExpectedObject(last_index)));
         }
         // success cases
-        (PathNode::WalkObject(node), Key::ObjectKey(key)) => {
+        (WriteNode::WalkObject(node), Key::ObjectKey(key)) => {
             // build a new node from `write_value`
-            // via PathNode::from (for FlowValue)
+            // via WriteNode::from (for FlowValue)
             let new_child = write_value.into();
             // add the new node and extract the previous
             // child node held under the same `key`, if there is one.
@@ -166,66 +158,39 @@ fn write_in_tree<'a>(
             // at this `last_key`
             previous_value(old, || parent_value?.lookup(last_key))
         }
-        (PathNode::SetObject(node), Key::ObjectKey(key)) => {
+        (WriteNode::SetObject(node), Key::ObjectKey(key)) => {
             let old = node.insert_child(key.clone(), write_value.into());
-            old.and_then(PathNode::into_replacement) // no fallback to base object
+            old.and_then(WriteNode::into_replacement) // no fallback to base object
         }
-        (PathNode::WalkList(list) | PathNode::SetList(list), Key::ListIndex(index))
-            if *index >= list.len() =>
-        {
-            return Ok(WriteResult::Missing {
-                index: last_index,
-                parent: parent_node,
-                parent_value,
-                write_value,
-            });
-        }
-        (PathNode::WalkList(list), Key::ListIndex(index)) => {
-            let old = list.insert_child(*index, write_value.into());
+        (WriteNode::WalkList(list), Key::ListIndex(index)) => {
+            let old = list
+                .set(*index, write_value)
+                .map_err(|_| Invalid(PathError::InvalidIndex(last_index)))?;
             previous_value(old, || parent_value?.lookup(last_key))
         }
-        (PathNode::SetList(list), Key::ListIndex(index)) => {
-            let old = list.insert_child(*index, write_value.into());
-            old.and_then(PathNode::into_replacement) // no fallback to base object
+        (WriteNode::SetList(list), Key::ListIndex(index)) => {
+            let old = list
+                .set(*index, write_value)
+                .map_err(|_| Invalid(PathError::InvalidIndex(last_index)))?;
+            old.and_then(WriteNode::into_replacement) // no fallback to base object
         }
         // in this case, second-last node
         // in the path is a SetScalar node
         // which is allowed to be changed to
         // a SetObject node
-        (path_node, Key::ObjectKey(key)) if path_node.is_set_scalar() => {
-            *path_node = PathNode::new_set_object();
-            path_node.insert_child_to_object_node(key, write_value.into());
+        (write_node, Key::ObjectKey(key)) if write_node.is_set_scalar() => {
+            *write_node = WriteNode::new_set_object();
+            write_node.insert_child_to_object_node(key, write_value.into());
             // No value was held
             // along `path` previously
             None
         }
-        (PathNode::SetScalar(_), _) => return Err(PathError::ExpectedList(last_index)),
+        (WriteNode::SetScalar(_), _) => return Err(Invalid(PathError::ExpectedList(last_index))),
     };
-    Ok(WriteResult::Written(previous))
+    Ok(previous)
 }
 
-fn missing_child<'a>(
-    parent: &PathNode,
-    parent_value: Option<&'a FlowValue>,
-    key: &Key,
-    i: usize,
-) -> Result<&'a FlowValue, PathError> {
-    match (parent, key) {
-        (PathNode::Delete, _) => Err(PathError::Deleted(i - 1)),
-        (PathNode::WalkObject(_), Key::ObjectKey(_)) => parent_value
-            .and_then(|value| value.lookup(key))
-            .ok_or(PathError::MissingKey(i)),
-        (PathNode::WalkList(_), Key::ListIndex(_)) => parent_value
-            .and_then(|value| value.lookup(key))
-            .ok_or(PathError::MissingItem(i)),
-        (PathNode::SetObject(_), Key::ObjectKey(_)) => Err(PathError::MissingKey(i)),
-        (PathNode::SetList(_), Key::ListIndex(_)) => Err(PathError::MissingItem(i)),
-        (_, Key::ObjectKey(_)) => Err(PathError::ExpectedObject(i)),
-        (_, Key::ListIndex(_)) => Err(PathError::ExpectedList(i)),
-    }
-}
-
-/// Try to create a `PathNode`
+/// Try to create a `WriteNode`
 /// tree from `path`,
 /// using `object`
 /// to determine the value
@@ -234,7 +199,7 @@ fn missing_child<'a>(
 /// the previous value held
 /// in the `object` at the end
 /// of the `path`, and the new
-/// `PathNode` tree.
+/// `WriteNode` tree.
 /// If `path` doesnt
 /// resolve in object,
 /// then return an error at the index
@@ -246,8 +211,8 @@ fn write_with_tree(
     path: &[Key],
     object: &FlowValue,
     write_value: FlowValue,
-) -> Result<(Option<FlowValue>, PathNode), PathError> {
-    let mut new_tree = path_node_from_flow_value(object);
+) -> Result<(Option<FlowValue>, WriteNode), PathError> {
+    let mut new_tree = write_node_from_flow_value(object);
 
     let Some((last_key, rest)) = path.split_last() else {
         return Err(PathError::Empty);
@@ -258,23 +223,25 @@ fn write_with_tree(
 
     for (i, key) in rest.iter().enumerate() {
         match (key, cur_node, cur_object) {
-            (Key::ObjectKey(key), PathNode::WalkObject(node), FlowValue::Object(object)) => {
+            (Key::ObjectKey(key), WriteNode::WalkObject(node), FlowValue::Object(object)) => {
                 if let Some(child) = object.get(key) {
                     // advance cur_object to child
                     cur_object = child;
                     // advance cur_node to child node
-                    let child_node = path_node_from_flow_value(cur_object);
+                    let child_node = write_node_from_flow_value(cur_object);
                     cur_node = node.insert_child_and_get_mut(key.clone(), child_node);
                 } else {
                     // terminate if intermediate key not found
                     return Err(PathError::MissingKey(i));
                 }
             }
-            (Key::ListIndex(index), PathNode::WalkList(node), FlowValue::Array(list)) => {
+            (Key::ListIndex(index), WriteNode::WalkList(node), FlowValue::Array(list)) => {
                 if let Some(child) = list.get(*index) {
                     cur_object = child;
-                    let child_node = path_node_from_flow_value(cur_object);
-                    cur_node = node.insert_child_and_get_mut(*index, child_node);
+                    let child_node = write_node_from_flow_value(cur_object);
+                    cur_node = node
+                        .insert_existing(*index, child_node)
+                        .ok_or(PathError::MissingItem(i))?;
                 } else {
                     // terminate if intermediate key not found
                     return Err(PathError::MissingItem(i));
@@ -291,28 +258,25 @@ fn write_with_tree(
 
     let last_index = path.len() - 1;
     match (last_key, cur_node, cur_object) {
-        (Key::ObjectKey(key), PathNode::WalkObject(node), FlowValue::Object(object)) => {
+        (Key::ObjectKey(key), WriteNode::WalkObject(node), FlowValue::Object(object)) => {
             let new_child = write_value.into();
             node.insert_child(key.clone(), new_child);
             Ok((object.get(key).cloned(), new_tree))
         }
-        (Key::ListIndex(index), PathNode::WalkList(node), FlowValue::Array(list)) => {
-            if *index > node.len() {
-                return Err(PathError::InvalidIndex(last_index));
-            }
-            let new_child = write_value.into();
-            node.insert_child(*index, new_child);
+        (Key::ListIndex(index), WriteNode::WalkList(node), FlowValue::Array(list)) => {
+            node.set(*index, write_value)
+                .map_err(|_| PathError::InvalidIndex(last_index))?;
             Ok((list.get(*index).cloned(), new_tree))
         }
         // in this case, we overwrite
         // the parent which is currently a scalar,
         // to now become an object
-        (Key::ObjectKey(key), path_node, value)
-            if path_node.is_set_scalar() && value.is_scalar() =>
+        (Key::ObjectKey(key), write_node, value)
+            if write_node.is_set_scalar() && value.is_scalar() =>
         {
             let new_child = write_value.into();
-            *path_node = PathNode::new_set_object();
-            path_node.insert_child_to_object_node(key, new_child);
+            *write_node = WriteNode::new_set_object();
+            write_node.insert_child_to_object_node(key, new_child);
             Ok((None, new_tree))
         }
 
@@ -321,10 +285,31 @@ fn write_with_tree(
     }
 }
 
-fn path_node_from_flow_value(value: &FlowValue) -> PathNode {
+fn write_node_from_flow_value(value: &FlowValue) -> WriteNode {
     match value {
-        FlowValue::Object(_) => PathNode::new_walk_object(),
-        FlowValue::Array(list) => PathNode::new_walk_list(list.len()),
-        other => PathNode::SetScalar(other.clone()),
+        FlowValue::Object(_) => WriteNode::new_walk_object(),
+        FlowValue::Array(list) => WriteNode::new_walk_list(list.len()),
+        other => WriteNode::SetScalar(other.clone()),
+    }
+}
+
+fn get_child_value<'a>(
+    parent: &WriteNode,
+    parent_value: Option<&'a FlowValue>,
+    key: &Key,
+    i: usize,
+) -> Result<&'a FlowValue, PathError> {
+    match (parent, key) {
+        (WriteNode::Delete, _) => Err(PathError::Deleted(i - 1)),
+        (WriteNode::WalkObject(_), Key::ObjectKey(_)) => parent_value
+            .and_then(|value| value.lookup(key))
+            .ok_or(PathError::MissingKey(i)),
+        (WriteNode::WalkList(_), Key::ListIndex(_)) => parent_value
+            .and_then(|value| value.lookup(key))
+            .ok_or(PathError::MissingItem(i)),
+        (WriteNode::SetObject(_), Key::ObjectKey(_)) => Err(PathError::MissingKey(i)),
+        (WriteNode::SetList(_), Key::ListIndex(_)) => Err(PathError::MissingItem(i)),
+        (_, Key::ObjectKey(_)) => Err(PathError::ExpectedObject(i)),
+        (_, Key::ListIndex(_)) => Err(PathError::ExpectedList(i)),
     }
 }
