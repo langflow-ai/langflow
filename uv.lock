@@ -11465,7 +11465,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-ibm"
-version = "0.6.0"
+version = "0.6.1"
 source = { editable = "src/bundles/ibm" }
 dependencies = [
     { name = "httpx" },
