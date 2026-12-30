@@ -33,6 +33,8 @@ export const CODE_EXECUTION_COMPONENT_TYPES: ReadonlySet<string> = new Set([
   "CodeActAgentSmolagents",
   "Cuga",
   "LambdaFilterComponent",
+  "LLMMathChain",
+  "LLMMathChainComponent",
   "OpenDsStar Agent",
   "OpenDsStarAgent",
   "Policies",

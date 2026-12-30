@@ -5,6 +5,7 @@ from lfx.inputs.inputs import HandleInput, MultilineInput
 from lfx.schema import Message
 from lfx.services.tracing.base import callback_invocation_scope
 from lfx.template.field.base import Output
+from lfx.utils.python_repl_security import ensure_code_execution_enabled
 
 
 class LLMMathChainComponent(LCChainComponent):
@@ -32,6 +33,7 @@ class LLMMathChainComponent(LCChainComponent):
     outputs = [Output(display_name="Message", name="text", method="invoke_chain")]
 
     def invoke_chain(self) -> Message:
+        ensure_code_execution_enabled()
         chain = LLMMathChain.from_llm(llm=self.llm)
         callbacks = self.get_langchain_callbacks()
         with callback_invocation_scope(callbacks):
