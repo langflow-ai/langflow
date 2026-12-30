@@ -73,7 +73,8 @@ def _is_lfx_project() -> bool:
             return True
         if (directory / ".lfx" / "environments.yml").is_file():
             return True
-        if (directory / ".git").is_dir() or directory.parent == directory:
+        git_marker = directory / ".git"
+        if git_marker.is_dir() or git_marker.is_file() or directory.parent == directory:
             break
     return False
 
