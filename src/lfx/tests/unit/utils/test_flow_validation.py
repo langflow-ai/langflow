@@ -1890,6 +1890,25 @@ def _flow_with_typed_code(component_type: str, code: str) -> dict:
     }
 
 
+@pytest.mark.parametrize("name", ["FileSystemTool", "FileSystemToolComponent", "File System"])
+def test_public_flow_rejects_file_system_tools(name):
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(_flow_with_component(name))
+
+
+def test_public_flow_rejects_grouped_file_system_tool_by_code():
+    from lfx.utils import flow_validation as fv
+
+    code = "class FileSystemToolComponent(Component): pass"
+    group = _flow_with_component("Group")
+    group["nodes"][0]["data"]["node"]["flow"] = {"data": _flow_with_typed_code("Files", code)}
+
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(
+            group, type_to_current_hash={"FileSystemTool": {fv._compute_code_hash(code)}}
+        )
+
+
 def test_public_flow_blocks_flow_invoking_component_relabelled_via_code_hash(monkeypatch):
     """A flow-invoking node that relabels its ``type`` to dodge the type block is still caught.
 

@@ -223,8 +223,22 @@ class _EngineClient:
         self.calls: list[tuple[str, dict]] = []
         self.connected_with: dict = {}
 
-    async def connect_to_server(self, url, headers=None, verify_ssl=True, allow_sse_fallback=True):  # noqa: ARG002, FBT002
-        self.connected_with = {"url": url, "headers": headers, "allow_sse_fallback": allow_sse_fallback}
+    async def connect_to_server(
+        self,
+        url,
+        headers=None,
+        *,
+        verify_ssl=True,
+        allow_sse_fallback=True,
+        session_owner=None,
+    ):
+        self.connected_with = {
+            "url": url,
+            "headers": headers,
+            "allow_sse_fallback": allow_sse_fallback,
+            "session_owner": session_owner,
+            "verify_ssl": verify_ssl,
+        }
         return self._tools
 
     async def run_tool(self, tool_name, arguments=None):

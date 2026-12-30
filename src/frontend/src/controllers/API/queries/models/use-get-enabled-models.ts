@@ -19,6 +19,14 @@ export interface EnabledModelsResponse {
     string,
     Partial<Record<ModelType, Record<string, boolean>>>
   >;
+  /**
+   * Models the user switched off, by provider and type. A model that was never
+   * switched on is off in the maps above but absent here. Older servers omit it.
+   */
+  disabled_models_by_type?: Record<
+    string,
+    Partial<Record<ModelType, Record<string, boolean>>>
+  >;
 }
 
 export interface EnabledModelsQueryParams extends ProviderScopeParams {

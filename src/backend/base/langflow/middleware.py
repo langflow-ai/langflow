@@ -1,6 +1,12 @@
-from fastapi import HTTPException
-from lfx.log.logger import logger
+from collections.abc import Sequence
+from urllib.parse import urlsplit
 
+from fastapi import HTTPException, Request
+from lfx.log.logger import logger
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
+
+from langflow.services.auth.cookies import auth_cookie_name
 from langflow.services.deps import get_settings_service
 
 
@@ -57,3 +63,60 @@ class ContentSizeLimitMiddleware:
 
         wrapper = self.receive_wrapper(receive)
         await self.app(scope, wrapper, send)
+
+
+class CookieOriginMiddleware:
+    """Require a trusted browser origin for writes that carry authentication cookies."""
+
+    def __init__(self, app: ASGIApp, *, trusted_origins: Sequence[str]) -> None:
+        self.app = app
+        self.trusted_origins = frozenset(trusted_origins) - {"*", "null", ""}
+
+    @staticmethod
+    def _has_session(request: Request) -> bool:
+        if not request.cookies:
+            return False
+        if any(
+            request.cookies.get(auth_cookie_name(name, request)) for name in ("access_token_lf", "refresh_token_lf")
+        ):
+            return True
+        auth = get_settings_service().auth_settings
+        cookie_name = auth.EXTERNAL_AUTH_TOKEN_COOKIE
+        return bool(auth.EXTERNAL_AUTH_ENABLED and cookie_name and request.cookies.get(cookie_name))
+
+    def _trusted(self, request: Request) -> bool:
+        site = request.headers.get("sec-fetch-site")
+        origin = request.headers.get("origin")
+        if origin in {"null", ""}:
+            return False
+        # Browsers set this header before a development or reverse proxy rewrites Host.
+        if site == "same-origin":
+            return True
+        if origin is None and (referer := request.headers.get("referer")):
+            try:
+                source = urlsplit(referer)
+            except ValueError:
+                return False
+            origin = f"{source.scheme}://{source.netloc}"
+
+        if origin in self.trusted_origins:
+            return True
+        if site is not None:
+            return False
+        # Non-browser clients may provide no browser metadata at all.
+        if origin is None:
+            return True
+        scheme = request.url.scheme
+        host = request.url.netloc.lower().removesuffix(":443" if scheme == "https" else ":80")
+        return origin.lower() == f"{scheme}://{host}"
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
+            request = Request(scope)
+            if self._has_session(request) and not self._trusted(request):
+                response = JSONResponse(
+                    {"detail": "Untrusted origin for a cookie-authenticated request."}, status_code=403
+                )
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
