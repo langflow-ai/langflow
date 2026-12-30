@@ -943,6 +943,10 @@ async def update_rebuilt_node(
         copy_saved_custom_field_values(frontend_node, saved_node, component_file_access_scopes(component_instance))
 
     if isinstance(component_instance, Component):
+        if saved_node is not None and (saved_tools := saved_node.get("template", {}).get("tools_metadata")):
+            component_instance.tools_metadata = deepcopy(
+                [row for row in saved_tools.get("value") or [] if isinstance(row, dict) and row.get("tags")]
+            )
         before_outputs = _copy_rebuilt_value(frontend_node)
         try:
             await component_instance.run_and_validate_update_outputs(

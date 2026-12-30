@@ -1,28 +1,11 @@
 import type { AgGridReact } from "ag-grid-react";
 import { cloneDeep } from "lodash";
 import { type ForwardedRef, forwardRef, useEffect, useState } from "react";
-import type { handleOnNewValueType } from "@/CustomNodes/hooks/use-handle-new-value";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import { SidebarProvider } from "@/components/ui/sidebar";
+import type { ToolsModalProps } from "@/types/components";
 import BaseModal from "../baseModal";
 import ToolsTable from "./components/toolsTable";
-
-interface ToolsModalProps {
-  open: boolean;
-  setOpen: (open: boolean) => void;
-  description: string;
-  rows: {
-    name: string;
-    tags: string[];
-    description: string;
-    status: boolean;
-  }[];
-  placeholder: string;
-  handleOnNewValue: handleOnNewValueType;
-  title: string;
-  icon?: string;
-  isAction?: boolean;
-}
 
 const ToolsModal = forwardRef<AgGridReact, ToolsModalProps>(
   (
@@ -45,7 +28,7 @@ const ToolsModal = forwardRef<AgGridReact, ToolsModalProps>(
       }
     };
 
-    const [data, setData] = useState<any[]>(cloneDeep(rows));
+    const [data, setData] = useState(cloneDeep(rows));
 
     useEffect(() => {
       if (placeholder === "Loading actions...") {

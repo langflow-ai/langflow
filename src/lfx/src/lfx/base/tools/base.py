@@ -1,4 +1,13 @@
+from typing import TYPE_CHECKING
+
 from lfx.field_typing import Tool
+
+if TYPE_CHECKING:
+    from langchain_core.tools import BaseTool
+
+
+def get_tool_tags(tool: "BaseTool") -> list[str]:
+    return getattr(tool, "tags", None) or [tool.name]
 
 
 def build_status_from_tool(tool: Tool):
