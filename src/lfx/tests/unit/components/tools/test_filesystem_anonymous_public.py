@@ -81,6 +81,39 @@ def _anonymous_case(case: str) -> tuple[object | None, Graph | None]:
             family="lfx_headless",
         )
         return None, graph
+    if case == "legacy_public_chat_with_owner":
+        graph = Graph(user_id="flow-owner")
+        graph.execution_principal = ExecutionPrincipal(
+            kind="anonymous_public",
+            actor_id=str(PUBLIC_ANONYMOUS_ACTOR_ID),
+            family="legacy_public_chat",
+        )
+        return "flow-owner", graph
+    if case == "a2a_public":
+        graph = Graph(user_id=str(PUBLIC_ANONYMOUS_ACTOR_ID))
+        graph.execution_principal = ExecutionPrincipal(
+            kind="anonymous_public",
+            actor_id=str(PUBLIC_ANONYMOUS_ACTOR_ID),
+            family="a2a",
+        )
+        return PUBLIC_ANONYMOUS_ACTOR_ID, graph
+    if case == "a2a_public_with_end_user":
+        graph = Graph(user_id=str(PUBLIC_ANONYMOUS_ACTOR_ID))
+        graph.end_user_id = "service-end-user"
+        graph.execution_principal = ExecutionPrincipal(
+            kind="anonymous_public",
+            actor_id=str(PUBLIC_ANONYMOUS_ACTOR_ID),
+            family="a2a",
+        )
+        return None, graph
+    if case == "a2a_public_component_anon_with_owner_graph":
+        graph = Graph(user_id="flow-owner")
+        graph.execution_principal = ExecutionPrincipal(
+            kind="anonymous_public",
+            actor_id=str(PUBLIC_ANONYMOUS_ACTOR_ID),
+            family="a2a",
+        )
+        return PUBLIC_ANONYMOUS_ACTOR_ID, graph
     msg = f"Unexpected case: {case}"
     raise AssertionError(msg)
 
@@ -99,6 +132,10 @@ class TestAnonymousPublicPrincipalRefused:
             "component_anon_with_owner_graph",
             "end_user_anon_with_service_user",
             "spoofed_headless_anon",
+            "legacy_public_chat_with_owner",
+            "a2a_public",
+            "a2a_public_with_end_user",
+            "a2a_public_component_anon_with_owner_graph",
         ],
     )
     @pytest.mark.parametrize("mode", ["auto_login_false", "force_isolation"])
@@ -221,6 +258,33 @@ class TestAnonymousPublicPrincipalRefused:
 
 
 class TestAuthenticatedAndAutoLoginUnchanged:
+    def test_authenticated_a2a_preserves_isolated_owner_workspace(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        base = tmp_path / "base"
+        owner_graph = Graph(user_id="a2a-owner")
+        owner_graph.execution_principal = ExecutionPrincipal(
+            kind="anonymous_public",
+            actor_id=str(PUBLIC_ANONYMOUS_ACTOR_ID),
+            family="a2a",
+            interactive=False,
+            allow_explicit_shares=False,
+        )
+        owner = _build_component(
+            monkeypatch=monkeypatch,
+            base_dir=base,
+            auto_login=False,
+            user_id="a2a-owner",
+            graph=owner_graph,
+        )
+        other = _build_component(monkeypatch=monkeypatch, base_dir=base, auto_login=False, user_id="other-user")
+
+        assert owner.build_metadata().data["mode"] == "isolated"
+        assert owner._write_file("a2a.txt", "owner-only")["status"] == "created"
+        assert "owner-only" in owner._read_file("a2a.txt")["content"]
+        assert "error" in other._read_file("a2a.txt")
+        assert len(list((base / "users").iterdir())) == 2
+
     def test_two_authenticated_users_remain_isolated(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         base = tmp_path / "base"
         alice = _build_component(monkeypatch=monkeypatch, base_dir=base, auto_login=False, user_id="user-alice")

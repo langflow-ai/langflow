@@ -71,9 +71,19 @@ def _is_public_anonymous_user_id(value: str) -> bool:
 
 
 def _is_anonymous_public_principal(graph: Any) -> bool:
-    """Return True when graph carries the anonymous_public execution principal."""
+    """Return True when graph carries an anonymous public execution principal."""
     principal = getattr(graph, "execution_principal", None)
-    return getattr(principal, "kind", None) == "anonymous_public"
+    if getattr(principal, "kind", None) != "anonymous_public":
+        return False
+    if getattr(principal, "family", None) == "a2a":
+        # Authenticated A2A keeps kind set to anonymous_public to disable
+        # connection resolution while graph.user_id carries the real owner.
+        graph_user_id = getattr(graph, "user_id", None)
+        if graph_user_id is not None:
+            cleaned = str(graph_user_id).strip()
+            if cleaned and cleaned.lower() not in {"none", "null"} and not _is_public_anonymous_user_id(cleaned):
+                return False
+    return True
 
 
 def _default_config_dir() -> Path:
