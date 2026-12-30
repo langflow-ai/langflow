@@ -110,7 +110,18 @@ _CONDITIONAL_FILE_WRITE_METHODS: dict[str, tuple[str, ...]] = {
     "to_html": ("buf",),
     "to_latex": ("buf",),
     "to_markdown": ("buf",),
+    "to_string": ("buf",),
 }
+
+_PANDAS_SERIALIZER_CLASSES: frozenset[str] = frozenset(
+    {
+        "pandas.DataFrame",
+        "pandas.Series",
+        "pandas.core.frame.DataFrame",
+        "pandas.core.series.Series",
+        "pandas.io.formats.style.Styler",
+    }
+)
 
 _PANDAS_FILE_IO_CALLS: tuple[str, ...] = (
     "read_csv",
@@ -393,9 +404,14 @@ DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
     ("numpy._core._methods", "pickle", "numpy._core._methods.pickle is forbidden — unsafe pickle deserialization"),
     # Archive file classes expose alternate opener classmethods (e.g. TarFile.open/gzopen).
     ("tarfile", "TarFile", "tarfile.TarFile is forbidden in components — use Langflow's File components"),
+    ("tarfile", "bltn_open", "tarfile.bltn_open is forbidden in components — use Langflow's File components"),
+    ("tarfile", "shutil", "tarfile.shutil is forbidden in components — use Langflow's File components"),
     ("gzip", "GzipFile", "gzip.GzipFile is forbidden in components — use Langflow's File components"),
+    ("gzip", "builtins", "gzip.builtins is forbidden in components — use Langflow's File components"),
     ("bz2", "BZ2File", "bz2.BZ2File is forbidden in components — use Langflow's File components"),
+    ("bz2", "_builtin_open", "bz2._builtin_open is forbidden in components — use Langflow's File components"),
     ("lzma", "LZMAFile", "lzma.LZMAFile is forbidden in components — use Langflow's File components"),
+    ("lzma", "builtins", "lzma.builtins is forbidden in components — use Langflow's File components"),
 ]
 
 # Dangerous attribute calls: (module, method, violation_message)
@@ -517,6 +533,27 @@ DANGEROUS_ATTR_CALLS: list[tuple[str, str, str]] = [
         )
         for member in _NUMPY_FILE_IO_CALLS
     ],
+    ("numpy", "DataSource", "numpy.DataSource() is forbidden in components (filesystem I/O)"),
+    ("numpy.lib.npyio", "DataSource", "numpy.lib.npyio.DataSource() is forbidden in components (filesystem I/O)"),
+    (
+        "numpy.lib._npyio_impl",
+        "DataSource",
+        "numpy.lib._npyio_impl.DataSource() is forbidden in components (filesystem I/O)",
+    ),
+    (
+        "numpy.lib._datasource",
+        "DataSource",
+        "numpy.lib._datasource.DataSource() is forbidden in components (filesystem I/O)",
+    ),
+    ("numpy.lib.format", "open_memmap", "numpy.lib.format.open_memmap() is forbidden in components (filesystem I/O)"),
+    (
+        "numpy.lib._format_impl",
+        "open_memmap",
+        "numpy.lib._format_impl.open_memmap() is forbidden in components (filesystem I/O)",
+    ),
+    ("numpy.rec", "fromfile", "numpy.rec.fromfile() is forbidden in components (filesystem I/O)"),
+    ("numpy.core.records", "fromfile", "numpy.core.records.fromfile() is forbidden in components (filesystem I/O)"),
+    ("numpy._core.records", "fromfile", "numpy._core.records.fromfile() is forbidden in components (filesystem I/O)"),
     # Archive openers; in-memory compress()/decompress() helpers stay allowed.
     ("tarfile", "open", "tarfile.open() is forbidden in components — use Langflow's File components"),
     ("tarfile", "is_tarfile", "tarfile.is_tarfile() is forbidden in components — use Langflow's File components"),
@@ -532,6 +569,16 @@ DANGEROUS_ATTR_CALLS: list[tuple[str, str, str]] = [
         )
         for tool_name in _LANGCHAIN_COMMUNITY_DANGEROUS_TOOLS
     ],
+    (
+        "langchain_community.agent_toolkits",
+        "FileManagementToolkit",
+        "langchain_community.agent_toolkits.FileManagementToolkit() is forbidden in components",
+    ),
+    (
+        "langchain_community.agent_toolkits",
+        "load_tools",
+        "langchain_community.agent_toolkits.load_tools() is forbidden in components",
+    ),
     # These APIs evaluate strings outside the generated component's AST.
     *[
         (module, member, f"{module}.{member}() is forbidden in components (dynamic code execution)")
@@ -710,6 +757,8 @@ DANGEROUS_SUBMODULES: tuple[str, ...] = (
     "langchain_community.tools.python",
     "langchain_community.tools.file_management",
     "langchain_community.document_loaders",
+    "langchain_community.agent_toolkits.file_management",
+    "langchain_community.agent_toolkits.load_tools",
 )
 
 # Imports where only specific names are dangerous (module -> set of dangerous names)
@@ -771,11 +820,20 @@ RESTRICTED_IMPORT_NAMES: dict[str, set[str]] = {
         "full_load_all",
     },
     "pandas": {"read_pickle", *_PANDAS_FILE_IO_CALLS},
-    "numpy": set(_NUMPY_FILE_IO_CALLS),
-    "tarfile": {"open", "TarFile", "is_tarfile"},
-    "gzip": {"open", "GzipFile"},
-    "bz2": {"open", "BZ2File"},
-    "lzma": {"open", "LZMAFile"},
+    "numpy": {*_NUMPY_FILE_IO_CALLS, "DataSource"},
+    "numpy.lib.npyio": {"DataSource"},
+    "numpy.lib._npyio_impl": {"DataSource"},
+    "numpy.lib._datasource": {"DataSource"},
+    "numpy.lib.format": {"open_memmap"},
+    "numpy.lib._format_impl": {"open_memmap"},
+    "numpy.rec": {"fromfile"},
+    "numpy.core.records": {"fromfile"},
+    "numpy._core.records": {"fromfile"},
+    "langchain_community.agent_toolkits": {"FileManagementToolkit", "load_tools"},
+    "tarfile": {"open", "TarFile", "is_tarfile", "bltn_open", "shutil"},
+    "gzip": {"open", "GzipFile", "builtins"},
+    "bz2": {"open", "BZ2File", "_builtin_open"},
+    "lzma": {"open", "LZMAFile", "builtins"},
 }
 
 
@@ -2661,8 +2719,11 @@ class _SecurityChecker(ast.NodeVisitor):
         has_unpacked = any(isinstance(arg, ast.Starred) for arg in node.args) or any(
             kw.arg is None for kw in node.keywords
         )
-        has_positional_path = len(node.args) > 1 or (
-            len(node.args) == 1 and not (isinstance(node.args[0], ast.Constant) and node.args[0].value is None)
+        receiver_names = self._resolved_assignment_value(node.func.value)
+        is_unbound_pandas_call = bool(receiver_names) and receiver_names <= _PANDAS_SERIALIZER_CLASSES
+        dest_args = node.args[1:] if is_unbound_pandas_call else node.args
+        has_positional_path = len(dest_args) > 1 or (
+            len(dest_args) == 1 and not (isinstance(dest_args[0], ast.Constant) and dest_args[0].value is None)
         )
         has_path_kwarg = any(
             kw.arg in path_kwargs and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
