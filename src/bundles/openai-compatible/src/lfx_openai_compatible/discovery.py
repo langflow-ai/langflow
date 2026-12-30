@@ -33,6 +33,20 @@ def _models_url(base_url: str) -> str:
     return f"{base_url}/models" if base_url.endswith("/v1") else f"{base_url}/v1/models"
 
 
+def _models_payload(response: httpx.Response) -> object:
+    """Reject application-level errors before accepting credentials or publishing models."""
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        msg = "The OpenAI-compatible endpoint returned invalid JSON for the model list."
+        raise ValueError(msg) from exc
+    if isinstance(payload, dict) and payload.get("error") is not None:
+        # Error messages from a gateway can echo credentials or other request details.
+        msg = "The OpenAI-compatible endpoint returned an error. Check the base URL and API key."
+        raise ValueError(msg)
+    return payload
+
+
 def _parse_model_names(data: object) -> list[str]:
     """Parse model ids from an OpenAI-compatible ``{"data": [...]}`` or a plain list."""
     if isinstance(data, list):
@@ -67,7 +81,7 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
             headers["Authorization"] = f"Bearer {api_key}"
         response = ssrf_safe_httpx_get(models_url, headers=headers, timeout=_TIMEOUT_SECONDS, follow_redirects=False)
         response.raise_for_status()
-        model_names = _parse_model_names(response.json())
+        model_names = _parse_model_names(_models_payload(response))
         return [
             create_model_metadata(
                 provider=_PROVIDER,
@@ -115,6 +129,7 @@ def validate_openai_compatible_credentials(
             logger.error(msg)
             raise ValueError(msg)
         response.raise_for_status()
+        _models_payload(response)
     except httpx.ConnectError as e:
         msg = (
             f"Could not connect to the OpenAI-compatible endpoint at {base_url.rstrip('/')}. "
