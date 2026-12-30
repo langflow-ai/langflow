@@ -61,15 +61,16 @@ def _model(name: str, *, fail: bool = False) -> _Model:
 
 
 class _Policy(BaseModelProviderPolicyService):
-    """A policy that allows every provider and blocks the listed model keys."""
+    """A policy that allows everything but the listed providers and model keys."""
 
     def __init__(self):
         super().__init__()
         self.blocked: set[str] = set()
+        self.blocked_providers: set[str] = set()
 
     def get_allowed_provider_ids(self, *, context, candidate_provider_ids, purpose):
         _ = context, purpose
-        return candidate_provider_ids
+        return frozenset(candidate_provider_ids) - self.blocked_providers
 
     def get_blocked_model_keys(self, *, context, purpose):
         _ = context, purpose
@@ -78,6 +79,10 @@ class _Policy(BaseModelProviderPolicyService):
     def block(self, provider: str, model_type: str, name: str) -> None:
         self.blocked.add(f"{resolve_provider_id(provider)}::{model_type}::{name}")
         # A real policy change drops cached snapshots too.
+        self.invalidate()
+
+    def block_provider(self, provider: str) -> None:
+        self.blocked_providers.add(resolve_provider_id(provider))
         self.invalidate()
 
 
@@ -160,13 +165,14 @@ def _selector(
     return selector
 
 
-def _node(node_id, model=None, *, component=None, display_name="Language Model", built=True):
+def _node(node_id, model=None, *, component=None, display_name="Language Model", built=True, params=None):
     return SimpleNamespace(
         id=node_id,
         built=built,
         display_name=display_name,
         custom_component=component,
         results={"model_output": model} if built else {},
+        params=params or {},
     )
 
 
@@ -636,6 +642,22 @@ class TestHardFailuresIgnoreTheFallback:
         assert _evidence(selector)["reason"] == "permission_denied"
         assert _evidence(selector)["error"]["stage"] == "judgment"
 
+    @pytest.mark.parametrize("candidates", [2, 1])
+    async def test_policy_blocked_decision_provider(self, monkeypatch, policy, candidates):
+        """The run stops even with one candidate, which needs no decision, because the settings aren't allowed."""
+        policy.block_provider("TypeSafe")
+        judge = _Judge(monkeypatch, (0.9, 0.1))
+        models = [_model("a"), _model("b")][:candidates]
+        selector = _selector(models, action="Use fallback model", fallback=models[0])
+        with pytest.raises(ModelProviderPolicyError, match="TypeSafe is blocked by the current model provider policy"):
+            await selector.route_to_model()
+        assert judge.calls == 0
+        assert _ran(*models) == [0] * candidates
+        evidence = _evidence(selector)
+        assert evidence["reason"] == "permission_denied"
+        assert evidence["error"]["stage"] == "judgment"
+        assert [candidate["status"] for candidate in evidence["candidates"]] == ["eligible"] * candidates
+
     async def test_missing_key(self, monkeypatch):
         monkeypatch.delenv("TYPESAFE_API_KEY")
         monkeypatch.delenv("LANGFLOW_TYPESAFE_API_KEY", raising=False)
@@ -734,6 +756,31 @@ class TestEligibility:
             "status": "unavailable",
             "status_reason": status_reason,
         }
+
+    @pytest.mark.parametrize(
+        ("component", "params", "expected"),
+        [
+            (
+                LanguageModelComponent(_id="Model-3"),
+                {"model": [{"provider": "Ollama", "name": "llama3"}]},
+                ("llama3", "ollama", "llama3"),
+            ),
+            (_LegacyCohereModel(_id="Model-3"), {"model_name": "command-a"}, ("command-a", "cohere", "command-a")),
+        ],
+        ids=["language_model", "legacy_provider"],
+    )
+    async def test_an_unavailable_model_keeps_its_provider_and_name(self, monkeypatch, component, params, expected):
+        """A node that never ran still holds its settings, but its component was never given them."""
+        _Judge(monkeypatch, (0.9, 0.1))
+        nodes = [
+            _node("Model-1", _model("a")),
+            _node("Model-2", _model("b")),
+            _node("Model-3", component=component, built=False, params=params),
+        ]
+        selector = _wire(_selector([]), nodes, excluded={"Model-3"})
+        await selector.route_to_model()
+        unavailable = _evidence(selector)["candidates"][2]
+        assert (unavailable["label"], unavailable["provider"], unavailable["model"]) == expected
 
     async def test_a_policy_blocked_candidate_stops_before_the_judge(self, monkeypatch, policy):
         policy.block("OpenAI", "llm", "gpt-4o-mini")
@@ -1010,9 +1057,20 @@ class TestBuildConfig:
         assert template["judge_llm"]["show"] is False
         assert template["judge_llm"]["required"] is False
 
-    @pytest.mark.parametrize(("mode", "expected"), [("Decision Model", ("typesafe",)), ("Language Model", ())])
-    def test_provider_policy_only_checks_the_active_judge(self, mode, expected):
+    @pytest.mark.parametrize(
+        ("mode", "frozen", "expected"),
+        [
+            # A frozen selector can answer from cache without selecting, so the check stays before the build.
+            ("Decision Model", True, ("typesafe",)),
+            # Otherwise the selection makes the check, so the evidence can record a block.
+            ("Decision Model", False, ()),
+            ("Language Model", True, ()),
+            ("Language Model", False, ()),
+        ],
+    )
+    def test_provider_policy_only_checks_the_active_judge(self, mode, frozen, expected):
         selector = LLMSelectorComponent()
+        selector._vertex = SimpleNamespace(frozen=frozen)
         parameters = {"judge_mode": mode, "decision_model": TYPESAFE}
         assert selector._selected_model_provider_policy_ids(parameters) == expected
         assert "decision_model" in parameters

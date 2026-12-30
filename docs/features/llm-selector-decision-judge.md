@@ -23,6 +23,8 @@ In Decision Model mode, **Judge LLM** and **Fallback to First Model** are hidden
 
 The component's provider policy gate drops `decision_model` in Language Model mode. A decision model saved before the builder switched back never blocks a Language Model run.
 
+In Decision Model mode, the gate drops `decision_model` too, and the selection checks the decision provider itself. The gate runs before the component starts, so a block there would leave no evidence. A frozen selector keeps the gate, because it can answer from cache without selecting. A block on a frozen selector stops the run without evidence.
+
 ## Candidate identity
 
 Each model connected to **Language Models** is a candidate. A candidate's ID is the ID of the node that built it, for example `LanguageModelComponent-a1B2c`. When one node connects two or more outputs to **Language Models**, each output is its own candidate, with the ID `<node ID>:<output name>`, for example `DualModel-x1Y2z:fast_model`. The ID stays the same across runs, edge reordering, and export. It changes only when that node or its connections are replaced.
@@ -42,14 +44,15 @@ A candidate's policy identity is its provider and model names. The selector read
 The selector checks candidates in this order, before any decision call. The decision model never sees an ineligible candidate.
 
 1. **Not a language model.** A value with no `invoke` or `ainvoke` method stops the run with `DecisionConfigurationError`. The message names the node.
-2. **Unavailable.** A node that feeds **Language Models** but didn't run is recorded with the status `unavailable` and the reason `excluded`, when a router excluded it, or `not_built`. It is left out of the request. An excluded node can still hold a model from an earlier run, such as an earlier loop pass, and the list input passes that model on. The selector drops that model and records the node once, as `unavailable` with the reason `excluded`.
-3. **Blocked by model policy.** One `USE` policy snapshot covers every candidate's provider, and each model name is checked with `require_model(..., model_type="llm")`. A block stops the run, even when a fallback is set, before any billed call. The candidate's status is `blocked`.
+2. **Unavailable.** A node that feeds **Language Models** but didn't run is recorded with the status `unavailable` and the reason `excluded`, when a router excluded it, or `not_built`. Its provider and model come from the node's settings. It is left out of the request. The selector runs as long as another connected model runs, even when the router reaches it only through the excluded node. See `skipped-branch-list-inputs.md`. An excluded node can still hold a model from an earlier run, such as an earlier loop pass, and the list input passes that model on. The selector drops that model and records the node once, as `unavailable` with the reason `excluded`.
+3. **Blocked by model policy.** One `USE` policy snapshot covers every candidate's provider, and each model name is checked with `require_model(..., model_type="llm")`. A block stops the run, even when a fallback is set, before any billed call. The candidate's status is `blocked`. In a flow, a model node checks the policy itself before it runs. A model that is already blocked stops the run on its own node, before the selector starts, and there is no selector evidence. The selector records `blocked` only for a policy that changes during the run, or for a node that doesn't check it.
 4. **Duplicates.** The same node output connected twice is one candidate.
 
 Then:
 
 - With no eligible candidate, the run stops with `DecisionConfigurationError`.
 - When the action is "Use fallback model", the fallback must be connected, must be a candidate, and must be eligible. Otherwise the run stops with `DecisionConfigurationError` that names the fix, before any decision call.
+- When policy blocks the decision model's provider, the run stops with `permission_denied` at the stage `judgment`, before any decision call. This applies even when one candidate is left.
 - With exactly one eligible candidate, the selector uses it without a decision call. The reason is `only_eligible_candidate` and the selection source is `only_candidate`.
 
 ## Judgment
@@ -198,7 +201,7 @@ The inspection view already recognizes this evidence, because it has `kind`, `op
 ## Tests
 
 - `src/backend/tests/unit/components/llm_operations/test_llm_selector_decision.py` runs the real decision runtime and TypeSafe and OpenRouter adapters, with only the HTTP transport replaced. It covers acceptance, OpenRouter spec descriptions, identity, labels, uncertainty, invalid answers, evaluator failures, refusals, hard failures, eligibility, legacy provider nodes, fallback checks, generation failures, the policy check at generation, the info outputs, Language Model mode, and the build config. It also runs the shared `ComponentTestBaseWithoutClient` checks in Language Model mode.
-- `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node, and with a node that connects two model outputs. It checks the candidate IDs, the unavailable entry, edge order, and that only the chosen model and its tracing callbacks run.
+- `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs the real graph engine with an If-Else that excludes one model node, and with a node that connects two model outputs. It checks the candidate IDs, the unavailable entry, edge order, a blocked decision provider, and that only the chosen model and its tracing callbacks run.
 - `src/lfx/tests/unit/components/test_langchain_callback_forwarding.py` keeps covering Language Model mode, unchanged.
 
 ## Unverified

@@ -132,23 +132,30 @@ def _add_usage(*usages: Usage | None) -> Usage | None:
     )
 
 
-def _policy_identity(component: Any, model: Any) -> tuple[str | None, tuple[str, ...]]:
-    """The provider and model names a candidate's node runs, read from its settings, never its secrets."""
+def _policy_identity(
+    component: Any, model: Any, settings: Mapping[str, Any] | None = None
+) -> tuple[str | None, tuple[str, ...]]:
+    """The provider and model names a candidate's node runs, read from its settings, never its secrets.
+
+    A node that never ran hasn't given its component any settings, so pass the node's own as ``settings``.
+    """
+
+    def setting(name: str) -> Any:
+        return settings[name] if settings is not None and name in settings else getattr(component, name, None)
+
     names: list[str] = []
     provider: str | None = None
     standalone = getattr(component, "_model_provider_policy_id", None)
     standalone_id = standalone() if callable(standalone) else None
     if standalone_id:
         provider = standalone_id
-        names.extend(component._standalone_model_policy_selection()[0])  # noqa: SLF001
+        names.extend(component._standalone_model_policy_selection(settings)[0])  # noqa: SLF001
     elif isinstance((getattr(component, "_inputs", None) or {}).get("model"), ModelInput):
-        selection = getattr(component, "model", None)
-        providers = raw_model_provider_names(
-            ["model"], {"model": selection, "provider": getattr(component, "provider", None)}
-        )
+        selection = setting("model")
+        providers = raw_model_provider_names(["model"], {"model": selection, "provider": setting("provider")})
         if providers:
             provider = providers[0]
-            override = getattr(component, "model_name", None)
+            override = setting("model_name")
             first = selection[0] if isinstance(selection, list) and selection else selection
             name = override if isinstance(override, str) and override.strip() else None
             if name is None and isinstance(first, Mapping):
@@ -368,8 +375,10 @@ class LLMSelectorComponent(Component):
 
     def _selected_model_provider_policy_ids(self, parameters: Mapping[str, Any] | None = None) -> tuple[str, ...]:
         effective = dict(parameters if parameters is not None else self._parameters)
-        # A Decision Model saved before switching back must never gate a Language Model run.
-        if not self._is_decision_mode(effective.get("judge_mode")):
+        # A Decision Model saved before switching back must never gate a Language Model run. In Decision Model mode
+        # the selection checks the decision provider itself, before any request, so the evidence records a block.
+        # A frozen selector can answer from cache without selecting, so its check stays before the build.
+        if not self._is_decision_mode(effective.get("judge_mode")) or not getattr(self._vertex, "frozen", True):
             effective.pop("decision_model", None)
         return super()._selected_model_provider_policy_ids(effective)
 
@@ -980,6 +989,7 @@ Return ONLY the index number:"""
             options=[{"id": c.id, "label": c.label, "description": ""} for c in eligible],
             route_thresholds=dict.fromkeys((c.id for c in eligible), threshold),
         )
+        await self._require_decision_provider()
         if len(eligible) == 1:
             only = eligible[0]
             evidence.update(
@@ -1165,7 +1175,9 @@ Return ONLY the index number:"""
             if candidate_id in seen:
                 continue
             seen.add(candidate_id)
-            provider, names = _policy_identity(getattr(source, "custom_component", None), None)
+            provider, names = _policy_identity(
+                getattr(source, "custom_component", None), None, getattr(source, "params", None)
+            )
             source_name = getattr(source, "display_name", None)
             candidates.append(
                 _Candidate(
@@ -1209,6 +1221,21 @@ Return ONLY the index number:"""
                 first_error = first_error or exc
         if first_error is not None:
             raise first_error
+
+    async def _require_decision_provider(self) -> None:
+        """Stop when policy blocks the decision model's provider, even when one candidate needs no decision."""
+        from lfx.services.model_provider_policy import ModelProviderPolicyPurpose, aresolve_model_provider_policy
+
+        providers = raw_model_provider_names(["decision_model"], {"decision_model": self.decision_model})
+        if not providers:
+            return
+        snapshot = await aresolve_model_provider_policy(
+            user_id=self.user_id, providers=list(providers), purpose=ModelProviderPolicyPurpose.USE
+        )
+        self._selection_stage = "judgment"
+        for provider in providers:
+            snapshot.require(provider)
+        self._selection_stage = "eligibility"
 
     def _fallback_candidate(self, candidates: list[_Candidate], action: str) -> _Candidate | None:
         """The builder's fallback, checked before any judge call: connected, a candidate, and able to run."""

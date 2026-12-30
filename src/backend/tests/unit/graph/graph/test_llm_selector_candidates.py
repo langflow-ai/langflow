@@ -16,10 +16,12 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from lfx.base.models.decisions import providers
 from lfx.components.flow_controls.conditional_router import ConditionalRouterComponent
 from lfx.components.llm_operations.llm_selector import LLMSelectorComponent
+from lfx.components.models_and_agents.language_model import LanguageModelComponent
 from lfx.custom.custom_component.component import Component
 from lfx.field_typing import LanguageModel
 from lfx.graph.graph.base import Graph
 from lfx.io import MessageTextInput, Output, StrInput
+from lfx.services.model_provider_policy import BaseModelProviderPolicyService
 from pydantic import Field
 
 
@@ -124,6 +126,85 @@ async def test_candidates_are_named_by_their_nodes_and_an_excluded_model_is_neve
     ]
     assert evidence["generation"]["status"] == "success"
     assert evidence["generation"]["candidate_id"] == "FakeModel-claude"
+
+
+@pytest.mark.parametrize("judge_mode", ["Decision Model", "Language Model"])
+async def test_the_selector_runs_when_only_one_model_is_on_the_branch_not_taken(monkeypatch, judge, judge_mode):
+    """The If-Else reaches the selector only through the model it skipped, and the other models still feed it."""
+    monkeypatch.setattr(LLMSelectorComponent, "get_langchain_callbacks", lambda _self: [])
+    router = ConditionalRouterComponent(_id="router")
+    router.set(input_text="go", match_text="stop", operator="equals")
+    gpt = FakeModelComponent(_id="FakeModel-gpt").set(model_label="gpt-4o-mini")
+    claude = FakeModelComponent(_id="FakeModel-claude").set(model_label="claude-sonnet-4")
+    llama = LanguageModelComponent(_id="LanguageModelComponent-llama")
+    llama.set(model=[{"provider": "Ollama", "name": "llama3"}])
+    selector = LLMSelectorComponent(_id="selector")
+    settings = {"judge_mode": judge_mode, "input_value": "Summarize the contract.", "use_openrouter_specs": False}
+    if judge_mode == "Decision Model":
+        settings["decision_model"] = [{"provider": "TypeSafe", "name": "jev-latest"}]
+    else:
+        settings["judge_llm"] = _Model(responses=["1"])
+    selector.set(**settings)
+
+    graph = Graph()
+    for component in (router, gpt, claude, llama, selector):
+        graph.add_component(component, component._id)
+    graph.add_component_edge("router", ("true_result", "input_value"), "LanguageModelComponent-llama")
+    for model_node in ("FakeModel-gpt", "FakeModel-claude", "LanguageModelComponent-llama"):
+        graph.add_component_edge(model_node, ("model_output", "models"), "selector")
+    graph.prepare()
+    yielded = [result.vertex.id async for result in graph.async_start() if hasattr(result, "vertex")]
+
+    assert "selector" in yielded
+    assert "LanguageModelComponent-llama" not in yielded
+    assert (len(gpt.built_model.calls), len(claude.built_model.calls)) == (0, 1)
+    if judge_mode == "Decision Model":
+        assert list(judge[0]["questions"]["decision"]["criteria"]) == ["FakeModel-gpt", "FakeModel-claude"]
+        assert selector._decision_evidence["candidates"][2] == {
+            "id": "LanguageModelComponent-llama",
+            "label": "llama3",
+            "provider": "ollama",
+            "model": "llama3",
+            "status": "unavailable",
+            "status_reason": "excluded",
+        }
+
+
+async def test_a_blocked_decision_provider_is_recorded_as_evidence(monkeypatch, judge):
+    """The engine checks provider policy before a component starts, so the selector has to make this check itself."""
+
+    class _BlocksTypeSafe(BaseModelProviderPolicyService):
+        def get_allowed_provider_ids(self, *, context, candidate_provider_ids, purpose):
+            _ = context, purpose
+            return frozenset(candidate_provider_ids) - {"typesafe"}
+
+    service = _BlocksTypeSafe()
+    monkeypatch.setattr("lfx.services.deps.get_model_provider_policy_service", lambda: service)
+    gpt = FakeModelComponent(_id="FakeModel-gpt").set(model_label="gpt-4o-mini")
+    claude = FakeModelComponent(_id="FakeModel-claude").set(model_label="claude-sonnet-4")
+    selector = LLMSelectorComponent(_id="selector")
+    selector.set(
+        judge_mode="Decision Model",
+        input_value="Summarize the attached contract.",
+        decision_model=[{"provider": "TypeSafe", "name": "jev-latest"}],
+        use_openrouter_specs=False,
+    )
+    graph = Graph()
+    for component in (gpt, claude, selector):
+        graph.add_component(component, component._id)
+    for model_node in ("FakeModel-gpt", "FakeModel-claude"):
+        graph.add_component_edge(model_node, ("model_output", "models"), "selector")
+    graph.prepare()
+
+    with pytest.raises(Exception, match="TypeSafe is blocked by the current model provider policy"):
+        _ = [result async for result in graph.async_start()]
+
+    assert judge == []
+    assert (len(gpt.built_model.calls), len(claude.built_model.calls)) == (0, 0)
+    evidence = selector._decision_evidence
+    assert evidence["reason"] == "permission_denied"
+    assert evidence["error"]["stage"] == "judgment"
+    assert [candidate["status"] for candidate in evidence["candidates"]] == ["eligible", "eligible"]
 
 
 async def test_edge_order_does_not_change_the_selected_node(monkeypatch, judge):
