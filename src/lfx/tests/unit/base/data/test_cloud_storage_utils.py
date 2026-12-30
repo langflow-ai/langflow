@@ -1,9 +1,17 @@
 """Tests for base/data/cloud_storage_utils.py - Google service account key parsing."""
 
 import json
+from unittest.mock import MagicMock, patch
 
 import pytest
-from lfx.base.data.cloud_storage_utils import parse_google_service_account_key
+from lfx.base.data.cloud_storage_utils import (
+    _create_ssrf_guarded_http,
+    build_google_api_service,
+    create_google_drive_service,
+    parse_google_service_account_key,
+    validate_google_service_account_info,
+)
+from lfx.utils.ssrf_protection import SSRFProtectionError
 from pydantic import SecretStr
 
 CREDENTIALS = {"type": "service_account", "project_id": "test-project"}
@@ -99,3 +107,157 @@ class TestParseGoogleServiceAccountKey:
         assert "line 1 column" in message
         # The inner error carries only a position, never the document itself.
         assert "service_account" not in message
+
+
+class TestGoogleServiceAccountSSRFProtection:
+    """Ensure service account endpoints and HTTP transports enforce connector SSRF policy."""
+
+    @pytest.mark.parametrize(
+        "token_uri",
+        [
+            "https://172.21.0.2/token",
+            "https://127.0.0.1/token",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://attacker.example/token",
+            "http://oauth2.googleapis.com/token",
+            "https://user:pass@oauth2.googleapis.com/token",  # pragma: allowlist secret
+            "https://@oauth2.googleapis.com/token",
+            "https:///token",
+            "https://oauth2.googleapis.com:notaport/token",
+            "",
+        ],
+    )
+    def test_rejects_disallowed_or_malformed_token_uri(self, token_uri, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+
+        with pytest.raises(SSRFProtectionError):
+            validate_google_service_account_info({**CREDENTIALS, "token_uri": token_uri})
+
+    @pytest.mark.parametrize(
+        "universe_domain",
+        ["attacker.example", "172.21.0.2", "googleapis.com/evil", ""],
+    )
+    def test_rejects_disallowed_universe_domain(self, universe_domain, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+
+        with (
+            patch("lfx.base.data.cloud_storage_utils.validate_connector_url_for_ssrf"),
+            pytest.raises(SSRFProtectionError),
+        ):
+            validate_google_service_account_info(
+                {
+                    **CREDENTIALS,
+                    "token_uri": "https://oauth2.googleapis.com/token",
+                    "universe_domain": universe_domain,
+                }
+            )
+
+    @pytest.mark.parametrize(
+        "token_uri",
+        [
+            "https://oauth2.googleapis.com/token",
+            "https://accounts.google.com/o/oauth2/token",
+            "https://www.googleapis.com/oauth2/v4/token",
+        ],
+    )
+    def test_allows_official_google_token_uri(self, token_uri, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+
+        with patch("lfx.base.data.cloud_storage_utils.validate_connector_url_for_ssrf") as mock_validate:
+            validate_google_service_account_info(
+                {**CREDENTIALS, "token_uri": token_uri, "universe_domain": "googleapis.com"}
+            )
+
+        mock_validate.assert_called_once_with(token_uri)
+
+    def test_create_google_drive_service_blocks_private_token_uri_before_building_credentials(self, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+        key = json.dumps(
+            {**CREDENTIALS, "client_email": "sa@test.iam.gserviceaccount.com", "token_uri": "https://172.21.0.2/token"}
+        )
+
+        with (
+            patch("google.oauth2.service_account.Credentials.from_service_account_info") as mock_from_info,
+            pytest.raises(SSRFProtectionError),
+        ):
+            create_google_drive_service(key, scopes=["https://www.googleapis.com/auth/drive.readonly"])
+
+        mock_from_info.assert_not_called()
+
+    def test_guarded_http_disables_redirects_and_validates_target_uri(self, monkeypatch):
+        import httplib2
+
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+        http = _create_ssrf_guarded_http()
+        assert http.follow_redirects is False
+        assert http.follow_all_redirects is False
+
+        # Flip flags after construction to confirm request() still enforces zero redirects.
+        http.follow_redirects = True
+        http.follow_all_redirects = True
+
+        redirect_response = httplib2.Response({"status": "303", "location": "http://172.21.0.2/secret"})
+        with (
+            patch("lfx.base.data.cloud_storage_utils.validate_connector_url_for_ssrf") as mock_validate,
+            patch.object(httplib2.Http, "request", return_value=(redirect_response, b"")) as mock_super_request,
+        ):
+            resp, _content = http.request("https://oauth2.googleapis.com/token", method="POST", redirections=5)
+
+        mock_validate.assert_called_once_with("https://oauth2.googleapis.com/token")
+        assert http.follow_redirects is False
+        assert http.follow_all_redirects is False
+        assert mock_super_request.call_args.kwargs["redirections"] == 0
+        assert resp.status == 303
+
+        with (
+            patch.object(httplib2.Http, "request") as mock_super_request,
+            pytest.raises(SSRFProtectionError),
+        ):
+            http.request("http://172.21.0.2/secret", method="GET")
+
+        mock_super_request.assert_not_called()
+
+    def test_guarded_http_does_not_follow_303_redirect_in_httplib2(self, monkeypatch):
+        import httplib2
+
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+        http = _create_ssrf_guarded_http()
+        fake_conn = MagicMock()
+        redirect_response = httplib2.Response({"status": "303", "location": "http://172.21.0.2/secret"})
+
+        with (
+            patch("lfx.base.data.cloud_storage_utils.validate_connector_url_for_ssrf") as mock_validate,
+            patch.object(http, "_conn_request", return_value=(redirect_response, b"redirect")) as mock_conn_request,
+        ):
+            http.connections["https:oauth2.googleapis.com"] = fake_conn
+            resp, content = http.request("https://oauth2.googleapis.com/token", method="POST", redirections=5)
+
+        assert mock_validate.call_count == 1
+        assert mock_conn_request.call_count == 1
+        assert resp.status == 303
+        assert content == b"redirect"
+
+    def test_build_google_api_service_uses_authorized_guarded_http(self):
+        creds = MagicMock()
+        sentinel_service = object()
+
+        with (
+            patch("google_auth_httplib2.AuthorizedHttp") as mock_auth_http,
+            patch("googleapiclient.discovery.build", return_value=sentinel_service) as mock_build,
+        ):
+            result = build_google_api_service("slides", "v1", creds)
+
+        assert result is sentinel_service
+        auth_args, auth_kwargs = mock_auth_http.call_args
+        assert auth_args == (creds,)
+        guarded_http = auth_kwargs["http"]
+        assert guarded_http.follow_redirects is False
+        assert guarded_http.follow_all_redirects is False
+        mock_build.assert_called_once_with("slides", "v1", http=mock_auth_http.return_value)
+        assert "credentials" not in mock_build.call_args.kwargs

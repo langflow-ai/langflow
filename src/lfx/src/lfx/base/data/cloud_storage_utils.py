@@ -8,8 +8,25 @@ from __future__ import annotations
 
 import json
 from typing import Any
+from urllib.parse import urlparse
 
 from lfx.utils.secrets import secret_value_to_str
+from lfx.utils.ssrf_protection import (
+    SSRFProtectionError,
+    is_connector_ssrf_validation_enabled,
+    is_host_allowed,
+    is_ssrf_protection_enabled,
+    validate_connector_url_for_ssrf,
+)
+
+_ALLOWED_GOOGLE_TOKEN_HOSTS = frozenset(
+    {
+        "oauth2.googleapis.com",
+        "accounts.google.com",
+        "www.googleapis.com",
+    }
+)
+_DEFAULT_GOOGLE_UNIVERSE_DOMAIN = "googleapis.com"
 
 
 def validate_aws_credentials(component: Any) -> None:
@@ -130,6 +147,113 @@ def parse_google_service_account_key(service_account_key: Any) -> dict:
     raise ValueError(msg)
 
 
+def validate_google_service_account_info(credentials_dict: dict[str, Any]) -> None:
+    """Validate service account endpoints before constructing Google credentials.
+
+    Prevents attacker-supplied ``token_uri`` or ``universe_domain`` values from steering
+    OAuth token exchanges or Google API calls to arbitrary or internal hosts.
+    """
+    if not is_connector_ssrf_validation_enabled() or not is_ssrf_protection_enabled():
+        return
+
+    if "token_uri" in credentials_dict:
+        token_uri = credentials_dict["token_uri"]
+        if not isinstance(token_uri, str) or not token_uri or any(char.isspace() for char in token_uri):
+            msg = "Service account token_uri must be a non-empty https URL."
+            raise SSRFProtectionError(msg)
+
+        parsed = urlparse(token_uri)
+        try:
+            _ = parsed.port
+        except ValueError as e:
+            msg = "Service account token_uri contains an invalid port."
+            raise SSRFProtectionError(msg) from e
+
+        if parsed.scheme.lower() != "https" or not parsed.hostname:
+            msg = "Service account token_uri must be an https URL with a valid hostname."
+            raise SSRFProtectionError(msg)
+
+        if "@" in parsed.netloc or parsed.username is not None or parsed.password is not None:
+            msg = "Service account token_uri must not contain userinfo."
+            raise SSRFProtectionError(msg)
+
+        hostname = parsed.hostname.lower()
+        if hostname not in _ALLOWED_GOOGLE_TOKEN_HOSTS and not is_host_allowed(hostname):
+            msg = (
+                f"Service account token_uri host '{hostname}' is not permitted. "
+                "Use an official Google OAuth host or add it to LANGFLOW_SSRF_ALLOWED_HOSTS."
+            )
+            raise SSRFProtectionError(msg)
+
+        validate_connector_url_for_ssrf(token_uri)
+
+    universe_domain = credentials_dict.get("universe_domain")
+    if universe_domain is not None:
+        if (
+            not isinstance(universe_domain, str)
+            or not universe_domain
+            or any(char.isspace() or char in "/?#@\\:" for char in universe_domain)
+        ):
+            msg = "Service account universe_domain must be a valid hostname."
+            raise SSRFProtectionError(msg)
+        domain = universe_domain.lower()
+        if domain != _DEFAULT_GOOGLE_UNIVERSE_DOMAIN and not is_host_allowed(domain):
+            msg = (
+                f"Service account universe_domain '{domain}' is not permitted. "
+                "Use 'googleapis.com' or add it to LANGFLOW_SSRF_ALLOWED_HOSTS."
+            )
+            raise SSRFProtectionError(msg)
+
+
+def _create_ssrf_guarded_http() -> Any:
+    """Create an ``httplib2.Http`` transport that validates every URI and never follows redirects."""
+    import httplib2
+
+    class _SSRFGuardedHttp(httplib2.Http):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            self.follow_redirects = False
+            self.follow_all_redirects = False
+
+        def request(
+            self,
+            uri: str,
+            method: str = "GET",
+            body: Any = None,
+            headers: Any = None,
+            redirections: int = 0,  # noqa: ARG002 - redirects are always disabled
+            connection_type: Any = None,
+        ) -> Any:
+            self.follow_redirects = False
+            self.follow_all_redirects = False
+            validate_connector_url_for_ssrf(uri)
+            return super().request(
+                uri,
+                method=method,
+                body=body,
+                headers=headers,
+                redirections=0,
+                connection_type=connection_type,
+            )
+
+    return _SSRFGuardedHttp()
+
+
+def build_google_api_service(service_name: str, version: str, credentials: Any) -> Any:
+    """Build a Google API client whose requests and token refreshes enforce SSRF checks."""
+    try:
+        import google_auth_httplib2
+        from googleapiclient.discovery import build
+    except ImportError as e:
+        msg = "Google API client libraries are not installed. Please install them."
+        raise ImportError(msg) from e
+
+    # Pass only http= (googleapiclient rejects passing both credentials= and http=).
+    # AuthorizedHttp backs credentials.refresh with the same guarded httplib2 transport.
+    authorized_http = google_auth_httplib2.AuthorizedHttp(credentials, http=_create_ssrf_guarded_http())
+    return build(service_name, version, http=authorized_http)
+
+
 def create_google_drive_service(service_account_key: str, scopes: list[str], *, return_credentials: bool = False):
     """Create and return a configured Google Drive API service.
 
@@ -143,19 +267,19 @@ def create_google_drive_service(service_account_key: str, scopes: list[str], *, 
 
     Raises:
         ImportError: If Google API client libraries are not installed
-        ValueError: If credentials cannot be parsed
+        ValueError: If credentials cannot be parsed or fail validation
     """
     try:
         from google.oauth2 import service_account
-        from googleapiclient.discovery import build
     except ImportError as e:
         msg = "Google API client libraries are not installed. Please install them."
         raise ImportError(msg) from e
 
     credentials_dict = parse_google_service_account_key(service_account_key)
+    validate_google_service_account_info(credentials_dict)
 
     credentials = service_account.Credentials.from_service_account_info(credentials_dict, scopes=scopes)
-    service = build("drive", "v3", credentials=credentials)
+    service = build_google_api_service("drive", "v3", credentials)
 
     if return_credentials:
         return service, credentials
