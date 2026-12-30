@@ -136,7 +136,10 @@ def update_template(template, g_nodes) -> None:
 
             # The group's UI field can use a different type, but it must not
             # downgrade an executable child field before tweak validation.
-            child_template[field] = {**value, "type": "code"} if child_field.get("type") == "code" else value
+            child_template[field] = {**value, "type": "code"} if child_field.get("type") == "code" else {**value}
+            if "proxy" in child_field:
+                # A nested group keeps its own link, so its flattening forwards this value to its child.
+                child_template[field]["proxy"] = child_field["proxy"]
             child_template[field]["show"] = show
             child_template[field]["advanced"] = advanced
             child_template[field]["display_name"] = display_name

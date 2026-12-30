@@ -1226,14 +1226,18 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
         silent,
         onUserMessage,
       };
-      const canSuspend = get().nodes.some((node) => {
-        if (node.data?.type === "HumanInput") return true;
-        const rows = node.data?.node?.template?.tools_metadata?.value;
-        return (
-          Array.isArray(rows) &&
-          rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
-        );
-      });
+      // Grouped tools run with their groups' values, as the backend flattens them.
+      const canSuspend = Array.from(walkFlowNodes(get().nodes)).some(
+        (context) => {
+          const node = nodeWithGroupValues(context);
+          if (node.data?.type === "HumanInput") return true;
+          const rows = node.data?.node?.template?.tools_metadata?.value;
+          return (
+            Array.isArray(rows) &&
+            rows.some((row) => (row?.approval_actions?.length ?? 0) > 0)
+          );
+        },
+      );
       if (!canSuspend) {
         await runFlowAGUI(runArgs);
       } else if (!get().playgroundPage) {

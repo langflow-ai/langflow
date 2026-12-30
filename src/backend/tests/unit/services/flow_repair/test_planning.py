@@ -95,24 +95,44 @@ def test_grouped_repair_preserves_the_effective_value_and_source_mode(depth, sou
     assert saved == before
 
 
+def leaf_runtime_text(flow):
+    return process_flow(copy.deepcopy(flow))["nodes"][0]["data"]["node"]["template"]["text"]
+
+
 @pytest.mark.parametrize(
     ("key", "stale_value"),
     [("value", "stale child value"), ("load_from_db", False), ("file_path", ["owner/previous.txt"])],
 )
-def test_nested_repair_refuses_changes_to_consumed_runtime_inputs(key, stale_value):
+def test_nested_repair_keeps_the_outer_value_over_stale_inner_inputs(key, stale_value):
     saved = grouped_graph(2, child_matches_group=True, load_from_db=True, file_path=["owner/saved.txt"])
     inner = saved["nodes"][0]["data"]["node"]["flow"]["data"]["nodes"][0]
     child = inner["data"]["node"]["flow"]["data"]["nodes"][0]
     child["data"]["node"]["template"]["text"][key] = stale_value
+    exposed = saved["nodes"][0]["data"]["node"]["template"]["exposed_1"]
+    before = copy.deepcopy(saved)
+    # The outer group's value reaches the child at run time, so the stale child copy is never consumed.
+    assert leaf_runtime_text(saved)[key] == exposed[key] != stale_value
+
+    plan = plan_flow_repair(saved, registry())
+
+    assert plan.updated_nodes == 1
+    assert plan.reason_codes == []
+    assert leaf_runtime_text(plan.data)[key] == exposed[key]
+    assert saved == before
+
+
+@pytest.mark.parametrize("depth", [1, 2])
+@pytest.mark.parametrize("key", ["value", "load_from_db", "file_path"])
+def test_nested_repair_refuses_changes_to_consumed_runtime_inputs(depth, key):
+    saved = grouped_graph(depth, child_matches_group=True, load_from_db=True, file_path=["owner/saved.txt"])
+    # The outer field replaces the child's whole field at run time, so a key it lacks is unset.
+    saved["nodes"][0]["data"]["node"]["template"][f"exposed_{depth - 1}"].pop(key)
     before = copy.deepcopy(saved)
     target = registry()
     candidate, count = apply_safe_upgrades(saved, target, check_flow_compatibility(saved, target), return_count=True)
     assert count == 1
-    # The current runtime replaces an inner proxy when flattening this nested
-    # group, so the consumed child state differs from the exposed selection.
-    old_runtime = process_flow(copy.deepcopy(saved))["nodes"][0]["data"]["node"]["template"]["text"]
-    new_runtime = process_flow(copy.deepcopy(candidate))["nodes"][0]["data"]["node"]["template"]["text"]
-    assert old_runtime[key] != new_runtime[key]
+    assert key not in leaf_runtime_text(saved)
+    assert leaf_runtime_text(candidate)[key]
 
     plan = plan_flow_repair(saved, target)
 
@@ -218,8 +238,11 @@ def test_nested_repair_preserves_skipped_custom_runtime_code(outer_source):
     assert count == 1
     old_runtime = {item["id"]: item for item in process_flow(copy.deepcopy(saved))["nodes"]}
     new_runtime = {item["id"]: item for item in process_flow(copy.deepcopy(candidate))["nodes"]}
-    assert old_runtime["Custom-1"]["data"]["node"]["template"]["code"]["value"] == "old custom code"
+    assert old_runtime["Custom-1"]["data"]["node"]["template"]["code"]["value"] == outer_source
     assert new_runtime["Custom-1"]["data"]["node"]["template"]["code"]["value"] == outer_source
+    # The run is unchanged; only a differing outer value rewrites the skipped node's stored source.
+    stored = candidate["nodes"][0]["data"]["node"]["flow"]["data"]["nodes"][0]["data"]["node"]["flow"]["data"]
+    assert stored["nodes"][0]["data"]["node"]["template"]["code"]["value"] == outer_source
 
     plan = plan_flow_repair(saved, target)
 

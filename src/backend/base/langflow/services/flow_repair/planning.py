@@ -85,6 +85,10 @@ def _preserves_template_state(old_template: object, new_template: object) -> boo
         for key in ("value", "load_from_db", "file_path"):
             if key in old_field and old_field[key] != new_field.get(key):
                 return False
+            # A group field replaces its child's whole field at run time, so a key it lacked was
+            # unset; gaining one changes the run (e.g. a literal starts resolving a global).
+            if key not in old_field and new_field.get(key):
+                return False
     return True
 
 

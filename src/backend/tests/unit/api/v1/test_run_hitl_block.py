@@ -101,3 +101,35 @@ class TestFlowRequiresHitlInGroups:
             "data": {"id": "b", "type": "GroupNode", "node": {"template": {}, "flow": {"data": {"edges": []}}}},
         }
         assert flow_requires_hitl({"nodes": [wired, broken], "edges": []}) is True
+
+
+def _approval_field(*, on: bool, proxy: dict | None = None) -> dict:
+    rows = [{"name": "fetch_content", "approval_actions": ["approve", "reject"] if on else []}]
+    field = {"type": "table", "name": "tools_metadata", "show": True, "advanced": True, "value": rows}
+    return {**field, "proxy": proxy} if proxy else field
+
+
+def _twice_grouped_tool(*, leaf_on: bool, inner_on: bool, outer_on: bool) -> dict:
+    """An approval-gated tool grouped twice, with the frontend's ``{field}_{child_id}`` proxy fields."""
+    leaf = _node("url", "URLComponent", {"tools_metadata": _approval_field(on=leaf_on)})
+    inner = _group("inner", [leaf], [])
+    inner["data"]["node"]["template"] = {
+        "tools_metadata_url": _approval_field(on=inner_on, proxy={"id": "url", "field": "tools_metadata"})
+    }
+    outer = _group("outer", [inner], [])
+    outer["data"]["node"]["template"] = {
+        "tools_metadata_url_inner": _approval_field(on=outer_on, proxy={"id": "inner", "field": "tools_metadata_url"})
+    }
+    return {"nodes": [outer], "edges": []}
+
+
+class TestFlowRequiresHitlUsesOuterGroupValue:
+    """The outermost group's approval setting is the one the tool runs with (LE-3733)."""
+
+    def test_outer_group_turning_approval_on_requires_hitl(self):
+        flow = _twice_grouped_tool(leaf_on=False, inner_on=False, outer_on=True)
+        assert flow_requires_hitl(flow) is True
+
+    def test_outer_group_turning_approval_off_overrides_stale_inner_copies(self):
+        flow = _twice_grouped_tool(leaf_on=True, inner_on=True, outer_on=False)
+        assert flow_requires_hitl(flow) is False
