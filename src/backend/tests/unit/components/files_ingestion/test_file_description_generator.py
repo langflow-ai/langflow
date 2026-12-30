@@ -51,6 +51,14 @@ def _wrap_output(results: list, *, failed: list | None = None) -> dict:
 
 
 class TestFileDescriptionGeneratorComponent(ComponentTestBaseWithoutClient):
+    @pytest.fixture(autouse=True)
+    def _unrestricted_paths(self, monkeypatch):
+        """These worker tests use synthetic paths outside the upload directory."""
+        monkeypatch.setattr("lfx.utils.file_path_security.is_local_file_access_restricted", lambda: False)
+        monkeypatch.setattr(
+            "lfx.components.files_ingestion.file_description_generator.is_local_file_access_restricted", lambda: False
+        )
+
     @pytest.fixture
     def component_class(self):
         """Return the component class to test."""

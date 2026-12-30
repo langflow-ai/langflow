@@ -152,6 +152,12 @@ def format_file_written_event(
     return f"data: {json.dumps(payload)}\n\n"
 
 
+def format_action_proposal_event(event: dict) -> str:
+    """Format SSE action_proposal event: an action the person approves in a card before it runs."""
+    payload = {"event": "action_proposal", "id": event["id"], "kind": event["kind"], "payload": event["payload"]}
+    return f"data: {json.dumps(payload)}\n\n"
+
+
 def format_flow_preview_event(
     flow_data: dict,
     name: str = "",

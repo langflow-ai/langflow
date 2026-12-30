@@ -57,7 +57,7 @@ async def test_outbound_errors_are_removed(tmp_path, monkeypatch, payload, path,
 
     before = payload.model_dump()
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service._client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, path)
 
     assert len(requests) == 1
@@ -86,7 +86,7 @@ async def test_startup_event_carries_the_accepted_common_fields(tmp_path, monkey
         package="lfx", version="0.0.1-payload", platform="payload-platform", python="3.12", arch="arm64"
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(capture)) as client:
-        service._client = client
+        service.transport.client = client
         await service.send_telemetry_data(payload, None)
 
     properties = json.loads(requests[0].content)["properties"]

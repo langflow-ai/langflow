@@ -44,6 +44,8 @@ CODE_EXECUTION_COMPONENT_TYPES: frozenset[str] = frozenset(
         "CodeActAgentSmolagents",  # smolagents CodeAgent executes model-generated code
         "Cuga",  # CUGA agent executes model-generated Python via its built-in executor
         "LambdaFilterComponent",
+        "LLMMathChain",
+        "LLMMathChainComponent",
         "OpenDsStar Agent",
         "OpenDsStarAgent",  # OpenDsStar data-science agent executes model-generated Python
         "Policies",  # ToolGuard loads Python from generated CodeInput fields
@@ -259,6 +261,9 @@ MCP_SERVER_FIELD_NAMES: frozenset[str] = frozenset({"mcp_server"})
 
 # ``McpInput``'s serialized template ``type``.
 MCP_SERVER_FIELD_TYPE = "mcp"
+
+# The public execution principal is shared by visitors and cannot own a workspace.
+FILE_SYSTEM_TOOL_TYPES = frozenset({"FileSystemTool", "FileSystemToolComponent", "File System"})
 
 API_REQUEST_COMPONENT_TYPES: frozenset[str] = frozenset({"APIRequest", "APIRequestComponent", "API Request"})
 API_REQUEST_DESTINATION_FIELDS: frozenset[str] = frozenset({"url_input", "curl_input"})
@@ -2144,7 +2149,7 @@ def validate_public_flow_no_code_execution(
 
     Public flows are reachable without authentication through
     ``/api/v1/build_public_tmp/{flow_id}/flow`` and build as the flow owner.
-    Two classes of component are rejected on that path:
+    The following components are rejected on that path:
 
     * Direct code execution (``CODE_EXECUTION_COMPONENT_TYPES``) — the Python
       interpreter/REPL components, the legacy Python Code Structured tool,
@@ -2163,6 +2168,7 @@ def validate_public_flow_no_code_execution(
       trusted-code substitution touches them: the server would run the flow author's
       chosen command for an anonymous visitor. Remote MCP transports (HTTP/SSE) spawn
       nothing and remain allowed, so only the stdio selection is refused.
+    * File System tools require a private workspace for each user.
     * Dynamic API Request destinations supplied through connected URL/cURL inputs
       or tool arguments. Anonymous visitors may supply request payloads, but the
       flow author must fix the network destination before publishing the flow.
@@ -2179,7 +2185,7 @@ def validate_public_flow_no_code_execution(
 
     Raises:
         PublicFlowValidationError: if the flow contains a code-execution component,
-            a flow-invoking component, an MCP stdio server configuration, or a
+            a flow-invoking component, File System, an MCP stdio server configuration, or a
             dynamic API Request destination.
     """
     normalized_flow_data = _extract_flow_data(target)
@@ -2222,6 +2228,14 @@ def validate_public_flow_no_code_execution(
             "Public flows cannot be built without authentication when they contain "
             f"components that can execute other flows: {blocked_names}"
         )
+        raise PublicFlowValidationError(message)
+
+    if _collect_blocked_components(
+        nodes,
+        blocked_types=FILE_SYSTEM_TOOL_TYPES,
+        blocked_hashes=_blocked_code_hashes(FILE_SYSTEM_TOOL_TYPES, type_to_current_hash=type_to_current_hash),
+    ):
+        message = "The File System tool requires an authenticated user."
         raise PublicFlowValidationError(message)
 
     mcp_stdio = _collect_mcp_stdio_components(nodes)

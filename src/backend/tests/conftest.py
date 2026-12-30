@@ -49,6 +49,7 @@ from typer.testing import CliRunner
 from tests.api_keys import get_openai_api_key
 from tests.database_template import DatabaseTemplate
 from tests.fixture_passwords import FixturePasswords
+from tests.lock_report import install as install_lock_report
 
 load_dotenv()
 
@@ -217,6 +218,8 @@ def pytest_configure(config):
             except (AttributeError, ValueError, OSError):
                 fd = sys.__stderr__.fileno()
             _watchdog_stderr_fd = os.dup(fd)
+
+    install_lock_report()
 
     config.addinivalue_line("markers", "noclient: don't create a client for this test")
     config.addinivalue_line("markers", "load_flows: load the flows for this test")
@@ -522,6 +525,8 @@ async def _current_builtin_flow_fixture(path):
     from lfx.utils.flow_validation import prepare_public_flow_build
 
     payload = json.loads(path.read_text(encoding="utf-8"))
+    # Uploads outlive the test database. Give each test its own flow storage namespace.
+    payload["id"] = str(uuid4())
     payload["data"] = await prepare_public_flow_build(payload["data"])
     return json.dumps(payload)
 

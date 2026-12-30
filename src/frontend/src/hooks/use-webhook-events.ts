@@ -1,9 +1,10 @@
 /**
- * Hook for real-time webhook build events via Server-Sent Events (SSE).
- * Provides live build feedback when webhooks are triggered externally.
+ * Hook for real-time build events of runs started outside the canvas, via
+ * Server-Sent Events (SSE): webhook calls, and API runs by the flow's owner,
+ * such as an agent's run_flow.
  */
 
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BuildStatus } from "@/constants/enums";
 import { BASE_URL_API } from "@/customization/config-constants";
 import useAuthStore from "@/stores/authStore";
@@ -12,6 +13,13 @@ import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { VertexBuildTypeAPI } from "@/types/api";
 import type { VertexLayerElementType } from "@/types/zustand/flow";
 import { WEBHOOK_COMPONENT } from "@/utils/componentConstraints";
+
+// The server sends a heartbeat every 30 s while idle. A proxy can keep a dead
+// stream looking open after the server restarts, so a longer silence means the
+// page reconnects; a stream the server closed is retried shortly.
+const STALE_STREAM_MS = 45_000;
+const RETRY_CLOSED_STREAM_MS = 5_000;
+const EVENT_SOURCE_CLOSED = 2;
 
 const SSE_EVENTS = {
   CONNECTED: "connected",
@@ -85,6 +93,36 @@ function handleEndVertex(event: MessageEvent): void {
   }
 }
 
+function failedBuild(
+  id: string,
+  error: string,
+  runId: string,
+): VertexBuildTypeAPI {
+  return {
+    id,
+    run_id: runId,
+    inactivated_vertices: null,
+    next_vertices_ids: [],
+    top_level_vertices: [],
+    valid: false,
+    data: {
+      results: {},
+      outputs: {
+        error: {
+          type: "error",
+          message: { errorMessage: error, stackTrace: "" },
+        },
+      },
+      logs: {},
+      messages: [],
+    },
+    timestamp: new Date().toISOString(),
+    params: null,
+    messages: [],
+    artifacts: null,
+  };
+}
+
 function handleEnd(event: MessageEvent): void {
   const data = JSON.parse(event.data);
   const store = useFlowStore.getState();
@@ -96,8 +134,17 @@ function handleEnd(event: MessageEvent): void {
   if (data.success) {
     store.setBuildInfo({ success: true });
   } else {
+    const error = data.error || "Build failed";
+    // A component that fails sends no end_vertex, so it would keep spinning after the run ended.
+    const unfinished = Object.entries(store.flowBuildStatus)
+      .filter(([, { status }]) => status === BuildStatus.BUILDING)
+      .map(([id]) => id);
+    for (const id of unfinished) {
+      store.addDataToFlowPool(failedBuild(id, error, data.run_id || ""), id);
+    }
+    store.updateBuildStatus(unfinished, BuildStatus.ERROR);
     store.setBuildInfo({
-      error: [data.error || "Build failed"],
+      error: [error],
       success: false,
     });
   }
@@ -138,10 +185,15 @@ export function useWebhookEvents() {
     () => hasWebhookComponent(currentFlow),
     [currentFlow?.data?.nodes],
   );
+  const tabVisible = useTabVisible();
+  // A webhook can fire at any time; an API run only matters to a canvas in
+  // view, and each open stream holds one of the browser's few connections.
+  const listening = flowHasWebhook || tabVisible;
+  const [connection, setConnection] = useState(0);
+  const reconnect = useCallback(() => setConnection((n) => n + 1), []);
 
   useEffect(() => {
-    // Only connect if flow has a webhook component
-    if (!currentFlow?.id || !flowHasWebhook) {
+    if (!currentFlow?.id || !listening) {
       return;
     }
 
@@ -155,9 +207,30 @@ export function useWebhookEvents() {
     const eventSource = new EventSource(sseUrl, { withCredentials: true });
     eventSourceRef.current = eventSource;
 
-    eventSource.onerror = () => {
-      // SSE connection error - handled silently
+    let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const heard = () => {
+      clearTimeout(watchdog);
+      watchdog = setTimeout(reconnect, STALE_STREAM_MS);
     };
+    heard();
+
+    eventSource.onerror = () => {
+      if (eventSource.readyState === EVENT_SOURCE_CLOSED) {
+        clearTimeout(watchdog);
+        retry = setTimeout(reconnect, RETRY_CLOSED_STREAM_MS);
+      }
+    };
+    for (const type of [
+      SSE_EVENTS.CONNECTED,
+      SSE_EVENTS.HEARTBEAT,
+      SSE_EVENTS.VERTICES_SORTED,
+      SSE_EVENTS.BUILD_START,
+      SSE_EVENTS.END_VERTEX,
+      SSE_EVENTS.END,
+    ]) {
+      eventSource.addEventListener(type, heard);
+    }
 
     eventSource.addEventListener(
       SSE_EVENTS.VERTICES_SORTED,
@@ -167,12 +240,37 @@ export function useWebhookEvents() {
     eventSource.addEventListener(SSE_EVENTS.END_VERTEX, handleEndVertex);
     eventSource.addEventListener(SSE_EVENTS.END, handleEnd);
     eventSource.addEventListener(SSE_EVENTS.ERROR, handleError);
+    // EventSource also fires "error" for its own connection failures; only the server's says it is alive.
+    eventSource.addEventListener(SSE_EVENTS.ERROR, (event: Event) => {
+      if (event instanceof MessageEvent) heard();
+    });
 
     return () => {
+      clearTimeout(watchdog);
+      clearTimeout(retry);
       if (eventSourceRef.current) {
         eventSourceRef.current.close();
         eventSourceRef.current = null;
       }
     };
-  }, [currentFlow?.id, currentFlow?.endpoint_name, apiKey, flowHasWebhook]);
+  }, [
+    currentFlow?.id,
+    currentFlow?.endpoint_name,
+    apiKey,
+    listening,
+    connection,
+    reconnect,
+  ]);
+}
+
+function useTabVisible(): boolean {
+  const [visible, setVisible] = useState(
+    () => document.visibilityState === "visible",
+  );
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
 }

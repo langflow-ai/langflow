@@ -24,6 +24,8 @@ from lfx.services.deps import get_extension_events_service, get_settings_service
 from pydantic import BaseModel
 
 from langflow.api.utils.core import CurrentActiveUser
+from langflow.services.auth.utils import get_current_active_superuser
+from langflow.services.database.models.user.model import User
 
 router = APIRouter(prefix="/extensions", tags=["Extensions"])
 
@@ -93,9 +95,9 @@ def _require_extension_reload_enabled() -> None:
 async def reload_extension_bundle(
     extension_id: str,
     bundle_name: str,
-    current_user: CurrentActiveUser,
+    current_user: Annotated[User, Depends(get_current_active_superuser)],
 ) -> dict:
-    """Trigger an atomic-swap reload for a single Bundle.
+    """Reload a bundle for the entire server. Requires an active superuser.
 
     Returns the typed :class:`~lfx.extension.reload.ReloadResult` body on
     success.  Per the typed-error contract, structural failures

@@ -1,6 +1,8 @@
 """Regression tests for Bedrock Converse model configuration and request fields."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 from botocore.stub import Stubber
@@ -170,3 +172,119 @@ def test_model_id_template_accepts_custom_inference_profiles():
     assert template["combobox"] is True
     assert template["value"] == model_id
     assert component.build_model().model_id == model_id
+
+
+@pytest.mark.parametrize("field", ["aws_access_key_id", "aws_secret_access_key", "aws_session_token"])
+@pytest.mark.parametrize("kind", ["chat", "embeddings", "converse"])
+def test_bedrock_checks_each_credential_before_client_creation(monkeypatch, field, kind):
+    from lfx_amazon.components.amazon.amazon_bedrock_embedding import AmazonBedrockEmbeddingsComponent
+    from lfx_amazon.components.amazon.amazon_bedrock_model import AmazonBedrockComponent
+
+    value = "fixture-operator-value"
+    monkeypatch.setenv(field.upper(), value)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    component = {
+        "chat": AmazonBedrockComponent,
+        "embeddings": AmazonBedrockEmbeddingsComponent,
+        "converse": AmazonBedrockConverseComponent,
+    }[kind]()
+    setattr(component, field, value)
+    component.endpoint_url = "https://models.example"
+
+    build = component.build_embeddings if kind == "embeddings" else component.build_model
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()
+
+
+@pytest.mark.parametrize("region", ["cn-north-1", "cn-northwest-1"])
+def test_bedrock_uses_partition_hostname_for_credentials(monkeypatch, region):
+    from lfx_amazon.credentials import check_bedrock_destination
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    endpoint = f"https://bedrock-runtime.{region}.amazonaws.com.cn"
+    check_bedrock_destination(endpoint, region, None, None, None)
+    with pytest.raises(ValueError, match="server-provisioned"):
+        check_bedrock_destination(endpoint.removesuffix(".cn"), region, None, None, None)
+
+
+@pytest.mark.parametrize("kind", ["chat", "embeddings", "converse"])
+def test_bedrock_profile_does_not_use_unrelated_environment_credentials(monkeypatch, kind):
+    from lfx_amazon.components.amazon.amazon_bedrock_embedding import AmazonBedrockEmbeddingsComponent
+    from lfx_amazon.components.amazon.amazon_bedrock_model import AmazonBedrockComponent
+
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    monkeypatch.delenv("AWS_BEARER_TOKEN_BEDROCK", raising=False)
+    component = {
+        "chat": AmazonBedrockComponent,
+        "embeddings": AmazonBedrockEmbeddingsComponent,
+        "converse": AmazonBedrockConverseComponent,
+    }[kind]()
+    component.endpoint_url = "https://models.example"
+    component.aws_access_key_id = ""
+    component.aws_secret_access_key = ""
+    component.aws_session_token = ""
+    component.credentials_profile_name = "selected"
+    build = component.build_embeddings if kind == "embeddings" else component.build_model
+    model = "ChatBedrock" if kind == "chat" else "BedrockEmbeddings"
+    # Converse chooses its boto3 session inside LangChain. Exercise that choice.
+    model_patch = nullcontext() if kind == "converse" else patch(f"langchain_aws.{model}")
+    with patch("boto3.Session") as session, model_patch:
+        build()
+        assert session.called
+        assert all(call.kwargs == {"profile_name": "selected"} for call in session.call_args_list)
+    component.credentials_profile_name = ""
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build()
+
+
+def test_bedrock_uses_sdk_region_only_when_region_is_unset(monkeypatch):
+    from lfx_amazon.credentials import check_bedrock_destination
+
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    endpoint = "https://bedrock-runtime.us-east-1.amazonaws.com"
+    check_bedrock_destination(endpoint, None, None, None, None)
+    with pytest.raises(ValueError, match="server-provisioned"):
+        check_bedrock_destination(endpoint, "us-west-2", None, None, None)
+    with pytest.raises(ValueError, match="server-provisioned"):
+        check_bedrock_destination("https://models.example", None, None, None, None)
+
+
+def test_converse_region_precedes_default_region(monkeypatch):
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "us-east-1")
+    monkeypatch.setenv("AWS_REGION", "us-west-2")
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", _FAKE_AWS_ACCESS_KEY_ID)
+    component = _component(region_name=None, endpoint_url="https://bedrock-runtime.us-west-2.amazonaws.com")
+    with patch("boto3.Session") as session:
+        component.build_model()
+        assert session.return_value.client.call_args_list[0].kwargs["region_name"] == "us-west-2"
+    component.endpoint_url = "https://bedrock-runtime.us-east-1.amazonaws.com"
+    with pytest.raises(ValueError, match="server-provisioned"):
+        component.build_model()
+
+
+def test_converse_profile_does_not_override_environment_bearer_token(monkeypatch, tmp_path):
+    config = tmp_path / "config"
+    config.write_text("[default]\nregion = us-east-1\n[profile selected]\nregion = us-west-2\n", encoding="utf-8")
+    monkeypatch.setenv("AWS_CONFIG_FILE", str(config))
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_REGION", raising=False)
+    monkeypatch.delenv("AWS_PROFILE", raising=False)
+    monkeypatch.delenv("AWS_DEFAULT_PROFILE", raising=False)
+    monkeypatch.setenv("AWS_BEARER_TOKEN_BEDROCK", "fixture-operator-value")
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+    component = _component(
+        aws_access_key_id="",
+        aws_secret_access_key="",
+        aws_session_token="",
+        credentials_profile_name="selected",
+        region_name=None,
+        endpoint_url="https://bedrock-runtime.us-west-2.amazonaws.com",
+    )
+    # The bearer-token client has no selected profile, so only the default region is canonical.
+    with patch("boto3.Session"), pytest.raises(ValueError, match="server-provisioned"):
+        component.build_model()

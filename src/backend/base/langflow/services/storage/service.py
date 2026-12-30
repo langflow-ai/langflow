@@ -180,6 +180,10 @@ class StorageService(Service):
         """
         return None
 
+    async def namespace_in_use(self, namespace: str) -> bool:
+        """Check for existing files before assigning a storage namespace to a new flow."""
+        return bool(await self.list_files(validate_namespace(namespace)))
+
     async def _has_object(self, namespace: str, file_name: str) -> bool:
         """Whether anything is stored under this key."""
         try:
