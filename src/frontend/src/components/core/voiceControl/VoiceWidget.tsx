@@ -78,6 +78,7 @@ export function VoiceWidget() {
   const playgroundOpen = usePlaygroundStore((state) => state.isOpen);
   const orb = useRef<HTMLButtonElement>(null);
   const panelHadFocus = useRef(false);
+  const leftWindow = useRef(false);
   const [near, setNear] = useNearby();
 
   // The panel leaves with the conversation; the keyboard stays in the widget.
@@ -144,6 +145,15 @@ export function VoiceWidget() {
               aria-label={orbLabel}
               aria-pressed={!asleep}
               onClick={asleep ? () => void control.start() : control.end}
+              // The browser focuses the orb again when its window comes back; that must not open the tooltip.
+              onBlur={(event) => {
+                leftWindow.current =
+                  document.activeElement === event.currentTarget;
+              }}
+              onFocus={(event) => {
+                if (leftWindow.current) event.preventDefault();
+                leftWindow.current = false;
+              }}
               data-testid="voice-control-orb"
               data-status={status}
               className={cn(

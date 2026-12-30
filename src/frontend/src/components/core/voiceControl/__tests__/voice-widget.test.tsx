@@ -14,6 +14,11 @@ jest.mock("../use-voice-control", () => ({
   useVoiceControl: () => ({ start, end, answerReview, held: false }),
 }));
 
+// The shared test setup replaces the tooltip; these tests need the real one.
+jest.mock("@/components/common/shadTooltipComponent", () =>
+  jest.requireActual("@/components/common/shadTooltipComponent"),
+);
+
 jest.mock("../VoiceModelMenu", () => ({ VoiceModelMenu: () => null }));
 
 jest.mock("../use-voice-available", () => ({ useVoiceAvailable: () => true }));
@@ -116,6 +121,19 @@ describe("VoiceWidget", () => {
     );
     fireEvent.click(screen.getByTestId("voice-control-show"), { detail: 0 });
     expect(screen.getByTestId("voice-control-orb")).toHaveFocus();
+  });
+
+  it("explains itself on keyboard focus, not when the window comes back", () => {
+    show();
+    const orb = screen.getByTestId("voice-control-orb");
+    act(() => orb.focus());
+    expect(screen.getByRole("tooltip")).toBeInTheDocument();
+
+    // Leaving the window blurs the orb but keeps it as the active element.
+    fireEvent.blur(orb);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.focus(orb);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
   });
 
   it("hides even when the browser stores nothing", () => {

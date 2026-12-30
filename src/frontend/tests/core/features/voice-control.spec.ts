@@ -107,6 +107,8 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await orb(page).hover();
     await page.getByTestId("voice-control-hide").click();
     await expect(page.getByTestId("voice-control")).toHaveCount(0);
+    // A reload cuts requests in flight, and the fixture reports those as stuck.
+    await page.waitForLoadState("networkidle");
     await page.reload();
     const show = page.getByTestId("voice-control-show");
     await expect(show).toBeVisible();
@@ -114,8 +116,10 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await show.press("Enter");
     await expect(show).toHaveCount(0);
     await expect(orb(page)).toBeFocused();
+    await page.waitForLoadState("networkidle");
     await page.reload();
     await expect(orb(page)).toBeVisible();
+    await page.waitForLoadState("networkidle");
   });
 
   test("lets the person pick the model that decides the actions", async ({
