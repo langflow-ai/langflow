@@ -2088,6 +2088,30 @@ async def test_apikey_folder_rejects_other_user_key(client: AsyncClient, active_
 
 
 @pytest.mark.usefixtures("a2a_flag_on")
+async def test_unset_project_policy_requires_owner_key(client: AsyncClient, active_user, echo_flow_data):
+    folder_id = await _create_folder(active_user.id, auth_settings=None)
+    flow_id = await _create_flow(active_user.id, data=echo_flow_data, folder_id=folder_id)
+    client.cookies.clear()
+
+    assert (await client.get(_card_url(flow_id))).status_code == 404
+    assert (await _jsonrpc(client, flow_id, "message/send", _text_message("hi"))).status_code == 401
+
+    headers = {"x-api-key": await _create_api_key(active_user.id)}
+    card = await client.get(_card_url(flow_id), headers=headers)
+    assert card.status_code == 200
+    assert card.json()["security"] == [{"apiKey": []}]
+    response = await _jsonrpc(client, flow_id, "message/send", _text_message("hi"), headers=headers)
+    assert response.status_code == 200
+    assert response.json()["result"]["status"]["state"] == "completed"
+
+
+async def test_missing_project_does_not_grant_public_access(active_user):
+    flow = Flow(name="missing-project", user_id=active_user.id, folder_id=uuid.uuid4())
+    async with session_scope() as session:
+        assert await a2a_utils.folder_auth_type(flow, session) == "apikey"
+
+
+@pytest.mark.usefixtures("a2a_flag_on")
 async def test_none_folder_stays_public(client: AsyncClient, active_user, echo_flow_data):
     """A none-auth folder needs no key (the public A2A agent model)."""
     folder_id = await _create_folder(active_user.id, auth_settings={"auth_type": "none"})

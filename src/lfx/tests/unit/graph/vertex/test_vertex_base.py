@@ -1039,6 +1039,19 @@ def test_process_non_list_edge_param(parameter_handler, mock_edge):
     assert result == "source_vertex"
 
 
+@pytest.mark.parametrize("source", [{}, {"value": None}, {"value": ""}, {"value": "explicit source"}])
+def test_component_source_never_uses_a_field_default(parameter_handler, source):
+    parameter_handler.template_dict = {
+        "code": {"type": "code", "default": "default source", **source},
+        "label": {"type": "str", "show": True, "default": "Default label"},
+    }
+
+    params, _ = parameter_handler.process_field_parameters()
+
+    assert params.get("code") == source.get("value")
+    assert params["label"] == "Default label"
+
+
 def test_handle_optional_field(parameter_handler):
     """Test handling optional fields."""
     # Test with default value

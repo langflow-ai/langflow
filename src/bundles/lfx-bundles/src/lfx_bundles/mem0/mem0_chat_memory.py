@@ -96,6 +96,35 @@ class Mem0MemoryComponent(LCChatMemoryComponent):
         ),
     ]
 
+    @staticmethod
+    def _check_openai_destinations(config: dict) -> None:
+        """Check each local Mem0 client after applying the component key."""
+        from lfx.base.models.model_utils import OPENAI_DEFAULT_BASE_URL
+        from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
+
+        for section in ("llm", "embedder"):
+            settings = config.get(section) or {}
+            provider = settings.get("provider", "openai")
+            if provider not in {"openai", "openai_structured"}:
+                continue
+            options = settings.get("config") or {}
+            # Mem0 selects OpenRouter for the OpenAI LLM whenever its key is present.
+            if section == "llm" and provider == "openai" and os.getenv("OPENROUTER_API_KEY"):
+                ensure_credential_endpoint_allowed(
+                    None,
+                    options.get("openrouter_base_url"),
+                    default_url="https://openrouter.ai/api/v1",
+                    sdk_env_fallback="OPENROUTER_API_KEY",
+                )
+                continue
+            # Mem0 falls back to the environment for an empty key as well as a missing one.
+            ensure_credential_endpoint_allowed(
+                options.get("api_key") or None,
+                options.get("openai_base_url"),
+                default_url=OPENAI_DEFAULT_BASE_URL,
+                sdk_env_fallback="OPENAI_API_KEY",
+            )
+
     def build_mem0(self) -> Memory:
         """Initializes a Mem0 memory instance based on provided configuration and API keys."""
         # Check if we're in Astra cloud environment and raise an error if we are.
@@ -117,6 +146,9 @@ class Mem0MemoryComponent(LCChatMemoryComponent):
                 sec_config.setdefault("api_key", self.openai_api_key)
                 sec["config"] = sec_config
                 config[section] = sec
+
+        if not self.mem0_api_key:
+            self._check_openai_destinations(config)
 
         try:
             mem0 = importlib.import_module("mem0")
