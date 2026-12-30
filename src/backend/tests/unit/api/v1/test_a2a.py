@@ -2484,6 +2484,50 @@ async def test_a2a_client_raises_on_non_completed_remote_task():
         await _reply_or_raise(_stream([_task_response(pb.TaskState.TASK_STATE_FAILED, "boom")]))
 
 
+async def test_a2a_client_reply_carries_returned_context_id():
+    """The reply carries the exchange's contextId so the next call can reuse it (#17454).
+
+    Without it, a second ``send_to_agent()`` from the same component started a new context
+    and the remote agent saw an empty history. Covers both shapes a reply can take: a
+    completed task, and a message-only reply.
+    """
+    from a2a.helpers.proto_helpers import new_text_part
+    from a2a.types import a2a_pb2 as pb
+    from lfx.components.models_and_agents.a2a_agent import _reply_and_context_or_raise
+
+    async def _stream(items):
+        for item in items:
+            yield item
+
+    task_reply = _stream(
+        [
+            pb.StreamResponse(
+                task=pb.Task(
+                    id="t",
+                    context_id="ctx-from-task",
+                    status=pb.TaskStatus(state=pb.TaskState.TASK_STATE_COMPLETED),
+                    artifacts=[pb.Artifact(parts=[new_text_part("the answer")])],
+                )
+            )
+        ]
+    )
+    assert await _reply_and_context_or_raise(task_reply) == ("the answer", "ctx-from-task")
+
+    message_reply = _stream(
+        [
+            pb.StreamResponse(
+                message=pb.Message(
+                    message_id="m",
+                    context_id="ctx-from-message",
+                    role=pb.Role.ROLE_AGENT,
+                    parts=[new_text_part("the answer")],
+                )
+            )
+        ]
+    )
+    assert await _reply_and_context_or_raise(message_reply) == ("the answer", "ctx-from-message")
+
+
 # --- durable task store ----------------------------------------------------
 
 
