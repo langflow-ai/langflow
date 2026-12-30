@@ -6,7 +6,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 
-@pytest.mark.anyio
 async def test_disabled_issuance_hides_options_from_scope_capable_plugin(client, logged_in_headers, monkeypatch):
     from langflow.services.deps import get_settings_service
 
@@ -26,14 +25,12 @@ async def test_disabled_issuance_hides_options_from_scope_capable_plugin(client,
     plugin.get_api_key_permission_options.assert_not_awaited()
 
 
-@pytest.mark.anyio
 async def test_permission_options_reports_unsupported_without_plugin(client, logged_in_headers):
     response = await client.get("api/v1/api_key/permission-options", headers=logged_in_headers)
     assert response.status_code == 200
     assert response.json() == {"supported": False, "roles": [], "resource_actions": {}, "scope_types": {}}
 
 
-@pytest.mark.anyio
 async def test_owner_can_replace_and_remove_permissions_without_rotating_secret(client, logged_in_headers, monkeypatch):
     response = await client.post("api/v1/api_key/", json={"name": "Runner"}, headers=logged_in_headers)
     assert response.status_code == 200, response.text
@@ -70,7 +67,6 @@ async def test_owner_can_replace_and_remove_permissions_without_rotating_secret(
     assert response.status_code == 200
 
 
-@pytest.mark.anyio
 async def test_scoped_creation_retries_a_stale_sqlite_snapshot(client, logged_in_headers, monkeypatch):
     from datetime import datetime, timezone
 
@@ -111,7 +107,6 @@ async def test_scoped_creation_retries_a_stale_sqlite_snapshot(client, logged_in
     assert [key["id"] for key in keys.json()["api_keys"]] == [created.json()["id"]]
 
 
-@pytest.mark.anyio
 async def test_scoped_creation_is_refused_without_enforcement(client, logged_in_headers):
     response = await client.post(
         "api/v1/api_key/",
@@ -121,7 +116,6 @@ async def test_scoped_creation_is_refused_without_enforcement(client, logged_in_
     assert response.status_code == 403
 
 
-@pytest.mark.anyio
 async def test_permission_patch_does_not_disclose_unknown_key(client, logged_in_headers):
     from uuid import uuid4
 
@@ -131,7 +125,6 @@ async def test_permission_patch_does_not_disclose_unknown_key(client, logged_in_
     assert response.status_code == 404
 
 
-@pytest.mark.anyio
 async def test_permission_patch_rejects_empty_policy(client, logged_in_headers):
     from uuid import uuid4
 
@@ -141,7 +134,6 @@ async def test_permission_patch_rejects_empty_policy(client, logged_in_headers):
     assert response.status_code == 422
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize("unavailable", ["role", "project"])
 async def test_permission_patch_refusal_preserves_key_and_audits_denial(
     client, logged_in_headers, active_user, monkeypatch, unavailable
@@ -236,7 +228,6 @@ async def restricted_api_key(active_user, monkeypatch):
         return await create_api_key(session, key, user_id=active_user.id)
 
 
-@pytest.mark.anyio
 async def test_restricted_key_cannot_modify_its_owner_profile(client, active_user, restricted_api_key):
     response = await client.patch(
         f"api/v1/users/{active_user.id}",
@@ -248,7 +239,6 @@ async def test_restricted_key_cannot_modify_its_owner_profile(client, active_use
     assert response.json()["detail"] == "Restricted API keys cannot administer users"
 
 
-@pytest.mark.anyio
 @pytest.mark.parametrize("operation", ["list", "options", "create", "edit", "delete", "store"])
 async def test_restricted_key_cannot_administer_credentials(client, restricted_api_key, operation):
     requests = {
@@ -266,7 +256,6 @@ async def test_restricted_key_cannot_administer_credentials(client, restricted_a
     assert restricted_api_key.api_key not in denied.text
 
 
-@pytest.mark.anyio
 async def test_unavailable_scope_enforcement_durably_audits_authentication_refusal(client, active_user, monkeypatch):
     from langflow.services.database.models.api_key.crud import hash_api_key
     from langflow.services.database.models.api_key.model import ApiKey
