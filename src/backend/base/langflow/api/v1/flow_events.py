@@ -7,6 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field, model_validator
 from sqlmodel import col, select
+from starlette.concurrency import run_in_threadpool
 
 from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.authz_route_dependencies import AuthorizedReadFlow, AuthorizedWriteFlow
@@ -16,7 +17,7 @@ from langflow.services.flow_events import (
     FLOW_EVENT_TYPES,
     NAVIGATION_OUTCOMES,
     NAVIGATION_PAGES,
-    FlowEventsService,
+    BaseFlowEventsService,
     NavigationRequest,
 )
 
@@ -61,10 +62,10 @@ async def get_open_flows(
     current_user: CurrentActiveUser,
     session: DbSession,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> OpenFlowsResponse:
     """List the flows the current user has open in the UI, the one in view first."""
-    open_flows = service.open_flows(str(current_user.id))
+    open_flows = await run_in_threadpool(service.open_flows, str(current_user.id))
     ids = []
     for flow in open_flows:
         try:
@@ -102,12 +103,12 @@ async def get_finished_agent_work(
     session: DbSession,
     since: Annotated[float | None, Query(description="Server time returned by the previous call")] = None,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> FinishedFlowsResponse:
     """List the flows where the current user's agent finished its work since the last call."""
     if since is None:
         return FinishedFlowsResponse(flows=[], now=time.time() - service.CURSOR_GRACE_SECONDS)
-    finished, now = service.finished_since(str(current_user.id), since)
+    finished, now = await run_in_threadpool(service.finished_since, str(current_user.id), since)
     if not finished:
         return FinishedFlowsResponse(flows=[], now=now)
 
@@ -169,7 +170,7 @@ async def request_navigation(
     current_user: CurrentActiveUser,
     session: DbSession,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> NavigationResponse:
     """Ask the current user's browser to open a Langflow page."""
     flow_id = None
@@ -180,17 +181,18 @@ async def request_navigation(
         if owned.first() is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Flow not found")
         flow_id = str(body.flow_id)
-    return _navigation_response(service.request_navigation(str(current_user.id), body.page, flow_id))
+    request = await run_in_threadpool(service.request_navigation, str(current_user.id), body.page, flow_id)
+    return _navigation_response(request)
 
 
 @router.get("/events/navigation", response_model=PendingNavigationResponse)
 async def get_pending_navigation(
     current_user: CurrentActiveUser,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> PendingNavigationResponse:
     """List the current user's requests no tab has taken yet."""
-    pending = service.pending_navigation(str(current_user.id))
+    pending = await run_in_threadpool(service.pending_navigation, str(current_user.id))
     return PendingNavigationResponse(requests=[_navigation_response(request) for request in pending])
 
 
@@ -199,10 +201,10 @@ async def get_navigation(
     request_id: UUID,
     current_user: CurrentActiveUser,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> NavigationResponse:
     """Say whether a tab opened the page, could not open it, or never took the request."""
-    request = service.get_navigation(str(current_user.id), str(request_id))
+    request = await run_in_threadpool(service.get_navigation, str(current_user.id), str(request_id))
     if request is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Navigation request not found")
     return _navigation_response(request)
@@ -214,14 +216,14 @@ async def claim_navigation(
     claim: NavigationClaim,
     current_user: CurrentActiveUser,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> NavigationResponse:
     """Take a request for the tab in view; only the first tab gets it."""
     user_id = str(current_user.id)
-    request = service.claim_navigation(user_id, str(request_id), claim.outcome)
+    request = await run_in_threadpool(service.claim_navigation, user_id, str(request_id), claim.outcome)
     if request is not None:
         return _navigation_response(request)
-    if service.get_navigation(user_id, str(request_id)) is None:
+    if await run_in_threadpool(service.get_navigation, user_id, str(request_id)) is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Navigation request not found")
     raise HTTPException(
         status_code=status.HTTP_409_CONFLICT, detail="Another tab already took this request, or it expired"
@@ -235,11 +237,11 @@ async def get_flow_events(
     since: Annotated[float, Query(description="UTC timestamp to get events after")] = 0.0,
     *,
     visible: Annotated[bool, Query(description="The polling tab is in view")] = False,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> FlowEventsResponse:
     # The flow page is the only poller, so a poll means the flow is open in a tab.
-    service.mark_viewed(str(current_user.id), str(flow.id), on_screen=visible)
-    events, settled = service.get_since(str(flow.id), since)
+    await run_in_threadpool(service.mark_viewed, str(current_user.id), str(flow.id), on_screen=visible)
+    events, settled = await run_in_threadpool(service.get_since, str(flow.id), since)
     return FlowEventsResponse(
         events=[FlowEventResponse(type=e.type, timestamp=e.timestamp, summary=e.summary) for e in events],
         settled=settled,
@@ -252,8 +254,8 @@ async def create_flow_event(
     event: FlowEventCreate,
     current_user: CurrentActiveUser,
     *,
-    service: Annotated[FlowEventsService, Depends(get_flow_events_service)],
+    service: Annotated[BaseFlowEventsService, Depends(get_flow_events_service)],
 ) -> FlowEventResponse:
     """Append an event to a flow's event queue."""
-    e = service.append(str(flow.id), event.type, event.summary, user_id=str(current_user.id))
+    e = await run_in_threadpool(service.append, str(flow.id), event.type, event.summary, user_id=str(current_user.id))
     return FlowEventResponse(type=e.type, timestamp=e.timestamp, summary=e.summary)
