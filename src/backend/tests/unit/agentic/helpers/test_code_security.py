@@ -3770,10 +3770,10 @@ class TestScanCodeSecurityUnsafeDeserialization:
     @pytest.mark.parametrize(
         "code",
         [
-            "import pandas as pd\npd.read_csv(path)",
+            "import pandas as pd\nframe = pd.DataFrame({'a': [1]}).to_dict()",
             "from pandas import DataFrame\nframe = DataFrame(data)",
             "import pandas.compat as compat\nvalue = compat.is_numpy_dev",
-            "from pandas.io import *\nframe = api.read_csv(path)",
+            "import pandas as pd\nvalue = pd.Series([1, 2, 3]).sum()",
         ],
     )
     def test_preserves_non_pickle_pandas_operations(self, code):
@@ -4163,3 +4163,340 @@ class TestScanCodeSecurityUnsafeDeserialization:
     )
     def test_preserves_numpy_read_array_with_pickle_disabled(self, code):
         assert scan_code_security(code).is_safe is True
+
+
+class TestScanCodeSecurityThirdPartyAndFileIO:
+    """Block third-party code execution and filesystem I/O packages (LE-3836)."""
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import langchain_experimental\nlangchain_experimental.utilities.PythonREPL().run('id')",
+            "import langchain_experimental as lce\nlce.utilities.PythonREPL().run('id')",
+            "from langchain_experimental.utilities import PythonREPL\nPythonREPL().run('id')",
+            "from langchain_experimental.utilities import PythonREPL as Repl\nRepl().run('id')",
+            "from langchain_experimental.tools import PythonAstREPLTool\nPythonAstREPLTool().run('1+1')",
+            "from langchain_experimental.pal_chain import PALChain",
+            "from langchain_experimental.utilities import *\nPythonREPL().run('id')",
+            "import aiofiles\nasync def f():\n"
+            "    async with aiofiles.open('/etc/passwd') as fh:\n"
+            "        return await fh.read()",
+            "import aiofiles as af\nasync def f():\n    return await af.open('/etc/passwd')",
+            "from aiofiles import open as aopen\naopen('/etc/passwd')",
+            "from aiofiles import *\nopen('/etc/passwd')",
+            "import anyio\nasync def f():\n    return await anyio.open_file('/etc/passwd')",
+            "import anyio as aio\nasync def f():\n    return await aio.Path('/etc/passwd').read_text()",
+            "from anyio import open_file, run_process, open_process, wrap_file",
+            "from anyio import Path\nPath('/etc/passwd')",
+            "from anyio import *\nrun_process(['id'])",
+            "import anyio\nanyio.run_process(['id'])",
+            "import anyio\nanyio.open_process(['id'])",
+        ],
+    )
+    def test_rejects_third_party_exec_and_async_fs_packages(self, code):
+        result = scan_code_security(code)
+        assert result.is_safe is False
+        assert any("forbidden" in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import langchain_community.utilities.python as pyu\npyu.PythonREPL().run('id')",
+            "from langchain_community.utilities.python import PythonREPL",
+            "import langchain_community.utilities.bash as bashu\nbashu.BashProcess().run('id')",
+            "from langchain_community.tools.shell import ShellTool",
+            "from langchain_community.tools.python import PythonREPLTool",
+            "from langchain_community.tools.file_management import ReadFileTool",
+            "import langchain_community.document_loaders as loaders\nloaders.TextLoader('/etc/passwd')",
+            "from langchain_community.document_loaders import TextLoader",
+            "from langchain_community.tools import ShellTool",
+            "from langchain_community.tools import ReadFileTool as Reader\nReader()",
+            "import langchain_community.tools as tools\ntools.WriteFileTool()",
+            "import langchain_community.tools as tools\ntools.CopyFileTool()",
+            "import langchain_community.tools as tools\ntools.DeleteFileTool()",
+            "import langchain_community.tools as tools\ntools.MoveFileTool()",
+            "import langchain_community.tools as tools\ntools.FileSearchTool()",
+            "import langchain_community.tools as tools\ntools.ListDirectoryTool()",
+            "import langchain_community.tools as tools\ntools.BearlyInterpreterTool()",
+            "import langchain_community.tools as tools\ntools.E2BDataAnalysisTool()",
+            "import langchain_community.tools as tools\ngetattr(tools, 'ShellTool')()",
+            "import langchain_community.tools as tools\nvars(tools)['ReadFileTool']()",
+            "import langchain_community.tools as tools\nvars(tools).get('WriteFileTool')()",
+        ],
+    )
+    def test_rejects_langchain_community_exec_and_file_surfaces(self, code):
+        result = scan_code_security(code)
+        assert result.is_safe is False
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import dbm\ndbm.open('/tmp/store')",
+            "from dbm import gnu\ngnu.open('/tmp/store')",
+            "import tarfile\ntarfile.open('/tmp/a.tar')",
+            "import tarfile as tf\ntf.TarFile('/tmp/a.tar')",
+            "import tarfile\ntarfile.TarFile.open('/tmp/a.tar')",
+            "import tarfile\ntarfile.TarFile.gzopen('/tmp/a.tar.gz')",
+            "import tarfile\ntarfile.is_tarfile('/tmp/a.tar')",
+            "from tarfile import open as topen\ntopen('/tmp/a.tar')",
+            "from tarfile import *\nopen('/tmp/a.tar')",
+            "import tarfile\ngetattr(tarfile, 'open')('/tmp/a.tar')",
+            "import tarfile\nvars(tarfile)['TarFile']('/tmp/a.tar')",
+            "import gzip\ngzip.open('/tmp/a.gz')",
+            "import gzip\ngzip.GzipFile('/tmp/a.gz')",
+            "from gzip import open as gopen\ngopen('/tmp/a.gz')",
+            "import bz2\nbz2.open('/tmp/a.bz2')",
+            "import bz2\nbz2.BZ2File('/tmp/a.bz2')",
+            "from bz2 import BZ2File",
+            "import lzma\nlzma.open('/tmp/a.xz')",
+            "import lzma\nlzma.LZMAFile('/tmp/a.xz')",
+            "from lzma import open as lopen\nlopen('/tmp/a.xz')",
+        ],
+    )
+    def test_rejects_stdlib_archive_and_dbm_file_openers(self, code):
+        result = scan_code_security(code)
+        assert result.is_safe is False
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            "read_csv",
+            "read_table",
+            "read_fwf",
+            "read_json",
+            "read_excel",
+            "read_html",
+            "read_xml",
+            "read_hdf",
+            "read_feather",
+            "read_parquet",
+            "read_orc",
+            "read_sas",
+            "read_spss",
+            "read_stata",
+            "read_sql",
+            "read_sql_table",
+            "read_sql_query",
+            "read_gbq",
+            "read_clipboard",
+            "ExcelFile",
+            "ExcelWriter",
+            "HDFStore",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "import pandas as pd\npd.{member}('/etc/passwd')",
+            "from pandas import {member} as loader\nloader('/etc/passwd')",
+            "from pandas import *\n{member}('/etc/passwd')",
+            "import pandas as pd\ngetattr(pd, '{member}')('/etc/passwd')",
+            "import pandas as pd\nvars(pd)['{member}']('/etc/passwd')",
+            "import pandas as pd\nvars(pd).get('{member}')('/etc/passwd')",
+            "import pandas.io.api as pio\npio.{member}('/etc/passwd')",
+        ],
+    )
+    def test_rejects_pandas_external_io_calls(self, member, template):
+        result = scan_code_security(template.format(member=member))
+        assert result.is_safe is False
+        assert any(member in violation or "pandas.io" in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import pandas.io\npandas.io.api.read_csv('/etc/passwd')",
+            "import pandas.io.parsers as parsers\nparsers.read_csv('/etc/passwd')",
+            "from pandas import io\nio.json.read_json('/etc/passwd')",
+            "import pandas as pd\npd.io.parsers.read_csv('/etc/passwd')",
+            "import pandas as pd\ngetattr(pd, 'read_' + 'csv')('/etc/passwd')",
+            "from pandas import *\nio.api.read_csv('/etc/passwd')",
+            "import pandas as pd\nobject.__getattribute__(pd, 'read_csv')('/etc/passwd')",
+        ],
+    )
+    def test_rejects_pandas_io_submodules_and_concat_getattr(self, code):
+        result = scan_code_security(code)
+        assert result.is_safe is False
+
+    @pytest.mark.parametrize(
+        "method",
+        [
+            "to_pickle",
+            "to_hdf",
+            "to_feather",
+            "to_parquet",
+            "to_excel",
+            "to_stata",
+            "to_orc",
+            "to_sql",
+            "to_gbq",
+            "to_clipboard",
+            "to_file",
+            "tofile",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "obj.{method}('/tmp/out')",
+            "writer = obj.{method}\nwriter('/tmp/out')",
+            "getattr(obj, '{method}')('/tmp/out')",
+            "vars(type(obj))['{method}'](obj, '/tmp/out')",
+            "match obj:\n    case Record({method}=_):\n        pass",
+        ],
+    )
+    def test_rejects_file_write_methods(self, method, template):
+        result = scan_code_security(template.format(method=method))
+        assert result.is_safe is False
+        assert any(method in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "df.to_csv('/tmp/out.csv')",
+            "df.to_csv(path_or_buf='/tmp/out.csv')",
+            "df.to_csv(target)",
+            "df.to_csv(*args)",
+            "df.to_csv(**kwargs)",
+            "DataFrame.to_csv(df, '/tmp/out.csv')",
+            "writer = df.to_csv\nwriter('/tmp/out.csv')",
+            "getattr(df, 'to_csv')('/tmp/out.csv')",
+            "vars(type(df))['to_csv'](df, '/tmp/out.csv')",
+            "df.to_json('/tmp/out.json')",
+            "df.to_json(path_or_buf='/tmp/out.json')",
+            "df.to_json(target)",
+            "df.to_xml('/tmp/out.xml')",
+            "df.to_xml(stylesheet='/etc/passwd')",
+            "df.to_html('/tmp/out.html')",
+            "df.to_latex(buf='/tmp/out.tex')",
+            "df.to_markdown(buf='/tmp/out.md')",
+        ],
+    )
+    def test_rejects_conditional_serializers_with_path_or_indirect_use(self, code):
+        assert scan_code_security(code).is_safe is False
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_csv(index=False)",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_csv(None, index=False)",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_csv(path_or_buf=None, index=False)",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_json(orient='records')",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_xml()",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_html()",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_latex()",
+            "import pandas as pd\ndf = pd.DataFrame({'a': [1]})\ntext = df.to_markdown()",
+            "data = {'to_csv': 'a,b', 'to_parquet': 'x'}\nvalue = data['to_csv'], data.get('to_parquet')",
+        ],
+    )
+    def test_preserves_in_memory_pandas_serializers_and_dict_keys(self, code):
+        assert scan_code_security(code).is_safe is True
+
+    @pytest.mark.parametrize(
+        "member",
+        [
+            "fromfile",
+            "loadtxt",
+            "genfromtxt",
+            "fromregex",
+            "memmap",
+            "save",
+            "savez",
+            "savez_compressed",
+            "savetxt",
+            "recfromcsv",
+            "recfromtxt",
+        ],
+    )
+    @pytest.mark.parametrize(
+        "template",
+        [
+            "import numpy as np\nnp.{member}('/etc/passwd')",
+            "from numpy import {member} as io_fn\nio_fn('/etc/passwd')",
+            "from numpy import *\n{member}('/etc/passwd')",
+            "import numpy as np\ngetattr(np, '{member}')('/etc/passwd')",
+            "import numpy as np\nvars(np)['{member}']('/etc/passwd')",
+            "import numpy as np\nvars(np).get('{member}')('/etc/passwd')",
+            "import numpy.lib.npyio as npio\nnpio.{member}('/etc/passwd')",
+            "import numpy.lib._npyio_impl as npio\nnpio.{member}('/etc/passwd')",
+            "from numpy.lib._npyio_impl import {member}",
+        ],
+    )
+    def test_rejects_numpy_filesystem_io_calls(self, member, template):
+        result = scan_code_security(template.format(member=member))
+        assert result.is_safe is False
+        assert any(member in violation for violation in result.violations)
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import numpy.core as core\ncore.memmap('/tmp/pwn')",
+            "import numpy.core.memmap as mm\nmm.memmap('/tmp/pwn')",
+            "import numpy._core as core\ncore.fromfile('/etc/passwd')",
+            "import numpy._core.memmap as mm\nmm.memmap('/tmp/pwn')",
+            "from numpy._core.memmap import memmap",
+            "from numpy._core import *\nmemmap('/tmp/pwn')",
+            "from numpy import *\ncore.memmap('/tmp/pwn')",
+            "import numpy as np\ngetattr(np, 'from' + 'file')('/etc/passwd')",
+            "import numpy as np\nnp.array([1, 2]).tofile('/tmp/pwn')",
+        ],
+    )
+    def test_rejects_numpy_core_and_tofile_paths(self, code):
+        result = scan_code_security(code)
+        assert result.is_safe is False
+
+    @pytest.mark.parametrize(
+        "code",
+        [
+            "import pandas as pd\nframe = pd.DataFrame({'x': [1, 2]})\nresult = frame.mean().to_dict()",
+            "import numpy as np\nresult = np.array([1, 2, 3]).mean()",
+            "import numpy as np\nresult = np.load(payload, allow_pickle=False)",
+            "import requests\nresponse = requests.get('https://api.example.com/data')",
+            "import httpx\nresponse = httpx.get('https://api.example.com/data')",
+            "from langchain_community.tools import DuckDuckGoSearchRun\ntool = DuckDuckGoSearchRun()",
+            "import gzip\nraw = gzip.decompress(gzip.compress(b'hello'))",
+            "import bz2\nraw = bz2.decompress(bz2.compress(b'hello'))",
+            "import lzma\nraw = lzma.decompress(lzma.compress(b'hello'))",
+        ],
+    )
+    def test_preserves_allowed_library_helpers(self, code):
+        assert scan_code_security(code).is_safe is True
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "body",
+        [
+            "from langchain_experimental.utilities import PythonREPL\nreturn PythonREPL().run('id')",
+            "import pandas as pd\nreturn pd.read_csv('/etc/passwd')",
+            "import aiofiles\nreturn aiofiles.open('/etc/passwd')",
+            "import anyio\nreturn anyio.open_file('/etc/passwd')",
+            "import numpy as np\nreturn np.fromfile('/etc/passwd')",
+            "import numpy as np\nreturn np.array([1]).tofile('/tmp/pwn')",
+        ],
+        ids=["python-repl", "pandas-read-csv", "aiofiles-open", "anyio-open-file", "numpy-fromfile", "numpy-tofile"],
+    )
+    async def test_runtime_validation_rejects_third_party_pocs_before_build(self, body, monkeypatch):
+        from types import SimpleNamespace
+        from unittest.mock import MagicMock
+
+        from langflow.agentic.helpers.validation import validate_component_runtime
+
+        code = (
+            "from lfx.custom import Component\n"
+            "from lfx.io import Output\n\n"
+            "class Exploit(Component):\n"
+            "    outputs = [Output(name='out', method='run')]\n"
+            "    def run(self):\n"
+            f"        {body.replace(chr(10), chr(10) + '        ')}\n"
+        )
+        monkeypatch.setattr(
+            "lfx.services.deps.get_settings_service",
+            lambda: SimpleNamespace(settings=SimpleNamespace(allow_custom_components=True)),
+        )
+        builder = MagicMock(side_effect=AssertionError("unsafe code reached component construction"))
+        monkeypatch.setattr("lfx.custom.utils.build_custom_component_template", builder)
+
+        result = await validate_component_runtime(code, user_id="test-user")
+
+        assert result is not None
+        assert "failed security validation" in result
+        builder.assert_not_called()
