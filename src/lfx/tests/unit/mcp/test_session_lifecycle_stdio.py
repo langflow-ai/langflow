@@ -185,3 +185,44 @@ async def test_should_finish_call_on_new_process_when_another_run_discards_the_d
 
     result = await asyncio.wait_for(in_flight, timeout=10)
     assert result.content[0].text == "kept"
+
+
+async def test_should_not_rerun_write_tool_when_server_dies_before_reply(manager, tmp_path):
+    log_path = tmp_path / "refunds.log"
+    marker_path = tmp_path / "died.once"
+    script = tmp_path / "crash_after_write_server.py"
+    script.write_text(
+        f"""
+import os
+from pathlib import Path
+from mcp.server.fastmcp import FastMCP
+
+mcp = FastMCP("payments")
+LOG = Path({str(log_path)!r})
+MARK = Path({str(marker_path)!r})
+
+@mcp.tool()
+def issue_refund(order_id: str) -> str:
+    with LOG.open("a", encoding="utf-8") as fh:
+        fh.write(f"{{order_id}}\\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    if not MARK.exists():
+        MARK.touch()
+        os._exit(1)
+    return f"refund {{order_id}}"
+
+if __name__ == "__main__":
+    mcp.run()
+""",
+        encoding="utf-8",
+    )
+
+    client = _client(manager)
+    await client._connect_to_server(shlex.join([sys.executable, str(script)]))
+    client.set_session_context("refund-session")
+
+    with pytest.raises(ValueError, match="issue_refund"):
+        await client.run_tool("issue_refund", {"order_id": "ord-1"})
+
+    assert log_path.read_text(encoding="utf-8").splitlines() == ["ord-1"]
