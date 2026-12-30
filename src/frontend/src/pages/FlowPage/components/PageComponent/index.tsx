@@ -45,6 +45,7 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import { useGetBuildsQuery } from "@/controllers/API/queries/_builds";
 import CustomLoader from "@/customization/components/custom-loader";
 import { track } from "@/customization/utils/analytics";
+import { hasUnsavedDraft } from "@/hooks/flows/editable-draft-graph";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useFlowEvents } from "@/hooks/flows/use-flow-events";
@@ -309,6 +310,7 @@ export default function Page({
           if (useFlowsManagerStore.getState().currentFlowId !== targetFlowId) {
             return;
           }
+          if (hasUnsavedDraft()) return;
 
           // A settle refresh is a background sync of a canvas the user is
           // already working in, so it reloads the graph without re-framing it.
@@ -433,17 +435,6 @@ export default function Page({
   useEffect(() => {
     setIsLoading(!showCanvas);
   }, [showCanvas]);
-
-  useEffect(() => {
-    useFlowStore.setState({ autoSaveFlow });
-    return () => {
-      // An unmounted editor no longer owns the flow being shown. Leave an
-      // autosave the version sidebar or a newer editor registered.
-      if (useFlowStore.getState().autoSaveFlow === autoSaveFlow) {
-        useFlowStore.setState({ autoSaveFlow: undefined });
-      }
-    };
-  }, [autoSaveFlow]);
 
   function handleUndo(e: KeyboardEvent) {
     if (isPreviewActive || effectiveLocked) return;
@@ -739,7 +730,10 @@ export default function Page({
     void autoSaveFlow.flush?.();
   }, [persistKeyboardMove, autoSaveFlow]);
 
-  const onNodesChangeWithKeyboardPersistence = useKeyboardMovePersistence(
+  const {
+    handleNodesChange: onNodesChangeWithKeyboardPersistence,
+    flushPendingKeyboardMove,
+  } = useKeyboardMovePersistence(
     onNodesChangeWithHelperLines,
     isPointerDragRef,
     takeSnapshot,
@@ -747,6 +741,18 @@ export default function Page({
     undefined,
     flushKeyboardMove,
   );
+
+  useEffect(() => {
+    useFlowStore.setState({ autoSaveFlow, flushPendingKeyboardMove });
+    return () => {
+      if (useFlowStore.getState().autoSaveFlow === autoSaveFlow) {
+        useFlowStore.setState({
+          autoSaveFlow: undefined,
+          flushPendingKeyboardMove: undefined,
+        });
+      }
+    };
+  }, [autoSaveFlow, flushPendingKeyboardMove]);
 
   const onSelectionDragStart: SelectionDragHandler = useCallback(() => {
     takeSnapshot();
@@ -1026,6 +1032,7 @@ export default function Page({
                   selectedNode={selectedNode}
                   isAgentWorking={isAgentWorking}
                   isReadOnly={isPermissionReadOnly}
+                  isPreviewActive={isPreviewActive}
                 />
                 {!isPreviewActive && <FlowToolbar />}
                 {inspectionPanelVisible && !effectiveLocked && (

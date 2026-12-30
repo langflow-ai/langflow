@@ -28,9 +28,6 @@ export default function SaveSnapshotButton({
 
   const handleDismiss = () => {
     setShowModal(false);
-    // Switching the section unmounts the version sidebar, whose cleanup
-    // handles clearPreview, restoring auto-save, and restoring the
-    // inspection panel.
     setActiveSection("components");
     if (!open) toggleSidebar();
   };

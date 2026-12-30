@@ -7,7 +7,7 @@ type PayloadInput = {
   /** The last response the client applied; the baseline the next save diffs against. */
   persisted: FlowType | undefined;
   flows: FlowType[] | undefined;
-  /** The graph on the canvas right now, or undefined off the flow page. */
+  /** The flow's own graph right now, or undefined off the flow page. */
   live: { nodes: unknown[]; edges: unknown[] } | undefined;
   /** Whether the person has edited this flow since it was loaded. */
   userEdited: boolean;
@@ -25,8 +25,20 @@ export type FlowUpdatePayload = {
   providerScopeChanged?: true;
 };
 
+const settingFields = [
+  "name",
+  "description",
+  "folder_id",
+  "endpoint_name",
+  "locked",
+] as const;
+
+export const hasFlowUpdate = (payload: FlowUpdatePayload) =>
+  payload.data !== undefined ||
+  settingFields.some((field) => payload[field] !== undefined);
+
 /** Canvas state that belongs to the person looking, not to the flow. */
-const UI_ONLY_NODE_KEYS = ["selected", "dragging", "resizing"] as const;
+export const UI_ONLY_NODE_KEYS = ["selected", "dragging", "resizing"] as const;
 
 const withoutUiState = (items: unknown[]) =>
   items.map((item) => {
@@ -100,7 +112,7 @@ export const buildFlowUpdatePayload = ({
     persistedForScope !== undefined &&
     persistedForScope.folder_id !== folder_id;
 
-  return {
+  const payload: FlowUpdatePayload = {
     id,
     name,
     description,
@@ -113,4 +125,10 @@ export const buildFlowUpdatePayload = ({
     versionToken: graphChanged ? (persisted?.version_token ?? null) : null,
     ...(providerScopeChanged && { providerScopeChanged: true as const }),
   };
+  if (persisted?.id === id) {
+    for (const field of settingFields) {
+      if (payload[field] === persisted[field]) delete payload[field];
+    }
+  }
+  return payload;
 };

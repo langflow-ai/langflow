@@ -86,7 +86,6 @@ export default function useRestoreVersion(
       // The restore succeeded. Errors here are logged but should not
       // undo the restore or show a misleading "failed to restore" toast.
       try {
-        useVersionPreviewStore.setState({ didRestore: true });
         clearPreview();
         setSuccessData({ title: t("success.versionRestored") });
         options?.onSuccess?.();

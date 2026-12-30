@@ -1,24 +1,8 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import useAlertStore from "@/stores/alertStore";
+import useFlowStore from "@/stores/flowStore";
+import type { AllNodeType } from "@/types/flow";
 import { FlowEditCarousel } from "../assistant-flow-edit-card";
-
-jest.mock("@/stores/flowStore", () => {
-  const state = {
-    nodes: [],
-    edges: [],
-    setNodes: jest.fn(),
-  };
-  const fn = (selector?: (s: typeof state) => unknown) =>
-    selector ? selector(state) : state;
-  fn.getState = () => state;
-  return { __esModule: true, default: fn };
-});
-
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const flowStoreState = (
-  require("@/stores/flowStore") as {
-    default: { getState: () => { setNodes: jest.Mock } };
-  }
-).default.getState();
 
 const LONG =
   "Set system_prompt to 'You are an animal onomatopoeia assistant. Your job is to help the user identify the sound an animal makes by using the AnimalSoundComponent tool whenever an animal name is provided or inferred from the request. Always use the tool before answering.'";
@@ -42,7 +26,7 @@ function makeAction(description: string) {
 function renderCard(description: string) {
   render(
     <FlowEditCarousel
-      actions={[makeAction(description) as never]}
+      actions={[makeAction(description)]}
       onUpdateAction={jest.fn()}
     />,
   );
@@ -71,9 +55,7 @@ function renderValueCard() {
     patch: [],
     status: "pending" as const,
   };
-  render(
-    <FlowEditCarousel actions={[action as never]} onUpdateAction={jest.fn()} />,
-  );
+  render(<FlowEditCarousel actions={[action]} onUpdateAction={jest.fn()} />);
 }
 
 describe("FlowEditCard — full value review (regression)", () => {
@@ -107,49 +89,162 @@ describe("FlowEditCard — full value review (regression)", () => {
   });
 });
 
-describe("FlowEditCarousel — Accept All applies patches (data-loss regression)", () => {
-  // Bug: handleAcceptAll only marked actions "applied" and never ran the
-  // JSON-Patch setNodes logic. The user saw green checks, the
-  // edit-continuation fired, saveFlow() persisted the UNCHANGED canvas,
-  // and the backend ran against pre-edit values — silent data loss.
-  function patchedAction(id: string, idx: number) {
-    return {
+describe("FlowEditCarousel — what Accept changes on the canvas", () => {
+  const agent = (id: string, frozen = false) =>
+    ({
       id,
-      type: "edit_field" as const,
-      description: `Set system_prompt on node ${idx}`,
-      component_id: `Agent-${idx}`,
-      component_type: "Agent",
-      field: "system_prompt",
-      old_value: "old",
-      new_value: "new",
-      patch: [
-        {
-          op: "replace",
-          path: `/data/nodes/${idx}/data/node/template/system_prompt/value`,
-          value: `NEW_${id}`,
+      type: "genericNode",
+      position: { x: 0, y: 0 },
+      data: {
+        id,
+        type: "Agent",
+        node: {
+          display_name: id,
+          frozen,
+          template: { system_prompt: { type: "str", value: "Old" } },
         },
-      ],
-      status: "pending" as const,
-    };
-  }
-
-  it("should_apply_every_pending_patch_when_accept_all_is_clicked", () => {
-    flowStoreState.setNodes.mockClear();
-    const onUpdateAction = jest.fn();
+      },
+    }) as unknown as AllNodeType;
+  const nodeOf = (id: string) => {
+    const node = useFlowStore.getState().getNode(id);
+    return node?.type === "genericNode" ? node.data.node : undefined;
+  };
+  const prompts = () =>
+    Object.fromEntries(
+      useFlowStore
+        .getState()
+        .nodes.map(({ id }) => [id, nodeOf(id)?.template.system_prompt.value]),
+    );
+  const onUpdateAction = jest.fn();
+  const show = (...ids: string[]) =>
     render(
       <FlowEditCarousel
-        actions={[patchedAction("a1", 0), patchedAction("a2", 1)] as never}
+        actions={ids.map((id) => ({
+          ...makeAction(`Set system_prompt on ${id}`),
+          id: `edit-${id}`,
+          component_id: id,
+          new_value: `New for ${id}`,
+        }))}
         onUpdateAction={onUpdateAction}
       />,
     );
 
+  beforeEach(() => {
+    onUpdateAction.mockClear();
+    useAlertStore.setState({ errorData: { title: "", list: [] } });
+    useFlowStore.setState({
+      nodes: ["Agent-1", "Agent-2", "Agent-3"].map((id) => agent(id)),
+      edges: [],
+    });
+  });
+
+  it("applies every pending edit at once", () => {
+    show("Agent-1", "Agent-2");
     fireEvent.click(screen.getByRole("button", { name: /accept all/i }));
 
-    // The patch MUST be applied to the canvas for every pending action,
-    // not merely flagged as applied.
-    expect(flowStoreState.setNodes).toHaveBeenCalledTimes(2);
-    expect(onUpdateAction).toHaveBeenCalledWith("a1", "applied");
-    expect(onUpdateAction).toHaveBeenCalledWith("a2", "applied");
+    expect(prompts()).toEqual({
+      "Agent-1": "New for Agent-1",
+      "Agent-2": "New for Agent-2",
+      "Agent-3": "Old",
+    });
+    expect(onUpdateAction.mock.calls).toEqual([
+      ["edit-Agent-1", "applied"],
+      ["edit-Agent-2", "applied"],
+    ]);
+  });
+
+  it("changes the component that the edit names after another one was deleted", () => {
+    show("Agent-2");
+    act(() => useFlowStore.getState().deleteNode("Agent-1"));
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+
+    expect(prompts()).toEqual({
+      "Agent-2": "New for Agent-2",
+      "Agent-3": "Old",
+    });
+  });
+
+  it.each(["Accept", "Accept All"])(
+    "uses a legacy copy's component ID for %s even when the canvas ID changed",
+    (button) => {
+      const copy = { ...agent("Agent-1"), id: "Agent-copy" };
+      useFlowStore.setState({ nodes: [copy, agent("Agent-2")] });
+      show("Agent-1", "Agent-2");
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: button === "Accept" ? "Accept" : /accept all/i,
+        }),
+      );
+      expect(prompts()).toEqual({
+        "Agent-copy": "New for Agent-1",
+        "Agent-2": button === "Accept" ? "Old" : "New for Agent-2",
+      });
+      expect(onUpdateAction).toHaveBeenCalledWith("edit-Agent-1", "applied");
+    },
+  );
+
+  it.each(["Accept", "Accept All"])(
+    "leaves an ambiguous edit pending with %s after another copy was added",
+    (button) => {
+      const copy = { ...agent("Agent-1"), id: "Agent-copy" };
+      useFlowStore.setState({ nodes: [copy, agent("Agent-2")] });
+      show("Agent-1", "Agent-2");
+      act(() =>
+        useFlowStore.setState({
+          nodes: [copy, agent("Agent-2"), agent("Agent-1")],
+        }),
+      );
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: button === "Accept" ? "Accept" : /accept all/i,
+        }),
+      );
+      expect(prompts()).toEqual({
+        "Agent-copy": "Old",
+        "Agent-1": "Old",
+        "Agent-2": button === "Accept" ? "Old" : "New for Agent-2",
+      });
+      expect(onUpdateAction).not.toHaveBeenCalledWith(
+        "edit-Agent-1",
+        "applied",
+      );
+    },
+  );
+
+  it("does not call an edit applied when its component is gone", () => {
+    show("Agent-3", "Agent-1");
+    act(() => useFlowStore.getState().deleteNode("Agent-3"));
+    fireEvent.click(screen.getByRole("button", { name: /accept all/i }));
+
+    expect(prompts()).toEqual({
+      "Agent-1": "New for Agent-1",
+      "Agent-2": "Old",
+    });
+    expect(onUpdateAction.mock.calls).toEqual([["edit-Agent-1", "applied"]]);
+    expect(useAlertStore.getState().errorData).toEqual({
+      title: "The flow could not be updated.",
+      list: ["Set system_prompt on Agent-3"],
+    });
+  });
+
+  it("goes to the next edit only after it applied this one", () => {
+    show("Agent-3", "Agent-2", "Agent-1");
+    const accept = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+
+    accept();
+    expect(screen.getByText("Set system_prompt on Agent-2")).toBeVisible();
+    act(() => useFlowStore.getState().deleteNode("Agent-2"));
+    accept();
+    expect(screen.getByText("Set system_prompt on Agent-2")).toBeVisible();
+  });
+
+  it("unfreezes the component, so that the new value is used", () => {
+    useFlowStore.setState({ nodes: [agent("Agent-1", true)] });
+    show("Agent-1");
+    fireEvent.click(screen.getByRole("button", { name: "Accept" }));
+
+    expect(nodeOf("Agent-1")?.frozen).toBe(false);
   });
 });
 
@@ -167,7 +262,7 @@ describe("FlowEditCarousel — hooks order (crash regression)", () => {
     expect(() =>
       rerender(
         <FlowEditCarousel
-          actions={[makeAction(SHORT) as never]}
+          actions={[makeAction(SHORT)]}
           onUpdateAction={jest.fn()}
         />,
       ),

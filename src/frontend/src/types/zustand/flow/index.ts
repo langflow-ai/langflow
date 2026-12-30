@@ -81,9 +81,10 @@ export type ComponentsToUpdateType = {
 export type AutoSaveFlowType = ((flow?: FlowType) => void) & {
   cancel: () => void;
   flush: () => Promise<void> | void;
-  // Saves `flow` after every pending and in-flight save; later autosaves wait
-  // for it. Rejects when that save fails.
-  enqueue: (flow: FlowType, options?: SaveFlowOptions) => Promise<void>;
+  // Save the supplied flow or the same open flow. Settings stay in order.
+  // A toolbar request can time out after 10 seconds waiting for its turn.
+  // The graph edit stays queued. A failed save rejects the request.
+  enqueue: (flow?: FlowType, options?: SaveFlowOptions) => Promise<void>;
 };
 
 export type FlowStoreType = {
@@ -105,6 +106,7 @@ export type FlowStoreType = {
   fitViewRequest: { id: number; onFitted?: () => void };
   requestFitView: (onFitted?: () => void) => void;
   autoSaveFlow: AutoSaveFlowType | undefined;
+  flushPendingKeyboardMove?: () => void;
   componentsToUpdate: ComponentsToUpdateType[];
   setComponentsToUpdate: (
     update:

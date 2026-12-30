@@ -8,8 +8,10 @@ import {
 import { ArrowRight, Check, GitBranch, Undo2, X } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { showDraft } from "@/hooks/flows/editable-draft-graph";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowStore from "@/stores/flowStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import {
   evaluatePlacement,
   getPresentComponentTypes,
@@ -155,7 +157,8 @@ export function AssistantFlowPreview({
   const { t } = useTranslation();
   const [showApproved, setShowApproved] = useState(false);
   const paste = useFlowStore((state) => state.paste);
-  const canvasNodes = useFlowStore((state) => state.nodes);
+  const draft = useVersionPreviewStore((state) => state.draft);
+  const canvasNodes = useFlowStore((state) => (draft ?? state).nodes);
 
   const { nodes, edges } = useMemo(
     () => extractReactFlowData(flowPreview.flow),
@@ -182,6 +185,7 @@ export function AssistantFlowPreview({
       | undefined;
     if (!data?.nodes) return;
 
+    showDraft();
     paste(
       { nodes: data.nodes as never[], edges: (data.edges ?? []) as never[] },
       { x: 100, y: 100 },

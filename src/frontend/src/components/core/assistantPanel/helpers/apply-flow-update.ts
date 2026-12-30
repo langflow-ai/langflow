@@ -7,6 +7,10 @@
 
 import type { useUpdateNodeInternals } from "@xyflow/react";
 import type { AgenticFlowUpdateEvent } from "@/controllers/API/queries/agentic";
+import {
+  editableDraftGraph,
+  showDraft,
+} from "@/hooks/flows/editable-draft-graph";
 import useFlowStore from "@/stores/flowStore";
 
 type UpdateNodeInternals = ReturnType<typeof useUpdateNodeInternals>;
@@ -42,6 +46,11 @@ export function notifyNodesUntilMounted(
   });
 }
 
+function beginFlowEdit() {
+  showDraft();
+  return useFlowStore.getState();
+}
+
 export function applyFlowUpdate(
   event: AgenticFlowUpdateEvent,
   updateNodeInternals: UpdateNodeInternals,
@@ -64,9 +73,10 @@ export function applyFlowUpdate(
       {
         // Atomic nodes+edges in one render so React Flow resolves edges to
         // loop/dynamic handles immediately (a split set draws them only on refresh).
-        useFlowStore
-          .getState()
-          .setNodesAndEdges(nodes as never[], (edges ?? []) as never[]);
+        beginFlowEdit().setNodesAndEdges(
+          nodes as never[],
+          (edges ?? []) as never[],
+        );
         const newNodeIds = nodes
           .map((n) => (isPlainObject(n) ? n.id : undefined))
           .filter(isNonEmptyString);
@@ -87,7 +97,7 @@ export function applyFlowUpdate(
         warnDrop("add_component", "node is not an object with a string id");
         break;
       }
-      const setNodes = useFlowStore.getState().setNodes;
+      const { setNodes } = beginFlowEdit();
       setNodes((prev) => [...prev, node as never]);
       break;
     }
@@ -103,7 +113,15 @@ export function applyFlowUpdate(
         warnDrop("connect", "edge.source/target missing or not strings");
         break;
       }
-      const setEdges = useFlowStore.getState().setEdges;
+      const { nodes } = editableDraftGraph();
+      if (
+        !nodes.some((node) => node.id === src) ||
+        !nodes.some((node) => node.id === tgt)
+      ) {
+        warnDrop("connect", "edge endpoint missing from draft");
+        break;
+      }
+      const { setEdges } = beginFlowEdit();
       setEdges((prev) => [...prev, edge as never]);
       // Refresh both endpoints so ReactFlow reconciles handle positions.
       updateNodeInternals(src);
@@ -113,8 +131,7 @@ export function applyFlowUpdate(
     case "remove_component": {
       const nodeId = event.component_id as string;
       if (nodeId) {
-        const setNodes = useFlowStore.getState().setNodes;
-        const setEdges = useFlowStore.getState().setEdges;
+        const { setNodes, setEdges } = beginFlowEdit();
         setNodes((prev) =>
           prev.filter((n) => (n as Record<string, unknown>).id !== nodeId),
         );
@@ -131,7 +148,7 @@ export function applyFlowUpdate(
       const compId = event.component_id as string;
       const params = event.params as Record<string, unknown>;
       if (compId && params) {
-        const setNodes = useFlowStore.getState().setNodes;
+        const { setNodes } = beginFlowEdit();
         setNodes((prev) =>
           prev.map((n) => {
             const node = n as Record<string, unknown>;
@@ -175,7 +192,7 @@ export function applyFlowUpdate(
       const compId = event.component_id as string;
       const outputName = event.output_name as string;
       if (compId && outputName) {
-        const setNodes = useFlowStore.getState().setNodes;
+        const { setNodes } = beginFlowEdit();
         setNodes((prev) =>
           prev.map((n) => {
             const node = n as Record<string, unknown>;
@@ -200,7 +217,7 @@ export function applyFlowUpdate(
       const compId = event.component_id as string;
       const enabled = event.enabled as boolean;
       if (compId !== undefined) {
-        const setNodes = useFlowStore.getState().setNodes;
+        const { setNodes } = beginFlowEdit();
         setNodes((prev) =>
           prev.map((n) => {
             const node = n as Record<string, unknown>;
@@ -225,7 +242,7 @@ export function applyFlowUpdate(
       const compId = event.component_id as string;
       const outputs = event.outputs;
       if (compId && Array.isArray(outputs)) {
-        const setNodes = useFlowStore.getState().setNodes;
+        const { setNodes } = beginFlowEdit();
         setNodes((prev) =>
           prev.map((n) => {
             const node = n as Record<string, unknown>;

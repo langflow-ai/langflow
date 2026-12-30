@@ -731,38 +731,35 @@ export function updateIds(
   const concatedEdges = [...edges, ...((selection?.edges as EdgeType[]) ?? [])];
   if (concatedEdges)
     concatedEdges.forEach((edge: EdgeType) => {
-      edge.source = idsMap[edge.source];
-      edge.target = idsMap[edge.target];
-
-      const sourceHandleObject: sourceHandleType = scapeJSONParse(
-        edge.sourceHandle!,
-      );
-      edge.sourceHandle = scapedJSONStringfy({
-        ...sourceHandleObject,
-        id: edge.source,
-      });
-      if (edge.data?.sourceHandle?.id) {
-        edge.data.sourceHandle.id = edge.source;
-      }
-      const targetHandleObject: targetHandleType = scapeJSONParse(
-        edge.targetHandle!,
-      );
-      edge.targetHandle = scapedJSONStringfy({
-        ...targetHandleObject,
-        id: edge.target,
-      });
-      if (edge.data?.targetHandle?.id) {
-        edge.data.targetHandle.id = edge.target;
-      }
-      edge.id =
-        "reactflow__edge-" +
-        edge.source +
-        edge.sourceHandle +
-        "-" +
-        edge.target +
-        edge.targetHandle;
+      setEdgeEndpoints(edge, idsMap[edge.source], idsMap[edge.target]);
     });
   return idsMap;
+}
+
+export function setEdgeEndpoints(
+  edge: EdgeType,
+  source: string,
+  target: string,
+) {
+  edge.source = source;
+  edge.target = target;
+  if (edge.sourceHandle) {
+    edge.sourceHandle = scapedJSONStringfy({
+      ...scapeJSONParse(edge.sourceHandle),
+      id: source,
+    });
+  }
+  if (edge.targetHandle) {
+    edge.targetHandle = scapedJSONStringfy({
+      ...scapeJSONParse(edge.targetHandle),
+      id: target,
+    });
+  }
+  if (edge.data?.sourceHandle) edge.data.sourceHandle.id = source;
+  if (edge.data?.targetHandle) edge.data.targetHandle.id = target;
+  if (edge.sourceHandle && edge.targetHandle) {
+    edge.id = getHandleId(source, edge.sourceHandle, target, edge.targetHandle);
+  }
 }
 
 export function validateNode(node: AllNodeType, edges: Edge[]): Array<string> {

@@ -26,6 +26,9 @@
  * tests and predictable use from any caller.
  */
 
+import { cloneDeep } from "lodash";
+import { setEdgeEndpoints } from "@/utils/reactflowUtils";
+
 const POSITION_GAP_PX = 80;
 const ID_SUFFIX_ENTROPY = 6; // ~36^6 ≈ 2 billion combinations; collision-resistant for any realistic canvas
 
@@ -33,6 +36,18 @@ interface CanvasNode {
   id: string;
   position: { x: number; y: number };
   [key: string]: unknown;
+}
+
+function hasComponentId(
+  node: CanvasNode,
+): node is CanvasNode & { data: { id: string } } {
+  const { data } = node;
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    "id" in data &&
+    typeof data.id === "string"
+  );
 }
 
 interface CanvasEdge {
@@ -67,6 +82,9 @@ export function mergeFlowIntoCanvas(
 
   // 1. ID remap pass — build a map old→new for any colliding node id.
   const existingNodeIds = new Set(existingNodes.map((n) => n.id));
+  for (const node of existingNodes) {
+    if (hasComponentId(node)) existingNodeIds.add(node.data.id);
+  }
   const existingEdgeIds = new Set(existingEdges.map((e) => e.id));
   const nodeIdRemap = new Map<string, string>();
   for (const node of proposal.nodes) {
@@ -79,25 +97,35 @@ export function mergeFlowIntoCanvas(
   const offset = _computeRightOffset(existingNodes, proposal.nodes);
 
   // 3. Rewrite proposal nodes — apply remap and offset.
-  const newNodes: CanvasNode[] = proposal.nodes.map((node) => ({
-    ...node,
-    id: nodeIdRemap.get(node.id) ?? node.id,
-    position: {
-      x: node.position.x + offset.dx,
-      y: node.position.y + offset.dy,
-    },
-  }));
+  const newNodes: CanvasNode[] = proposal.nodes.map((node) => {
+    const id = nodeIdRemap.get(node.id) ?? node.id;
+    return {
+      ...node,
+      id,
+      ...(hasComponentId(node) && node.data.id !== id
+        ? { data: { ...node.data, id } }
+        : {}),
+      position: {
+        x: node.position.x + offset.dx,
+        y: node.position.y + offset.dy,
+      },
+    };
+  });
 
   // 4. Rewrite proposal edges — apply both the node-id remap and the
   //    edge-id remap (when the edge id itself collides).
-  const newEdges: CanvasEdge[] = proposal.edges.map((edge) => ({
-    ...edge,
-    id: existingEdgeIds.has(edge.id)
-      ? _generateUniqueEdgeId(edge.id, existingEdgeIds)
-      : edge.id,
-    source: nodeIdRemap.get(edge.source) ?? edge.source,
-    target: nodeIdRemap.get(edge.target) ?? edge.target,
-  }));
+  const newEdges = proposal.edges.map((edge) => {
+    const source = nodeIdRemap.get(edge.source) ?? edge.source;
+    const target = nodeIdRemap.get(edge.target) ?? edge.target;
+    const copy = cloneDeep(edge);
+    if (source !== edge.source || target !== edge.target) {
+      setEdgeEndpoints(copy, source, target);
+    }
+    if (existingEdgeIds.has(copy.id)) {
+      copy.id = _generateUniqueEdgeId(copy.id, existingEdgeIds);
+    }
+    return copy;
+  });
 
   return {
     nodes: [...existingNodes, ...newNodes],

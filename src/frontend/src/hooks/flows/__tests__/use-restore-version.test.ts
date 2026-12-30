@@ -35,14 +35,13 @@ jest.mock("@/stores/alertStore", () => ({
 }));
 
 const clearPreviewMock = jest.fn();
-const setPreviewStateMock = jest.fn();
 jest.mock("@/stores/versionPreviewStore", () => {
   const store = Object.assign(
     (selector: (state: Record<string, unknown>) => unknown) =>
       selector({ clearPreview: clearPreviewMock }),
     {
-      getState: () => ({ clearPreview: clearPreviewMock, didRestore: false }),
-      setState: (...args: unknown[]) => setPreviewStateMock(...args),
+      getState: () => ({ clearPreview: clearPreviewMock }),
+      setState: jest.fn(),
     },
   );
   return { __esModule: true, default: store };
@@ -90,9 +89,6 @@ describe("useRestoreVersion", () => {
 
     // Should apply the flow to canvas (without ?? [] fallback — uses real data)
     expect(applyFlowToCanvasMock).toHaveBeenCalledWith(flowData);
-
-    // Should signal didRestore before clearing preview
-    expect(setPreviewStateMock).toHaveBeenCalledWith({ didRestore: true });
 
     // Should clear the preview
     expect(clearPreviewMock).toHaveBeenCalled();

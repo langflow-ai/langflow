@@ -36,7 +36,7 @@ export function useKeyboardMovePersistence(
   // different flow and would silently drop the move. The flush variant saves
   // synchronously while the store still holds this flow.
   flushPersist: () => void = persist,
-): (changes: NodeChange<AllNodeType>[]) => void {
+) {
   const burstActive = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Keep the latest callbacks without re-creating the handler.
@@ -53,17 +53,14 @@ export function useKeyboardMovePersistence(
     (mode === "flush" ? flushPersistRef : persistRef).current();
   }, []);
 
-  // A move a user just made must not be lost because they navigated away
-  // before the debounce fired.
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-      endBurst("flush");
-    },
-    [endBurst],
-  );
+  const flushPendingKeyboardMove = useCallback(() => {
+    clearTimeout(timer.current);
+    endBurst("flush");
+  }, [endBurst]);
 
-  return useCallback(
+  useEffect(() => flushPendingKeyboardMove, [flushPendingKeyboardMove]);
+
+  const handleNodesChange = useCallback(
     (changes: NodeChange<AllNodeType>[]) => {
       const isKeyboardMove =
         !isDraggingRef.current &&
@@ -83,4 +80,6 @@ export function useKeyboardMovePersistence(
     },
     [onNodesChange, isDraggingRef, endBurst, debounceMs],
   );
+
+  return { handleNodesChange, flushPendingKeyboardMove };
 }

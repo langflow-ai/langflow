@@ -1,3 +1,10 @@
+import useFlowStore from "@/stores/flowStore";
+import {
+  getHandleId,
+  scapedJSONStringfy,
+  scapeJSONParse,
+} from "@/utils/reactflowUtils";
+import { applyFlowProposalToCanvas } from "../apply-flow-proposal";
 import { mergeFlowIntoCanvas } from "../merge-flow-into-canvas";
 
 /**
@@ -182,6 +189,27 @@ describe("mergeFlowIntoCanvas", () => {
   });
 
   describe("idempotency / determinism", () => {
+    it.each(["Agent-1", "Agent-legacy"])(
+      "reserves both the canvas and component ID when copying %s",
+      (canvasId) => {
+        const source = {
+          ...n("Agent-1"),
+          data: { id: "Agent-1", type: "Agent" },
+        };
+        const existing = { ...source, id: canvasId };
+        const proposal = {
+          nodes: [source, n("Output-1")],
+          edges: [e("edge", source.id, "Output-1")],
+        };
+        const { nodes, edges } = mergeFlowIntoCanvas([existing], [], proposal);
+        const added = nodes[1];
+        expect(added.id).not.toBe(source.id);
+        expect(added.data).toEqual({ id: added.id, type: "Agent" });
+        expect(edges[0].source).toBe(added.id);
+        expect(source.data.id).toBe("Agent-1");
+      },
+    );
+
     it("should_produce_unique_ids_across_two_consecutive_merges", () => {
       // Two clicks of "Add to canvas" with the SAME proposal must not
       // produce id collisions on the second click.
@@ -200,4 +228,101 @@ describe("mergeFlowIntoCanvas", () => {
       expect(new Set(allIds).size).toBe(allIds.length);
     });
   });
+});
+
+describe("connections after adding a proposal again", () => {
+  const source = "Agent-one";
+  const target = "Agent-two";
+  const agent = (id: string) => ({
+    id,
+    position: { x: id === source ? 0 : 400, y: 0 },
+    type: "genericNode",
+    data: {
+      id,
+      type: "Agent",
+      node: {
+        display_name: "Agent",
+        template: {
+          input_value: { type: "str", input_types: ["Message"], show: true },
+        },
+        outputs: [
+          { name: "response", types: ["Message"], selected: "Message" },
+        ],
+      },
+    },
+  });
+
+  afterEach(() => useFlowStore.setState({ nodes: [], edges: [] }));
+
+  it.each(["source", "target", "both"])(
+    "keeps the connection when remapping %s",
+    (collision) => {
+      const data = {
+        sourceHandle: {
+          dataType: "Agent",
+          id: source,
+          name: "response",
+          output_types: ["Message"],
+        },
+        targetHandle: {
+          fieldName: "input_value",
+          id: target,
+          inputTypes: ["Message"],
+          type: "str",
+        },
+      };
+      const sourceHandle = scapedJSONStringfy(data.sourceHandle);
+      const targetHandle = scapedJSONStringfy(data.targetHandle);
+      const edge = {
+        source,
+        target,
+        sourceHandle,
+        targetHandle,
+        data,
+        id: getHandleId(source, sourceHandle, target, targetHandle),
+      };
+      const proposal = {
+        flow: {
+          data: { nodes: [agent(source), agent(target)], edges: [edge] },
+        },
+        nodeCount: 2,
+        edgeCount: 1,
+      };
+      const add = () => applyFlowProposalToCanvas(proposal, "add", jest.fn());
+      useFlowStore.setState({ nodes: [], edges: [] });
+      add();
+      if (collision !== "both") {
+        useFlowStore
+          .getState()
+          .deleteNode(collision === "source" ? target : source);
+      }
+      add();
+
+      const { nodes, edges } = useFlowStore.getState();
+      const [from, to] = nodes.slice(-2);
+      expect(edges).toHaveLength(collision === "both" ? 2 : 1);
+      const copy = edges[edges.length - 1];
+      expect(copy).toMatchObject({
+        source: from.id,
+        target: to.id,
+        data: {
+          sourceHandle: { ...data.sourceHandle, id: from.id },
+          targetHandle: { ...data.targetHandle, id: to.id },
+        },
+      });
+      expect(scapeJSONParse(copy.sourceHandle!)).toEqual(
+        copy.data?.sourceHandle,
+      );
+      expect(scapeJSONParse(copy.targetHandle!)).toEqual(
+        copy.data?.targetHandle,
+      );
+      expect(copy.id).toBe(
+        getHandleId(from.id, copy.sourceHandle!, to.id, copy.targetHandle!),
+      );
+      expect(data.sourceHandle.id).toBe(source);
+      expect(data.targetHandle.id).toBe(target);
+      expect(edge.sourceHandle).toBe(sourceHandle);
+      expect(edge.targetHandle).toBe(targetHandle);
+    },
+  );
 });

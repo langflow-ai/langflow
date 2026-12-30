@@ -1622,6 +1622,7 @@ describe("useAssistantChat", () => {
     });
 
     it("should_not_emit_proposal_when_only_incremental_edits_arrive", async () => {
+      _mockNodes = [{ id: "a" }, { id: "b" }];
       mockPostAssistStream.mockImplementation(
         async (_request: unknown, callbacks: Record<string, Function>) => {
           callbacks.onFlowUpdate({

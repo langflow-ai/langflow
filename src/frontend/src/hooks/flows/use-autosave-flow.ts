@@ -8,9 +8,11 @@ import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { useUtilityStore } from "@/stores/utilityStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import type { FlowType } from "@/types/flow";
 import { useDebounce } from "../use-debounce";
 import { persistConflictDraft } from "./conflict-actions";
+import { hasFlowEdits } from "./editable-draft-graph";
 import useSaveFlow, { type SaveFlowOptions } from "./use-save-flow";
 
 /**
@@ -20,6 +22,8 @@ import useSaveFlow, { type SaveFlowOptions } from "./use-save-flow";
  * neither of which a trailing debounce limits on its own.
  */
 const AUTOSAVE_MAX_WAIT_FACTOR = 3;
+
+const ASKED_SAVE_MAX_WAIT_MS = 10_000;
 
 type PendingAutoSave = {
   flow?: FlowType;
@@ -107,9 +111,26 @@ const useAutoSaveFlow = () => {
   const currentFlowId = useFlowsManagerStore((state) => state.currentFlowId);
 
   const enqueueSave = useCallback(
-    (flow?: FlowType, options?: SaveFlowOptions): Promise<void> => {
+    (
+      flow?: FlowType,
+      options?: SaveFlowOptions,
+      fromToolbar = false,
+    ): Promise<void> => {
       const flowId = flow?.id ?? currentFlowId;
-      const queuedSave = queueTail(flowId).then(() => saveFlow(flow, options));
+      const previous = saveQueueTails.get(flowId);
+      const queuedSave = (previous ?? Promise.resolve()).then(() => {
+        if (!flow) {
+          const { currentFlowId: openId, currentFlow: saved } =
+            useFlowsManagerStore.getState();
+          if (openId !== flowId) return;
+          if (
+            fromToolbar &&
+            !hasFlowEdits(useFlowStore.getState().currentFlow, saved)
+          )
+            return;
+        }
+        return saveFlow(flow, options);
+      });
       // Keep the tail fulfilled after a failed save so later edits still get a
       // chance to persist. The queuedSave returned to the immediate caller
       // retains the original rejection while the shared barrier tracks settle.
@@ -118,9 +139,18 @@ const useAutoSaveFlow = () => {
       void tail.then(() => {
         if (saveQueueTails.get(flowId) === tail) saveQueueTails.delete(flowId);
       });
-      return queuedSave;
+
+      if (!fromToolbar || !previous) return queuedSave;
+      const waitLimit = new Promise<never>((_, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error(t("errors.failedToSaveFlow"))),
+          ASKED_SAVE_MAX_WAIT_MS,
+        );
+        void previous.then(() => clearTimeout(timer));
+      });
+      return Promise.race([queuedSave, waitLimit]);
     },
-    [currentFlowId, saveFlow],
+    [currentFlowId, saveFlow, t],
   );
 
   const debouncedAutoSave = useDebounce(
@@ -176,6 +206,7 @@ const useAutoSaveFlow = () => {
 
   const autoSaveFlow = useMemo(() => {
     const queuedAutoSave = (flow?: FlowType) => {
+      if (useVersionPreviewStore.getState().draft) return;
       // Asking for a save is the definition of a user-originated change, and the
       // only signal that covers every one of them: drags and keyboard moves call
       // this directly, never through the store setters.
@@ -190,11 +221,11 @@ const useAutoSaveFlow = () => {
       await queueTail(currentFlowId);
     };
     queuedAutoSave.enqueue = (
-      flow: FlowType,
+      flow?: FlowType,
       options?: SaveFlowOptions,
     ): Promise<void> => {
       debouncedAutoSave.flush?.();
-      return enqueueSave(flow, options);
+      return enqueueSave(flow, options, !options?.metadataOnly);
     };
     return queuedAutoSave;
   }, [currentFlowId, debouncedAutoSave, enqueueSave]);

@@ -10,6 +10,7 @@ import {
 } from "@/controllers/API/queries/agentic";
 import { usePostValidateComponentCode } from "@/controllers/API/queries/nodes/use-post-validate-component-code";
 import { BASE_URL_API } from "@/customization/config-constants";
+import { showDraft } from "@/hooks/flows/editable-draft-graph";
 import { handleBlockedSave } from "@/hooks/flows/handle-blocked-save";
 import useSaveFlow from "@/hooks/flows/use-save-flow";
 import { useAddComponent } from "@/hooks/use-add-component";
@@ -556,6 +557,7 @@ export function useAssistantChat(
         });
 
         if (response?.data) {
+          showDraft();
           addComponent(response.data, response.type || "CustomComponent");
         }
       } catch (error) {
@@ -655,6 +657,7 @@ export function useAssistantChat(
 
       // Snapshot the canvas BEFORE mutating so Revert can restore this exact
       // state and re-enable the Add/Replace actions (client-side undo).
+      showDraft();
       const preApply = useFlowStore.getState();
       const snapshot = {
         nodes: cloneDeep(preApply.nodes) as unknown[],
@@ -691,6 +694,7 @@ export function useAssistantChat(
       const message = messages.find((m) => m.id === messageId);
       const snapshot = message?.flowProposalSnapshot;
       if (!snapshot) return;
+      showDraft();
       // Restore atomically (same path as apply so loop/dynamic edges redraw) and
       // clear the snapshot so the card returns to the initial pending state.
       useFlowStore

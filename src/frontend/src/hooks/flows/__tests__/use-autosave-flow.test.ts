@@ -70,6 +70,9 @@ describe("useAutoSaveFlow", () => {
       blockedComponentTypes: new Set(["ChatOutput"]),
     });
     (useSaveFlow as jest.Mock).mockReturnValue(mockSaveFlow);
+    (useFlowsManagerStore.getState as jest.Mock).mockReturnValue({
+      currentFlowId: "flow-1",
+    });
     (useDebounce as jest.Mock).mockImplementation((fn) => {
       mockDebouncedFn.mockImplementation(fn);
       return mockDebouncedFn;
@@ -278,6 +281,90 @@ describe("useAutoSaveFlow", () => {
     act(() => settleOrphan());
     await waitFor(() => expect(mockSaveFlow).toHaveBeenCalledTimes(2));
     await expect(second.result.current.flush()).resolves.toBeUndefined();
+  });
+
+  it("makes an autosave wait for a slow save, however long that takes", async () => {
+    (useFlowsManagerStore as unknown as jest.Mock).mockImplementation(
+      (selector) =>
+        selector({
+          autoSaving: true,
+          autoSavingInterval: 3000,
+          currentFlowId: "flow-1",
+        }),
+    );
+    let settleSlow = () => {};
+    mockSaveFlow
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          settleSlow = resolve;
+        }),
+      )
+      .mockResolvedValue(undefined);
+    const { result } = renderHook(() => useAutoSaveFlow());
+
+    jest.useFakeTimers();
+    result.current(makeMockFlow());
+    result.current(makeMockFlow());
+    await jest.advanceTimersByTimeAsync(60_000);
+    jest.useRealTimers();
+    expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+
+    settleSlow();
+    await waitFor(() => expect(mockSaveFlow).toHaveBeenCalledTimes(2));
+  });
+
+  it("makes an autosave wait for an enqueued save that had to wait itself", async () => {
+    (useFlowsManagerStore as unknown as jest.Mock).mockImplementation(
+      (selector) => selector({ autoSaving: true, currentFlowId: "flow-3" }),
+    );
+    const flow = { ...makeMockFlow(), id: "flow-3" };
+    let finishFirst = () => {};
+    let finishSecond = () => {};
+    mockSaveFlow
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishFirst = resolve;
+        }),
+      )
+      .mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishSecond = resolve;
+        }),
+      )
+      .mockResolvedValue(undefined);
+    const { result } = renderHook(() => useAutoSaveFlow());
+
+    jest.useFakeTimers();
+    try {
+      result.current(flow);
+      const toolbar = result.current.enqueue(flow).catch((error) => error);
+      result.current(flow);
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+      finishFirst();
+      await jest.advanceTimersByTimeAsync(20_000);
+      expect(mockSaveFlow).toHaveBeenCalledTimes(2);
+      finishSecond();
+      await result.current.flush();
+      expect(await toolbar).toBeInstanceOf(Error);
+      expect(mockSaveFlow).toHaveBeenCalledTimes(3);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("saves a given flow also after another one was opened", async () => {
+    (useFlowsManagerStore as unknown as jest.Mock).mockImplementation(
+      (selector) => selector({ currentFlowId: "flow-1" }),
+    );
+    (useFlowsManagerStore.getState as jest.Mock).mockReturnValue({
+      currentFlowId: "flow-2",
+    });
+    const { result } = renderHook(() => useAutoSaveFlow());
+    const renamed = { ...makeMockFlow(), name: "Renamed" };
+    await result.current.enqueue(renamed, { metadataOnly: true });
+    expect(mockSaveFlow).toHaveBeenCalledTimes(1);
+    expect(mockSaveFlow).toHaveBeenCalledWith(renamed, { metadataOnly: true });
   });
 
   it("rejects a failed enqueued save without blocking later saves", async () => {
