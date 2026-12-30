@@ -137,6 +137,13 @@ Feature: Workspace access for agents
     Given the user's message confirms that exact change, such as "I confirm deleting flow X"
     Then the agent calls the tool without asking again
 
+  Scenario: Replicas with a Redis cache share the browser state
+    Given two Langflow replicas with LANGFLOW_CACHE_TYPE=redis and the same Redis
+    When the flow page polls one replica and the agent calls get_open_flows on the other
+    Then the agent sees the open flow
+    And a page request made on one replica is taken by a tab polling the other
+    And only the first tab takes it
+
   Scenario: Create an API key from an agent
     When the agent calls create_api_key with expires_in_days 7
     Then a key named "mcp-agent: ... (<UTC date>)" exists and expires in 7 days
@@ -315,7 +322,7 @@ C4Container
 | macOS, Linux | Supported; validated live on macOS against SQLite and PostgreSQL 17 |
 | Windows | Validated live on Windows 11 against SQLite: paths with spaces, accents, 8.3 short names, junctions, `::$DATA` and trailing dots resolve before the checks; UNC and device paths are refused; CRLF text reads back as stored. Files and folders with the hidden attribute are refused like dot-folders. The home's `AppData\Local\Temp` is accepted, as `/tmp` is on Linux |
 | Docker, Desktop | The tools only call the REST API by URL, so they behave the same; validated live against the `full` image with PostgreSQL |
-| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas. Langflow keeps the flows open in the browser, the page requests, and the agent events in a SQLite store under `LANGFLOW_CACHE_DIR`. That folder is per pod by default, so with two replicas, `get_open_flows` found the open flow 4 times out of 6 and `open_page` reached the tab 5 times out of 6. With `LANGFLOW_CACHE_DIR` on the same shared volume, both passed 12 times out of 12. SQLite needs the replicas on one node (a `hostPath` volume); its write-ahead log does not work over a network file system |
+| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas. Langflow keeps the flows open in the browser, the page requests, and the agent events in an event store. Without Redis it is a SQLite file under each pod's `LANGFLOW_CACHE_DIR`, so with two replicas `get_open_flows` found the open flow 4 times out of 6 and `open_page` reached the tab 5 times out of 6. With `LANGFLOW_CACHE_TYPE=redis`, which the production profile already expects for several replicas, the store lives in that Redis and every replica sees it: validated with two Langflow processes on one database and a real Redis; the retest on Kubernetes waits for an image with the change. Without Redis, a `LANGFLOW_CACHE_DIR` on one shared `hostPath` volume also works (12 of 12), on one node only: SQLite's write-ahead log does not work over a network file system |
 | `lfx serve` | Not applicable: it has no projects, versions, files, knowledge, triggers or evals API |
 
 CI covers the new code with the `lfx` MCP unit suite, the HTTP mount tests, the Assistant suite, Jest (action card and hook) and a Playwright spec (`assistant-action-cards.spec.ts`).
