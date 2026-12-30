@@ -7,13 +7,13 @@ import threading
 import types
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 
 from lfx.log.logger import logger
 from lfx.observability import APPLICATION_INSTRUMENTATION_SCOPES
-from opentelemetry import trace
-from opentelemetry.sdk.trace import SpanProcessor
+from opentelemetry import context, trace
+from opentelemetry.sdk.trace import ReadableSpan, SpanProcessor
 from opentelemetry.trace import Span, use_span
 from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 from traceloop.sdk import Traceloop
@@ -23,7 +23,7 @@ from typing_extensions import override
 from langflow.services.tracing.base import BaseTracer
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Generator, Iterator, MutableMapping, Sequence
     from uuid import UUID
 
     from langchain_core.callbacks.base import BaseCallbackHandler
@@ -51,6 +51,31 @@ _INIT_LOCK = threading.Lock()
 # Set once the filter has been observed to install. Only the init that actually builds the
 # SDK's pipeline runs the factory; later ones are no-ops and must not be read as a failure.
 _boundary_installed = False
+
+
+_MODEL_ATTRIBUTES = ("gen_ai.request.model", "gen_ai.response.model")
+_LS_MODEL_NAME_ATTRIBUTE = "traceloop.association.properties.ls_model_name"
+
+
+def _fill_unknown_model(span: ReadableSpan) -> None:
+    """Replace the LangChain handler's ``"unknown"`` model with LangChain's own ``ls_model_name``.
+
+    The handler reads the model from the call's invocation params and from ``llm_output``.
+    Streamed calls have no ``llm_output`` and chat models such as ChatWatsonx do not expose
+    the model in their invocation params, so it writes ``"unknown"`` to both ``gen_ai.*``
+    attributes. The model is still on the span as ``ls_model_name``, copied there from
+    LangChain's metadata. Traceloop unfreezes the span's attributes around this callback.
+    """
+    # ReadableSpan types _attributes as a read-only Mapping | None; the live span's is mutable.
+    attributes = cast("MutableMapping[str, Any] | None", span._attributes)
+    if not attributes:
+        return
+    model = attributes.get(_LS_MODEL_NAME_ATTRIBUTE)
+    if not model:
+        return
+    for key in _MODEL_ATTRIBUTES:
+        if attributes.get(key) == "unknown":
+            attributes[key] = model
 
 
 class _ApplicationScopeFilter(SpanProcessor):
@@ -185,14 +210,20 @@ class TraceloopTracer(BaseTracer):
                     disable_batch=True,
                     api_key=api_key,
                     api_endpoint=api_endpoint,
+                    span_postprocess_callback=_fill_unknown_model,
                 )
             self._ready = True
             self._tracer = trace.get_tracer("langflow")
             self.propagator = TraceContextTextMapPropagator()
             self.carrier: CarrierT = {}
 
+            # An empty context makes this a true root. Without it the span would parent onto
+            # whatever span is ambient (the FastAPI request span once Traceloop.init has made
+            # the global provider recording), and _ApplicationScopeFilter never exports that
+            # span, so the vendor would show the whole flow trace as parentless.
             self.root_span = self._tracer.start_span(
                 name=trace_name,
+                context=context.Context(),
                 start_time=self._get_current_timestamp(),
             )
 
@@ -265,6 +296,29 @@ class TraceloopTracer(BaseTracer):
         return {"value": self._convert_to_traceloop_type(io_dict)}
 
     @override
+    @contextmanager
+    def component_context_scope(self, trace_id: str, trace_name: str) -> Generator[None, None, None]:
+        if not self._ready:
+            yield
+            return
+
+        child_span = self.child_spans.get(trace_id)
+        if child_span is None:
+            span_context = self.propagator.extract(carrier=self.carrier)
+            child_span = self._tracer.start_span(
+                name=trace_name,
+                context=span_context,
+                start_time=self._get_current_timestamp(),
+            )
+            self.child_spans[trace_id] = child_span
+
+        token = context.attach(trace.set_span_in_context(child_span))
+        try:
+            yield
+        finally:
+            context.detach(token)
+
+    @override
     def add_trace(
         self,
         trace_id: str,
@@ -277,12 +331,15 @@ class TraceloopTracer(BaseTracer):
         if not self.ready:
             return
 
-        span_context = self.propagator.extract(carrier=self.carrier)
-        child_span = self._tracer.start_span(
-            name=trace_name,
-            context=span_context,
-            start_time=self._get_current_timestamp(),
-        )
+        child_span = self.child_spans.get(trace_id)
+        if child_span is None:
+            span_context = self.propagator.extract(carrier=self.carrier)
+            child_span = self._tracer.start_span(
+                name=trace_name,
+                context=span_context,
+                start_time=self._get_current_timestamp(),
+            )
+            self.child_spans[trace_id] = child_span
 
         attributes = {
             "trace_id": trace_id,
@@ -295,8 +352,6 @@ class TraceloopTracer(BaseTracer):
             attributes["vertex_id"] = vertex.id
 
         child_span.set_attributes(attributes)
-
-        self.child_spans[trace_id] = child_span
 
     @override
     def end_trace(

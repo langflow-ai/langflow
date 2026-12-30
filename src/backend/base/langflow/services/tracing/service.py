@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import defaultdict
-from contextlib import asynccontextmanager, suppress
+from contextlib import ExitStack, asynccontextmanager, suppress
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
@@ -513,20 +513,25 @@ class TracingService(Service):
         trace_context.all_inputs[trace_name] |= inputs or {}
         token = component_context_var.set(component_trace_context)
         try:
-            await trace_context.traces_queue.put(
-                (self._start_component_traces, (component_trace_context, trace_context))
-            )
-            try:
-                yield self
-            except Exception as e:
+            with ExitStack() as stack:
+                for tracer in trace_context.tracers.values():
+                    if tracer.ready:
+                        stack.enter_context(tracer.component_context_scope(trace_id, trace_name))
+
                 await trace_context.traces_queue.put(
-                    (self._end_component_traces, (component_trace_context, trace_context, e))
+                    (self._start_component_traces, (component_trace_context, trace_context))
                 )
-                raise
-            else:
-                await trace_context.traces_queue.put(
-                    (self._end_component_traces, (component_trace_context, trace_context, None))
-                )
+                try:
+                    yield self
+                except Exception as e:
+                    await trace_context.traces_queue.put(
+                        (self._end_component_traces, (component_trace_context, trace_context, e))
+                    )
+                    raise
+                else:
+                    await trace_context.traces_queue.put(
+                        (self._end_component_traces, (component_trace_context, trace_context, None))
+                    )
         finally:
             component_context_var.reset(token)
 
