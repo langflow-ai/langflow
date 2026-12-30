@@ -14,6 +14,7 @@ import {
   openFlowId,
   paintOpenFlow,
   refreshFlowLists,
+  routeFlowId,
   saveOpenEdits,
   waitUntil,
 } from "./flow-canvas";
@@ -217,8 +218,8 @@ export class ToolRunner {
     signal.throwIfAborted();
     if (name === "click") {
       return isConsequential(element)
-        ? this.askReview(nameOf(element), () => this.click(element))
-        : this.click(element);
+        ? this.askReview(nameOf(element), (next) => this.click(element, next))
+        : this.click(element, signal);
     }
     if (isSecretField(element)) {
       return { error: "Only the person may fill a secret. Ask them to." };
@@ -229,7 +230,7 @@ export class ToolRunner {
     if (args.submit !== true) return { typed: true };
     const submit = submitButtonOf(element);
     if (submit && isConsequential(submit)) {
-      return this.askReview(nameOf(submit), () => this.click(submit));
+      return this.askReview(nameOf(submit), (next) => this.click(submit, next));
     }
     submitField(element);
     await pause(SETTLE_MS);
@@ -244,11 +245,22 @@ export class ToolRunner {
     }
   }
 
-  private async click(element: Element): Promise<ToolResult> {
+  private async click(
+    element: Element,
+    signal: AbortSignal,
+  ): Promise<ToolResult> {
     if (!element.isConnected) return { error: "That control is gone." };
     press(element);
     await pause(SETTLE_MS);
-    return { clicked: true, path: window.location.pathname };
+    const loaded = await waitUntil(
+      () => !routeFlowId() || routeFlowId() === openFlowId(),
+      signal,
+    );
+    return {
+      clicked: true,
+      path: window.location.pathname,
+      ...(!loaded && { note: "The flow is still loading." }),
+    };
   }
 
   private async runFlowTool(

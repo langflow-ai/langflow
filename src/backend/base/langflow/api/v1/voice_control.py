@@ -27,6 +27,7 @@ from langflow.api.utils import CurrentActiveUser, DbSession
 from langflow.api.v1.agentic_mcp import _excluded_tools, _loopback_client
 from langflow.api.v1.model_provider_policy_scope import ProviderPolicyAttributes, ProviderPolicyAttributesDependency
 from langflow.api.v1.models import _get_disabled_models, _get_enabled_models
+from langflow.voice_control.redact import redact
 from langflow.voice_control.session import (
     ACTION_MODEL,
     VoiceModel,
@@ -40,6 +41,8 @@ from langflow.voice_control.tools import ACTS_ON_FLOW, CREATES_FLOW, FLOW_TOOLS,
 
 MAX_SDP_CHARS = 64 * 1024
 MAX_RESULT_CHARS = 12_000
+# Read past the cut, so that a key on it is seen whole.
+_REDACT_MARGIN = 1000
 # Enough to pick a flow by voice. The diagrams that come with each one would crowd the others out.
 _LISTED_FLOW_FIELDS = ("id", "name", "node_count")
 
@@ -194,12 +197,16 @@ def _result_parts(output: Any) -> list[str]:
     return [item.text for item in content if getattr(item, "text", None)]
 
 
+def _shown(text: str) -> str:
+    """What the provider may read of a result: no keys, and not enough to fill the model's context."""
+    return redact(text[: MAX_RESULT_CHARS + _REDACT_MARGIN])[:MAX_RESULT_CHARS]
+
+
 def _result_text(name: str, parts: list[str]) -> str:
-    """The text of an MCP result, cut so that one call cannot fill the model's context."""
     text = "\n".join(map(_listed_flow, parts) if name == "list_flows" else parts)
     if len(text) <= MAX_RESULT_CHARS:
-        return text
-    return f"{text[:MAX_RESULT_CHARS]}\n[cut: {len(text) - MAX_RESULT_CHARS} more characters]"
+        return _shown(text)
+    return f"{_shown(text)}\n[cut: {len(text) - MAX_RESULT_CHARS} more characters]"
 
 
 @router.post("/tools/{name}")
@@ -233,7 +240,7 @@ async def run_voice_tool(
             output = await lfx_mcp.call_tool(name, arguments)
     except ToolError as exc:
         # A tool can fail after it saved part of its work, so the canvas still repaints.
-        return VoiceToolResult(result=str(exc)[:MAX_RESULT_CHARS], is_error=True, changed=changed, flow_id=flow_id)
+        return VoiceToolResult(result=_shown(str(exc)), is_error=True, changed=changed, flow_id=flow_id)
     finally:
         await client.aclose()
     parts = _result_parts(output)

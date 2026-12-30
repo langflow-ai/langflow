@@ -1,3 +1,4 @@
+import useFlowStore from "@/stores/flowStore";
 import { useVoiceControlStore } from "@/stores/voiceControlStore";
 import { lookAtScreen } from "../screen-map";
 import { type RunnerDeps, ToolRunner } from "../tool-runner";
@@ -72,6 +73,58 @@ describe("ToolRunner", () => {
     const next = click("e2");
     await jest.advanceTimersByTimeAsync(300);
     expect(await next).toMatchObject({ status: "waiting_for_review" });
+  });
+
+  describe("a click that opens a flow", () => {
+    const openCanvas = (id: string) =>
+      useFlowStore.setState({
+        onFlowPage: true,
+        currentFlow: { id } as never,
+      });
+
+    beforeEach(() => {
+      const [, , open] = showPage();
+      open.mockImplementation(() =>
+        window.history.pushState({}, "", "/flow/b/folder/f"),
+      );
+    });
+
+    afterEach(() => {
+      window.history.pushState({}, "", "/");
+      useFlowStore.setState({ onFlowPage: false, currentFlow: undefined });
+    });
+
+    it("ends when the flow is on the canvas", async () => {
+      openCanvas("a");
+      const done = jest.fn();
+      const result = click("e3").then(done);
+      await jest.advanceTimersByTimeAsync(1100);
+      expect(done).not.toHaveBeenCalled();
+      openCanvas("b");
+      await jest.advanceTimersByTimeAsync(100);
+      await result;
+      expect(done).toHaveBeenCalledWith({
+        clicked: true,
+        path: "/flow/b/folder/f",
+      });
+    });
+
+    it("says so when the flow never loads", async () => {
+      const result = click("e3");
+      await jest.advanceTimersByTimeAsync(11_000);
+      expect(await result).toMatchObject({
+        clicked: true,
+        note: "The flow is still loading.",
+      });
+    });
+
+    it("stops waiting when the page is left", async () => {
+      const result = click("e3");
+      await jest.advanceTimersByTimeAsync(1000);
+      window.history.pushState({}, "", "/flows");
+      await jest.advanceTimersByTimeAsync(100);
+      expect(await result).toEqual({ clicked: true, path: "/flows" });
+    });
   });
 
   it("presses nothing once the work is stopped", async () => {

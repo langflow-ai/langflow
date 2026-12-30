@@ -207,6 +207,38 @@ describe("VoiceSession", () => {
     openFlow = null;
   });
 
+  it("follows its own click to a flow that opens during a later step", async () => {
+    openFlow = null;
+    event("response.created");
+    call("click", "c1");
+    event("response.completed");
+    await flush();
+    event("response.created");
+    call("look_at_screen", "c2");
+    await flush();
+    openFlow = "b";
+    call("canvas", "c3");
+    await flush();
+    expect(run.mock.calls.at(-1)?.[3]).toBe("b");
+    openFlow = null;
+  });
+
+  it("does not follow a flow the person opened after its click", async () => {
+    openFlow = null;
+    event("response.created");
+    call("click", "c1");
+    await flush();
+    runner.personTookOver = true;
+    openFlow = "b";
+    call("canvas", "c2");
+    await flush();
+    runner.personTookOver = false;
+    call("canvas", "c3");
+    await flush();
+    expect(run.mock.calls.map((args) => args[3])).toEqual([null, null, null]);
+    openFlow = null;
+  });
+
   it("follows a click whose page opened late", async () => {
     openFlow = null;
     event("response.created");

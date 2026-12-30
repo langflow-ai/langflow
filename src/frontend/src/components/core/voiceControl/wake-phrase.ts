@@ -4,7 +4,8 @@
  */
 const GREETING =
   "hey|ehi|hei|hi|hay|he|eh|ey|ay|ei|é|e aí|oi|ok|okay|olá|hola|oye|hé|salut|hallo|merhaba|selam|rei";
-const NAME = "ass?ist[aei]n?\\p{L}*";
+/** Not "assisted", "assisting" or "assistance". "Assiste" is how recognizers cut "assistente" short. */
+const NAME = "ass?ist(?:[ae]nt\\p{L}*|[ae]n|e)(?!\\p{L})";
 const WAKE = new RegExp(
   `(?<!\\p{L})(?:${GREETING})(?!\\p{L})[\\s,.!]*(?:${NAME})` +
     "|(?:hey|ヘイ|ねえ|헤이|嘿|嗨)[\\s,、，]*(?:アシスタント|어시스턴트|助手|助理)",

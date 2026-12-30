@@ -23,6 +23,8 @@ describe("afterWakePhrase", () => {
     ["嘿助手，打开设置", "打开设置"],
     ["Rei assistant abre as configurações", "abre as configurações"],
     ["Ei assiste", ""],
+    ["Selam asistan ayarları aç", "ayarları aç"],
+    ["Hallo Assistentin öffne die Einstellungen", "öffne die Einstellungen"],
     ["Ehi Assistant Apri le impostazioni", "Apri le impostazioni"],
   ])("hears the phrase in %s", (said, command) => {
     expect(afterWakePhrase(said)).toBe(command);
@@ -35,6 +37,10 @@ describe("afterWakePhrase", () => {
     "they assistants",
     "abre o assistente",
     "hey Assisi",
+    "yesterday he assisted, delete the old flow",
+    "he assists the team",
+    "is he assisting you",
+    "hi, assistance is on the way",
   ])("ignores %s", (said) => {
     expect(afterWakePhrase(said)).toBeNull();
   });

@@ -177,6 +177,40 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await expect(nodes).toHaveCount(0);
   });
 
+  test("goes on in a flow that loads slowly after its own click", async ({
+    page,
+  }) => {
+    const provider = await open(page);
+    await expect(page.getByTestId("mainpage_title").first()).toBeVisible();
+    const name = `Slow ${Date.now()}`;
+    const flowId = await createFlow(page, name);
+    await page.reload();
+    await page.route(`**/api/v1/flows/${flowId}`, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    await expect(page.getByText(name).first()).toBeVisible();
+    await wake(page);
+    const [seen] = await provider.callTools([{ name: "look_at_screen" }]);
+    const ref = (seen.controls as string[])
+      .find((line) => line.includes(name))
+      ?.split(" ")[0];
+    const [clicked, , added, focused] = await provider.callTools(
+      [
+        { name: "click", args: { ref } },
+        { name: "look_at_screen" },
+        { name: "add_component", args: { component_type: "ChatInput" } },
+        { name: "canvas", args: { action: "fit_view" } },
+      ],
+      { timeout: 30_000 },
+    );
+    expect(clicked).toMatchObject({ clicked: true });
+    expect(clicked.note).toBeUndefined();
+    expect(added.error).toBeUndefined();
+    expect(focused).toEqual({ status: "done" });
+    await expect(page.locator(".react-flow__node")).toHaveCount(1);
+  });
+
   test("deletes a flow only after the person confirms", async ({ page }) => {
     const provider = await open(page);
     await expect(page.getByTestId("mainpage_title").first()).toBeVisible();

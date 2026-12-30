@@ -27,6 +27,10 @@ export function openFlowId(): string | null {
   return onFlowPage ? (currentFlow?.id ?? null) : null;
 }
 
+/** The flow the address names, which the canvas may still be loading. */
+export const routeFlowId = (): string | null =>
+  /\/flow\/([^/]+)/.exec(window.location.pathname)?.[1] ?? null;
+
 /** Puts the person's own edits on the server first, so a server-side edit builds on them. */
 export async function saveOpenEdits(
   saveFlow: () => Promise<void>,

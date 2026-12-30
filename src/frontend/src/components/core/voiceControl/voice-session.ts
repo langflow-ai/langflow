@@ -43,6 +43,8 @@ type Work = {
   answered: boolean;
   /** The flow the request is about: the one open when it was made. */
   askedOn: string | null;
+  /** The assistant moved last, so a flow that opens next is its own doing. */
+  moving: boolean;
 };
 
 const { patch, reset } = useVoiceControlStore.getState();
@@ -284,6 +286,7 @@ export class VoiceSession {
           askedOn: this.works.has(key)
             ? (this.works.get(key)?.askedOn ?? null)
             : openFlowId(),
+          moving: this.works.get(key)?.moving ?? false,
         });
         if (!this.stopped.has(key)) patch({ working: true });
         return;
@@ -307,6 +310,7 @@ export class VoiceSession {
       called: false,
       answered: false,
       askedOn: openFlowId(),
+      moving: false,
     };
     this.works.set(key, work);
     work.pending += 1;
@@ -361,6 +365,7 @@ export class VoiceSession {
       if (acted(answered)) this.follow(key, call.name, work);
       return answered;
     }
+    this.catchUp(key, work);
     patch({ working: true, activity: activityKey(call.name, args) });
     const result = await this.attempt(() =>
       this.runner.run(call.name, args, this.tools.signal, work.askedOn),
@@ -372,10 +377,23 @@ export class VoiceSession {
   /** "Create a flow and add an agent" means the new flow, so the request follows the assistant there. */
   private follow(key: string, name: string, work: Work): void {
     if (!MAY_MOVE.has(name)) return;
-    const open = openFlowId();
-    work.askedOn = open;
+    this.retarget(key, work, { askedOn: openFlowId(), moving: true });
+  }
+
+  /** A flow that was still being created or loaded when the assistant's step ended. */
+  private catchUp(key: string, work: Work): void {
+    if (!work.moving) return;
+    if (this.runner.personTookOver) {
+      this.retarget(key, work, { moving: false });
+    } else if (work.askedOn === null) {
+      this.retarget(key, work, { askedOn: openFlowId() });
+    }
+  }
+
+  private retarget(key: string, work: Work, change: Partial<Work>): void {
+    Object.assign(work, change);
     const current = this.works.get(key);
-    if (current) current.askedOn = open;
+    if (current) Object.assign(current, change);
   }
 
   private async attempt(run: () => Promise<ToolResult>): Promise<ToolResult> {

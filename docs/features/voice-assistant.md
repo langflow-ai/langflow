@@ -80,7 +80,7 @@ A hint next to the orb introduces the assistant when a voice model is on. Closin
 ### Confirmation
 
 - The server marks destructive tools and returns `409 review_required` until the call carries the approval. One review shows at a time: a second request is refused until the person answers the first. Removing or disconnecting a component is exempt only in the flow on the canvas, where the person can undo it.
-- In the browser, a click on a control whose test ID or style is destructive also waits for approval.
+- In the browser, a click on a control whose test ID or style is destructive also waits for approval. A control that neither one gives away, such as the last step of a deployment, sets `data-consequential`.
 - The model can't approve on its own. An approval by voice counts only if the person started a new utterance after the confirmation appeared.
 
 ### Which flow a request changes
@@ -90,7 +90,7 @@ If the person edits the canvas while a server-side edit runs, their work stays a
 
 ### Secrets
 
-The screen reader leaves out the values of password, key, and token fields, and text that looks like a key. `get_component_info` masks every field that the UI masks. The assistant refuses to type into those fields.
+The screen reader leaves out the values of password, key, and token fields, and text that looks like a key. `get_component_info` masks every field that the UI masks. The server also hides text that looks like a key in every flow tool result and error, through `langflow/voice_control/redact.py`. The assistant refuses to type into those fields.
 
 ## Decisions
 

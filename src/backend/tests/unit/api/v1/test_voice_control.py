@@ -364,3 +364,48 @@ async def test_removing_a_component_from_a_flow_that_is_not_open_waits_for_appro
         client, logged_in_headers, "remove_component", arguments=component, open_flow_id=ids[0], on_canvas=True
     )
     assert on_canvas.status_code == status.HTTP_200_OK
+
+
+@pytest.mark.usefixtures("voice_on", "loopback")
+async def test_a_key_in_an_ordinary_field_never_reaches_the_provider(client: AsyncClient, logged_in_headers):
+    key = "sk-" + "a1" * 12
+    flow_id = (await _tool(client, logged_in_headers, "create_flow", arguments={"name": "Keys"})).json()["flow_id"]
+    added = await _tool(
+        client, logged_in_headers, "add_component", arguments={"component_type": "ChatInput"}, open_flow_id=flow_id
+    )
+    component = {"component_id": json.loads(added.json()["result"])["id"]}
+    configured = await _tool(
+        client,
+        logged_in_headers,
+        "configure_component",
+        arguments={**component, "params": {"input_value": f"use {key}"}},
+        open_flow_id=flow_id,
+    )
+    assert configured.json()["is_error"] is False, configured.text
+    stored = await client.get(f"api/v1/flows/{flow_id}", headers=logged_in_headers)
+    assert key in stored.text
+
+    arguments = {**component, "field_name": "input_value"}
+    read = await _tool(client, logged_in_headers, "get_component_info", arguments=arguments, open_flow_id=flow_id)
+    assert read.json()["is_error"] is False, read.text
+    assert key not in read.text
+    assert "use [hidden]" in read.text
+
+
+@pytest.mark.usefixtures("voice_on")
+async def test_a_key_in_a_tool_error_never_reaches_the_provider(client: AsyncClient, logged_in_headers, monkeypatch):
+    key = "sk-" + "a1" * 12
+
+    async def fail(*_args):
+        message = f"bad key {key}"
+        raise voice_control.ToolError(message)
+
+    monkeypatch.setattr(voice_control.lfx_mcp, "call_tool", fail)
+    response = await _tool(client, logged_in_headers, "list_flows")
+    assert response.json() == {"result": "bad key [hidden]", "is_error": True, "changed": False, "flow_id": None}
+
+
+def test_a_key_on_the_cut_is_hidden_whole():
+    key = "sk-" + "a1" * 12
+    text = "." * (voice_control.MAX_RESULT_CHARS - 6) + key + "." * 2000
+    assert "sk-" not in voice_control._result_text("get_flow_info", [text])

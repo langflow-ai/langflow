@@ -103,6 +103,15 @@ describe("screen map", () => {
     ['<button id="b" data-testid="btn-delete-flow">Excluir</button>', true],
     ['<button id="b" class="bg-destructive">Weg</button>', true],
     ['<button id="b">New Flow</button>', false],
+    ['<button id="b" data-testid="deploy-btn-flow">Implantar</button>', true],
+    ['<button id="b" data-consequential="true">Atualizar</button>', true],
+    ['<button id="b" data-consequential="false">Next</button>', false],
+    [
+      '<button id="b" data-testid="deployments-btn">Deployments</button>',
+      false,
+    ],
+    ['<button id="b" data-testid="deployment-details-close">X</button>', false],
+    ['<button id="b" data-testid="delete-deployment-1">X</button>', true],
   ])("knows what needs a yes: %s", (html, expected) => {
     show(html);
     expect(isConsequential(element("b"))).toBe(expected);

@@ -16,7 +16,7 @@ const SECRET_TEXT =
 
 /** Test ids stay in English whatever language the page shows; the button style covers the rest. */
 const CONSEQUENTIAL =
-  /delete|remove|trash|destroy|revoke|logout|log-out|sign-?out|regenerate|publish|deploy|overwrite|clear-chat/i;
+  /delete|remove|trash|destroy|revoke|logout|log-out|sign-?out|regenerate|publish|deploy(?![a-z])|overwrite|clear-chat/i;
 const DESTRUCTIVE_STYLE = /(^|\s)(bg|text)-(destructive|status-red)\b/;
 
 let refs = new Map<string, WeakRef<Element>>();
@@ -162,6 +162,7 @@ export function isConsequential(element: Element): boolean {
   const control = element.closest(CONTROLS) ?? element;
   // A menu button only shows its items, and each item is judged when it is pressed.
   if (control.getAttribute("aria-haspopup")) return false;
+  if (control.getAttribute("data-consequential") === "true") return true;
   if (DESTRUCTIVE_STYLE.test(control.getAttribute("class") ?? "")) return true;
   const own = [
     control.getAttribute("data-testid"),
