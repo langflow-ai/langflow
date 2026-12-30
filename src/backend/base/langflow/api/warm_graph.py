@@ -18,7 +18,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from langflow.api.global_variable_fields import is_global_variable_eligible_field
+from langflow.api.global_variable_fields import (
+    is_global_variable_eligible_field,
+    is_protected_global_variable_field,
+)
 from langflow.api.utils.execution_principal import stamp_execution_principal
 from langflow.services.warm_registry.service import flow_version
 
@@ -59,7 +62,7 @@ def flow_needs_auto_globals(data: dict | None) -> bool:
         raw_component_type = node_data.get("type")
         component_type = raw_component_type if isinstance(raw_component_type, str) else None
         for field_name, field in template.items():
-            if field_name == "_type":
+            if is_protected_global_variable_field(node_data, field_name, field):
                 continue
             if is_global_variable_eligible_field(
                 field,

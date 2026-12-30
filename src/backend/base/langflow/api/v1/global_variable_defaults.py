@@ -23,9 +23,11 @@ import copy
 from typing import TYPE_CHECKING, Any
 
 from lfx.log.logger import logger
-from lfx.utils.flow_validation import is_protected_tweak_field
 
-from langflow.api.global_variable_fields import is_global_variable_eligible_field
+from langflow.api.global_variable_fields import (
+    is_global_variable_eligible_field,
+    is_protected_global_variable_field,
+)
 from langflow.services.deps import get_variable_service, session_scope
 
 if TYPE_CHECKING:
@@ -97,19 +99,12 @@ def apply_unavailable_fields_to_graph(
         raw_component_type = node_data.get("type")
         component_type = raw_component_type if isinstance(raw_component_type, str) else None
         for field_name, field in template.items():
-            field_type = field.get("type", "") if isinstance(field, dict) else ""
-            if (
-                field_name in {"_type", "code"}
-                or is_protected_tweak_field(
-                    component_type,
-                    field_name,
-                    field_type if isinstance(field_type, str) else "",
-                )
-                or not is_global_variable_eligible_field(
-                    field,
-                    field_name=field_name,
-                    component_type=component_type,
-                )
+            if is_protected_global_variable_field(
+                node_data, field_name, field
+            ) or not is_global_variable_eligible_field(
+                field,
+                field_name=field_name,
+                component_type=component_type,
             ):
                 continue
             display_name = field.get("display_name")
