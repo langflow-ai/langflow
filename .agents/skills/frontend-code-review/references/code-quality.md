@@ -79,7 +79,8 @@ Category: Code Quality
 | Cards | `text-card-foreground` | `bg-card` | — |
 | Popovers | `text-popover-foreground` | `bg-popover` | — |
 | Tooltips | `text-tooltip-foreground` | `bg-tooltip` | — |
-| Input fields | — | — | `border-input` |
+| Input fields / interactive controls | — | — | `border-control` |
+| Decorative borders / fills | — | — | `border-border`, `border-input` |
 | Focus rings | — | — | `ring-ring` |
 | Placeholder | `text-placeholder-foreground` | — | — |
 
