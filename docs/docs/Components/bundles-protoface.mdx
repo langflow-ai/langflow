@@ -1,0 +1,39 @@
+---
+title: Protoface
+slug: /bundles-protoface
+---
+
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+
+<PartialLfxBundlesInstall />
+
+The Protoface bundle connects Langflow to Protoface's OpenAI-compatible chat API.
+Install `lfx-bundles[protoface]` in the same Python environment as Langflow, then restart Langflow.
+In the flow editor, add **Protoface** from **Bundles**, enter a [Protoface API key](https://protoface.com), and select a model.
+
+The initial model options include DeepSeek V4.1 Flash, Kimi K3.1 Pro, GLM 5.3, and GLM 5.3 Flash.
+Use the refresh button to load current model IDs from `https://llm.protoface.com/v1/models`.
+A failed refresh keeps your selected model and existing options.
+
+For API setup and current model details, see the [Protoface LLM API guide](https://docs.protoface.com/guides/llm-inference).
+
+## Text generation
+
+Connect **Chat Input** to the Protoface component's **Input**, then connect **Model Response** to **Chat Output**.
+The **Language Model** output can also supply a model to an **Agent** or another component that accepts a language model.
+For a shared provider configuration across flows, use [OpenAI Compatible](./bundles-openai-compatible.mdx) with the base URL `https://llm.protoface.com/v1`.
+
+### Parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Your Protoface API key. |
+| model_name | Dropdown | Exact model ID, such as `deepseek/deepseek-v4.1-flash-1214`. Refresh loads the current catalog. |
+| max_tokens | Integer | Maximum generated tokens. Default: 1024. The selected model's output limit also applies. |
+| temperature | Float | Controls randomness. Range: 0 to 2. Default: 0.7. |
+| reasoning_effort | Dropdown | Reasoning effort for supported models. Default: `none`. |
+| model_kwargs | Dictionary | Additional parameters supported by the selected model. |
+| stream | Boolean | Stream the model response using the existing language-model component behavior. |
