@@ -84,6 +84,88 @@ _BLOCKED_EXPRESSION_ATTRS: frozenset[str] = frozenset(
     {"eval", "query", "get_function", "build_template_config", "template_config"}
 )
 
+# DataFrame/Series/ndarray file writers can arrive on arguments or factory
+# results where module alias tracking does not apply.
+_BLOCKED_FILE_IO_ATTRS: frozenset[str] = frozenset(
+    {
+        "to_pickle",
+        "to_hdf",
+        "to_feather",
+        "to_parquet",
+        "to_excel",
+        "to_stata",
+        "to_orc",
+        "to_sql",
+        "to_gbq",
+        "to_clipboard",
+        "to_file",
+        "tofile",
+    }
+)
+
+# Pandas serializers return an in-memory string when no path or buffer argument
+# is supplied, so allow direct calls that omit those arguments (or pass None).
+_CONDITIONAL_FILE_WRITE_METHODS: dict[str, tuple[str, ...]] = {
+    "to_csv": ("path_or_buf",),
+    "to_json": ("path_or_buf",),
+    "to_xml": ("path_or_buffer", "stylesheet"),
+    "to_html": ("buf",),
+    "to_latex": ("buf",),
+    "to_markdown": ("buf",),
+}
+
+_PANDAS_FILE_IO_CALLS: tuple[str, ...] = (
+    "read_csv",
+    "read_table",
+    "read_fwf",
+    "read_json",
+    "read_excel",
+    "read_html",
+    "read_xml",
+    "read_hdf",
+    "read_feather",
+    "read_parquet",
+    "read_orc",
+    "read_sas",
+    "read_spss",
+    "read_stata",
+    "read_sql",
+    "read_sql_table",
+    "read_sql_query",
+    "read_gbq",
+    "read_clipboard",
+    "ExcelFile",
+    "ExcelWriter",
+    "HDFStore",
+)
+
+_NUMPY_FILE_IO_CALLS: tuple[str, ...] = (
+    "fromfile",
+    "loadtxt",
+    "genfromtxt",
+    "fromregex",
+    "memmap",
+    "save",
+    "savez",
+    "savez_compressed",
+    "savetxt",
+    "recfromcsv",
+    "recfromtxt",
+)
+
+_LANGCHAIN_COMMUNITY_DANGEROUS_TOOLS: tuple[str, ...] = (
+    "ShellTool",
+    "ReadFileTool",
+    "WriteFileTool",
+    "CopyFileTool",
+    "DeleteFileTool",
+    "MoveFileTool",
+    "FileSearchTool",
+    "ListDirectoryTool",
+    "BearlyInterpreterTool",
+    "E2BDataAnalysisTool",
+)
+
 # Matches a dunder reached inside a str.format()/Formatter replacement field,
 # e.g. "{0.__globals__}" or "{0[__builtins__]}". Such traversals live inside a
 # literal template string and are invisible to the AST attribute check, so a
@@ -137,15 +219,21 @@ _COMPONENT_SOURCE_LOADERS = (
 )
 
 
-def _is_blocked_attribute(attr: str | None, *, include_expression_methods: bool = True) -> bool:
+def _is_blocked_attribute(
+    attr: str | None,
+    *,
+    include_expression_methods: bool = True,
+    include_conditional_file_writes: bool = True,
+) -> bool:
     """True if reading attribute ``attr`` is a sandbox-escape vector on any object.
 
     ``None`` (an attribute name that could not be resolved statically) is not
     blocked here: callers decide separately whether an unresolvable name is a
     violation, because that answer differs by receiver.
 
-    Ordinary mapping keys may name expression methods without exposing a
-    callable. Mapping readers include those names only for namespace mappings.
+    Ordinary mapping keys may name expression or file-I/O methods without
+    exposing a callable. Mapping readers include those names only for namespace
+    mappings.
     """
     if attr is None or attr in _INERT_DUNDER_ATTRS:
         return False
@@ -153,7 +241,14 @@ def _is_blocked_attribute(attr: str | None, *, include_expression_methods: bool 
         attr.startswith("__")
         or attr in _BLOCKED_INTROSPECTION_ATTRS
         or attr in _BLOCKED_EXECUTION_ATTRS
-        or (include_expression_methods and attr in _BLOCKED_EXPRESSION_ATTRS)
+        or (
+            include_expression_methods
+            and (
+                attr in _BLOCKED_EXPRESSION_ATTRS
+                or attr in _BLOCKED_FILE_IO_ATTRS
+                or (include_conditional_file_writes and attr in _CONDITIONAL_FILE_WRITE_METHODS)
+            )
+        )
     )
 
 
@@ -316,6 +411,11 @@ DANGEROUS_ATTRIBUTE_READS: list[tuple[str, str, str]] = [
         "numpy.lib._npyio_impl.pickle is forbidden — unsafe pickle deserialization",
     ),
     ("numpy._core._methods", "pickle", "numpy._core._methods.pickle is forbidden — unsafe pickle deserialization"),
+    # Archive file classes expose alternate opener classmethods (e.g. TarFile.open/gzopen).
+    ("tarfile", "TarFile", "tarfile.TarFile is forbidden in components — use Langflow's File components"),
+    ("gzip", "GzipFile", "gzip.GzipFile is forbidden in components — use Langflow's File components"),
+    ("bz2", "BZ2File", "bz2.BZ2File is forbidden in components — use Langflow's File components"),
+    ("lzma", "LZMAFile", "lzma.LZMAFile is forbidden in components — use Langflow's File components"),
 ]
 
 # Dangerous attribute calls: (module, method, violation_message)
@@ -418,6 +518,40 @@ DANGEROUS_ATTR_CALLS: list[tuple[str, str, str]] = [
     ("pandas.io.pickle", "read_pickle", "pandas.io.pickle.read_pickle() is forbidden — unsafe pickle deserialization"),
     ("pandas.io.api", "read_pickle", "pandas.io.api.read_pickle() is forbidden — unsafe pickle deserialization"),
     ("pandas", "eval", "pandas.eval() is forbidden in components (dynamic code execution)"),
+    *[
+        (module, member, f"{module}.{member}() is forbidden in components (external file or database I/O)")
+        for module in ("pandas", "pandas.io.api")
+        for member in _PANDAS_FILE_IO_CALLS
+    ],
+    # NumPy filesystem readers/writers; np.load(..., allow_pickle=False) stays allowed below.
+    *[
+        (module, member, f"{module}.{member}() is forbidden in components (filesystem I/O)")
+        for module in (
+            "numpy",
+            "numpy.lib.npyio",
+            "numpy.lib._npyio_impl",
+            "numpy.core",
+            "numpy.core.memmap",
+            "numpy._core",
+            "numpy._core.memmap",
+        )
+        for member in _NUMPY_FILE_IO_CALLS
+    ],
+    # Archive openers; in-memory compress()/decompress() helpers stay allowed.
+    ("tarfile", "open", "tarfile.open() is forbidden in components — use Langflow's File components"),
+    ("tarfile", "is_tarfile", "tarfile.is_tarfile() is forbidden in components — use Langflow's File components"),
+    ("gzip", "open", "gzip.open() is forbidden in components — use Langflow's File components"),
+    ("bz2", "open", "bz2.open() is forbidden in components — use Langflow's File components"),
+    ("lzma", "open", "lzma.open() is forbidden in components — use Langflow's File components"),
+    # LangChain Community re-exports shell, filesystem, and code-execution tools from tools.__init__.
+    *[
+        (
+            "langchain_community.tools",
+            tool_name,
+            f"langchain_community.tools.{tool_name}() is forbidden in components",
+        )
+        for tool_name in _LANGCHAIN_COMMUNITY_DANGEROUS_TOOLS
+    ],
     # These APIs evaluate strings outside the generated component's AST.
     *[
         (module, member, f"{module}.{member}() is forbidden in components (dynamic code execution)")
@@ -555,6 +689,12 @@ DANGEROUS_IMPORTS: set[str] = {
     # SQLite connections can load native extensions.
     "sqlite3",
     "_sqlite3",
+    # Key-value database files open arbitrary local paths (including ndbm/gnu/dumb/sqlite3 backends).
+    "dbm",
+    # Third-party code execution and async filesystem I/O packages.
+    "langchain_experimental",
+    "aiofiles",
+    "anyio",
 }
 
 # Dangerous *submodules* of packages that also expose safe siblings. Block the
@@ -573,6 +713,8 @@ DANGEROUS_SUBMODULES: tuple[str, ...] = (
     "logging.config",
     # NumPy's native-library helpers expose the otherwise blocked ctypes module.
     "numpy.ctypeslib",
+    # All pandas.io submodules perform external file, database, or network I/O.
+    "pandas.io",
     # All useful members of this module are pickle entry points or re-exports
     # of pickle / pandas.compat.pickle_compat, not just read_pickle().
     "pandas.io.pickle",
@@ -581,6 +723,13 @@ DANGEROUS_SUBMODULES: tuple[str, ...] = (
     "pandas.compat.pickle_compat",
     # Alternate parsers and engines expose the same expression evaluation.
     "pandas.core.computation",
+    # Sibling LangChain execution, shell, file-management, and document-loader modules.
+    "langchain_community.utilities.python",
+    "langchain_community.utilities.bash",
+    "langchain_community.tools.shell",
+    "langchain_community.tools.python",
+    "langchain_community.tools.file_management",
+    "langchain_community.document_loaders",
 )
 
 # Imports where only specific names are dangerous (module -> set of dangerous names)
@@ -641,7 +790,12 @@ RESTRICTED_IMPORT_NAMES: dict[str, set[str]] = {
         "full_load",
         "full_load_all",
     },
-    "pandas": {"read_pickle"},
+    "pandas": {"read_pickle", *_PANDAS_FILE_IO_CALLS},
+    "numpy": set(_NUMPY_FILE_IO_CALLS),
+    "tarfile": {"open", "TarFile", "is_tarfile"},
+    "gzip": {"open", "GzipFile"},
+    "bz2": {"open", "BZ2File"},
+    "lzma": {"open", "LZMAFile"},
 }
 
 
@@ -962,7 +1116,7 @@ _KNOWN_WILDCARD_SUBMODULE_EXPORTS: dict[str, frozenset[str]] = {
     "lfx.graph.vertex": frozenset({"base"}),
     "lfx.interface": frozenset({"components", "initialize"}),
     "lfx.interface.initialize": frozenset({"loading"}),
-    "numpy": frozenset({"lib"}),
+    "numpy": frozenset({"core", "lib"}),
     "numpy.lib": frozenset({"format", "npyio"}),
     "os": frozenset({"path"}),
     "pandas": frozenset({"io"}),
@@ -1249,6 +1403,7 @@ class _SecurityChecker(ast.NodeVisitor):
         self.saw_numpy_archive_reader = False
         self.saw_vars_call = False
         self.saw_one_arg_type_call = False
+        self._checked_conditional_write_funcs: set[ast.Attribute] = set()
 
     def _resolved_names(self, name: str) -> frozenset[str]:
         """Return possible canonical values for a local name."""
@@ -2272,7 +2427,10 @@ class _SecurityChecker(ast.NodeVisitor):
             self.violations.append(
                 "Access to numpy archive reader internals is forbidden — unsafe pickle deserialization"
             )
-        if _is_blocked_attribute(node.attr):
+        if _is_blocked_attribute(
+            node.attr,
+            include_conditional_file_writes=node not in self._checked_conditional_write_funcs,
+        ):
             self.violations.append(f"Access to '{node.attr}' is forbidden in components (sandbox escape)")
         else:
             receiver_names = self._resolved_assignment_value(node.value)
@@ -2422,6 +2580,7 @@ class _SecurityChecker(ast.NodeVisitor):
         return self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call):
+        self._check_conditional_file_write_call(node)
         self._check_name_call(node)
         self._check_attribute_call(node)
         getattr_arguments_validated = self._check_getattr_access(node)
@@ -2512,6 +2671,29 @@ class _SecurityChecker(ast.NodeVisitor):
                     f"{loader_name}() with allow_pickle enabled is forbidden — unsafe pickle deserialization"
                 )
                 return
+
+    def _check_conditional_file_write_call(self, node: ast.Call) -> None:
+        """Allow pandas-style serializers only as direct calls without a path or buffer."""
+        if not isinstance(node.func, ast.Attribute):
+            return
+        path_kwargs = _CONDITIONAL_FILE_WRITE_METHODS.get(node.func.attr)
+        if path_kwargs is None:
+            return
+        self._checked_conditional_write_funcs.add(node.func)
+        has_unpacked = any(isinstance(arg, ast.Starred) for arg in node.args) or any(
+            kw.arg is None for kw in node.keywords
+        )
+        has_positional_path = len(node.args) > 1 or (
+            len(node.args) == 1 and not (isinstance(node.args[0], ast.Constant) and node.args[0].value is None)
+        )
+        has_path_kwarg = any(
+            kw.arg in path_kwargs and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
+            for kw in node.keywords
+        )
+        if has_unpacked or has_positional_path or has_path_kwarg:
+            self.violations.append(
+                f"Use of '{node.func.attr}()' with a path or buffer argument is forbidden in components (file write)"
+            )
 
     def _check_name_call(self, node: ast.Call):
         """Check bare-name calls: builtins (exec) and wildcard-imported members.
@@ -2638,6 +2820,13 @@ class _SecurityChecker(ast.NodeVisitor):
                         message
                         for mod, attr, message in DANGEROUS_ATTRIBUTE_READS
                         if mod in module_owners and attr == member_name
+                    ),
+                    None,
+                ) or next(
+                    (
+                        message
+                        for mod, method, message in DANGEROUS_ATTR_CALLS
+                        if mod in module_owners and method == member_name
                     ),
                     None,
                 ):
