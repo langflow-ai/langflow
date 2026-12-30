@@ -58,6 +58,25 @@ class TestRedactUrlsInText:
         assert "k=v" not in redacted
         assert "http://host.internal/mcp" in redacted
 
+    def test_should_redact_a_url_with_a_quote_in_userinfo(self):
+        # The pattern must not stop at the quote, or the remainder of the
+        # URL (host, invalid port, query secret) leaks unredacted.
+        redacted = redact_urls_in_text("failed: https://user:p'w@host.internal:99999/mcp?api_key=secret")
+
+        assert redacted == "failed: https://host.internal/mcp"
+        assert "secret" not in redacted
+
+    def test_should_redact_a_url_with_a_double_quote_in_userinfo(self):
+        redacted = redact_urls_in_text('failed: https://user:p"w@host.internal:99999/mcp?api_key=secret')
+
+        assert redacted == "failed: https://host.internal/mcp"
+        assert "secret" not in redacted
+
+    def test_should_keep_the_closing_quote_of_a_quoted_url(self):
+        redacted = redact_urls_in_text("Client error for url 'https://user:pw@host.internal/mcp?api_key=secret'")
+
+        assert redacted == "Client error for url 'https://host.internal/mcp'"
+
     def test_should_leave_text_without_urls_alone(self):
         text = "unhandled errors in a TaskGroup (1 sub-exception)"
 
