@@ -387,6 +387,32 @@ class TestCompoundComponentFlowClassification:
         assert result.intent == "component_then_flow"
 
 
+class TestInspectFlowClassification:
+    """Bugfix LE-3790 — inspect_flow reaches the service on both parsing paths."""
+
+    @pytest.mark.asyncio
+    async def test_json_path_returns_inspect_flow(self):
+        mock_result = {"result": '{"translation": "what does my flow do?", "intent": "inspect_flow"}'}
+        with patch(
+            "langflow.agentic.services.helpers.intent_classification.execute_flow_file",
+            new_callable=AsyncMock,
+            return_value=mock_result,
+        ):
+            result = await classify_intent(text="o que meu flow faz?", global_variables={})
+        assert result.intent == "inspect_flow"
+
+    @pytest.mark.asyncio
+    async def test_non_json_fallback_extracts_inspect_flow(self):
+        mock_result = {"result": 'I would classify this as "intent": "inspect_flow"'}
+        with patch(
+            "langflow.agentic.services.helpers.intent_classification.execute_flow_file",
+            new_callable=AsyncMock,
+            return_value=mock_result,
+        ):
+            result = await classify_intent(text="what does my flow do?", global_variables={})
+        assert result.intent == "inspect_flow"
+
+
 class TestDeterministicRunFlowDetection:
     """The run detector is a POST-LLM safety net, not a pre-LLM override.
 

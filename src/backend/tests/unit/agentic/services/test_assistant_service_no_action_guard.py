@@ -268,3 +268,74 @@ async def test_should_keep_retrying_no_action_for_large_models():
         )
 
     assert call_count >= 2, f"Large models must keep the corrective retry; executor ran {call_count}x"
+
+
+@pytest.mark.asyncio
+async def test_should_show_the_model_explanation_when_no_action_retries_exhausted():
+    """Bugfix LE-3790 — a request whose right answer is "no" must reach the user.
+
+    The model correctly said the component does not exist; the error dropped that
+    answer and kept only the generic notice.
+    """
+
+    def streaming_factory(**_kw):
+        async def gen():
+            yield "end", {"result": "Quantum Ledger Sync is not a built-in Langflow component."}
+
+        return gen()
+
+    with (
+        patch(f"{MODULE}.classify_intent", new_callable=AsyncMock, return_value=_make_intent("build_flow")),
+        patch(f"{MODULE}.execute_flow_file_streaming", side_effect=streaming_factory),
+        patch(f"{MODULE}.drain_flow_events", return_value=[]),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        events = await _collect(
+            execute_flow_with_validation_streaming(
+                flow_filename="TestFlow",
+                input_value="Add the built-in Langflow component named Quantum Ledger Sync to my flow",
+                global_variables={},
+                model_name="claude-sonnet-5-5",
+                max_retries=1,
+            )
+        )
+
+    error_events = [e for e in events if '"event": "error"' in e]
+    assert error_events, f"Expected an error event, got: {events}"
+    assert "Quantum Ledger Sync is not a built-in Langflow component." in error_events[0]
+    assert "couldn't apply that change to the canvas" in error_events[0]
+    assert not any('"event": "complete"' in e for e in events)
+
+
+@pytest.mark.asyncio
+async def test_should_drop_a_blocked_explanation_from_the_no_action_error():
+    """The output guardrail still applies to the model text the error now carries."""
+    from types import SimpleNamespace
+
+    def streaming_factory(**_kw):
+        async def gen():
+            yield "end", {"result": "Blocked unsafe explanation"}
+
+        return gen()
+
+    with (
+        patch(f"{MODULE}.classify_intent", new_callable=AsyncMock, return_value=_make_intent("build_flow")),
+        patch(f"{MODULE}.execute_flow_file_streaming", side_effect=streaming_factory),
+        patch(f"{MODULE}.drain_flow_events", return_value=[]),
+        patch(f"{MODULE}.check_content", return_value=SimpleNamespace(is_safe=False, violation="unsafe_output")),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        events = await _collect(
+            execute_flow_with_validation_streaming(
+                flow_filename="TestFlow",
+                input_value="Add a component to my flow",
+                global_variables={},
+                model_name="claude-sonnet-5-5",
+                max_retries=1,
+            )
+        )
+
+    error_events = [e for e in events if '"event": "error"' in e]
+    assert error_events, f"Expected an error event, got: {events}"
+    assert "Blocked unsafe explanation" not in error_events[0]
+    assert "couldn't apply that change to the canvas" in error_events[0]

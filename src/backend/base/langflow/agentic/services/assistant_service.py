@@ -788,6 +788,9 @@ async def execute_flow_with_validation_streaming(
     # not go through the plan gate nor the no-action build guard. It shares
     # the FlowBuilderAssistant toolkit only because that's where run_flow lives.
     is_run_request = intent_result.intent == "run_flow"
+    # A question about the current canvas needs the builder's read tools
+    # (get_field_value) but changes nothing, so it skips the no-action guard too.
+    is_inspect_request = intent_result.intent == "inspect_flow"
     logger.info(f"Intent classification: {intent_result.intent}")
 
     # Inject current flow context for all intents so the agent
@@ -921,7 +924,7 @@ async def execute_flow_with_validation_streaming(
     is_continuation_signal = original_user_input.strip() in (PLAN_APPROVAL_INPUT, EDIT_CONTINUATION_INPUT)
     set_propose_existing_edits(
         enabled=(
-            is_flow_request
+            (is_flow_request or is_inspect_request)
             and not is_compound
             and not is_run_request
             and not is_build_and_run
@@ -937,7 +940,7 @@ async def execute_flow_with_validation_streaming(
     # Build-flow and manage_files both route to the FlowBuilderAssistant —
     # they share the same toolkit (canvas tools + filesystem). The step label
     # and the SSE drain semantics differ but the underlying agent does not.
-    if is_flow_request or is_document_request or is_run_request:
+    if is_flow_request or is_document_request or is_run_request or is_inspect_request:
         flow_filename = FLOW_BUILDER_ASSISTANT_FLOW
 
     # Canvas-mutating turn: snapshot the flow BEFORE the agent runs so the user
@@ -1489,6 +1492,14 @@ async def execute_flow_with_validation_streaming(
                         if model_name
                         else "I couldn't apply that change to the canvas. Please rephrase the request or try again."
                     )
+                    # The model may have said why nothing changed (e.g. the component does not exist).
+                    explanation = (response_text or "").strip()
+                    if explanation:
+                        outcome = check_content(explanation)
+                        if outcome.is_safe:
+                            no_action_message = f"{explanation}\n\n{no_action_message}"
+                        else:
+                            logger.warning(f"Output guardrail blocked the answer: {outcome.violation}")
                     yield format_error_event(no_action_message)
                     return
                 yield format_progress_event(
