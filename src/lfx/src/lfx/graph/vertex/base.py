@@ -838,7 +838,7 @@ class Vertex:
             # ``ComponentVertex._get_result`` returns that default for the single-value
             # case, which is wrong for a merged list. The blank Message that a router sends
             # on an output it did not take is the same kind of stray element.
-            if self.graph.sends_nothing(vertex, source_handle_name):
+            if self.graph.sends_nothing(vertex, source_handle_name, self.id):
                 continue
             result = await vertex.get_result(self, target_handle_name=key, source_handle_name=source_handle_name)
             # Weird check to see if the params[key] is a list

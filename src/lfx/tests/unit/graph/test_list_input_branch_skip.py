@@ -181,6 +181,25 @@ async def test_list_input_stays_skipped_when_two_routers_skip_its_only_sources()
     assert collector.received is None
 
 
+@pytest.mark.parametrize("max_iterations", [10, 1], ids=["condition", "max-iterations"])
+async def test_list_input_stays_skipped_when_two_routers_connect_to_it_and_neither_output_is_taken(max_iterations):
+    collector = Collector(_id="collector")
+    settings = {"max_iterations": max_iterations, "default_route": "false_result"}
+    graph = _graph(
+        [_if_else("router_1", **settings), _if_else("router_2", **settings), collector, Step(_id="after")],
+        [
+            ("router_1", "true_result", "items", "collector"),
+            ("router_2", "true_result", "items", "collector"),
+            ("collector", "out", "input_value", "after"),
+        ],
+    )
+
+    built = await _run(graph)
+
+    assert collector.received is None
+    assert "after" not in built
+
+
 def test_list_input_stays_skipped_when_a_skip_from_before_a_resume_took_its_other_source():
     """A resumed run keeps the skipped vertices, but not which router skipped them."""
     graph = _graph(
@@ -204,7 +223,7 @@ def test_list_input_takes_every_source_on_a_graph_restored_from_the_cache():
     restored = Graph.__new__(Graph)
     restored.__setstate__(graph.__getstate__())
 
-    assert not restored.sends_nothing(restored.get_vertex("source"), "out")
+    assert not restored.sends_nothing(restored.get_vertex("source"), "out", "collector")
 
 
 async def test_component_stays_skipped_when_a_single_value_input_is_skipped():
@@ -295,3 +314,91 @@ async def test_list_input_fed_by_both_outputs_of_a_component_that_stops_one_runs
     await _run(graph)
 
     assert collector.received == ["passed"]
+
+
+class PassThrough(Component):
+    """Sends its id with what it received, so a list shows which loop pass each item is from."""
+
+    name = "PassThrough"
+    inputs = [MessageTextInput(name="input_value", display_name="Input", required=False)]
+    outputs = [Output(display_name="Out", name="out", method="send")]
+
+    def send(self) -> Message:
+        return Message(text=f"{self._id}:{self.input_value}")
+
+
+class PassCounter(Component):
+    """Starts each pass of a loop and sends the pass number."""
+
+    name = "PassCounter"
+    inputs = [MessageTextInput(name="input_value", display_name="Input", required=False)]
+    outputs = [Output(display_name="Out", name="out", method="send")]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.passes = 0
+
+    def send(self) -> Message:
+        self.passes += 1
+        return Message(text=str(self.passes))
+
+
+class RunLog(Collector):
+    """Keeps what the list held on every run."""
+
+    name = "RunLog"
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.runs: list[list[str]] = []
+
+    def collect(self) -> Message:
+        self.runs.append([item.text for item in self.items])
+        return Message(text="collected")
+
+
+def _loop(passes: int) -> tuple[PassCounter, ConditionalRouterComponent, PassThrough]:
+    """An If-Else that goes round ``passes`` times through ``body``, then takes the False output."""
+    counter, body = PassCounter(_id="counter"), PassThrough(_id="body")
+    router = _if_else(operator="not equals", match_text=str(passes), max_iterations=10)
+    counter.set(input_value=body.send)
+    router.set(input_text=counter.send)
+    body.set(input_value=router.true_response)
+    return counter, router, body
+
+
+async def _run_loop(graph: Graph) -> None:
+    async for _ in graph.async_start(max_iterations=50, config={"output": {"cache": False}}):
+        pass
+
+
+async def test_list_input_leaves_out_what_a_source_sent_before_a_later_pass_skipped_it():
+    """The second If-Else takes True on pass 1 only, so on pass 2 only the other source is current."""
+    counter, router, _ = _loop(passes=3)
+    first_pass_only = _if_else("first_pass_only", match_text="1")
+    first_pass_only.set(input_text=counter.send)
+    skipped_later, other = PassThrough(_id="skipped_later"), PassThrough(_id="other")
+    skipped_later.set(input_value=first_pass_only.true_response)
+    other.set(input_value=counter.send)
+    collector = RunLog(_id="collector")
+    collector.set(items=[skipped_later.send, other.send])
+    done = Step(_id="done")
+    done.set(input_value=router.false_response)
+    graph = Graph(counter, done)
+    graph.add_component(collector)
+    graph.prepare(start_component_id="counter")
+
+    await _run_loop(graph)
+
+    assert collector.runs[:2] == [["skipped_later:1", "other:1"], ["other:2"]]
+
+
+async def test_list_input_after_a_loop_still_gets_the_last_result_from_inside_it():
+    """The If-Else ends the loop by skipping the body, whose last result is what the loop produced."""
+    counter, router, body = _loop(passes=3)
+    collector = RunLog(_id="collector")
+    collector.set(items=[body.send, router.false_response])
+
+    await _run_loop(Graph(counter, collector))
+
+    assert collector.runs[-1] == ["body:2", "3"]

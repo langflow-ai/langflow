@@ -21,6 +21,10 @@ As before, a component that another output of the same router also reaches alway
 
 The list leaves out each skipped source. When an If-Else or Smart Router connects directly to a list input, the list also leaves out the blank message of the output it didn't take.
 
+A run that pauses and resumes keeps leaving out that blank message, because the checkpoint saves which outputs each router didn't take.
+
+In a loop, a source can run on one pass and be skipped on a later one. The list then leaves out the earlier result, unless the router's taken output also reaches the component. For example, when an If-Else ends a loop, a component after the loop still gets the last result from inside it.
+
 ## Where the rule doesn't apply
 
 - **Guardrails, Human Input, Loop, and other components that only call `stop()`.** Everything after the output they stop stays skipped. A stopped Guardrails output must keep blocking what comes after it.
@@ -35,4 +39,5 @@ A kept component can lose the only source that would have started it. So when th
 ## Tests
 
 - `src/lfx/tests/unit/graph/test_list_input_branch_skip.py` covers the rule and each exception.
+- `src/lfx/tests/unit/graph/checkpoint/test_resume_round_trip.py` covers a list input after a resume.
 - `src/backend/tests/unit/graph/graph/test_llm_selector_candidates.py` runs an LLM Selector with one model on the branch that wasn't taken, in both judge modes.
