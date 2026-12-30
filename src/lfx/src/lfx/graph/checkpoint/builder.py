@@ -81,6 +81,9 @@ def build_checkpoint(graph: Graph) -> GraphCheckpoint:
             for source, vertices in graph.branch_inactivation_sources.items()
         },
         conditionally_excluded_vertices={str(v) for v in graph.conditionally_excluded_vertices},
+        conditional_exclusion_outputs={
+            str(router): set(outputs) for router, outputs in graph.conditional_exclusion_outputs.items()
+        },
         activated_vertices=list(graph.activated_vertices),
         vertex_results={vertex.id: _vertex_data(vertex) for vertex in graph.vertices},
         pause_context=graph.pause_info,

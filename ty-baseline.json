@@ -21160,7 +21160,7 @@
         "rule": "invalid-assignment",
         "startColumn": 44,
         "endColumn": 1,
-        "lineCount": 16
+        "lineCount": 17
       }
     ],
     "src/lfx/src/lfx/base/mrscraper/retired.py": [
