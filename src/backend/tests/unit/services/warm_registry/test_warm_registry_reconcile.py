@@ -618,6 +618,20 @@ def testflow_needs_auto_globals_detects_eligible_empty_field():
     explicit_field = {"type": "str", "value": "", "load_from_db": True, "display_name": "Key"}
     explicit = {"nodes": [{"data": {"node": {"template": {"k": explicit_field}}}}]}
     assert flow_needs_auto_globals(explicit) is False
+    # code and protected tweak fields -> not eligible even when typed as str
+    code_field = {"type": "str", "show": True, "value": "", "display_name": "Code"}
+    assert flow_needs_auto_globals({"nodes": [{"data": {"node": {"template": {"code": code_field}}}}]}) is False
+    protected_node = {
+        "nodes": [
+            {
+                "data": {
+                    "type": "PythonREPLComponent",
+                    "node": {"template": {"python_code": code_field}},
+                }
+            }
+        ]
+    }
+    assert flow_needs_auto_globals(protected_node) is False
     assert flow_needs_auto_globals(None) is False
 
 

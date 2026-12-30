@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 from lfx.utils.constants import DIRECT_TYPES
+from lfx.utils.flow_validation import is_protected_tweak_field
 
 # Field ``type`` values that should be considered for automatic global-variable
 # binding. Mirrors what the frontend's ``StrRenderComponent`` actually delegates
@@ -19,14 +20,27 @@ from lfx.utils.constants import DIRECT_TYPES
 _GLOBAL_VARIABLE_ELIGIBLE_TYPES: frozenset[str] = frozenset({"str"})
 
 
-def is_global_variable_eligible_field(field: Any) -> bool:
+def is_global_variable_eligible_field(
+    field: Any,
+    field_name: str | None = None,
+    component_type: str | None = None,
+) -> bool:
     """Return whether a template field can accept an auto-bound global variable."""
     if not isinstance(field, dict):
+        return False
+    field_type = field.get("type")
+    if field_name is not None and (
+        field_name in {"_type", "code"}
+        or is_protected_tweak_field(
+            component_type,
+            field_name,
+            field_type if isinstance(field_type, str) else "",
+        )
+    ):
         return False
     # Field must be visible (mirrors frontend rendering gate) and a text-ish input.
     if field.get("show") is False:
         return False
-    field_type = field.get("type")
     if field_type not in DIRECT_TYPES or field_type not in _GLOBAL_VARIABLE_ELIGIBLE_TYPES:
         return False
     # Don't clobber an explicit user choice already persisted to the template.

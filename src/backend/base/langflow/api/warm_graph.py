@@ -49,13 +49,23 @@ def flow_needs_auto_globals(data: dict | None) -> bool:
     for node in (data or {}).get("nodes", []):
         if not isinstance(node, dict):
             continue
-        template = (node.get("data") or {}).get("node", {}).get("template")
+        node_data = node.get("data")
+        if not isinstance(node_data, dict):
+            continue
+        component_data = node_data.get("node")
+        template = component_data.get("template") if isinstance(component_data, dict) else None
         if not isinstance(template, dict):
             continue
+        raw_component_type = node_data.get("type")
+        component_type = raw_component_type if isinstance(raw_component_type, str) else None
         for field_name, field in template.items():
             if field_name == "_type":
                 continue
-            if is_global_variable_eligible_field(field) and isinstance(field.get("display_name"), str):
+            if is_global_variable_eligible_field(
+                field,
+                field_name=field_name,
+                component_type=component_type,
+            ) and isinstance(field.get("display_name"), str):
                 return True
     return False
 

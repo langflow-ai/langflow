@@ -123,15 +123,16 @@ async def _load_context(run_id: UUID) -> RunContext | None:
         except EvalsValidationError as exc:
             await _fail_run(session, run_id, str(exc))
             return None
+    graph_data = await apply_global_variable_defaults(version_data, user.id)
     try:
-        sanitized = await prepare_flow_build_for_user(version_data, is_superuser=bool(user.is_superuser))
+        sanitized = await prepare_flow_build_for_user(graph_data, is_superuser=bool(user.is_superuser))
     except CustomComponentValidationError as exc:
-        # Checked at start too; this covers a code policy that changed while the run was queued.
+        # Checked at start too; this covers a code policy that changed while the run was queued
+        # and enforces the component policy after global-variable defaults are applied.
         async with session_scope() as session:
             await _fail_run(session, run_id, str(exc))
         return None
-    graph_data = sanitized if sanitized is not None else version_data
-    graph_data = await apply_global_variable_defaults(graph_data, user.id)
+    graph_data = sanitized if sanitized is not None else graph_data
     return RunContext(
         run=run,
         flow=flow,
