@@ -243,6 +243,15 @@ class TestGoogleServiceAccountSSRFProtection:
         assert resp.status == 303
         assert content == b"redirect"
 
+    @pytest.mark.parametrize(("default_timeout", "expected_timeout"), [(None, 60), (12.5, 12.5)])
+    def test_guarded_http_preserves_default_socket_timeout(self, default_timeout, expected_timeout):
+        with patch("socket.getdefaulttimeout", return_value=default_timeout):
+            http = _create_ssrf_guarded_http()
+
+        assert http.timeout == expected_timeout
+        assert http.follow_redirects is False
+        assert http.follow_all_redirects is False
+
     def test_build_google_api_service_uses_authorized_guarded_http(self):
         creds = MagicMock()
         sentinel_service = object()

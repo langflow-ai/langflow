@@ -207,6 +207,8 @@ def validate_google_service_account_info(credentials_dict: dict[str, Any]) -> No
 
 def _create_ssrf_guarded_http() -> Any:
     """Create an ``httplib2.Http`` transport that validates every URI and never follows redirects."""
+    import socket
+
     import httplib2
 
     class _SSRFGuardedHttp(httplib2.Http):
@@ -236,7 +238,9 @@ def _create_ssrf_guarded_http() -> Any:
                 connection_type=connection_type,
             )
 
-    return _SSRFGuardedHttp()
+    # Match googleapiclient.http.build_http(): use the process socket timeout, or 60s when unset.
+    timeout = socket.getdefaulttimeout()
+    return _SSRFGuardedHttp(timeout=60 if timeout is None else timeout)
 
 
 def build_google_api_service(service_name: str, version: str, credentials: Any) -> Any:
