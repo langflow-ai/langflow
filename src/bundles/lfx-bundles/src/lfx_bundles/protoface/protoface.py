@@ -104,7 +104,9 @@ class ProtofaceModelComponent(LCModelComponent):
         """Refresh the picker without discarding a saved model on an API failure."""
         if field_name not in {"api_key", "model_name"}:
             return build_config
-        models = self.fetch_models(field_value if field_name == "api_key" else None)
+        key_from_variable = build_config.get("api_key", {}).get("load_from_db", False)
+        api_key = field_value if field_name == "api_key" and not key_from_variable else None
+        models = self.fetch_models(api_key)
         model_config = build_config.get("model_name", {})
         if models:
             options = [model["id"] for model in models]

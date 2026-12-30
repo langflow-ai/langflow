@@ -27,4 +27,23 @@ describe("Protoface bundle icon", () => {
       expect(image?.style.filter).toBe(dark ? "invert(1)" : "");
     },
   );
+
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+    [false, false],
+  ])("uses explicit isDark %s over store %s", async (isDark, storeDark) => {
+    mockDark = storeDark;
+    const { default: Icon } = await lazyIconsMapping.Protoface();
+    const { container } = render(
+      <Icon isDark={isDark} aria-label="Protoface" />,
+    );
+    const svg = container.querySelector("svg");
+    expect(svg).not.toHaveAttribute("isDark");
+    expect(svg).not.toHaveAttribute("isdark");
+    expect(container.querySelector("image")?.style.filter).toBe(
+      isDark ? "invert(1)" : "",
+    );
+  });
 });

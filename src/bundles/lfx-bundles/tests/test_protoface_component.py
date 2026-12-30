@@ -2,16 +2,20 @@
 
 import json
 import shutil
+from contextlib import asynccontextmanager
 from copy import deepcopy
 from importlib.metadata import EntryPoint
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
 from langchain_openai import ChatOpenAI
 from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.custom.utils import update_component_build_config
 from lfx.extension.loader import load_lfx_bundles_extensions
 from lfx.graph import Graph
+from lfx.interface.initialize import loading
 from lfx_bundles.protoface.protoface import (
     DEFAULT_MODELS,
     MODELS_LOAD_FAILED,
@@ -82,6 +86,46 @@ def test_discovery_uses_new_key_and_exact_model_ids(component, build_config, mon
     assert result["model_name"]["value"] == "saved/model"
     assert result["model_name"]["tooltips"][DEFAULT_MODELS[0]] == "1,048,576 context tokens"
     assert result["model_name"]["tooltips"][DEFAULT_MODELS[1]] == "1,048,576 context tokens"
+    assert component.api_key == API_KEY
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("source", ["database", "environment"])
+async def test_refresh_uses_hydrated_variable_key(component, build_config, monkeypatch, source):
+    variable_name = "PROTOFACE_API_KEY"
+
+    @asynccontextmanager
+    async def session_scope():
+        yield object()
+
+    async def get_variable(_self, *, name, field, session):
+        assert name == variable_name
+        assert field == "api_key"
+        assert session is not None
+        return API_KEY if source == "database" else None
+
+    def respond(request):
+        assert request.headers["Authorization"] == f"Bearer {API_KEY}"
+        return httpx.Response(200, json={"data": [{"id": DEFAULT_MODELS[0]}]})
+
+    monkeypatch.setattr(loading, "session_scope", session_scope)
+    monkeypatch.setattr(
+        loading, "get_settings_service", lambda: SimpleNamespace(settings=SimpleNamespace(use_noop_database=False))
+    )
+    monkeypatch.setattr(ProtofaceModelComponent, "get_variable", get_variable)
+    if source == "environment":
+        monkeypatch.setenv(variable_name, API_KEY)
+    params = await loading.update_params_with_load_from_db_fields(
+        component, {"api_key": variable_name}, ["api_key"], fallback_to_env_vars=True
+    )
+    component.set_attributes(params)
+    build_config["api_key"] = {"value": variable_name, "load_from_db": True}
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        monkeypatch.setattr("lfx_bundles.protoface.protoface.httpx.get", client.get)
+        result = await update_component_build_config(component, build_config, variable_name, "api_key")
+
+    assert DEFAULT_MODELS[0] in result["model_name"]["options"]
+    assert result["api_key"]["value"] == variable_name
     assert component.api_key == API_KEY
 
 
