@@ -1,5 +1,5 @@
 import pytest
-from lfx.base.models import voice_provider
+from lfx.base.models import voice_account, voice_provider
 from lfx.base.models.model_utils import replace_with_live_models
 from lfx.base.models.unified_models import get_unified_models_detailed, model_catalog
 from lfx.base.models.voice_constants import VOICE_MODELS_DETAILED
@@ -37,9 +37,45 @@ def test_turning_the_assistant_on_changes_no_other_model(monkeypatch):
     assert on == off
 
 
-def test_a_live_listing_never_answers_for_voice_models():
+def test_an_unknown_account_keeps_the_shipped_voice_model(monkeypatch):
+    monkeypatch.setattr(voice_account, "list_account_models", lambda _variables: None)
     models = [{"provider": "OpenAI", "models": [{"model_name": "gpt-live-1.2", "metadata": {"model_type": "voice"}}]}]
-    assert replace_with_live_models(models, "user", {"OpenAI"}, "voice") == models
+    listed = replace_with_live_models(models, "user", {"OpenAI"}, "voice")
+    assert [row["model_name"] for row in listed[0]["models"]] == ["gpt-live-1.2"]
+
+
+def test_no_account_is_asked_while_the_catalog_shows_no_voice_model(monkeypatch):
+    monkeypatch.setattr(voice_account, "list_account_models", lambda _variables: pytest.fail("asked"))
+    models = [{"provider": "OpenAI", "models": [{"model_name": "gpt-x", "metadata": {"model_type": "llm"}}]}]
+    voice_account.add_account_voice_models(models, "user", {"OpenAI"})
+
+
+@pytest.mark.parametrize(
+    ("chosen", "account", "blocked", "expected"),
+    [
+        ("gpt-6.1-terra", None, set(), "gpt-6.1-terra"),
+        ("gpt-6.1-terra", {"gpt-6.1-terra": None, "gpt-7-terra": None}, set(), "gpt-6.1-terra"),
+        (
+            "gpt-6.1-terra",
+            {"gpt-6.10-terra": None, "gpt-6.9-terra": None},
+            set(),
+            "gpt-6.10-terra",
+        ),
+        ("gpt-6.1-terra", {"gpt-9-astra": None, "gpt-6-sol": None}, set(), "gpt-6-sol"),
+        ("gpt-6.1-terra", {"gpt-6.1-terra": None, "gpt-6-sol": None}, {"gpt-6.1-terra"}, "gpt-6-sol"),
+        ("gpt-6.1-terra", None, {"gpt-6.1-terra"}, None),
+        ("gpt-6.1-terra", {}, set(), "gpt-6.1-terra"),
+    ],
+)
+def test_the_closest_action_model_takes_over(chosen, account, blocked, expected):
+    assert voice_account.usable_action_model(account, chosen, lambda name: name not in blocked) == expected
+
+
+@pytest.mark.parametrize(
+    "name", ["gpt-live-1", "gpt-live-1.1", "gpt-live-transcribe", "gpt-live-1.2-mini", "gpt-realtime-2"]
+)
+def test_other_speech_models_are_not_voice_models(name):
+    assert not voice_account.is_voice_model(name)
 
 
 def test_an_endpoint_needs_a_key():

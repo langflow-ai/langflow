@@ -15,7 +15,12 @@ async function open(
   {
     path = "/",
     model = "gpt-live-1.2",
-  }: { path?: string; model?: string | null } = {},
+    actionModel = null,
+  }: {
+    path?: string;
+    model?: string | null;
+    actionModel?: { provider: string; name: string } | null;
+  } = {},
 ) {
   // The flag and the enabled model are the server's to decide; backend tests cover both.
   await page.route("**/api/v1/config", async (route) => {
@@ -28,7 +33,7 @@ async function open(
   await page.route("**/api/v1/voice-control/status", (route) =>
     route.fulfill({ json: { model } }),
   );
-  const provider = await mockVoiceProvider(page);
+  const provider = await mockVoiceProvider(page, actionModel);
   await page.goto(path);
   return provider;
 }
@@ -111,6 +116,96 @@ test.describe("voice assistant", { tag: ["@release", "@workspace"] }, () => {
     await expect(orb(page)).toBeFocused();
     await page.reload();
     await expect(orb(page)).toBeVisible();
+  });
+
+  test("lets the person pick the model that decides the actions", async ({
+    page,
+  }) => {
+    await open(page);
+    const terra = {
+      provider: "OpenAI",
+      name: "gpt-6.1-terra",
+      icon: "OpenAI",
+      shutdown_date: null,
+    };
+    const bob = { ...terra, provider: "IBM Bob", name: "premium" };
+    let action = terra;
+    const models = () => ({
+      voice: { ...terra, name: "gpt-live-1.2" },
+      action,
+      action_options: [terra, bob],
+    });
+    await page.route("**/api/v1/voice-control/models", (route) =>
+      route.fulfill({ json: models() }),
+    );
+    await page.route("**/api/v1/voice-control/action-model", (route) => {
+      expect(route.request().postDataJSON()).toEqual({
+        provider: "IBM Bob",
+        name: "premium",
+      });
+      action = bob;
+      return route.fulfill({ json: models() });
+    });
+
+    await orb(page).hover();
+    const menu = page.getByTestId("voice-action-model");
+    await expect(menu).toHaveText("gpt-6.1-terra");
+    // The pointer crosses the gap above the orb, where the controls must not vanish.
+    const box = await menu.boundingBox();
+    await page.mouse.move((box?.x ?? 0) + 12, (box?.y ?? 0) + 12, {
+      steps: 15,
+    });
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.getByRole("menu")).toBeVisible();
+    await page.runA11yScan?.("voice assistant action model");
+    await page.getByRole("menuitemradio", { name: "premium" }).click();
+    await expect(menu).toHaveText("premium");
+  });
+
+  test("acts through a model of another provider", async ({ page }) => {
+    const provider = await open(page, {
+      actionModel: { provider: "IBM Bob", name: "premium" },
+    });
+    const asked: { role: string; text?: string; output?: string }[][] = [];
+    await page.route("**/api/v1/voice-control/actions", (route) => {
+      asked.push(route.request().postDataJSON().items);
+      const done = asked.length > 1;
+      return route.fulfill({
+        json: {
+          text: done ? "Your variables are open." : "",
+          calls: done
+            ? []
+            : [
+                {
+                  call_id: "c1",
+                  name: "go_to_page",
+                  arguments: '{"page":"global_variables"}',
+                },
+              ],
+          message: { content: "" },
+        },
+      });
+    });
+    await wake(page);
+    await provider.send({
+      type: "session.delegation.created",
+      delegation: { id: "item_1" },
+    });
+    await provider.hears("Open my variables");
+    await expect(page).toHaveURL(/global-variables/);
+    await expect
+      .poll(async () =>
+        (await provider.received()).find(
+          ({ type }) => type === "session.commentary.append",
+        ),
+      )
+      .toMatchObject({
+        delegation_id: "item_1",
+        content: "Your variables are open.",
+      });
+    expect(JSON.stringify(asked[0])).toContain("Person: Open my variables");
+    expect(asked[1].at(-1)?.output).toBe('{"opened":"global_variables"}');
   });
 
   test("introduces itself once", async ({ page }) => {

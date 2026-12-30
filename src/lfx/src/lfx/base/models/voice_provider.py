@@ -9,7 +9,6 @@ from urllib.parse import quote
 import httpx
 
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, provider_httpx_client_kwargs
-from lfx.base.models.voice_constants import VOICE_MODELS_DETAILED
 from lfx.utils.secrets import secret_value_to_str
 from lfx.utils.util import transform_localhost_url
 
@@ -51,8 +50,9 @@ def resolve_voice_endpoint(variables: dict[str, str]) -> VoiceEndpoint:
 
 def validate_voice_model_key(provider: str, variables: dict[str, str], model_name: str | None) -> None:
     """Check that the key can use a voice model, without opening a billed voice session."""
-    offered = [row["name"] for row in VOICE_MODELS_DETAILED if row["provider"] == provider]
-    if model_name is None or model_name not in offered:
+    from lfx.base.models.voice_account import is_voice_model
+
+    if provider != "OpenAI" or model_name is None or not is_voice_model(model_name):
         msg = f"{provider} has no voice model by that name."
         raise ValueError(msg)
     endpoint = resolve_voice_endpoint(variables)

@@ -14,6 +14,8 @@ jest.mock("../use-voice-control", () => ({
   useVoiceControl: () => ({ start, end, answerReview, held: false }),
 }));
 
+jest.mock("../VoiceModelMenu", () => ({ VoiceModelMenu: () => null }));
+
 jest.mock("../use-voice-available", () => ({ useVoiceAvailable: () => true }));
 
 const store = useVoiceControlStore.getState();

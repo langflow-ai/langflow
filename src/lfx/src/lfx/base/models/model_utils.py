@@ -1380,8 +1380,13 @@ def replace_with_live_models(
     Returns:
         The (possibly modified) provider_models list.
     """
-    # No provider lists its voice models live; the catalog rows are the whole answer.
-    if not enabled_providers or model_type == VOICE_MODEL_TYPE:
+    if not enabled_providers:
+        return provider_models
+    if model_type in (None, VOICE_MODEL_TYPE):
+        from lfx.base.models.voice_account import add_account_voice_models
+
+        add_account_voice_models(provider_models, user_id, enabled_providers)
+    if model_type == VOICE_MODEL_TYPE:
         return provider_models
 
     for provider in (*LIVE_MODEL_PROVIDERS, *CONDITIONAL_LIVE_MODEL_PROVIDERS, "TypeSafe"):

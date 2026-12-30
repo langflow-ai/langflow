@@ -613,8 +613,12 @@ input[type="search"]::-webkit-search-cancel-button {
   box-shadow: 0 0 16px hsl(var(--accent-assistant-purple) / 0.3);
 }
 
-.voice-orb-asleep:hover,
-.voice-orb-asleep:focus-visible {
+[data-voice-control]:is(
+    [data-near],
+    :has(:focus-visible),
+    :has([aria-expanded="true"])
+  )
+  .voice-orb-asleep {
   opacity: 1;
   filter: none;
 }

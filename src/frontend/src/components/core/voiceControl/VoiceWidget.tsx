@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
@@ -12,8 +12,14 @@ import { AssistantCursor } from "./AssistantCursor";
 import { ORB_ID } from "./orb-focus";
 import { useVoiceControl } from "./use-voice-control";
 import { useVoiceHint, VoiceHint } from "./VoiceHint";
+import { VoiceModelMenu } from "./VoiceModelMenu";
 import { VoiceOrb } from "./VoiceOrb";
 import { VoiceReview } from "./VoiceReview";
+
+const LEAVE_MS = 400;
+
+const CONTROL =
+  "flex h-6 items-center rounded-full transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring aria-expanded:bg-muted aria-expanded:text-foreground [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:min-w-11 [@media(pointer:coarse)]:justify-center";
 
 // Static keys, so the translation check can see each one.
 const useErrorText = (): Record<VoiceErrorCode, string> => {
@@ -30,6 +36,19 @@ const useErrorText = (): Record<VoiceErrorCode, string> => {
     failed: t("voiceControl.error.failed"),
   };
 };
+
+/** Stays true a moment after the pointer leaves, so it can cross to the controls above the orb. */
+function useNearby(): [boolean, (near: boolean) => void] {
+  const [near, setNear] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const change = useCallback((next: boolean) => {
+    clearTimeout(timer.current);
+    if (next) setNear(true);
+    else timer.current = setTimeout(() => setNear(false), LEAVE_MS);
+  }, []);
+  return [near, change];
+}
 
 /** The orb shows this by moving; a screen reader needs the words. */
 function useStatusText(held: boolean): string {
@@ -59,6 +78,7 @@ export function VoiceWidget() {
   const playgroundOpen = usePlaygroundStore((state) => state.isOpen);
   const orb = useRef<HTMLButtonElement>(null);
   const panelHadFocus = useRef(false);
+  const [near, setNear] = useNearby();
 
   // The panel leaves with the conversation; the keyboard stays in the widget.
   useEffect(() => {
@@ -79,6 +99,9 @@ export function VoiceWidget() {
         data-testid="voice-control"
         // An open dialog closes on a press outside it, and answering the assistant is not that.
         onPointerDown={(event) => event.stopPropagation()}
+        data-near={near || undefined}
+        onPointerEnter={() => setNear(true)}
+        onPointerLeave={() => setNear(false)}
         onFocus={(event) => {
           panelHadFocus.current = event.target !== orb.current;
         }}
@@ -87,7 +110,7 @@ export function VoiceWidget() {
         }}
         className={cn(
           // Only what is drawn takes clicks, so the page around the orb stays usable.
-          "group/voice pointer-events-none fixed right-4 z-[60] flex flex-col items-end gap-3",
+          "pointer-events-none fixed right-4 z-[60] flex flex-col items-end gap-3",
           playgroundOpen
             ? "bottom-[calc(theme(spacing.36)+env(safe-area-inset-bottom))]"
             : "bottom-[calc(theme(spacing.4)+env(safe-area-inset-bottom))]",
@@ -133,18 +156,26 @@ export function VoiceWidget() {
             </button>
           </ShadTooltip>
           {asleep && (
-            <button
-              type="button"
-              aria-label={t("voiceControl.hide")}
-              onClick={() => {
-                markDiscovered();
-                setDismissed(true);
-              }}
-              data-testid="voice-control-hide"
-              className="pointer-events-auto absolute -right-1 top-3 flex h-6 w-6 items-center justify-center rounded-full border bg-background text-muted-foreground opacity-0 transition-opacity hover:text-foreground focus-visible:opacity-100 group-focus-within/voice:opacity-100 group-hover/voice:opacity-100 pointer-coarse:opacity-100"
+            <div
+              className={cn(
+                "absolute bottom-14 right-0 flex rounded-full border bg-background text-xs text-muted-foreground transition-opacity has-[:focus-visible]:pointer-events-auto has-[:focus-visible]:opacity-100 has-[[aria-expanded=true]]:pointer-events-auto has-[[aria-expanded=true]]:opacity-100 [@media(pointer:coarse)]:pointer-events-auto [@media(pointer:coarse)]:opacity-100",
+                near ? "pointer-events-auto" : "pointer-events-none opacity-0",
+              )}
             >
-              <ForwardedIconComponent name="X" className="h-3 w-3" />
-            </button>
+              <VoiceModelMenu active={near} className={CONTROL} />
+              <button
+                type="button"
+                aria-label={t("voiceControl.hide")}
+                onClick={() => {
+                  markDiscovered();
+                  setDismissed(true);
+                }}
+                data-testid="voice-control-hide"
+                className={cn(CONTROL, "w-6 justify-center")}
+              >
+                <ForwardedIconComponent name="X" className="h-3 w-3" />
+              </button>
+            </div>
           )}
         </div>
       </section>

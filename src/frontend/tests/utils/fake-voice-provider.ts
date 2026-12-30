@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 export type VoiceCommand = {
   type: string;
   content?: string;
+  delegation_id?: string | null;
   item?: { type: string; call_id?: string; output?: string };
 };
 
@@ -23,7 +24,11 @@ type FakeWindow = Window & {
  * Stands in for the voice provider: a second WebRTC peer in the page answers the real
  * offer, so the whole client path runs over a real data channel and no session is billed.
  */
-export async function mockVoiceProvider(page: Page) {
+export async function mockVoiceProvider(
+  page: Page,
+  /** A model the voice provider does not run, so the page asks the server for each step. */
+  actionModel: { provider: string; name: string } | null = null,
+) {
   const sessions: { history: { role: string; text: string }[] }[] = [];
 
   await page.addInitScript(() => {
@@ -111,7 +116,10 @@ export async function mockVoiceProvider(page: Page) {
           (window as unknown as FakeWindow).voiceProvider.answer(offer),
         body.sdp as string,
       );
-      await route.fulfill({ status: 201, json: { session_id: "test", sdp } });
+      await route.fulfill({
+        status: 201,
+        json: { session_id: "test", sdp, action_model: actionModel },
+      });
     } catch {
       // The person ended the call, or the test ended, before the answer.
     }

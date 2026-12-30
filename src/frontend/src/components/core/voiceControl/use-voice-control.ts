@@ -7,7 +7,6 @@ import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useSaveFlow from "@/hooks/flows/use-save-flow";
 import { useRefreshModelInputs } from "@/hooks/use-refresh-model-inputs";
-import useFlowStore from "@/stores/flowStore";
 import { useSessionManagerStore } from "@/stores/sessionManagerStore";
 import {
   useVoiceControlStore,
@@ -20,6 +19,7 @@ import { takeSession } from "./session-lock";
 import { type RunnerDeps, ToolRunner } from "./tool-runner";
 import { useScreenNotes } from "./use-screen-notes";
 import { useWakeWord } from "./use-wake-word";
+import { voiceContext } from "./voice-context";
 import { VoiceSession } from "./voice-session";
 import type { WakeListener } from "./wake-listener";
 
@@ -129,18 +129,11 @@ export function useVoiceControl() {
         listener?.stop();
         return;
       }
-      const { currentFlow } = useFlowStore.getState();
       if (listener || isHeld()) next.holdInput(microphone);
       await next.start(microphone, (offer, signal) =>
         createVoiceSession(
           offer,
-          {
-            path: window.location.pathname.slice(0, 300),
-            ...(openFlowId() && {
-              flow_id: currentFlow?.id,
-              flow_name: currentFlow?.name.slice(0, 300),
-            }),
-          },
+          voiceContext(),
           useVoiceControlStore.getState().history,
           signal,
         ),

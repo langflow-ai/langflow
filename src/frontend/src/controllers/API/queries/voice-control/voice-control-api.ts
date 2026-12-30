@@ -17,19 +17,52 @@ export type VoiceToolResult = {
   flow_id: string | null;
 };
 
+export type ActionModelChoice = { provider: string; name: string };
+
+export type VoiceAnswer = {
+  sdp: string;
+  /** Set when the voice provider does not run it, so this tab asks for each step. */
+  action_model: ActionModelChoice | null;
+};
+
+export type ActionItem =
+  | { role: "user"; text: string }
+  | { role: "assistant"; message: Record<string, unknown> }
+  | { role: "tool"; call_id: string; name: string; output: string };
+
+export type ActionStep = {
+  text: string;
+  calls: { call_id: string; name: string; arguments: string }[];
+  message: Record<string, unknown>;
+};
+
 /** Trades the browser's WebRTC offer for the provider's answer. The API key stays on the server. */
 export async function createVoiceSession(
   sdp: string,
   context: VoiceSessionContext,
   history: VoiceTurn[],
   signal: AbortSignal,
-): Promise<string> {
-  const { data } = await api.post<{ sdp: string }>(
+): Promise<VoiceAnswer> {
+  const { data } = await api.post<VoiceAnswer>(
     `${getURL("VOICE_CONTROL")}/sessions`,
     { sdp, context, history },
     { signal },
   );
-  return data.sdp;
+  return data;
+}
+
+export async function decideVoiceAction(
+  model: ActionModelChoice,
+  items: ActionItem[],
+  context: VoiceSessionContext,
+  signal: AbortSignal,
+): Promise<ActionStep> {
+  const { data } = await api.post<ActionStep>(
+    `${getURL("VOICE_CONTROL")}/actions`,
+    { model, items, context },
+    { signal },
+  );
+  return data;
 }
 
 export async function runVoiceTool(

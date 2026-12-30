@@ -60,9 +60,7 @@ def test_the_voice_model_must_be_on_and_allowed():
 
 
 async def test_the_session_config_fits_the_provider_limits():
-    config = session_config(
-        VoiceModel("OpenAI", "gpt-live-1.2"), await voice_tools(frozenset()), {"path": "/flows"}, []
-    )
+    config = session_config("gpt-live-1.2", "gpt-6.1-terra", await voice_tools(frozenset()), {"path": "/flows"}, [])
     # About 4 characters per token, and the provider refuses instructions over 16,384 tokens.
     assert len(config["instructions"]) < 16_384 * 4
     assert 5 <= config["idle_timeout_s"] <= 60

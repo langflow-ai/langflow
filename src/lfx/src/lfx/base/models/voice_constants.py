@@ -14,19 +14,17 @@ def is_voice_row(row: dict) -> bool:
     return (row.get("metadata") or {}).get("model_type") == VOICE_MODEL_TYPE
 
 
+def voice_row(name: str, created: int = 0) -> dict:
+    row = create_model_metadata(
+        provider="OpenAI", name=name, icon="OpenAI", model_type=VOICE_MODEL_TYPE, created=created
+    )
+    return {**row, "voice_assistant": True}
+
+
 # A model belongs here only when it is full duplex: it listens while it speaks and while its
 # tools run. Turn-based speech models (gpt-realtime-*) cannot do that, so they do not qualify.
 VOICE_MODELS_DETAILED: list[dict] = [
-    {
-        **create_model_metadata(
-            provider="OpenAI",
-            name="gpt-live-1.2",
-            icon="OpenAI",
-            model_type=VOICE_MODEL_TYPE,
-            created=int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp()),
-        ),
-        "voice_assistant": True,
-    }
+    voice_row("gpt-live-1.2", int(datetime(2026, 12, 18, tzinfo=timezone.utc).timestamp())),
 ]
 
 

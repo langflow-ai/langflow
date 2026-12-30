@@ -288,6 +288,7 @@ READS = frozenset(
         "/api/v1/users/{user_id}",
         "/api/v1/variables/",
         "/api/v1/version",
+        "/api/v1/voice-control/models",
         "/api/v1/voice-control/status",
         "/api/v1/voice/elevenlabs/voice_ids",
         "/api/v1/webhook-events/{flow_id_or_name}",

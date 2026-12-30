@@ -29,14 +29,45 @@ sequenceDiagram
   B->>O: Function result
 ```
 
-- `gpt-live-1.2` holds the conversation in full duplex. It delegates every action to `gpt-6.1-terra`, which picks the tools.
+- The voice model, `gpt-live-1.2` by default, holds the conversation in full duplex. It delegates every action to the action model, `gpt-6.1-terra` by default, which picks the tools.
 - The API key stays on the server. The server only trades the WebRTC offer for the answer, so audio doesn't pass through Langflow and no replica holds a session.
 - Flow tools reuse the `lfx` MCP toolkit with the user's own access. Screen tools run in the tab.
 - Before a server-side edit, the browser saves the open flow. If that save conflicts, the tool refuses. After the edit, the canvas shows the new version, with an undo snapshot.
 
+### Action model of another provider
+
+OpenAI runs its own action models inside the voice session, which is the path in the diagram. For any other model, the session uses client delegation:
+
+```mermaid
+sequenceDiagram
+  participant O as OpenAI voice model
+  participant B as Browser
+  participant L as Langflow server
+  participant P as Any provider
+  O->>B: session.delegation.created
+  B->>L: POST /api/v1/voice-control/actions (transcript, earlier steps)
+  L->>P: Chat request with the tools
+  P-->>L: Tool calls or text
+  L-->>B: Next step
+  B->>B: Run the tools, then ask again until the step has only text
+  B->>O: session.commentary.append (outcome)
+```
+
+- `ActionLoop` (`action-loop.ts`) emits the same events as the provider's own model, so tools, reviews, and stopping work the same way on both paths.
+- The delegation event has no request text, so the loop sends the live transcript. A request that arrives during a model call restarts that call with the new words. One that arrives while a tool runs waits for the tool.
+- The server keeps no state between steps. The browser returns each model message as it was, because some providers sign parts of it.
+- One request takes at most 40 steps, and one step at most 60 seconds.
+
+### Model selection
+
+- `GET /voice-control/models` lists the options, and `PUT /voice-control/action-model` saves the choice in a hidden user variable. Options are the newest of each OpenAI family that the account has, and the user's language models that can call tools.
+- `voice_account.py` reads the account's models and their `shutdown_date` from OpenAI's model list and keeps them for 10 minutes. If the list isn't available, the chosen names stay.
+- A retired or blocked action model is replaced by the newest of its family, then by another family. A retired voice model is replaced by the newest one of at least the shipped version, and the switch in **Model Providers** moves with it.
+- New `gpt-live` versions appear in the catalog without a Langflow release. A version with a different session format needs a code change.
+
 | Part | Location |
 | --- | --- |
-| Catalog and credentials | `src/lfx/src/lfx/base/models/voice_constants.py`, `voice_provider.py` |
+| Catalog and credentials | `src/lfx/src/lfx/base/models/voice_constants.py`, `voice_provider.py`, `voice_account.py` |
 | Prompts, tools, session | `src/backend/base/langflow/voice_control/` |
 | Routes | `src/backend/base/langflow/api/v1/voice_control.py` |
 | Orb, session, wake phrase | `src/frontend/src/components/core/voiceControl/` |
@@ -96,7 +127,7 @@ The screen reader leaves out the values of password, key, and token fields, and 
 
 - **Browser holds the WebRTC call.** A server relay would add latency and tie a conversation to one replica.
 - **Wake phrase in the browser.** Listening through the voice model would bill every idle minute.
-- **Only full-duplex models qualify.** Turn-based speech models can't listen while a tool runs. The catalog is a list, so another provider's full-duplex model can join it.
+- **Only full-duplex models qualify.** Turn-based speech models can't listen while a tool runs. Another provider's full-duplex model needs its own session adapter.
 
 ## Limits
 

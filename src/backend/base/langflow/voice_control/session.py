@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 from lfx.base.models.unified_models import get_all_variables_for_provider
-from lfx.base.models.unified_models.credentials import model_status_contains
+from lfx.base.models.unified_models.credentials import model_status_contains, parse_model_status_key
+from lfx.base.models.voice_account import newest_voice_first
 from lfx.base.models.voice_constants import VOICE_MODEL_TYPE, VOICE_MODELS_DETAILED
 from lfx.base.models.voice_provider import resolve_voice_endpoint
 from lfx.log.logger import logger
@@ -20,8 +21,6 @@ if TYPE_CHECKING:
 
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
 
-# The model behind OpenAI's Skydive. It decides the actions; the voice model holds the conversation.
-ACTION_MODEL = "gpt-6.1-terra"
 _SESSION_TIMEOUT_S = 20.0
 # Silence for this long puts the session in standby, billed at the lower rate, until the person speaks.
 _IDLE_TIMEOUT_S = 30
@@ -45,9 +44,14 @@ class VoiceSessionError(Exception):
 def pick_voice_model(
     enabled: set[str], disabled: set[str], provider_policy: ModelProviderPolicySnapshot
 ) -> VoiceModel | None:
-    """The first voice model the user turned on and policy lets them use."""
-    for row in VOICE_MODELS_DETAILED:
-        provider, name = row["provider"], row["name"]
+    """The newest voice model the user turned on and policy lets them use."""
+    provider = "OpenAI"
+    turned_on = {
+        name
+        for owner, name, kind in map(parse_model_status_key, enabled)
+        if (owner, kind) == (provider, VOICE_MODEL_TYPE)
+    }
+    for name in newest_voice_first(turned_on | {row["name"] for row in VOICE_MODELS_DETAILED}):
         if (
             model_status_contains(enabled, provider, name, model_type=VOICE_MODEL_TYPE)
             and not model_status_contains(disabled, provider, name, model_type=VOICE_MODEL_TYPE)
@@ -63,10 +67,29 @@ async def provider_variables(user_id: UUID, provider: str) -> dict[str, str]:
 
 
 def session_config(
-    model: VoiceModel, tools: list[dict[str, Any]], context: dict[str, Any], history: list[tuple[str, str]]
+    voice_model: str,
+    action_model: str | None,
+    tools: list[dict[str, Any]],
+    context: dict[str, Any],
+    history: list[tuple[str, str]],
 ) -> dict[str, Any]:
+    """``action_model`` runs at the voice provider; None leaves the actions to the browser and this server."""
+    delegation: dict[str, Any] = {"type": "client"}
+    if action_model:
+        delegation = {
+            "type": "responses",
+            "responses": {
+                "model": action_model,
+                "instructions": f"{ACTION_INSTRUCTIONS}\n\n{screen_context(context)}",
+                "reasoning": {"effort": "low"},
+                "service_tier": "priority",
+                "parallel_tool_calls": True,
+                "tool_choice": "auto",
+                "tools": tools,
+            },
+        }
     return {
-        "model": model.name,
+        "model": voice_model,
         "instructions": VOICE_INSTRUCTIONS,
         "input": [
             {
@@ -78,18 +101,7 @@ def session_config(
         ],
         "speech_eagerness": "high",
         "idle_timeout_s": _IDLE_TIMEOUT_S,
-        "delegation": {
-            "type": "responses",
-            "responses": {
-                "model": ACTION_MODEL,
-                "instructions": f"{ACTION_INSTRUCTIONS}\n\n{screen_context(context)}",
-                "reasoning": {"effort": "low"},
-                "service_tier": "priority",
-                "parallel_tool_calls": True,
-                "tool_choice": "auto",
-                "tools": tools,
-            },
-        },
+        "delegation": delegation,
     }
 
 

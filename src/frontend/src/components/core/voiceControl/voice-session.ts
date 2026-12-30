@@ -1,12 +1,18 @@
 import {
+  decideVoiceAction,
+  type VoiceAnswer,
+} from "@/controllers/API/queries/voice-control/voice-control-api";
+import {
   useVoiceControlStore,
   type VoiceErrorCode,
 } from "@/stores/voiceControlStore";
+import { ActionLoop } from "./action-loop";
 import { activityKey } from "./activity";
 import { openFlowId } from "./flow-canvas";
 import { LiveConnection } from "./live-connection";
 import type { BackendEvent, FunctionCall, LiveEvent } from "./live-events";
 import type { ToolResult, ToolRunner } from "./tool-runner";
+import { voiceContext } from "./voice-context";
 
 /** Silence for this long puts the assistant to sleep, which also ends the billed session. */
 export const SLEEP_AFTER_MS = 5000;
@@ -63,6 +69,8 @@ const STOPPED: ToolResult = {
 /** One conversation: turns the voice model's events into tool runs and into what the widget shows. */
 export class VoiceSession {
   private connection: LiveConnection | null = null;
+  /** Set when the action model is not one the voice provider runs. */
+  private loop: ActionLoop | null = null;
   private readonly opening = new AbortController();
   private tools = new AbortController();
   private queue: Promise<void> = Promise.resolve();
@@ -86,7 +94,7 @@ export class VoiceSession {
 
   async start(
     microphone: MediaStream,
-    exchange: (offer: string, signal: AbortSignal) => Promise<string>,
+    exchange: (offer: string, signal: AbortSignal) => Promise<VoiceAnswer>,
   ): Promise<void> {
     this.connection = new LiveConnection(microphone, {
       onEvent: (event) => this.onEvent(event),
@@ -94,11 +102,31 @@ export class VoiceSession {
       onLost: () => this.end("lost"),
     });
     const { signal } = this.opening;
-    await this.connection.open((offer) => exchange(offer, signal), signal);
+    await this.connection.open(async (offer) => {
+      const answer = await exchange(offer, signal);
+      this.loop = this.createLoop(answer);
+      return answer.sdp;
+    }, signal);
     patch({ status: "live" });
     this.lastActive = performance.now();
     this.seenAt = this.lastActive;
     this.sleepTimer = setInterval(() => this.sleepWhenQuiet(), SLEEP_CHECK_MS);
+  }
+
+  private createLoop({ action_model: model }: VoiceAnswer): ActionLoop | null {
+    if (!model) return null;
+    const loop = new ActionLoop({
+      decide: (items, signal) =>
+        decideVoiceAction(model, items, voiceContext(), signal),
+      emit: (key, event) => {
+        if (!this.finished) this.onBackendEvent(key, event);
+      },
+      speak: (delegationId, content) => this.announce(content, delegationId),
+    });
+    for (const { role, text } of useVoiceControlStore.getState().history) {
+      loop.hear(role === "user" ? "Person" : "Assistant", `${text} `);
+    }
+    return loop;
   }
 
   private touch(): void {
@@ -149,6 +177,7 @@ export class VoiceSession {
     this.remember();
     this.opening.abort();
     this.tools.abort();
+    this.loop?.close();
     this.runner.dropReview();
     this.connection?.close();
     reset(error);
@@ -170,6 +199,11 @@ export class VoiceSession {
     this.touch();
     this.remember();
     patch({ userText: message, assistantText: "" });
+    if (this.loop) {
+      this.loop.hear("Person", message);
+      this.loop.request(null);
+      return;
+    }
     this.connection?.send({
       type: "response.item.create",
       item: {
@@ -183,6 +217,7 @@ export class VoiceSession {
 
   /** Silent context: what the person is looking at. */
   note(content: string): void {
+    this.loop?.hear("App", content);
     this.connection?.send({
       type: "session.thinking.append",
       delegation_id: null,
@@ -191,10 +226,10 @@ export class VoiceSession {
   }
 
   /** Something the assistant should say in its own words. */
-  announce(content: string): void {
+  announce(content: string, delegationId: string | null = null): void {
     this.connection?.send({
       type: "session.commentary.append",
-      delegation_id: null,
+      delegation_id: delegationId,
       content: content.slice(0, MAX_APPEND),
     });
   }
@@ -204,6 +239,7 @@ export class VoiceSession {
     for (const key of this.works.keys()) {
       if (key !== except) this.stopped.add(key);
     }
+    if (!except) this.loop?.stop();
     this.tools.abort();
     this.tools = new AbortController();
     this.runner.dropReview();
@@ -223,17 +259,18 @@ export class VoiceSession {
       this.runner.answerReview(approve, this.tools.signal),
     );
     this.settle();
-    this.announce(
-      approve
-        ? `The person approved the review on screen. Outcome, as data: ${JSON.stringify(result)}`
-        : "The person declined the review on screen, so nothing was changed.",
-    );
+    const outcome = approve
+      ? `The person approved the review on screen. Outcome, as data: ${JSON.stringify(result)}`
+      : "The person declined the review on screen, so nothing was changed.";
+    this.loop?.hear("App", outcome);
+    this.announce(outcome);
   }
 
   private onEvent(event: LiveEvent): void {
     if (this.finished) return;
     switch (event.type) {
       case "session.input_transcript.delta": {
+        this.loop?.hear("Person", event.delta);
         const now = performance.now();
         const { userText } = useVoiceControlStore.getState();
         const continues = now - this.heardAt < NEW_TURN_MS;
@@ -249,6 +286,7 @@ export class VoiceSession {
         return;
       }
       case "session.output_transcript.delta": {
+        this.loop?.hear("Assistant", event.delta);
         const now = performance.now();
         const { assistantText } = useVoiceControlStore.getState();
         const continues = now - this.spokeAt < NEW_TURN_MS;
@@ -263,6 +301,9 @@ export class VoiceSession {
       }
       case "session.closed":
         this.end(event.reason === "close_requested" ? null : "lost");
+        return;
+      case "session.delegation.created":
+        this.loop?.request(event.delegation.id);
         return;
       case "response.event":
         this.onBackendEvent(event.delegation_id ?? TYPED, event.event);
@@ -316,14 +357,14 @@ export class VoiceSession {
     work.pending += 1;
     work.called = true;
     const finish = (result: ToolResult) => {
-      this.connection?.send({
-        type: "response.item.create",
-        item: {
-          type: "function_call_output",
-          call_id: call.call_id,
-          output: JSON.stringify(result),
-        },
-      });
+      const output = JSON.stringify(result);
+      if (this.loop) this.loop.result(call.call_id, call.name, output);
+      else {
+        this.connection?.send({
+          type: "response.item.create",
+          item: { type: "function_call_output", call_id: call.call_id, output },
+        });
+      }
       work.pending -= 1;
       this.continueOrFinish(key, work);
     };
@@ -412,7 +453,8 @@ export class VoiceSession {
     if (!work.answered || work.pending > 0) return;
     if (work.called) {
       work.called = false;
-      this.connection?.send({ type: "response.create" });
+      if (this.loop) this.loop.resume();
+      else this.connection?.send({ type: "response.create" });
       return;
     }
     this.works.delete(key);

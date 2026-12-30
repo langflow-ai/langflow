@@ -8,7 +8,9 @@ import pytest
 from fastapi import status
 from httpx import ASGITransport, AsyncClient
 from langflow.api.v1 import voice_control
-from langflow.services.deps import get_settings_service
+from langflow.services.deps import get_settings_service, get_variable_service, session_scope
+from langflow.services.variable.constants import CREDENTIAL_TYPE
+from lfx.base.models import voice_account
 
 VOICE_MODEL = "gpt-live-1.2"
 KEY = "sk-voice-test"  # pragma: allowlist secret
@@ -20,8 +22,12 @@ class FakeOpenAI(HTTPServer):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.calls: list[tuple[str, str, str | None, dict | None]] = []
         self.model_status = 200
+        # What the account can use, with the day each model goes; None stands for an endpoint without a list.
+        self.models: dict[str, str | None] | None = None
         self.session_status = 201
         self.session_body: dict = SESSION_ANSWER
+        self.chat_status = 200
+        self.chat_message: dict = {"role": "assistant", "content": "Done."}
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -37,11 +43,20 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self.server.calls.append(("GET", self.path, self.headers.get("Authorization"), None))
-        self._reply(self.server.model_status, {"data": []})
+        if self.path.endswith("/models") and self.server.models is not None:
+            rows = [{"id": name, "shutdown_date": day} for name, day in self.server.models.items()]
+            self._reply(200, {"data": rows})
+            return
+        self._reply(self.server.model_status, {"data": None})
 
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.server.calls.append(("POST", self.path, self.headers.get("Authorization"), body))
+        if self.path.endswith("/chat/completions"):
+            choice = {"index": 0, "finish_reason": "stop", "message": self.server.chat_message}
+            answer = {"id": "chat_1", "object": "chat.completion", "created": 1, "model": "m", "choices": [choice]}
+            self._reply(self.server.chat_status, answer)
+            return
         self._reply(self.server.session_status, self.server.session_body)
 
     def log_message(self, *_args):
@@ -56,6 +71,7 @@ def _no_key_of_the_machine(monkeypatch):
 
 @pytest.fixture
 def openai(monkeypatch):
+    voice_account._listed.clear()
     server = FakeOpenAI()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -75,6 +91,12 @@ def voice_on(client, monkeypatch):  # noqa: ARG001 - the settings service must e
 
 
 @pytest.fixture
+async def saved_key(client, logged_in_headers, openai):  # noqa: ARG001 - the key belongs to that endpoint
+    """Model Providers lists live models only for a key the person saved."""
+    await _save_key(client, logged_in_headers, "OPENAI_API_KEY")
+
+
+@pytest.fixture
 def loopback(client, monkeypatch):
     """Take the tool's calls back into this app, which has no listener under test."""
     build = voice_control._loopback_client
@@ -85,6 +107,24 @@ def loopback(client, monkeypatch):
         return tool_client
 
     monkeypatch.setattr(voice_control, "_loopback_client", in_process)
+
+
+async def _save_key(client: AsyncClient, headers: dict, name: str) -> None:
+    user = (await client.get("api/v1/users/whoami", headers=headers)).json()
+    async with session_scope() as session:
+        await get_variable_service().create_variable(
+            user_id=user["id"], name=name, value=KEY, type_=CREDENTIAL_TYPE, session=session
+        )
+
+
+ROUTES = [
+    ("GET", "status"),
+    ("GET", "models"),
+    ("PUT", "action-model"),
+    ("POST", "actions"),
+    ("POST", "sessions"),
+    ("POST", "tools/list_flows"),
+]
 
 
 async def _switch(client: AsyncClient, headers: dict, *, enabled: bool):
@@ -109,7 +149,7 @@ async def _tool(client: AsyncClient, headers: dict, name: str, **body):
     return await client.post(f"api/v1/voice-control/tools/{name}", headers=headers, json=body)
 
 
-@pytest.mark.parametrize(("method", "path"), [("GET", "status"), ("POST", "sessions"), ("POST", "tools/list_flows")])
+@pytest.mark.parametrize(("method", "path"), ROUTES)
 async def test_every_route_is_absent_while_the_flag_is_off(client: AsyncClient, logged_in_headers, method, path):
     response = await client.request(
         method, f"api/v1/voice-control/{path}", headers=logged_in_headers, json={"sdp": "offer"}
@@ -118,7 +158,7 @@ async def test_every_route_is_absent_while_the_flag_is_off(client: AsyncClient, 
 
 
 @pytest.mark.usefixtures("voice_on")
-@pytest.mark.parametrize(("method", "path"), [("GET", "status"), ("POST", "sessions"), ("POST", "tools/list_flows")])
+@pytest.mark.parametrize(("method", "path"), ROUTES)
 async def test_every_route_needs_a_signed_in_user(client: AsyncClient, method, path):
     response = await client.request(method, f"api/v1/voice-control/{path}", json={"sdp": "offer"})
     assert response.status_code in {status.HTTP_401_UNAUTHORIZED, status.HTTP_403_FORBIDDEN}
@@ -182,7 +222,7 @@ async def test_a_session_carries_the_offer_and_the_tools_and_keeps_the_key_on_th
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.text
-    assert response.json() == {"session_id": "live_1", "sdp": "answer"}
+    assert response.json() == {"session_id": "live_1", "sdp": "answer", "action_model": None}
     assert KEY not in response.text
     method, path, auth, body = openai.calls[-1]
     assert (method, path, auth) == ("POST", "/v1/live/sessions", f"Bearer {KEY}")
@@ -409,3 +449,182 @@ def test_a_key_on_the_cut_is_hidden_whole():
     key = "sk-" + "a1" * 12
     text = "." * (voice_control.MAX_RESULT_CHARS - 6) + key + "." * 2000
     assert "sk-" not in voice_control._result_text("get_flow_info", [text])
+
+
+async def _models(client: AsyncClient, headers: dict) -> dict:
+    response = await client.get("api/v1/voice-control/models", headers=headers)
+    assert response.status_code == status.HTTP_200_OK, response.text
+    return response.json()
+
+
+async def _choose_action(client: AsyncClient, headers: dict, name: str, provider: str = "OpenAI"):
+    choice = {"provider": provider, "name": name}
+    return await client.put("api/v1/voice-control/action-model", headers=headers, json=choice)
+
+
+@pytest.mark.usefixtures("voice_on")
+async def test_the_person_chooses_the_model_that_decides_the_actions(client: AsyncClient, logged_in_headers, openai):
+    openai.models = {
+        VOICE_MODEL: None,
+        "gpt-6.1-terra": "2099-06-01",
+        "gpt-6-sol": None,
+        "gpt-6.2-sol": None,
+        "gpt-6.2-sol-healthcare": None,
+        "gpt-live-transcribe": None,
+    }
+    assert await _models(client, logged_in_headers) == {"voice": None, "action": None, "action_options": []}
+    await _switch(client, logged_in_headers, enabled=True)
+    offered = await _models(client, logged_in_headers)
+    assert (offered["voice"]["name"], offered["voice"]["shutdown_date"]) == (VOICE_MODEL, None)
+    assert (offered["action"]["name"], offered["action"]["shutdown_date"]) == ("gpt-6.1-terra", "2099-06-01")
+    names = [option["name"] for option in offered["action_options"]]
+    assert names[:2] == ["gpt-6.1-terra", "gpt-6.2-sol"]
+    assert not {"gpt-6-sol", "gpt-6.2-sol-healthcare", "gpt-live-transcribe"} & set(names)
+
+    assert (await _choose_action(client, logged_in_headers, "gpt-4o")).status_code == status.HTTP_400_BAD_REQUEST
+    for name in ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6.2-sol"):
+        chosen = await _choose_action(client, logged_in_headers, name)
+        assert chosen.status_code == status.HTTP_200_OK, chosen.text
+        assert chosen.json()["action"]["name"] == name
+    assert (await _start(client, logged_in_headers)).status_code == status.HTTP_201_CREATED
+    assert openai.calls[-1][3]["session"]["delegation"]["responses"]["model"] == "gpt-6.2-sol"
+    variables = await client.get("api/v1/variables/", headers=logged_in_headers)
+    assert "voice_action_model" not in variables.text
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_retired_models_are_replaced_and_the_switch_follows(client: AsyncClient, logged_in_headers, openai):
+    openai.models = {VOICE_MODEL: None, "gpt-6.1-terra": None}
+    await _switch(client, logged_in_headers, enabled=True)
+    openai.models = {
+        VOICE_MODEL: "2020-01-01",
+        "gpt-live-1.3": None,
+        "gpt-live-1.10": None,
+        "gpt-live-1": None,
+        "gpt-6.1-terra": "2020-01-01",
+        "gpt-7-terra": None,
+        "gpt-8-sol": None,
+    }
+    voice_account._listed.clear()
+
+    response = await _start(client, logged_in_headers)
+    assert response.status_code == status.HTTP_201_CREATED, response.text
+    session = openai.calls[-1][3]["session"]
+    assert session["model"] == "gpt-live-1.10"
+    assert session["delegation"]["responses"]["model"] == "gpt-7-terra"
+    assert await _status(client, logged_in_headers) == "gpt-live-1.10"
+    enabled = await client.get("api/v1/models/enabled_models", headers=logged_in_headers)
+    voice = enabled.json()["enabled_models_by_type"]["OpenAI"]["voice"]
+    assert {name for name, on in voice.items() if on} == {"gpt-live-1.10"}
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_a_new_voice_model_can_be_turned_on_without_an_update(client: AsyncClient, logged_in_headers, openai):
+    openai.models = {VOICE_MODEL: None, "gpt-live-2": None}
+    listed = await client.get(
+        "api/v1/models", headers=logged_in_headers, params={"provider": "OpenAI", "model_type": "voice"}
+    )
+    assert [row["model_name"] for row in listed.json()[0]["models"]] == [VOICE_MODEL, "gpt-live-2"]
+    response = await client.post(
+        "api/v1/models/enabled_models",
+        headers=logged_in_headers,
+        json=[{"provider": "OpenAI", "model_id": "gpt-live-2", "enabled": True, "model_type": "voice"}],
+    )
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert await _status(client, logged_in_headers) == "gpt-live-2"
+
+
+@pytest.mark.usefixtures("voice_on")
+async def test_an_endpoint_without_a_model_list_keeps_the_choices(client: AsyncClient, logged_in_headers, openai):
+    await _switch(client, logged_in_headers, enabled=True)
+    offered = await _models(client, logged_in_headers)
+    assert offered["voice"]["name"] == VOICE_MODEL
+    assert offered["action"]["name"] == offered["action_options"][0]["name"] == "gpt-6.1-terra"
+    assert openai.models is None
+
+
+# Not a model the voice provider runs inside a session, so it stands for the ones of every other provider.
+OTHER_MODEL = "gpt-5.4"
+
+
+async def _decide(client: AsyncClient, headers: dict, items: list[dict], name: str = OTHER_MODEL):
+    body = {"model": {"provider": "OpenAI", "name": name}, "items": items, "context": {"path": "/flows"}}
+    return await client.post("api/v1/voice-control/actions", headers=headers, json=body)
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_a_model_of_any_provider_decides_the_actions_through_this_server(
+    client: AsyncClient, logged_in_headers, openai
+):
+    await _switch(client, logged_in_headers, enabled=True)
+    chosen = await _choose_action(client, logged_in_headers, OTHER_MODEL)
+    assert chosen.status_code == status.HTTP_200_OK, chosen.text
+    started = await _start(client, logged_in_headers)
+    assert started.json()["action_model"] == {"provider": "OpenAI", "name": OTHER_MODEL}
+    assert openai.calls[-1][3]["session"]["delegation"] == {"type": "client"}
+
+    function = {"name": "go_to_page", "arguments": '{"page": "settings"}'}
+    openai.chat_message = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": "c1", "type": "function", "function": function}],
+    }
+    spoken = {"role": "user", "text": "Person: open the settings"}
+    first = await _decide(client, logged_in_headers, [spoken])
+    assert first.status_code == status.HTTP_200_OK, first.text
+    step = first.json()
+    assert step["calls"] == [{"call_id": "c1", "name": "go_to_page", "arguments": '{"page": "settings"}'}]
+    asked = openai.calls[-1][3]
+    assert "go_to_page" in {tool["function"]["name"] for tool in asked["tools"]}
+    assert "/flows" in asked["messages"][0]["content"]
+
+    openai.chat_message = {"role": "assistant", "content": "Settings are open."}
+    result = {"role": "tool", "call_id": "c1", "name": "go_to_page", "output": '{"opened": "settings"}'}
+    second = await _decide(
+        client, logged_in_headers, [spoken, {"role": "assistant", "message": step["message"]}, result]
+    )
+    assert (second.json()["text"], second.json()["calls"]) == ("Settings are open.", [])
+    assert [message["role"] for message in openai.calls[-1][3]["messages"]] == ["system", "user", "assistant", "tool"]
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_arguments_that_are_not_json_reach_the_browser_as_they_are(
+    client: AsyncClient, logged_in_headers, openai
+):
+    await _switch(client, logged_in_headers, enabled=True)
+    function = {"name": "click", "arguments": '{"ref": '}
+    openai.chat_message = {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [{"id": "c1", "type": "function", "function": function}],
+    }
+    step = (await _decide(client, logged_in_headers, [{"role": "user", "text": "Person: click"}])).json()
+    assert step["calls"] == [{"call_id": "c1", "name": "click", "arguments": '{"ref": '}]
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_an_action_model_that_fails_or_a_bad_record_is_an_error(client: AsyncClient, logged_in_headers, openai):
+    items = [{"role": "user", "text": "Person: hi"}]
+    assert (await _decide(client, logged_in_headers, items)).status_code == status.HTTP_409_CONFLICT
+    await _switch(client, logged_in_headers, enabled=True)
+    openai.chat_status = 401
+    failed = await _decide(client, logged_in_headers, items)
+    assert (failed.status_code, failed.json()["detail"]) == (502, {"code": "action_model_failed"})
+    broken = [*items, {"role": "assistant", "message": {"content": 3}}]
+    assert (await _decide(client, logged_in_headers, broken)).status_code == 422
+    assert (await _decide(client, logged_in_headers, [])).status_code == 422
+
+
+@pytest.mark.usefixtures("voice_on", "saved_key")
+async def test_the_voice_stays_with_openai_while_ibm_bob_decides(client: AsyncClient, logged_in_headers, openai):
+    pytest.importorskip("lfx_ibm")
+    await _switch(client, logged_in_headers, enabled=True)
+    refused = await _choose_action(client, logged_in_headers, "premium", "IBM Bob")
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST
+    await _save_key(client, logged_in_headers, "BOB_API_KEY")
+    chosen = await _choose_action(client, logged_in_headers, "premium", "IBM Bob")
+    assert chosen.status_code == status.HTTP_200_OK, chosen.text
+    started = await _start(client, logged_in_headers)
+    assert started.json()["action_model"] == {"provider": "IBM Bob", "name": "premium"}
+    session = openai.calls[-1][3]["session"]
+    assert (session["model"], session["delegation"]) == (VOICE_MODEL, {"type": "client"})

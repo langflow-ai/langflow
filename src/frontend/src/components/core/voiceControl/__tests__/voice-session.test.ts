@@ -1,3 +1,4 @@
+import { decideVoiceAction } from "@/controllers/API/queries/voice-control/voice-control-api";
 import { useVoiceControlStore } from "@/stores/voiceControlStore";
 import type { LiveCommand, LiveEvent } from "../live-events";
 import type { ToolRunner } from "../tool-runner";
@@ -14,6 +15,12 @@ let sent: LiveCommand[];
 const close = jest.fn();
 let openFlow: string | null = null;
 
+jest.mock("@/controllers/API/queries/voice-control/voice-control-api", () => ({
+  decideVoiceAction: jest.fn(),
+}));
+
+jest.mock("../voice-context", () => ({ voiceContext: () => ({ path: "/" }) }));
+
 jest.mock("../flow-canvas", () => ({ openFlowId: () => openFlow }));
 
 jest.mock("../live-connection", () => ({
@@ -21,7 +28,9 @@ jest.mock("../live-connection", () => ({
     constructor(_microphone: unknown, handlers: Handlers) {
       provider = handlers;
     }
-    open = () => Promise.resolve();
+    open = async (exchange: (offer: string) => Promise<string>) => {
+      await exchange("offer");
+    };
     send = (command: LiveCommand) => sent.push(command);
     setInput = jest.fn();
     close = close;
@@ -63,7 +72,10 @@ describe("VoiceSession", () => {
     state().reset();
     state().patch({ history: [] });
     session = new VoiceSession(runner as unknown as ToolRunner, jest.fn());
-    await session.start({} as MediaStream, async () => "");
+    await session.start({} as MediaStream, async () => ({
+      sdp: "",
+      action_model: null,
+    }));
   });
 
   afterEach(() => {
@@ -300,5 +312,71 @@ describe("VoiceSession", () => {
   it("shows a lost connection", () => {
     provider.onLost();
     expect(state()).toMatchObject({ status: "idle", error: "lost" });
+  });
+
+  describe("with an action model of another provider", () => {
+    const decide = jest.mocked(decideVoiceAction);
+
+    beforeEach(async () => {
+      session.end();
+      state().reset();
+      sent = [];
+      session = new VoiceSession(runner as unknown as ToolRunner, jest.fn());
+      await session.start({} as MediaStream, async () => ({
+        sdp: "",
+        action_model: { provider: "IBM Bob", name: "premium" },
+      }));
+    });
+
+    it("runs its tools here and hands its words to the voice model", async () => {
+      decide
+        .mockResolvedValueOnce({
+          text: "",
+          calls: [{ call_id: "c1", name: "canvas", arguments: "{}" }],
+          message: { content: "" },
+        })
+        .mockResolvedValueOnce({
+          text: "It ran.",
+          calls: [],
+          message: { content: "It ran." },
+        });
+      provider.onEvent({
+        type: "session.input_transcript.delta",
+        delta: "run",
+      });
+      provider.onEvent({
+        type: "session.delegation.created",
+        delegation: { id: "item_1" },
+      });
+      await jest.advanceTimersByTimeAsync(10);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(decide.mock.calls[1][0]).toEqual({
+        provider: "IBM Bob",
+        name: "premium",
+      });
+      expect(decide.mock.calls[1][1].at(-1)).toMatchObject({
+        role: "tool",
+        call_id: "c1",
+        output: JSON.stringify({ ok: true }),
+      });
+      expect(sent).toEqual([
+        {
+          type: "session.commentary.append",
+          delegation_id: "item_1",
+          content: "It ran.",
+        },
+      ]);
+      expect(state().working).toBe(false);
+    });
+
+    it("stops when the person says so", async () => {
+      decide.mockReturnValue(new Promise(() => {}));
+      session.type("build a flow");
+      await flush();
+      const signal = decide.mock.calls.at(-1)?.[3];
+      session.stop();
+      expect(signal?.aborted).toBe(true);
+      expect(state().working).toBe(false);
+    });
   });
 });

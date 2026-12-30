@@ -6,6 +6,7 @@ export type LiveEvent =
   | { type: "session.resumed" }
   | { type: "session.input_transcript.delta"; delta: string }
   | { type: "session.output_transcript.delta"; delta: string }
+  | { type: "session.delegation.created"; delegation: { id: string } }
   | {
       type: "response.event";
       delegation_id?: string | null;
@@ -39,7 +40,7 @@ export type LiveCommand =
         | "session.thinking.append"
         | "session.commentary.append"
         | "session.instructions.append";
-      delegation_id: null;
+      delegation_id: string | null;
       content: string;
     }
   | {
