@@ -91,7 +91,7 @@ async def instance_on(client, monkeypatch):  # noqa: ARG001
 
         yield start
         if database := manager.services.get(ServiceType.DATABASE_SERVICE):
-            await database.engine.dispose()
+            await database.teardown()
 
 
 def _check(report, name):

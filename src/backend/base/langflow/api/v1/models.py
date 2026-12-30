@@ -1031,6 +1031,19 @@ async def _save_model_list_variable(
         ) from e
 
 
+def _only_named_models(
+    status: dict[str, dict[str, dict[str, bool]]], model_names: list[str]
+) -> dict[str, dict[str, dict[str, bool]]]:
+    """Keep the given models in a provider -> type -> model map, without the entries left empty."""
+    named: dict[str, dict[str, dict[str, bool]]] = {}
+    for provider, models_by_type in status.items():
+        for model_type, models_dict in models_by_type.items():
+            models = {m: v for m, v in models_dict.items() if m in model_names}
+            if models:
+                named.setdefault(provider, {})[model_type] = models
+    return named
+
+
 async def _get_enabled_models_result(
     *,
     session: DbSession,
@@ -1088,6 +1101,9 @@ async def _get_enabled_models_result(
 
     enabled_models: dict[str, dict[str, bool]] = {}
     enabled_models_by_type: dict[str, dict[str, dict[str, bool]]] = {}
+    # Only what the user turned off. A model that was never turned on is off in the maps above
+    # too, but a run refuses only this one.
+    disabled_models_by_type: dict[str, dict[str, dict[str, bool]]] = {}
 
     for provider_dict in all_models_by_provider:
         provider = provider_dict.get("provider")
@@ -1136,10 +1152,13 @@ async def _get_enabled_models_result(
             models_for_type = enabled_models_by_type[provider].setdefault(model_type, {})
             models_for_type[model_name] = models_for_type.get(model_name, False) or is_enabled
             enabled_models[provider][model_name] = enabled_models[provider].get(model_name, False) or is_enabled
+            if explicitly_off:
+                disabled_models_by_type.setdefault(provider, {}).setdefault(model_type, {})[model_name] = True
 
     result = {
         "enabled_models": enabled_models,
         "enabled_models_by_type": enabled_models_by_type,
+        "disabled_models_by_type": disabled_models_by_type,
     }
 
     if model_names:
@@ -1150,19 +1169,10 @@ async def _get_enabled_models_result(
             if filtered_models:
                 filtered_enabled[provider] = filtered_models
 
-        filtered_enabled_by_type: dict[str, dict[str, dict[str, bool]]] = {}
-        for provider, models_by_type in enabled_models_by_type.items():
-            filtered_models_by_type: dict[str, dict[str, bool]] = {}
-            for model_type, models_dict in models_by_type.items():
-                filtered_models = {m: v for m, v in models_dict.items() if m in model_names}
-                if filtered_models:
-                    filtered_models_by_type[model_type] = filtered_models
-            if filtered_models_by_type:
-                filtered_enabled_by_type[provider] = filtered_models_by_type
-
         return {
             "enabled_models": filtered_enabled,
-            "enabled_models_by_type": filtered_enabled_by_type,
+            "enabled_models_by_type": _only_named_models(enabled_models_by_type, model_names),
+            "disabled_models_by_type": _only_named_models(disabled_models_by_type, model_names),
         }
 
     return result

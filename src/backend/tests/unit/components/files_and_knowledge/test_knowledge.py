@@ -902,3 +902,16 @@ class TestKbPathsBackwardCompatibleSymbols:
 
         assert metadata["model"] == "text-embedding-3-small"
         assert metadata["api_key"] is None
+
+
+class TestBackendSelection:
+    @pytest.mark.parametrize("value", ["mongodb", {"backend_type": "mongodb", "backend_config": {"uri_variable": "A"}}])
+    def test_mongodb_is_accepted_like_the_api(self, value) -> None:
+        # The API accepts mongodb; the component used to refuse it as "Chroma is retired".
+        backend_type, config = KnowledgeComponent._normalize_backend_selection(value)
+        assert backend_type == "mongodb"
+        assert config == ({} if isinstance(value, str) else {"uri_variable": "A"})
+
+    def test_retired_chroma_names_mongodb_as_a_choice(self) -> None:
+        with pytest.raises(ValueError, match="MongoDB Atlas"):
+            KnowledgeComponent._normalize_backend_selection("chroma")

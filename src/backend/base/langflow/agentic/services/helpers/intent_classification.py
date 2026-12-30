@@ -213,7 +213,7 @@ async def classify_intent(
                 # Fallback 3: quoted intent value (strict, avoids prompt-echoes)
                 intent_match = re.search(
                     r'["\']intent["\']\s*:\s*["\']'
-                    r"(generate_component|build_flow|run_flow|component_then_flow|off_topic)[\"']",
+                    r"(generate_component|build_flow|run_flow|component_then_flow|workspace|off_topic)[\"']",
                     response_text,
                 )
                 if intent_match:
