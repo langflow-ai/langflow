@@ -39,7 +39,7 @@ def _get_version_info():
             # "Nightly" label from the `.dev` version marker (not the package name) so the startup
             # banner and telemetry `package` field still identify nightlies correctly.
             display = display_name
-            if "dev" in prerelease_version and "Nightly" not in display:
+            if pkg_version.Version(prerelease_version).dev is not None and "Nightly" not in display:
                 display = f"{display_name} Nightly"
             return {
                 "version": prerelease_version,
@@ -63,7 +63,10 @@ def is_pre_release(v: str) -> bool:
         Whether the version is a pre-release version,
         as per the definition of a pre-release segment from PEP 440.
     """
-    return any(label in v for label in ["a", "b", "rc"])
+    try:
+        return pkg_version.Version(v).pre is not None
+    except pkg_version.InvalidVersion:
+        return False
 
 
 def is_nightly(v: str) -> bool:
@@ -73,7 +76,10 @@ def is_nightly(v: str) -> bool:
          Whether the version is a dev (nightly) version,
          as per the definition of a dev segment from PEP 440.
     """
-    return "dev" in v
+    try:
+        return pkg_version.Version(v).dev is not None
+    except pkg_version.InvalidVersion:
+        return False
 
 
 def fetch_latest_version(package_name: str, *, include_prerelease: bool) -> str | None:
@@ -81,7 +87,7 @@ def fetch_latest_version(package_name: str, *, include_prerelease: bool) -> str 
     try:
         response = httpx.get(f"https://pypi.org/pypi/{package_name}/json")
         versions = response.json()["releases"].keys()
-        valid_versions = [v for v in versions if include_prerelease or not is_pre_release(v)]
+        valid_versions = [v for v in versions if include_prerelease or not (is_pre_release(v) or is_nightly(v))]
         if not valid_versions:
             return None  # Handle case where no valid versions are found
         return max(valid_versions, key=pkg_version.parse)
