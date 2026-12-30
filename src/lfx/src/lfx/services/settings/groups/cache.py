@@ -12,7 +12,7 @@ class CacheSettings(BaseModel):
     cache_expire: int = 3600
     """The cache expire in seconds."""
     cache_dir: str | None = None
-    """Directory used by FlowEventsService for cross-worker event storage. Defaults to a temp dir if not set."""
+    """Directory of the local flow events store, used unless cache_type is redis. Defaults to a temp dir if not set."""
     langchain_cache: str = "InMemoryCache"
 
     # Redis
