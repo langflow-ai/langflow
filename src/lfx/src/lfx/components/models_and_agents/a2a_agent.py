@@ -7,6 +7,7 @@ direction, letting a flow call out to any spec-compliant A2A agent via the a2a-s
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import uuid
 from typing import TYPE_CHECKING, Any
@@ -53,6 +54,9 @@ A2A_CALL_SPAN_NAME = "a2a.message.send"
 _MAX_CARD_BYTES = 256 * 1024
 # Card strings land in build_config and are rendered in the editor, so clip them too.
 _MAX_CARD_TEXT = 500
+# A contextId is normally a UUID. It comes back from a remote server and is stored on the
+# component and resent on the next call, so refuse anything pathologically long.
+_MAX_CONTEXT_ID_CHARS = 1024
 
 
 def _clip(value: object, limit: int = _MAX_CARD_TEXT) -> str:
@@ -192,8 +196,12 @@ def build_a2a_client(
     )
 
 
-async def _reply_or_raise(responses) -> str:
+async def _reply_and_context_or_raise(responses) -> tuple[str, str | None]:
     """Join the text parts of an A2A send-message response stream into the reply.
+
+    Also returns the ``contextId`` the remote agent reported for the exchange (on the task,
+    or on a message-only reply), so the caller can reuse it on the next message and keep the
+    conversation in one context instead of starting a new one per call.
 
     Surfaces a non-successful remote task instead of passing its status text off as a reply: a task
     that ended failed/rejected/canceled (or was returned still non-terminal by a server that ignored
@@ -205,15 +213,20 @@ async def _reply_or_raise(responses) -> str:
     texts: list[str] = []
     total_chars = 0
     final_state: int | None = None
+    context_id: str | None = None
     async for response in responses:
         before = len(texts)
         if response.HasField("task"):
             final_state = response.task.status.state
+            context_id = context_id or _usable_context_id(response.task.context_id)
             for artifact in response.task.artifacts:
                 texts.extend(get_text_parts(artifact.parts))
-            if not texts and response.task.status.HasField("message"):
-                texts.extend(get_text_parts(response.task.status.message.parts))
+            if response.task.status.HasField("message"):
+                context_id = context_id or _usable_context_id(response.task.status.message.context_id)
+                if not texts:
+                    texts.extend(get_text_parts(response.task.status.message.parts))
         elif response.HasField("message"):
+            context_id = context_id or _usable_context_id(response.message.context_id)
             texts.extend(get_text_parts(response.message.parts))
         total_chars += sum(len(text) for text in texts[before:])
         if total_chars >= MAX_A2A_RESPONSE_CHARS:
@@ -222,6 +235,19 @@ async def _reply_or_raise(responses) -> str:
     if final_state is not None and final_state != pb.TaskState.TASK_STATE_COMPLETED:
         msg = f"Remote A2A agent task did not complete ({pb.TaskState.Name(final_state)}): {reply or 'no detail'}"
         raise ValueError(msg)
+    return reply, context_id
+
+
+def _usable_context_id(value: object) -> str | None:
+    """Return a remote-reported contextId worth reusing, or None for empty/oversized values."""
+    if isinstance(value, str) and value and len(value) <= _MAX_CONTEXT_ID_CHARS:
+        return value
+    return None
+
+
+async def _reply_or_raise(responses) -> str:
+    """Reply text only; see :func:`_reply_and_context_or_raise`."""
+    reply, _context_id = await _reply_and_context_or_raise(responses)
     return reply
 
 
@@ -256,8 +282,33 @@ async def call_a2a_agent(
     *,
     httpx_client: httpx.AsyncClient,
     accepted_output_modes: list[str] | None = None,
+    context_id: str | None = None,
 ) -> str:
+    """Reply text only; see :func:`_call_a2a_agent` for the contextId-returning form."""
+    reply, _context_id = await _call_a2a_agent(
+        agent_url,
+        message,
+        httpx_client=httpx_client,
+        accepted_output_modes=accepted_output_modes,
+        context_id=context_id,
+    )
+    return reply
+
+
+async def _call_a2a_agent(
+    agent_url: str,
+    message: str,
+    *,
+    httpx_client: httpx.AsyncClient,
+    accepted_output_modes: list[str] | None = None,
+    context_id: str | None = None,
+) -> tuple[str, str | None]:
     """Send ``message`` to the A2A agent at ``agent_url`` and return its reply text.
+
+    ``context_id`` continues an earlier exchange: it is sent as the message's ``contextId``
+    so the remote agent sees this as the same conversation. The returned contextId is the
+    one the remote agent reported for this exchange (falling back to the one sent, for a
+    server that does not echo it), ready to pass to the next call.
 
     Resolves the agent card from ``<agent_url>/.well-known/agent-card.json``, sends one
     non-streaming ``message/send``, and joins the text parts of the returned artifacts
@@ -318,13 +369,19 @@ async def call_a2a_agent(
         request = pb.SendMessageRequest(
             message=pb.Message(
                 message_id=uuid.uuid4().hex,
+                # Without a contextId the server mints a new context per call, so a follow-up
+                # message would land in an empty conversation. Reusing the previous exchange's
+                # keeps the history the remote agent keys on it.
+                context_id=context_id or "",
                 role=pb.Role.ROLE_USER,
                 parts=[new_text_part(message)],
             )
         )
-        # A remote task that ends in any non-completed state raises out of _reply_or_raise, so the
-        # span's except arm records it. Nothing to report by hand the way MCP's isError needs.
-        return await _reply_or_raise(client.send_message(request))
+        # A remote task that ends in any non-completed state raises out of
+        # _reply_and_context_or_raise, so the span's except arm records it. Nothing to report
+        # by hand the way MCP's isError needs.
+        reply, returned_context_id = await _reply_and_context_or_raise(client.send_message(request))
+        return reply, returned_context_id or context_id
 
 
 class A2AAgentComponent(Component):
@@ -692,10 +749,29 @@ class A2AAgentComponent(Component):
             msg = f"SSRF Protection: {e}"
             raise ValueError(msg) from e
 
+        # Reuse the contextId the remote agent returned for this component's previous call to
+        # the same agent, so a second send_to_agent() continues that conversation instead of
+        # starting a new context with an empty history. Keyed by (caller session, agent URL,
+        # credential) so a different session, a different agent, or a different api key never
+        # inherits another conversation's context. Instance state only: a new component
+        # (a new run) starts a new context.
+        context_ids: dict[tuple[str, str, str], str] = getattr(self, "_external_context_ids", None) or {}
+        self._external_context_ids = context_ids
+        session_id = getattr(getattr(self, "graph", None), "session_id", None) or ""
+        credential = hashlib.sha256(str(self.api_key or "").encode()).hexdigest() if self.api_key else ""
+        context_key = (str(session_id), agent_url, credential)
+
         client = build_a2a_client(agent_url, validated_ips, api_key=self.api_key, timeout=timeout)
         try:
             async with client:
-                answer = await call_a2a_agent(agent_url, self.input_value, httpx_client=client)
+                answer, context_id = await _call_a2a_agent(
+                    agent_url,
+                    self.input_value,
+                    httpx_client=client,
+                    context_id=context_ids.get(context_key),
+                )
+                if context_id:
+                    context_ids[context_key] = context_id
         except SSRFProtectionError as e:
             msg = f"SSRF Protection: {e}"
             raise ValueError(msg) from e
