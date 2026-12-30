@@ -1632,8 +1632,10 @@ export function syncNodeTranslations(): void {
     }
 
     // Update output display_names and info
-    const updatedOutputs = node.data.node!.outputs?.map((output, i) => {
-      const freshOut = freshDef.outputs?.[i];
+    // Match by name: tool mode swaps the outputs for a single Toolset, so the
+    // first fresh output is a different output and its label would overwrite it.
+    const updatedOutputs = node.data.node!.outputs?.map((output) => {
+      const freshOut = freshDef.outputs?.find((o) => o.name === output.name);
       return freshOut
         ? {
             ...output,
