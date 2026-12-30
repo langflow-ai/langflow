@@ -36,20 +36,17 @@ def drop_expired(cache: "OrderedDict[Any, dict[str, Any]]", expiration_time: flo
     again stays in memory for the life of the process.
 
     It stops at the first live entry, which keeps writes cheap. An expired entry can sit
-    behind a live one only if it was read before it expired, so it is gone after at most
-    twice the expiration time.
+    behind a live one only if it was read before it expired, so the first write after twice
+    the expiration time removes it.
     """
     if expiration_time is None:
         return
     now = time.time()
-    # Callers can pass a lock per key, so another thread may move or remove entries meanwhile.
-    # Iterating then raises RuntimeError; the next write picks up what is left.
-    with contextlib.suppress(RuntimeError):
-        while (key := next(iter(cache), None)) is not None:
-            item = cache.get(key)
-            if item is not None and now - item["time"] < expiration_time:
-                return
-            cache.pop(key, None)
+    while cache:
+        key, item = next(iter(cache.items()))
+        if now - item["time"] < expiration_time:
+            return
+        del cache[key]
 
 
 def create_cache_folder(func):
