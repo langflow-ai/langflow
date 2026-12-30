@@ -1137,7 +1137,26 @@ def test_require_model_still_reports_denied_provider_without_model_detail():
         snapshot.require_model("Anthropic", "claude-ok", model_type="llm")
 
     assert exc_info.value.model_name is None
-    assert str(exc_info.value) == "The requested model provider is not available"
+    assert str(exc_info.value) == (
+        "The requested model provider is not available: Anthropic is blocked by the current model provider policy. "
+        "Ask an administrator to enable it."
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "expected"),
+    [
+        (
+            "acme-models",
+            "The requested model provider is not available: acme-models is blocked by the current model provider "
+            "policy. Ask an administrator to enable it.",
+        ),
+        # Components send this when they can't tell which provider a selection uses.
+        ("unknown", "The requested model provider is not available"),
+    ],
+)
+def test_provider_error_names_a_provider_that_has_a_name(provider_id, expected):
+    assert str(ModelProviderPolicyError(provider_id, ModelProviderPolicyPurpose.USE)) == expected
 
 
 def test_base_service_resolves_blocked_model_keys_into_snapshot():
