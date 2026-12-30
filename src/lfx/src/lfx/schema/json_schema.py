@@ -104,9 +104,12 @@ def create_input_schema_from_json_schema(schema: dict[str, Any]) -> type[BaseMod
     anon_counter: list[int] = [0]
 
     def _next_anon_name() -> str:
-        n = anon_counter[0]
-        anon_counter[0] += 1
-        return f"AnonModel{n}"
+        # Inline models share the cache and recursion guard with named definitions.
+        while True:
+            name = f"AnonModel{anon_counter[0]}"
+            anon_counter[0] += 1
+            if name not in defs:
+                return name
 
     def resolve_ref(s: dict[str, Any] | None) -> dict[str, Any]:
         """Follow a $ref chain until you land on a real subschema."""
