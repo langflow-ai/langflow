@@ -264,6 +264,8 @@ MCP_SERVER_FIELD_TYPE = "mcp"
 
 # The public execution principal is shared by visitors and cannot own a workspace.
 FILE_SYSTEM_TOOL_TYPES = frozenset({"FileSystemTool", "FileSystemToolComponent", "File System"})
+# Keep pre-hardening FileSystemTool source blocked even when the index lookup changes or is unavailable.
+FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES = frozenset({"e6b6b744886b"})
 
 API_REQUEST_COMPONENT_TYPES: frozenset[str] = frozenset({"APIRequest", "APIRequestComponent", "API Request"})
 API_REQUEST_DESTINATION_FIELDS: frozenset[str] = frozenset({"url_input", "curl_input"})
@@ -2233,7 +2235,10 @@ def validate_public_flow_no_code_execution(
     if _collect_blocked_components(
         nodes,
         blocked_types=FILE_SYSTEM_TOOL_TYPES,
-        blocked_hashes=_blocked_code_hashes(FILE_SYSTEM_TOOL_TYPES, type_to_current_hash=type_to_current_hash),
+        blocked_hashes=(
+            _blocked_code_hashes(FILE_SYSTEM_TOOL_TYPES, type_to_current_hash=type_to_current_hash)
+            | FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES
+        ),
     ):
         message = "The File System tool requires an authenticated user."
         raise PublicFlowValidationError(message)
