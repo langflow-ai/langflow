@@ -336,16 +336,23 @@ The actual `mutate()` implementation in `request-processor.ts`:
 
 ```typescript
 function mutate(mutationKey, mutationFn, options = {}) {
+  const useInBandRetry = options.retry === undefined && mutationFn != null;
   return useMutation({
     mutationKey,
-    mutationFn,
-    onSettled: (data, error, variables, context) => {
+    mutationFn: useInBandRetry
+      ? withTransientErrorRetry(
+          mutationFn,
+          MAX_MUTATION_RETRIES,
+          options.retryDelay,
+        )
+      : mutationFn,
+    onSettled: (data, error, variables, onMutateResult, context) => {
       queryClient.invalidateQueries({ queryKey: mutationKey });
-      options.onSettled && options.onSettled(data, error, variables, context);
+      options.onSettled?.(data, error, variables, onMutateResult, context);
     },
     ...options,                              // Spreads AFTER the wrapper onSettled
-    retry: options.retry ?? 3,               // Comes AFTER the spread
-    retryDelay: (attemptIndex) => Math.min(1000 * 2 ** attemptIndex, 30000),
+    retry: options.retry ?? false,           // React Query retry defaults to false
+    retryDelay: options.retryDelay ?? retryDelay,
   });
 }
 ```
@@ -369,7 +376,7 @@ mutate(["usePostAddFlow"], fn, {
 
 ### When to Use `retry: false`
 
-Override the default `retry: 3` with `retry: false` for mutations where retrying would cause problems:
+By default (`options.retry === undefined`), `mutate()` passes `retry: false` to React Query and instead runs in-band transient 5xx/network retries (`MAX_MUTATION_RETRIES = 3`, skipping 4xx and migration pause 503 refusals) via `withTransientErrorRetry`. Pass `retry: false` to disable that in-band transient retry for mutations where retrying would cause problems:
 
 - **Create operations** that are not idempotent (duplicate creation risk)
 - **Update operations** on global variables or settings (stale data risk)
