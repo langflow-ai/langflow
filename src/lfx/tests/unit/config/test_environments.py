@@ -5,6 +5,7 @@ No running Langflow instance or SDK is required; the worktree test uses local Gi
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 from typing import TYPE_CHECKING
@@ -241,13 +242,27 @@ class TestFindConfigFile:
         git = shutil.which("git")
         assert git is not None
 
-        def run_git(*args):
-            subprocess.run([git, *args], check=True, capture_output=True)  # noqa: S603 - fixed local test repository
-
         # Make fixture commits independent of signing, hooks, and user Git settings.
         gitconfig = _write(tmp_path, "gitconfig", "")
-        monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(gitconfig))
-        monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+        git_env = os.environ.copy()
+        git_env["GIT_CONFIG_GLOBAL"] = str(gitconfig)
+        git_env["GIT_CONFIG_NOSYSTEM"] = "1"
+        # Git repository-location variables override the command's -C directory.
+        for name in (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        ):
+            git_env.pop(name, None)
+
+        def run_git(*args):
+            subprocess.run(  # noqa: S603 - fixed local test repository
+                [git, *args], check=True, capture_output=True, env=git_env
+            )
+
         origin = parent / "origin"
         run_git("init", "--quiet", str(origin))
         run_git(
