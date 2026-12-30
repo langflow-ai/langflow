@@ -129,6 +129,14 @@ Feature: Workspace access for agents
     Given LANGFLOW_API_KEY is unset or blank
     Then login is listed with any toolsets
 
+  Scenario: The agent asks before it removes or overwrites work
+    Given the user asks the agent to delete a flow, without confirming the deletion
+    Then the agent asks the user to confirm before it calls delete_flow
+    And the flow is unchanged until the user answers yes
+    And the same holds for remove_component, disconnect_components, update_flow_from_spec, restore_flow_version, and those actions inside batch
+    Given the user's message confirms that exact change, such as "I confirm deleting flow X"
+    Then the agent calls the tool without asking again
+
   Scenario: Create an API key from an agent
     When the agent calls create_api_key with expires_in_days 7
     Then a key named "mcp-agent: ... (<UTC date>)" exists and expires in 7 days
@@ -160,7 +168,7 @@ Context: `lfx` must not import `langflow`, and authorization must stay in one pl
 Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 45 tools by default, 57 with everything on.
 
 **ADR-004: No confirmation-token parameter** — Accepted.
-Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent.
+Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent. Hints alone did not stop an agent whose client runs the tools without asking, and a short request such as "delete flow X" never loads a skill, so the descriptions of the five tools that remove or overwrite work, and of `batch`, tell the model to ask the person first, even when the person asked for the change.
 
 **ADR-005: `create_api_key` is constrained** — Accepted.
 Decision: every key expires (1–365 days, default 30), gets a server-set name prefix, is returned once, carries `_meta["anthropic/requiresUserInteraction"]` (Claude Code asks on every call), and is not offered over the HTTP mount until that mount validates `Origin`. A restricted key still cannot mint keys (existing 403).
