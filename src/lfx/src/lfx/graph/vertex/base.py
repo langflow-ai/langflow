@@ -742,12 +742,13 @@ class Vertex:
                 continue
             handles = source_handles.get(vertex.id)
             source_handle_name = handles.pop(0) if handles else None
-            # A conditionally-excluded predecessor that never built contributes nothing to a
-            # list input. Pulling a result for it would return this input's template default
-            # (e.g. an empty Message) and inject a stray element next to the real branch's
-            # value -- ``ComponentVertex._get_result`` returns that default for the
-            # single-value case, which is wrong for a merged list.
-            if not vertex.built and vertex.id in self.graph.conditionally_excluded_vertices:
+            # A skipped predecessor that never built contributes nothing to a list input.
+            # Pulling a result for it would return this input's template default (e.g. an
+            # empty Message) and inject a stray element next to the real branch's value --
+            # ``ComponentVertex._get_result`` returns that default for the single-value
+            # case, which is wrong for a merged list. The blank Message that a router sends
+            # on an output it did not take is the same kind of stray element.
+            if self.graph.sends_nothing(vertex, source_handle_name):
                 continue
             result = await vertex.get_result(self, target_handle_name=key, source_handle_name=source_handle_name)
             # Weird check to see if the params[key] is a list
