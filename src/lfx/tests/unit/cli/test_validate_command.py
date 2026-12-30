@@ -326,6 +326,49 @@ class TestEdgeTypeCheck:
         assert type_warnings
 
 
+class TestAutoConvertEdges:
+    """An edge with ``autoConvert`` converts its value, so its two types are meant to differ."""
+
+    def _validate(self, tmp_path, auto_convert, input_types):
+        def node(node_id, template, outputs):
+            spec = {"display_name": node_id, "template": template, "outputs": outputs}
+            return {"id": node_id, "data": {"id": node_id, "type": node_id, "node": spec}}
+
+        edge = {
+            "source": "Rows",
+            "target": "Text",
+            "data": {
+                "sourceHandle": {"name": "rows", "output_types": ["Table"]},
+                "targetHandle": {"type": "str", "fieldName": "text", "inputTypes": input_types},
+                "autoConvert": auto_convert,
+            },
+        }
+        nodes = [
+            node("Rows", {"_type": "Component"}, [{"name": "rows", "types": ["Table"]}]),
+            node("Text", {"_type": "Component", "text": {"type": "str", "input_types": input_types}}, []),
+        ]
+        flow = {**_MINIMAL_VALID, "data": {"nodes": nodes, "edges": [edge]}}
+        return validate_flow_file(_write_flow(tmp_path, "flow.json", flow), level=3, skip_components=True)
+
+    def test_valid_conversion_is_not_a_type_mismatch(self, tmp_path):
+        result = self._validate(tmp_path, {"version": 1, "to": "Message"}, ["Message"])
+
+        assert result.ok
+        assert not [i for i in result.warnings if "type mismatch" in i.message.lower()]
+
+    @pytest.mark.parametrize(
+        ("auto_convert", "problem"),
+        [
+            ({"version": 9, "to": "Message"}, "version 9 is not supported"),
+            ({"version": 1, "to": "JSON"}, "the input doesn't accept JSON"),
+        ],
+    )
+    def test_a_conversion_the_engine_refuses_is_an_error(self, tmp_path, auto_convert, problem):
+        result = self._validate(tmp_path, auto_convert, ["Message"])
+
+        assert any(problem in i.message for i in result.errors)
+
+
 class TestFieldMappingEdges:
     """An edge with ``fieldMapping`` passes one field of a JSON or Table output into an input."""
 

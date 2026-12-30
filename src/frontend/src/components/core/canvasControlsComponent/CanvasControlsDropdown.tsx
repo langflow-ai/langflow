@@ -10,6 +10,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Separator } from "@/components/ui/separator";
+import useAutoConvertStore from "@/stores/autoConvertStore";
 import useFlowStore from "@/stores/flowStore";
 import { AllNodeType } from "@/types/flow";
 import DropdownControlButton from "./DropdownControlButton";
@@ -42,6 +43,11 @@ const CanvasControlsDropdown = ({
 
   const inspectionPanelVisible = useFlowStore(
     (state) => state.inspectionPanelVisible,
+  );
+
+  const autoConvertEnabled = useAutoConvertStore((state) => state.enabled);
+  const setAutoConvertEnabled = useAutoConvertStore(
+    (state) => state.setEnabled,
   );
 
   useEffect(() => {
@@ -162,6 +168,15 @@ const CanvasControlsDropdown = ({
           testId="fit_view"
           label={t("canvas.zoomToFit")}
           shortcut={KEYBOARD_SHORTCUTS.FIT_VIEW.key}
+        />
+        <Separator />
+        <DropdownControlButton
+          tooltipText={t("autoConvert.settingTooltip")}
+          onClick={() => setAutoConvertEnabled(!autoConvertEnabled)}
+          testId="auto_convert_types"
+          label={t("autoConvert.setting")}
+          hasToogle
+          toggleValue={autoConvertEnabled}
         />
       </DropdownMenuContent>
     </DropdownMenu>

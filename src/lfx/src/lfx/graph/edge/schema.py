@@ -36,10 +36,18 @@ class FieldMappingDict(TypedDict, total=False):
     onMissing: str
 
 
+class AutoConvertDict(TypedDict, total=False):
+    """The type to convert the source output to. See ``lfx.graph.edge.auto_convert``."""
+
+    version: int
+    to: str
+
+
 class EdgeDataDetails(TypedDict):
     sourceHandle: SourceHandleDict
     targetHandle: TargetHandleDict | LoopTargetHandleDict
     fieldMapping: NotRequired[FieldMappingDict]
+    autoConvert: NotRequired[AutoConvertDict]
 
 
 class EdgeData(TypedDict, total=False):

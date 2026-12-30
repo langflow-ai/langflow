@@ -8,15 +8,18 @@ import useFlowStore from "@/stores/flowStore";
 import type { APIDataType } from "@/types/api";
 import type { groupedObjType } from "@/types/components";
 import type {
+  ConvertibleType,
   NodeDataType,
   sourceHandleType,
   targetHandleType,
 } from "@/types/flow";
+import { getConvertibleSource, resolveAutoConvert } from "@/utils/auto-convert";
 import { nodeColorsName } from "@/utils/styleUtils";
 import ShadTooltip from "../../../../components/common/shadTooltipComponent";
 import {
   isValidConnection,
   scapedJSONStringfy,
+  scapeJSONParse,
 } from "../../../../utils/reactflowUtils";
 import { cn, groupByFamily } from "../../../../utils/utils";
 import HandleTooltipComponent from "../HandleTooltipComponent";
@@ -271,6 +274,7 @@ const HandleRenderComponent = memo(function HandleRenderComponent({
     isMuted,
     handleColor,
     accentForegroundColorName,
+    conversion,
   } = useMemo(() => {
     const sameDraggingNode =
       (!left ? handleDragging?.target : handleDragging?.source) === nodeId;
@@ -304,6 +308,21 @@ const HandleRenderComponent = memo(function HandleRenderComponent({
 
     const openHandle = filterOpenHandle || draggingOpenHandle;
     const filterPresent = handleDragging || filterType;
+
+    // What connecting to this handle would convert, for the tooltip.
+    let conversion: { from: ConvertibleType; to: ConvertibleType } | undefined;
+    const openConnection = draggingOpenHandle ? handleDragging : filterType;
+    if (openHandle && openConnection) {
+      const connection = getConnection(openConnection);
+      const sourceHandle = scapeJSONParse(connection.sourceHandle);
+      const from = getConvertibleSource(sourceHandle);
+      const to = resolveAutoConvert(
+        sourceHandle,
+        scapeJSONParse(connection.targetHandle),
+        getNode(connection.source),
+      )?.to;
+      if (from && to) conversion = { from, to };
+    }
 
     const connectedEdge = edges.find(
       (edge) => edge.target === nodeId && edge.targetHandle === myId,
@@ -385,6 +404,7 @@ const HandleRenderComponent = memo(function HandleRenderComponent({
       isNullHandle,
       isMuted,
       handleColor,
+      conversion,
     };
   }, [
     left,
@@ -478,7 +498,7 @@ const HandleRenderComponent = memo(function HandleRenderComponent({
         open={openTooltip && !isLocked}
         setOpen={setOpenTooltip}
         styleClasses={cn("tooltip-fixed-width custom-scroll nowheel bottom-2")}
-        delayDuration={1000}
+        delayDuration={conversion ? 0 : 1000}
         content={
           <HandleTooltipComponent
             isInput={left}
@@ -487,6 +507,7 @@ const HandleRenderComponent = memo(function HandleRenderComponent({
             isCompatible={openHandle}
             isSameNode={sameNode && !ownHandle}
             left={left}
+            conversion={conversion}
           />
         }
         side={left ? "left" : "right"}

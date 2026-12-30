@@ -23,9 +23,11 @@ import { getGlobalVariablesQueryKey } from "@/controllers/API/helpers/global-var
 import { getSettledSuccessfulQueryData } from "@/controllers/API/helpers/query-cache";
 import { ENABLE_INSPECTION_PANEL } from "@/customization/feature-flags";
 import { track, trackFlowBuild } from "@/customization/utils/analytics";
+import useAutoConvertStore from "@/stores/autoConvertStore";
 import getUnavailableFields from "@/stores/globalVariablesStore/utils/get-unavailable-fields";
 import type { GlobalVariable } from "@/types/global_variables";
 import type { Message } from "@/types/messages";
+import { buildEdgeData } from "@/utils/auto-convert";
 import { nodeWithGroupValues, walkFlowNodes } from "@/utils/grouped-nodes";
 import { clearLoadRefreshes } from "@/utils/load-refreshes";
 import { brokenEdgeMessage } from "@/utils/utils";
@@ -817,6 +819,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       targetHandleObject.id = target;
 
       edge.data = {
+        ...edge.data,
         sourceHandle: sourceHandleObject,
         targetHandle: targetHandleObject,
       };
@@ -896,16 +899,25 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       newEdges = addEdge(
         {
           ...connection,
-          data: {
-            targetHandle: scapeJSONParse(connection.targetHandle!),
-            sourceHandle: scapeJSONParse(connection.sourceHandle!),
-          },
+          data: buildEdgeData(
+            scapeJSONParse(connection.sourceHandle!),
+            scapeJSONParse(connection.targetHandle!),
+            get().nodes,
+          ),
         },
         oldEdges,
       );
 
       return newEdges;
     });
+
+    const { introSeen, setIntroEdgeId } = useAutoConvertStore.getState();
+    const newEdge = newEdges.find(
+      (edge) =>
+        edge.sourceHandle === connection.sourceHandle &&
+        edge.targetHandle === connection.targetHandle,
+    );
+    if (!introSeen && newEdge?.data?.autoConvert) setIntroEdgeId(newEdge.id);
   },
   unselectAll: () => {
     const newNodes = cloneDeep(get().nodes);

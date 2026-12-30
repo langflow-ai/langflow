@@ -69,8 +69,8 @@ class TestTypeConverterComponent(ComponentTestBaseWithoutClient):
         ("payload", "expected_text"),
         [
             ({"text": "Hello", "items": [1]}, "Hello"),
-            ({"name": "Ada"}, str({"name": "Ada"})),
-            ({"data": {"id": 42}, "text_key": "source"}, str({"data": {"id": 42}, "text_key": "source"})),
+            ({"name": "Ada", "active": False, "note": None}, '{"name":"Ada","active":false,"note":null}'),
+            ({"data": {"id": 42}, "text_key": "source"}, '{"data":{"id":42},"text_key":"source"}'),
             ({}, "{}"),
         ],
     )
