@@ -1,6 +1,6 @@
 [project]
 name = "lfx-docling"
-version = "0.4.1"
+version = "0.4.2"
 description = "Docling document processing components as a standalone Langflow Extension Bundle."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
@@ -24,7 +24,10 @@ local = [
     # Older Docling releases cap Transformers below the CVE-2026-9856 fix on macOS.
     "docling>=2.132.0,<3.0.0; sys_platform != 'darwin' or platform_machine != 'x86_64'",
     "tesserocr>=2.8.0",
-    "rapidocr-onnxruntime>=1.4.4",
+    # RapidOCR runs on onnxruntime. rapidocr-onnxruntime brings it, but requires Python <3.13, so
+    # newer versions ask for it directly. onnxruntime has no cp315 wheel (and no sdist) yet.
+    "rapidocr-onnxruntime>=1.4.4; python_version < '3.13'",
+    "onnxruntime>=1.20; python_version >= '3.13' and python_version < '3.15'",
     "ocrmac>=1.0.0; sys_platform == 'darwin'",
     "torch>=2.14.0", # CVE-2025-3000: includes the bare-container annotation fix
     "torchvision>=0.21.0",

@@ -1,4 +1,11 @@
+import sys
 from copy import deepcopy
+
+import pytest
+
+# toolguard does not support Python 3.15, so lfx-toolguard omits it there.
+if sys.version_info >= (3, 15):
+    pytest.skip("toolguard does not support Python 3.15", allow_module_level=True)
 
 from lfx.components.models_and_agents.policies.guard_sync_utils import (
     GENERATED_GUARD_INFO_PREFIX,

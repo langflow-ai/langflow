@@ -273,7 +273,8 @@ async def test_langchain_spans_stay_isolated_across_concurrent_workflows(monkeyp
 @pytest.mark.parametrize("legacy", [True, False])
 def test_callback_supports_openinference_constructor_versions(tracer, monkeypatch, legacy):
     """Accept both the supported pre-0.1.38 and current callback constructors."""
-    from openinference.instrumentation.langchain import _tracer
+    # langflow-base omits this package on Python 3.15 until it supports that version.
+    _tracer = pytest.importorskip("openinference.instrumentation.langchain._tracer")
     from opentelemetry.sdk.trace import TracerProvider
 
     class LegacyCallback:
