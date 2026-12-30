@@ -55,6 +55,8 @@ export type UtilityStoreType = {
   setBlockedComponentTypes: (blockedComponentTypes: Iterable<string>) => void;
   a2aEnabled: boolean;
   setA2aEnabled: (a2aEnabled: boolean) => void;
+  voiceControlEnabled: boolean;
+  setVoiceControlEnabled: (voiceControlEnabled: boolean) => void;
   agenticExperienceEnabled: boolean;
   setAgenticExperienceEnabled: (agenticExperienceEnabled: boolean) => void;
   // Mirror of LANGFLOW_ASSISTANT_MAX_MESSAGE_LENGTH — the Assistant composer enforces the

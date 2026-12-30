@@ -134,6 +134,7 @@ export function useDeploymentChat({
               | undefined;
             const replyText =
               extractTextFromResult(result) ||
+              providerData?.output_text ||
               (typeof providerData?.status === "string"
                 ? providerData.status
                 : "Done.");

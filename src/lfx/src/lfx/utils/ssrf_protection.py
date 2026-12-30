@@ -631,12 +631,17 @@ _DATABASE_CONNECTION_TARGET_QUERY_KEYS = frozenset(
     {
         "addr",
         "address",
+        "alt_hosts",
+        "conninfo",
         "data source",
         "dsn",
         "failover_partner",
         "filedsn",
         "host",
         "hostaddr",
+        "http_proxy",
+        "https_proxy",
+        "interface",
         "network address",
         "odbc_connect",
         "port",
@@ -649,10 +654,14 @@ _DATABASE_LOCAL_FILE_QUERY_KEYS = frozenset(
     {
         "allow_local_infile",
         "allow_local_infile_in_path",
+        "ca_cert",
+        "client_cert",
+        "client_cert_key",
         "clientcertificate",
         "clientkey",
         "client_flag",
         "client_flags",
+        "conninfo",
         "default_file",
         "default_group",
         "dsn",
@@ -901,6 +910,14 @@ def validate_database_url_for_ssrf(url: str, *, validate_network_host: bool = Tr
         if target_overrides:
             keys = ", ".join(target_overrides)
             msg = f"Database URL query key(s) {keys} cannot override the validated connection target."
+            raise SSRFProtectionError(msg)
+
+        # The HTTP drivers follow redirects inside the driver, after this host check.
+        if dialect == "clickhousedb" or (dialect == "clickhouse" and driver not in {"native", "asynch"}):
+            msg = (
+                "ClickHouse HTTP drivers cannot enforce the validated connection target. "
+                "Use a native ClickHouse driver when connector SSRF protection is enabled."
+            )
             raise SSRFProtectionError(msg)
 
     if is_odbc and (ssrf_on or file_restricted):

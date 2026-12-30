@@ -85,7 +85,7 @@ class ModelProviderPolicyPurpose(str, Enum):
 # original home) pulls service dependencies this stable contract module must
 # not load. A drift guard in the unified-model tests keeps the mirrors equal.
 MODEL_POLICY_KEY_SEPARATOR = "::"
-MODEL_POLICY_KEY_TYPES = ("llm", "embeddings", "decision")
+MODEL_POLICY_KEY_TYPES = ("llm", "embeddings", "decision", "voice")
 
 
 def normalize_blocked_model_key(key: str) -> str:
@@ -130,6 +130,15 @@ class ModelProviderPolicyContext:
         object.__setattr__(self, "attributes", _freeze_context_value(self.attributes))
 
 
+def _provider_display_name(provider_id: str) -> str | None:
+    """Return the name a builder knows a provider by, or ``None`` when its ID says nothing to them."""
+    if provider_id == "unknown" or provider_id.startswith("legacy-"):
+        return None
+    from lfx.base.models.provider_registry import provider_name_for_id
+
+    return provider_name_for_id(provider_id) or provider_id
+
+
 class ModelProviderPolicyError(PermissionError):
     """A provider or model is not usable under the resolved policy snapshot."""
 
@@ -157,6 +166,10 @@ class ModelProviderPolicyError(PermissionError):
             )
         elif message is None:
             message = "The requested model provider is not available"
+            if name := _provider_display_name(provider_id):
+                message += (
+                    f": {name} is blocked by the current model provider policy. Ask an administrator to enable it."
+                )
         super().__init__(message)
 
 
