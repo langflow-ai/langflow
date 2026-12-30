@@ -25,15 +25,16 @@ function setup(isDragging = false, debounceMs = 600) {
   const persist = jest.fn();
   const flushPersist = jest.fn();
   const isDraggingRef = { current: isDragging };
-  const { result, unmount } = renderHook(() =>
-    useKeyboardMovePersistence(
-      onNodesChange,
-      isDraggingRef,
-      takeSnapshot,
-      persist,
-      debounceMs,
-      flushPersist,
-    ),
+  const { result, unmount } = renderHook(
+    () =>
+      useKeyboardMovePersistence(
+        onNodesChange,
+        isDraggingRef,
+        takeSnapshot,
+        persist,
+        debounceMs,
+        flushPersist,
+      ).handleNodesChange,
   );
   return {
     result,

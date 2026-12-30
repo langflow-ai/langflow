@@ -1,7 +1,15 @@
+import { cloneDeep } from "lodash";
 import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useCallback, useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { FlowAction } from "@/controllers/API/queries/agentic";
+import {
+  editableDraftGraph,
+  showDraft,
+} from "@/hooks/flows/editable-draft-graph";
+import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
+import type { AllNodeType } from "@/types/flow";
 import {
   GHOST_PRIMARY_BUTTON,
   GHOST_SECONDARY_BUTTON,
@@ -134,74 +142,60 @@ function FlowEditCard({
   );
 }
 
+const templateOf = (node?: AllNodeType) =>
+  node?.type === "genericNode" ? node.data.node?.template : undefined;
+
 export function FlowEditCarousel({
   actions,
   onUpdateAction,
 }: FlowEditCarouselProps) {
+  const { t } = useTranslation();
   const [currentIndex, setCurrentIndex] = useState(0);
-  const setNodes = useFlowStore((state) => state.setNodes);
+  const setErrorData = useAlertStore((state) => state.setErrorData);
 
   const current = actions[currentIndex];
 
-  // Apply a single action's JSON Patch to the ReactFlow nodes. Shared by
-  // single-Accept and Accept-All so the canvas is actually mutated in
-  // both paths (Accept All previously only flagged actions applied,
-  // persisting the unchanged canvas — silent data loss).
-  const applyActionPatch = useCallback(
-    (action: (typeof actions)[number]) => {
-      if (!action?.patch) return;
-      for (const op of action.patch) {
-        if (op.op !== "replace") continue;
-        // Parse the path: /data/nodes/{idx}/data/node/template/{field}/value
-        const parts = op.path.split("/").filter(Boolean);
-        // parts: ["data", "nodes", idx, "data", "node", "template", field, "value"]
-        if (parts[0] === "data" && parts[1] === "nodes" && parts.length >= 8) {
-          const nodeIdx = parseInt(parts[2], 10);
-          const field = parts[6];
-          setNodes((prevNodes) =>
-            prevNodes.map((node, i) => {
-              if (i !== nodeIdx) return node;
-              const template = (node.data as Record<string, unknown>)?.node as
-                | Record<string, unknown>
-                | undefined;
-              if (!template?.template) return node;
-              const tmpl = template.template as Record<
-                string,
-                Record<string, unknown>
-              >;
-              if (!tmpl[field]) return node;
-              return {
-                ...node,
-                data: {
-                  ...node.data,
-                  node: {
-                    ...(node.data as Record<string, unknown>).node,
-                    template: {
-                      ...tmpl,
-                      [field]: { ...tmpl[field], value: op.value },
-                    },
-                  },
-                },
-              };
-            }),
-          );
-        }
+  const applyEdit = useCallback(
+    ({ id, component_id, description, field, new_value }: FlowAction) => {
+      const matches = editableDraftGraph().nodes.filter(
+        (node) => (node.data?.id ?? node.id) === component_id,
+      );
+      const target = matches.length === 1 ? matches[0] : undefined;
+      const template = templateOf(target);
+      if (
+        !target ||
+        !template ||
+        !Object.hasOwn(template, field) ||
+        !template[field] ||
+        typeof template[field] !== "object"
+      ) {
+        setErrorData({
+          title: t("multiEdit.dialog.overwriteFailed"),
+          list: [description],
+        });
+        return false;
       }
+      showDraft();
+      useFlowStore.getState().setNode(target.id, (node) => {
+        const edited = cloneDeep(node);
+        templateOf(edited)![field].value = new_value;
+        return edited;
+      });
+      onUpdateAction(id, "applied");
+      return true;
     },
-    [setNodes],
+    [onUpdateAction, setErrorData, t],
   );
 
   const handleAccept = useCallback(() => {
     const action = actions[currentIndex];
-    if (!action?.patch) return;
-    applyActionPatch(action);
-    onUpdateAction(action.id, "applied");
+    if (!action || !applyEdit(action)) return;
     // Auto-advance to next pending
     const nextPending = actions.findIndex(
       (a, i) => i > currentIndex && a.status === "pending",
     );
     if (nextPending >= 0) setCurrentIndex(nextPending);
-  }, [actions, currentIndex, onUpdateAction, applyActionPatch]);
+  }, [actions, currentIndex, applyEdit]);
 
   const handleDismiss = useCallback(() => {
     if (!current) return;
@@ -214,12 +208,9 @@ export function FlowEditCarousel({
 
   const handleAcceptAll = useCallback(() => {
     for (const action of actions) {
-      if (action.status === "pending") {
-        applyActionPatch(action);
-        onUpdateAction(action.id, "applied");
-      }
+      if (action.status === "pending") applyEdit(action);
     }
-  }, [actions, onUpdateAction, applyActionPatch]);
+  }, [actions, applyEdit]);
 
   const pendingCount = actions.filter((a) => a.status === "pending").length;
 

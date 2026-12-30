@@ -4,8 +4,9 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { CustomAPIGenerator } from "@/customization/components/custom-api-generator";
 import { CustomLink } from "@/customization/components/custom-link";
+import { hasFlowEdits } from "@/hooks/flows/editable-draft-graph";
 import { handleBlockedSave } from "@/hooks/flows/handle-blocked-save";
-import useSaveFlow from "@/hooks/flows/use-save-flow";
+import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import useAuthStore from "@/stores/authStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
@@ -14,7 +15,6 @@ import "ace-builds/src-noconflict/ext-language_tools";
 import "ace-builds/src-noconflict/mode-python";
 import "ace-builds/src-noconflict/theme-github";
 import "ace-builds/src-noconflict/theme-twilight";
-import { cloneDeep } from "lodash";
 import { type ChangeEvent, type ReactNode, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -79,17 +79,24 @@ export default function ApiModal({
   }, [open]);
 
   const autoSaving = useFlowsManagerStore((state) => state.autoSaving);
-  const saveFlow = useSaveFlow();
+  const { enqueue } = useAutoSaveFlow();
   const setCurrentFlow = useFlowStore((state) => state.setCurrentFlow);
 
   function handleSave(): void {
-    const newFlow = cloneDeep(useFlowStore.getState().currentFlow);
-    if (!newFlow) return;
-    newFlow.endpoint_name =
-      endpointName && endpointName.length > 0 ? endpointName : null;
+    const flow = useFlowStore.getState().currentFlow;
+    if (!flow) return;
+    const newFlow = { ...flow, endpoint_name: endpointName || null };
 
     if (autoSaving) {
-      saveFlow(newFlow).catch(handleBlockedSave);
+      const endpointChanged =
+        newFlow.endpoint_name !== (flowEndpointName ?? null);
+      if (endpointChanged) {
+        enqueue(newFlow, { metadataOnly: "endpoint" }).catch(handleBlockedSave);
+      } else if (
+        hasFlowEdits(newFlow, useFlowsManagerStore.getState().currentFlow)
+      ) {
+        enqueue().catch(handleBlockedSave);
+      }
     } else {
       setCurrentFlow(newFlow);
     }

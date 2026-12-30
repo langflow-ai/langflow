@@ -131,12 +131,12 @@ const clearPreviewMock = jest.fn();
 const setPreviewLoadingMock = jest.fn();
 jest.mock("@/stores/versionPreviewStore", () => {
   const state = {
+    draft: null,
     previewNodes: null,
     previewEdges: null,
     previewLabel: null,
     previewId: null,
     isPreviewLoading: false,
-    didRestore: false,
     setPreview: setPreviewMock,
     clearPreview: clearPreviewMock,
     setPreviewLoading: setPreviewLoadingMock,
@@ -144,7 +144,7 @@ jest.mock("@/stores/versionPreviewStore", () => {
   // biome-ignore lint/suspicious/noExplicitAny: test doubles for untyped legacy stores
   const store: any = (selector: any) => selector(state);
   store.getState = () => state;
-  store.setState = jest.fn();
+  store.setState = (partial: object) => Object.assign(state, partial);
   return { __esModule: true, default: store };
 });
 
@@ -250,25 +250,6 @@ describe("FlowVersionSidebarContent store behavior", () => {
     entryQueryLoading = false;
     entryQueryError = false;
     resetStoreState();
-  });
-
-  it("disables auto-save on mount and restores on unmount", () => {
-    const fakeAutoSave = jest.fn();
-    storeState.autoSaveFlow = fakeAutoSave;
-
-    const { unmount } = render(<FlowVersionSidebarContent flowId="flow-1" />);
-
-    // Auto-save should be disabled on mount
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ autoSaveFlow: undefined }),
-    );
-
-    unmount();
-
-    // Auto-save should be restored on unmount
-    expect(setStateMock).toHaveBeenCalledWith(
-      expect.objectContaining({ autoSaveFlow: fakeAutoSave }),
-    );
   });
 
   it("hides inspection panel on mount and restores on unmount", () => {
@@ -550,51 +531,5 @@ describe("FlowVersionSidebarContent store behavior", () => {
     expect(
       setStateMock.mock.calls.some(([partial]) => partial.nodes?.length === 0),
     ).toBe(false);
-  });
-
-  it("does not restore a previous flow's draft over a newly loaded flow", async () => {
-    entryQueryData = {
-      id: "entry-1",
-      version_tag: "v1",
-      data: { nodes: [{ id: "version-node" }], edges: [] },
-    };
-    const user = userEvent.setup();
-    const { unmount } = render(<FlowVersionSidebarContent flowId="flow-1" />);
-    await user.click(screen.getByText("v1"));
-    storeState.currentFlow = { id: "flow-2" };
-    storeState.nodes = [{ id: "new-flow-node" }];
-    setStateMock.mockClear();
-
-    unmount();
-
-    expect(setStateMock.mock.calls.some(([partial]) => partial.nodes)).toBe(
-      false,
-    );
-  });
-
-  it("pauses an autosave registered after the version sidebar mounted", () => {
-    const { rerender, unmount } = render(
-      <FlowVersionSidebarContent flowId="flow-1" />,
-    );
-    const lateAutoSave = jest.fn();
-    storeState.autoSaveFlow = lateAutoSave;
-
-    rerender(<FlowVersionSidebarContent flowId="flow-1" />);
-
-    expect(storeState.autoSaveFlow).toBeUndefined();
-    unmount();
-    expect(storeState.autoSaveFlow).toBe(lateAutoSave);
-  });
-  it("does not replace a newer flow's autosave during sidebar cleanup", () => {
-    const originalAutoSave = jest.fn();
-    storeState.autoSaveFlow = originalAutoSave;
-    const { unmount } = render(<FlowVersionSidebarContent flowId="flow-1" />);
-    const newerAutoSave = jest.fn();
-    storeState.currentFlow = { id: "flow-2" };
-    storeState.autoSaveFlow = newerAutoSave;
-
-    unmount();
-
-    expect(storeState.autoSaveFlow).toBe(newerAutoSave);
   });
 });

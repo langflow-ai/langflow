@@ -72,6 +72,7 @@ import useFlowsManagerStore from "./flowsManagerStore";
 import { useTweaksStore } from "./tweaksStore";
 import { useTypesStore } from "./typesStore";
 import { useUtilityStore } from "./utilityStore";
+import useVersionPreviewStore from "./versionPreviewStore";
 
 // Tracks in-progress node update operations (e.g. validateComponentCode calls).
 // buildFlow awaits these so "Run" doesn't race against a pending "Update".
@@ -452,6 +453,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
       positionDictionary: {},
       rightClickedNodeId: null,
     });
+    useVersionPreviewStore.setState({ draft: null, previewId: null });
     // Patch translatable fields if types are already loaded in the new language
     syncNodeTranslations();
   },
@@ -1408,6 +1410,7 @@ const useFlowStore = create<FlowStoreType>((set, get) => ({
     set({ currentFlow: flow });
   },
   updateCurrentFlow: ({ nodes, edges }) => {
+    if (useVersionPreviewStore.getState().draft) return;
     set({
       currentFlow: {
         ...get().currentFlow!,

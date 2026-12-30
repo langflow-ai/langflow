@@ -21,6 +21,7 @@ interface MemoizedCanvasControlsProps {
   selectedNode: AllNodeType | null;
   isAgentWorking?: boolean;
   isReadOnly?: boolean;
+  isPreviewActive?: boolean;
 }
 
 export const MemoizedCanvasControls = memo(
@@ -28,6 +29,7 @@ export const MemoizedCanvasControls = memo(
     selectedNode,
     isAgentWorking,
     isReadOnly,
+    isPreviewActive = false,
   }: MemoizedCanvasControlsProps) => {
     const currentFlow = useFlowStore(useShallow((state) => state.currentFlow));
     const isLocked = currentFlow?.locked ?? false;
@@ -36,7 +38,8 @@ export const MemoizedCanvasControls = memo(
     );
     // Only the assistant's own run may lock editing without locking its panel.
     const assistantLocked = Boolean(isLocked || isAgentWorking || isReadOnly);
-    const effectiveLocked = assistantLocked || isAssistantProcessing;
+    const effectiveLocked =
+      assistantLocked || isAssistantProcessing || isPreviewActive;
 
     return (
       <CanvasControls

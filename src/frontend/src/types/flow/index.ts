@@ -107,6 +107,8 @@ export type EdgeDataType = {
   targetHandle: targetHandleType;
 };
 
+export type FlowGraph = { nodes: AllNodeType[]; edges: EdgeType[] };
+
 // FlowStyleType is the type of the style object that is used to style the
 // Flow card with an emoji and a color.
 export type FlowStyleType = {

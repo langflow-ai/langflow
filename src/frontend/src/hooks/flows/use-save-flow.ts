@@ -17,8 +17,13 @@ import {
   fetchAndAdoptServerVersion,
   registerConflictState,
 } from "./conflict-actions";
+import { editableDraftGraph } from "./editable-draft-graph";
 import { FlowSaveBlockedError } from "./save-blocked-error";
-import { buildFlowUpdatePayload, type FlowUpdatePayload } from "./save-payload";
+import {
+  buildFlowUpdatePayload,
+  type FlowUpdatePayload,
+  hasFlowUpdate,
+} from "./save-payload";
 
 /**
  * The response to a save that sent no graph, reduced to what that save wrote.
@@ -33,12 +38,7 @@ import { buildFlowUpdatePayload, type FlowUpdatePayload } from "./save-payload";
  * own graph saves may have landed in between, and putting its old token back
  * would make that save look like somebody else's.
  */
-const keepBuiltOnGraph = (
-  response: FlowType,
-  payload: FlowUpdatePayload,
-  baseline: FlowType | undefined,
-): FlowType => {
-  if ("data" in payload || baseline?.id !== response.id) return response;
+const keepBuiltOnGraph = (response: FlowType, baseline: FlowType): FlowType => {
   return {
     ...response,
     data: baseline.data,
@@ -46,10 +46,27 @@ const keepBuiltOnGraph = (
   };
 };
 
+const mergeSaveResponse = (
+  response: FlowType,
+  payload: FlowUpdatePayload,
+  baseline: FlowType | undefined,
+  atSaveStart: FlowType | undefined,
+): FlowType => {
+  if (baseline?.id !== response.id) return response;
+  if (!("data" in payload)) return keepBuiltOnGraph(response, baseline);
+  if (baseline === atSaveStart || atSaveStart?.id !== baseline.id)
+    return response;
+  if (baseline.version_token !== atSaveStart.version_token) return baseline;
+  return {
+    ...adoptSavedSettings(baseline, atSaveStart, response),
+    data: response.data,
+  };
+};
+
 // Opt-out for callers that recover from a save failure themselves.
 export type SaveFlowOptions = {
   suppressErrorToast?: boolean;
-  metadataOnly?: boolean;
+  metadataOnly?: boolean | "endpoint";
 };
 
 /**
@@ -151,7 +168,9 @@ const useSaveFlow = () => {
       (currentSavedFlow?.id === requestedFlow?.id &&
         currentSavedFlow?.locked === true);
     const isUnlockingPersistedFlow =
-      isPersistedFlowLocked && requestedFlow?.locked === false;
+      isPersistedFlowLocked &&
+      options?.metadataOnly !== "endpoint" &&
+      requestedFlow?.locked === false;
 
     // Hydrating a flow can change client-only node metadata and the viewport.
     // Do not let those differences trigger saves while the persisted flow is
@@ -169,8 +188,7 @@ const useSaveFlow = () => {
       setSaveLoading(true);
 
       const flowData = currentFlow?.data;
-      const nodes = useFlowStore.getState().nodes;
-      const edges = useFlowStore.getState().edges;
+      const { nodes, edges } = editableDraftGraph();
       const reactFlowInstance = useFlowStore.getState().reactFlowInstance;
 
       return new Promise<void>((resolve, reject) => {
@@ -208,22 +226,34 @@ const useSaveFlow = () => {
           const { id } = flow;
           // The baseline is the last applied server response, never the canvas,
           // which can hold a token from a response this save has not adopted.
-          const updatePayload: FlowUpdatePayload = options?.metadataOnly
-            ? {
-                id,
-                name: flow.name,
-                description: flow.description,
-                locked: flow.locked,
-                versionToken: null,
-              }
-            : buildFlowUpdatePayload({
-                flow,
-                persisted:
-                  currentSavedFlow?.id === id ? currentSavedFlow : undefined,
-                flows: useFlowsManagerStore.getState().flows,
-                live: currentFlow?.id === id ? { nodes, edges } : undefined,
-                userEdited: useFlowStore.getState().userEditedSinceLoad,
-              });
+          const updatePayload: FlowUpdatePayload =
+            options?.metadataOnly === "endpoint"
+              ? { id, endpoint_name: flow.endpoint_name, versionToken: null }
+              : options?.metadataOnly
+                ? {
+                    id,
+                    name: flow.name,
+                    description: flow.description,
+                    locked: flow.locked,
+                    versionToken: null,
+                  }
+                : buildFlowUpdatePayload({
+                    flow,
+                    persisted:
+                      currentSavedFlow?.id === id
+                        ? currentSavedFlow
+                        : undefined,
+                    flows: useFlowsManagerStore.getState().flows,
+                    live: currentFlow?.id === id ? { nodes, edges } : undefined,
+                    userEdited: useFlowStore.getState().userEditedSinceLoad,
+                  });
+          if (isUnlockingPersistedFlow) updatePayload.locked = false;
+          if (!hasFlowUpdate(updatePayload)) {
+            setSaveLoading(false);
+            resolve();
+            return;
+          }
+
           // biome-ignore lint/suspicious/noExplicitAny: legacy
           const handleError = (e: any) => {
             const detail = e.response?.data?.detail;
@@ -244,10 +274,11 @@ const useSaveFlow = () => {
           };
           const persistFlow = () => {
             mutateAsync(updatePayload).then((response) => {
-              const updatedFlow = keepBuiltOnGraph(
+              const updatedFlow = mergeSaveResponse(
                 response,
                 updatePayload,
                 useFlowsManagerStore.getState().currentFlow,
+                currentSavedFlow,
               );
               const flows = useFlowsManagerStore.getState().flows;
               setSaveLoading(false);
@@ -276,8 +307,9 @@ const useSaveFlow = () => {
                 // check.
                 const liveState = useFlowStore.getState();
                 const liveFlow = liveState.currentFlow;
+                const draft = editableDraftGraph();
                 const graphUnchanged =
-                  liveState.nodes === nodes && liveState.edges === edges;
+                  draft.nodes === nodes && draft.edges === edges;
                 if (
                   liveState.onFlowPage &&
                   liveFlow?.id === updatedFlow.id &&

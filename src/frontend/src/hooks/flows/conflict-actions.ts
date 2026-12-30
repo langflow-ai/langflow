@@ -7,6 +7,7 @@ import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { FlowType } from "@/types/flow";
 import { type ConflictDraft, saveConflictDraft } from "@/utils/conflict-draft";
 import { processFlows } from "@/utils/reactflowUtils";
+import { editableDraftGraph } from "./editable-draft-graph";
 
 /**
  * The two things every conflict path has to do, in one place.
@@ -108,9 +109,9 @@ export const persistConflictDraft = (
   builtOnToken: string | null,
   currentUserId: string | null,
 ): boolean => {
-  const live = useFlowStore.getState();
-  const liveFlow = live.currentFlow;
+  const liveFlow = useFlowStore.getState().currentFlow;
   if (liveFlow?.id !== flowId) return false;
+  const { nodes, edges } = editableDraftGraph();
   const baseline = useFlowsManagerStore.getState().currentFlow;
   const builtOn =
     baseline?.id === flowId &&
@@ -122,7 +123,7 @@ export const persistConflictDraft = (
     currentUserId,
     {
       ...liveFlow,
-      data: { ...liveFlow.data, nodes: live.nodes, edges: live.edges },
+      data: { ...liveFlow.data, nodes, edges },
     } as FlowType,
     builtOnToken,
     builtOn,

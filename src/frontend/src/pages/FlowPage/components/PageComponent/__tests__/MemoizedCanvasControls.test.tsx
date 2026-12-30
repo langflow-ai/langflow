@@ -137,6 +137,13 @@ describe("MemoizedCanvasControls", () => {
     );
   });
 
+  it("locks canvas edits in history and keeps the Assistant available", () => {
+    render(<MemoizedCanvasControls {...defaultProps} isPreviewActive />);
+    const controls = screen.getByTestId("canvas-controls");
+    expect(controls).toHaveAttribute("data-effective-locked", "true");
+    expect(controls).toHaveAttribute("data-assistant-locked", "false");
+  });
+
   it("should be memoized", () => {
     expect(MemoizedCanvasControls.$$typeof.toString()).toContain(
       "Symbol(react.memo)",

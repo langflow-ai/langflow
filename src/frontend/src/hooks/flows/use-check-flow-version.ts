@@ -1,5 +1,6 @@
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import { diffGraphs } from "@/utils/flow-diff";
 import {
   attachTheirFlow,
@@ -32,6 +33,7 @@ export const checkFlowVersion = async (
   }
 
   const state = await readFlowVersionState(flowId);
+  if (useVersionPreviewStore.getState().draft) return { outcome: "current" };
   if (!state?.version_token || state.version_token === baseline.version_token) {
     return { outcome: "current" };
   }
