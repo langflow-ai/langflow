@@ -2,6 +2,7 @@ import base64
 import contextlib
 import hashlib
 import tempfile
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -9,6 +10,8 @@ from fastapi import UploadFile
 from platformdirs import user_cache_dir
 
 if TYPE_CHECKING:
+    from collections import OrderedDict
+
     from lfx.schema.schema import BuildStatus
 
 CACHE: dict[str, Any] = {}
@@ -24,6 +27,29 @@ class CacheMiss:
 
     def __bool__(self) -> bool:
         return False
+
+
+def drop_expired(cache: "OrderedDict[Any, dict[str, Any]]", expiration_time: float | None) -> None:
+    """Remove expired entries from the least recently used end of an in-memory cache.
+
+    Reads only drop the entry they ask for, so without this an entry that nobody reads
+    again stays in memory for the life of the process.
+
+    It stops at the first live entry, which keeps writes cheap. An expired entry can sit
+    behind a live one only if it was read before it expired, so it is gone after at most
+    twice the expiration time.
+    """
+    if expiration_time is None:
+        return
+    now = time.time()
+    # Callers can pass a lock per key, so another thread may move or remove entries meanwhile.
+    # Iterating then raises RuntimeError; the next write picks up what is left.
+    with contextlib.suppress(RuntimeError):
+        while (key := next(iter(cache), None)) is not None:
+            item = cache.get(key)
+            if item is not None and now - item["time"] < expiration_time:
+                return
+            cache.pop(key, None)
 
 
 def create_cache_folder(func):

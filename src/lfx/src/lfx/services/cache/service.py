@@ -6,7 +6,7 @@ from collections import OrderedDict
 from typing import Generic, Union
 
 from lfx.services.cache.base import CacheService, LockType
-from lfx.services.cache.utils import CACHE_MISS
+from lfx.services.cache.utils import CACHE_MISS, drop_expired
 
 
 class ThreadingInMemoryCache(CacheService, Generic[LockType]):
@@ -82,6 +82,7 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
             lock: A lock to use for the operation.
         """
         with lock or self._lock:
+            drop_expired(self._cache, self.expiration_time)
             if key in self._cache:
                 # Remove existing key before re-inserting to update order
                 self.delete(key)

@@ -13,7 +13,7 @@ from typing import Generic, Union
 
 import dill
 from lfx.log.logger import logger
-from lfx.services.cache.utils import CACHE_MISS
+from lfx.services.cache.utils import CACHE_MISS, drop_expired
 from lfx.services.settings.utils import read_secret_from_file, set_secure_permissions
 from typing_extensions import override
 
@@ -238,6 +238,7 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
             lock: A lock to use for the operation.
         """
         with lock or self._lock:
+            drop_expired(self._cache, self.expiration_time)
             if key in self._cache:
                 # Remove existing key before re-inserting to update order
                 self.delete(key)
@@ -562,6 +563,7 @@ class AsyncInMemoryCache(AsyncBaseCacheService, Generic[AsyncLockType]):
             )
 
     async def _set(self, key, value) -> None:
+        drop_expired(self.cache, self.expiration_time)
         if self.max_size and len(self.cache) >= self.max_size:
             self.cache.popitem(last=False)
         self.cache[key] = {"value": value, "time": time.time()}

@@ -1,6 +1,9 @@
 """Regression tests: ThreadingInMemoryCache must never unpickle stored bytes (H1-3982189)."""
 
 import pickle
+import time
+import weakref
+from collections import OrderedDict
 
 from lfx.services.cache.service import ThreadingInMemoryCache
 
@@ -39,3 +42,42 @@ class TestThreadingInMemoryCacheDeserialization:
         cache = ThreadingInMemoryCache()
         cache.set("k", {"a": [1, 2]})
         assert cache.get("k") == {"a": [1, 2]}
+
+
+def test_expired_entry_is_released_when_another_key_is_written(monkeypatch):
+    """An entry nobody reads again must not stay in memory for the life of the process."""
+
+    class _Payload:
+        pass
+
+    now = 1_000_000.0
+    monkeypatch.setattr(time, "time", lambda: now)
+    cache = ThreadingInMemoryCache(expiration_time=60)
+    payload = _Payload()
+    released = weakref.ref(payload)
+    cache.set("abandoned", payload)
+    del payload
+
+    now += 60
+    cache.set("other", "value")
+
+    assert released() is None
+
+
+def test_write_succeeds_when_another_thread_reorders_the_cache():
+    """Callers can pass a lock per key, so a read may move an entry while a write looks for expired ones."""
+
+    class _ReorderedWhileIterating(OrderedDict):
+        def __iter__(self):
+            keys = super().__iter__()
+            self.move_to_end("read")
+            return keys
+
+    cache = ThreadingInMemoryCache(expiration_time=60)
+    cache._cache = _ReorderedWhileIterating()
+    cache._cache["read"] = {"value": "value", "time": 0}
+    cache._cache["other"] = {"value": "value", "time": 0}
+
+    cache.set("new", "value")
+
+    assert cache.get("new") == "value"
