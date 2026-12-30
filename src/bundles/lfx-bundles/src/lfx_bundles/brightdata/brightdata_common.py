@@ -1,9 +1,9 @@
 """Shared HTTP plumbing for the Bright Data components.
 
-Every authenticated call goes to the fixed host ``https://api.brightdata.com``
-with the API key as a Bearer token, and redirects are never followed. The only
-other request is the public scraper catalog on ``docs.brightdata.com``, which is
-sent without the key.
+Search and page requests go to ``https://ub.api.brightdata.com`` and every other
+authenticated call to ``https://api.brightdata.com``. Both get the API key as a
+Bearer token, and redirects are never followed. The only other request is the
+public scraper catalog on ``docs.brightdata.com``, which is sent without the key.
 """
 
 from __future__ import annotations
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 API_BASE_URL = "https://api.brightdata.com"
+# SERP API and Web Unlocker requests have their own host.
+REQUEST_BASE_URL = "https://ub.api.brightdata.com"
 DOCUMENTATION_URL = "https://docs.brightdata.com"
 API_KEYS_URL = (
     "https://brightdata.com/cp/setting/users"
@@ -159,8 +161,9 @@ def brightdata_request(
     """
     key = secret_value(api_key)
     headers = _auth_headers(key)
+    base_url = REQUEST_BASE_URL if path == "/request" else API_BASE_URL
     with _transport_errors(key, timeout), httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        response = client.request(method, f"{API_BASE_URL}{path}", params=params, json=json, headers=headers)
+        response = client.request(method, f"{base_url}{path}", params=params, json=json, headers=headers)
     return _require_success(response, key)
 
 

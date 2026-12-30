@@ -20,7 +20,7 @@ import pytest
 from lfx.base.tools.component_tool import ComponentToolkit
 from lfx.custom.custom_component.component import Component
 from lfx_bundles.brightdata import brightdata_common, brightdata_scraper_api
-from lfx_bundles.brightdata.brightdata_common import API_BASE_URL, BrightDataAPIError
+from lfx_bundles.brightdata.brightdata_common import API_BASE_URL, REQUEST_BASE_URL, BrightDataAPIError
 from lfx_bundles.brightdata.brightdata_find_scrapers import BrightDataFindScrapersComponent
 from lfx_bundles.brightdata.brightdata_read_page import BrightDataReadPageComponent
 from lfx_bundles.brightdata.brightdata_run_scraper import BrightDataRunScraperComponent
@@ -218,7 +218,7 @@ class TestSearch:
     def test_google_request_and_results(self) -> None:
         with _mock_api(_response(json_body={"organic": self.ORGANIC})) as request:
             data = _make(BrightDataSearchComponent, query="langflow agents", country="US").search_web()
-        assert request.call_args.args == ("POST", f"{API_BASE_URL}/request")
+        assert request.call_args.args == ("POST", f"{REQUEST_BASE_URL}/request")
         assert request.call_args.kwargs["headers"]["Authorization"] == f"Bearer {API_KEY}"
         payload = request.call_args.kwargs["json"]
         assert payload["zone"] == "langflow_serp"

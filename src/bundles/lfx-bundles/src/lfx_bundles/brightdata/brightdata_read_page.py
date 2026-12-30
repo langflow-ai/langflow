@@ -58,7 +58,7 @@ class BrightDataReadPageComponent(Component):
     """Read one public page through Bright Data Web Unlocker.
 
     Bright Data loads the page on its own network, so this component only sends
-    the URL to ``api.brightdata.com``.
+    the URL to ``ub.api.brightdata.com``.
     """
 
     display_name = "Bright Data Read Page"
