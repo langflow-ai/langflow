@@ -57,6 +57,15 @@ def _api_error(path: str, exc: httpx.HTTPStatusError) -> LangflowAPIError:
     return LangflowAPIError(message, status_code=response.status_code, detail=detail)
 
 
+def _no_answer(server_url: str, exc: httpx.TransportError) -> str:
+    """Name the address that did not answer, so the agent can tell the person what to check."""
+    address = httpx.URL(server_url).copy_with(username=None, password=None, query=None, fragment=None)
+    return (
+        f"Langflow at {address} did not answer ({str(exc) or type(exc).__name__}). "
+        "Check that the server is running and that LANGFLOW_SERVER_URL is its address."
+    )
+
+
 def _global_var_headers() -> dict[str, str]:
     """Read ``X-LANGFLOW-GLOBAL-VAR-*`` entries out of the process environment."""
     headers = {}
@@ -186,7 +195,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"GET {path} failed: {exc}"
+            msg = f"GET {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def post(
@@ -209,7 +218,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"POST {path} failed: {exc}"
+            msg = f"POST {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def stream_post(
@@ -249,7 +258,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"PATCH {path} failed: {exc}"
+            msg = f"PATCH {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def delete(self, path: str, **kwargs: Any) -> Any:
@@ -264,7 +273,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"DELETE {path} failed: {exc}"
+            msg = f"DELETE {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def get_bytes(self, path: str, *, max_bytes: int) -> tuple[bytes, str, bool]:
@@ -291,7 +300,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"GET {path} failed: {exc}"
+            msg = f"GET {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def post_files(
@@ -312,7 +321,7 @@ class LangflowClient:
         except httpx.HTTPStatusError as exc:
             raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"POST {path} failed: {exc}"
+            msg = f"POST {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def login(self, username: str, password: str) -> str:
@@ -354,7 +363,7 @@ class LangflowClient:
             msg = f"Login failed ({exc.response.status_code})"
             raise RuntimeError(msg) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"Login failed: {exc}"
+            msg = f"Login failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
         return self.api_key
 

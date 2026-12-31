@@ -73,6 +73,38 @@ def test_startup_asks_the_server_for_its_flags_only_when_eval_tools_would_be_ser
     assert asked == [True]
 
 
+@pytest.mark.parametrize("raw", [None, "all", "read", "data"])
+def test_an_api_key_hides_login_and_nothing_else(raw: str | None) -> None:
+    from lfx.mcp.startup import hidden_tools
+
+    hidden = hidden_tools(raw, dict, api_key="lf-key")
+
+    assert hidden == tools_outside(parse_toolsets(raw)) | {"login"}
+
+
+@pytest.mark.parametrize("api_key", [None, "", "  "])
+@pytest.mark.parametrize("raw", [None, "all", "read", "data"])
+def test_login_is_served_without_an_api_key(raw: str | None, api_key: str | None) -> None:
+    from lfx.mcp.startup import hidden_tools
+
+    assert hidden_tools(raw, dict, api_key=api_key) == tools_outside(parse_toolsets(raw))
+
+
+def test_the_entry_point_hides_login_when_the_environment_has_an_api_key(monkeypatch) -> None:
+    from lfx.mcp import __main__ as entry
+    from lfx.mcp.server import mcp
+
+    removed: list[set[str]] = []
+    monkeypatch.setenv("LANGFLOW_API_KEY", "lf-key")
+    monkeypatch.setenv("LANGFLOW_MCP_TOOLSETS", "default")
+    monkeypatch.setattr(entry, "remove_tools", lambda _server, names: removed.append(names))
+    monkeypatch.setattr(mcp, "run", lambda: None)
+
+    entry.main()
+
+    assert removed == [OPT_IN | {"login"}]
+
+
 async def test_instructions_name_every_opt_in_and_core_tool_within_the_client_limit() -> None:
     from lfx.mcp.server import mcp
 

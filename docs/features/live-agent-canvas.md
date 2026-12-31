@@ -64,15 +64,23 @@ When the person asks an agent to go somewhere in the UI, such as "open settings"
 - The request lives 10 seconds in a `navigation_requests` table of the event store. The tool polls `GET .../navigation/{id}` and answers `opened`, `unavailable`, or `expired` (no tab in view took it), with a note on what to tell the person. An expired request can no longer be taken, so a tab brought to the front later never jumps to an old page.
 - Requests belong to the user who made them; another user's request is 404.
 
+## Event store
+
+The events, the open flows, and the page requests live in the event store, and every record is short-lived (60 seconds for events and viewers, 20 for a page request).
+
+- By default, each replica keeps the store in a SQLite file under its `LANGFLOW_CACHE_DIR` (`FlowEventsService`). The workers of one replica share it, but another replica does not see it.
+- With `LANGFLOW_CACHE_TYPE=redis`, the store lives in that Redis (`RedisFlowEventsService`, keys `langflow:flow_events:*`, each with its own TTL), so every replica sees the same records. Only the first tab can claim a page request, across replicas too, through a `WATCH` transaction. Redis uses `LANGFLOW_REDIS_URL`, or the Redis host, port, and database.
+- The routes call the store in a worker thread, so a Redis round trip does not block the event loop.
+
 ## Cost
 
 While an agent works, the page makes one extra `GET /api/v1/flows/{flow_id}` for each poll that returns a change, at most one a second. No requests are added while no agent works.
 
-Each flow-page poll now also writes its viewer row, at most every 4 seconds per tab and worker, in the local SQLite store. The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Opening pages adds one `GET /api/v1/flows/events/navigation` every 3 seconds per visible signed-in tab, which reads only the event store. Besides the sign-in check every request makes, it reads only the event store (SQLite, 60-second rows); it reads the flow table only when work finished, to get the names.
+Each flow-page poll now also writes its viewer row, at most every 4 seconds per tab and worker, in the event store. The finish notice adds one `GET /api/v1/flows/events/finished` every 5 seconds per visible signed-in tab. Opening pages adds one `GET /api/v1/flows/events/navigation` every 3 seconds per visible signed-in tab, which reads only the event store. Besides the sign-in check every request makes, it reads only the event store (60-second records); it reads the flow table only when work finished, to get the names.
 
 ## Tests
 
-- Backend: `src/backend/tests/unit/test_flow_events_service.py` (finish rules, per-user isolation, older store, two workers) and `src/backend/tests/unit/api/v1/test_flow_events.py` (login, first call, names, other users).
+- Backend: `src/backend/tests/unit/test_flow_events_service.py` (finish rules, per-user isolation, older store, two workers, polls from many threads), `src/backend/tests/unit/test_flow_events_redis.py` (the Redis store, two replicas on one Redis) and `src/backend/tests/unit/api/v1/test_flow_events.py` (login, first call, names, other users).
 - Jest: `src/frontend/src/hooks/flows/__tests__/use-agent-finished-notices.test.ts`.
 - Jest: `src/frontend/src/hooks/flows/__tests__/use-agent-live-refresh.test.ts`.
 - Open a page: `src/backend/tests/unit/api/v1/test_agent_navigation.py`, `src/lfx/tests/unit/mcp/test_navigation_tool.py`, `src/frontend/src/hooks/flows/__tests__/use-agent-navigation.test.ts`, and the Playwright spec `tests/core/features/agent-navigation.spec.ts` (one page, several pages in a row, a flow by id, one tab only).

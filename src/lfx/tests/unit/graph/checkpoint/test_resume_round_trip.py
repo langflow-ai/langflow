@@ -13,10 +13,15 @@ import sys
 from pathlib import Path
 
 import pytest
+from lfx.components.flow_controls.conditional_router import ConditionalRouterComponent
 from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.custom import Component
 from lfx.graph import Graph
+from lfx.graph.checkpoint.schema import GraphCheckpoint
 from lfx.graph.checkpoint.store import InMemoryCheckpointStore
 from lfx.graph.exceptions import GraphPausedException
+from lfx.io import HandleInput, Output
+from lfx.schema.message import Message
 
 sys.path.insert(0, str(Path(__file__).parent))
 from _static_pauser import StaticPauser
@@ -138,3 +143,43 @@ async def test_resume_reapplies_user_id_to_restored_component():
 
     assert paused.custom_component._user_id == "user-123"
     assert resumed.get_vertex("chat_output").built is True
+
+
+class _Collector(Component):
+    name = "Collector"
+    inputs = [HandleInput(name="items", display_name="Items", input_types=["Message"], is_list=True)]
+    outputs = [Output(display_name="Out", name="out", method="collect")]
+
+    def collect(self) -> Message:
+        return Message(text="|".join(item.text for item in self.items))
+
+
+def _graph_with_an_output_not_taken(store) -> Graph:
+    """An If-Else that takes False, and a pauser, both connected straight to one list input."""
+    router = ConditionalRouterComponent(_id="router")
+    router.set(input_text="routed", operator="equals", match_text="other")
+    pauser = StaticPauser(_id="pauser")
+    pauser.set(input_value=router.false_response)
+    collector = _Collector(_id="collector")
+    collector.set(items=[router.true_response, pauser.run_it])
+    graph = Graph(router, collector)
+    graph.session_id = "sess-1"
+    graph.set_run_id("job-1")
+    graph.job_id = "job-1"
+    graph.checkpointing_enabled = True
+    graph.checkpoint_store = store
+    return graph
+
+
+async def test_resume_still_leaves_out_the_blank_message_of_an_output_the_router_did_not_take():
+    store = InMemoryCheckpointStore()
+    with pytest.raises(GraphPausedException):
+        await _graph_with_an_output_not_taken(store).process(fallback_to_env_vars=False)
+    saved = (await store.load_by_run_id("job-1")).model_dump_json()
+
+    resumed = Graph.resume_from_checkpoint(GraphCheckpoint.model_validate_json(saved), checkpoint_store=store)
+    resumed.human_input_decisions = {"pauser:job-1": {"action_id": "approve", "values": {}}}
+    resumed.get_vertex("pauser").built = False
+    await resumed.process(fallback_to_env_vars=False)
+
+    assert resumed.get_vertex("collector").results["out"].text == "approve"

@@ -639,7 +639,10 @@ async def get_flow_info(flow_id: str) -> dict[str, Any]:
 @mcp.tool(**tool_kwargs("delete_flow"))
 @_tracked
 async def delete_flow(flow_id: str) -> dict[str, str]:
-    """Delete a flow from the server.
+    """Delete a flow from the server. A deleted flow cannot be restored.
+
+    Ask the person to confirm before you call this, even when they asked for the change,
+    and call it only after they answer yes.
 
     Args:
         flow_id: The flow UUID to delete.
@@ -766,6 +769,9 @@ async def add_component(flow_id: str, component_type: str) -> dict[str, Any]:
 @_tracked
 async def remove_component(flow_id: str, component_id: str) -> dict[str, str]:
     """Remove a component and all its connections from a flow.
+
+    Ask the person to confirm before you call this, even when they asked for the change,
+    and call it only after they answer yes.
 
     Args:
         flow_id: The flow UUID.
@@ -1030,11 +1036,18 @@ async def get_component_info(
     flow = await _get_flow(flow_id)
     info = fb_get_component(flow, component_id)
 
-    # Redact sensitive params (checks field name against SENSITIVE_KEYWORDS)
-    from lfx.mcp.redact import is_sensitive_field
+    from lfx.mcp.redact import holds_secret
 
+    fields = next(
+        (
+            node["data"].get("node", {}).get("template", {})
+            for node in flow.get("data", {}).get("nodes", [])
+            if node.get("data", {}).get("id", node.get("id")) == component_id
+        ),
+        {},
+    )
     for key in list(info.get("params", {}).keys()):
-        if is_sensitive_field(key) and info["params"][key]:
+        if holds_secret(key, fields.get(key)) and info["params"][key]:
             info["params"][key] = "***REDACTED***"
 
     if field_name is None:
@@ -1200,6 +1213,8 @@ async def disconnect_components(
     """Remove connections between two components.
 
     Omit source_output and target_input to remove all connections between them.
+    Ask the person to confirm before you call this, even when they asked for the change,
+    and call it only after they answer yes.
 
     Args:
         flow_id: The flow UUID.
@@ -1544,6 +1559,8 @@ async def update_flow_from_spec(flow_id: str, spec: str) -> dict[str, Any]:
 
     Replaces all nodes, edges, and config with what the spec defines.
     Useful for iterating on a flow without creating a new one each time.
+    Ask the person to confirm before you call this, even when they asked for the change,
+    and call it only after they answer yes.
 
     Args:
         flow_id: The flow UUID to update.
@@ -1876,6 +1893,9 @@ async def run_assistant(
 @_tracked
 async def batch(actions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Execute multiple actions in sequence, returning all results.
+
+    For an action that deletes, removes, disconnects, rewrites, or restores work, ask the person to confirm
+    first, even when they asked for the change, as for that tool on its own.
 
     Use $N.field to reference results from previous actions (zero-indexed).
 
