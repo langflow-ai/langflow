@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 
 pytest.importorskip("lfx_bundles")
@@ -17,6 +18,7 @@ from lfx.utils.file_path_security import LocalFileAccessError
 from lfx_bundles.twelvelabs.file_access import resolve_video_file
 from lfx_bundles.twelvelabs.pegasus_index import PegasusIndexVideo
 from lfx_bundles.twelvelabs.split_video import SplitVideoComponent
+from lfx_bundles.twelvelabs.text_embeddings import TwelveLabsTextEmbeddingsComponent
 from lfx_bundles.twelvelabs.twelvelabs_pegasus import TwelveLabsPegasus
 from lfx_bundles.twelvelabs.video_embeddings import TwelveLabsVideoEmbeddingsComponent
 from lfx_bundles.twelvelabs.video_file import VideoFileComponent
@@ -336,3 +338,124 @@ class TestTwelveLabsUploadScopes:
                 embeddings.embed_video(str(own_video))
 
         assert client.return_value.embed.task.create.call_args.kwargs["video_file"].name == str(own_video)
+
+
+def embedding_task(status, *segments, error_message=None):
+    return SimpleNamespace(
+        id="task-id",
+        status=status,
+        video_embedding=SimpleNamespace(
+            segments=[SimpleNamespace(embedding_scope=scope, embeddings_float=vector) for scope, vector in segments],
+            error_message=error_message,
+        ),
+    )
+
+
+@pytest.fixture
+def video(tmp_path, monkeypatch):
+    monkeypatch.setattr(file_path_security, "is_local_file_access_restricted", lambda: False)
+    path = tmp_path / "video.mp4"
+    path.write_bytes(b"video")
+    return str(path)
+
+
+@pytest.mark.unit
+class TestTwelveLabsEmbeddings:
+    def test_text_and_video_use_the_same_available_model(self, video):
+        with (
+            patch("lfx_bundles.twelvelabs.text_embeddings.TwelveLabs") as text_client,
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as video_client,
+        ):
+            tasks = video_client.return_value.embed.task
+            tasks.retrieve.return_value = embedding_task("ready", ("video", [1.0]))
+            TwelveLabsTextEmbeddingsComponent(api_key="test-key").build_embeddings().embed_query("a cat")
+            TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings().embed_query(video)
+
+        assert text_client.return_value.embed.create.call_args.kwargs["model_name"] == "marengo3.0"
+        assert tasks.create.call_args.kwargs["model_name"] == "marengo3.0"
+
+    @pytest.mark.parametrize("status", ["failed", "error"])
+    def test_failed_video_task_raises_instead_of_polling_on(self, video, status):
+        with (
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client,
+            patch("lfx_bundles.twelvelabs.video_embeddings.time.sleep", side_effect=AssertionError("polled on")),
+        ):
+            tasks = client.return_value.embed.task
+            tasks.create.return_value.id = "task-id"
+            tasks.retrieve.return_value = embedding_task(status, error_message="unsupported codec")
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(RuntimeError, match="task-id failed: unsupported codec"):
+                embeddings.embed_query(video)
+
+    def test_video_task_that_never_ends_times_out(self, video):
+        clock = SimpleNamespace(now=0.0)
+
+        def spend(seconds):
+            clock.now += seconds
+
+        def slow_answer(**_):
+            assert clock.now < 1200, "polled past the limit"
+            spend(3)
+            return embedding_task("processing")
+
+        with (
+            patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client,
+            patch(
+                "lfx_bundles.twelvelabs.video_embeddings.time",
+                SimpleNamespace(monotonic=lambda: clock.now, sleep=spend),
+            ),
+        ):
+            client.return_value.embed.task.create.return_value.id = "task-id"
+            client.return_value.embed.task.retrieve.side_effect = slow_answer
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(TimeoutError, match="task-id did not finish within 1200 seconds"):
+                embeddings.embed_query(video)
+
+    @pytest.mark.parametrize(
+        ("segments", "expected"),
+        [
+            ([("clip", [1, 2]), ("clip", [3, 4]), ("video", [5, 6])], [5.0, 6.0]),
+            ([("clip", [1, 2]), ("clip", [3, 4])], [1.0, 2.0]),
+        ],
+        ids=["video", "clips-only"],
+    )
+    def test_video_vector_falls_back_to_the_first_clip(self, video, segments, expected):
+        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
+            client.return_value.embed.task.retrieve.return_value = embedding_task("ready", *segments)
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            assert embeddings.embed_query(video) == expected
+            assert embeddings.embed_documents([video]) == [expected]
+
+    def test_video_without_embeddings_raises(self, video):
+        with patch("lfx_bundles.twelvelabs.video_embeddings.TwelveLabs") as client:
+            client.return_value.embed.task.retrieve.return_value = embedding_task("ready")
+            embeddings = TwelveLabsVideoEmbeddingsComponent(api_key="test-key").build_embeddings()
+
+            with pytest.raises(ValueError, match="No embeddings were generated"):
+                embeddings.embed_query(video)
+            with pytest.raises(ValueError, match="No embeddings were generated"):
+                embeddings.embed_documents([video])
+
+    @pytest.mark.parametrize(("inputs", "expected"), [({"request_timeout": 30}, 30), ({}, 600)])
+    def test_request_timeout_reaches_every_request_of_the_sdk(self, video, monkeypatch, inputs, expected):
+        sent = []
+
+        def answer(_transport, request):
+            sent.append((request.method, request.url.path, request.extensions["timeout"]["read"]))
+            embedding = {"segments": [{"embedding_scope": "video", "float": [1.0]}]}
+            task = {"_id": "task-id", "model_name": "marengo3.0", "status": "ready"}
+            return httpx.Response(200, json={**task, "text_embedding": embedding, "video_embedding": embedding})
+
+        monkeypatch.setattr(httpx.HTTPTransport, "handle_request", answer)
+        TwelveLabsTextEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query("a cat")
+        TwelveLabsVideoEmbeddingsComponent(api_key="test-key", **inputs).build_embeddings().embed_query(video)
+
+        assert sent == [
+            ("POST", "/v1.3/embed", expected),
+            ("POST", "/v1.3/embed/tasks", expected),
+            ("GET", "/v1.3/embed/tasks/task-id", expected),  # create() reads the new task back
+            ("GET", "/v1.3/embed/tasks/task-id", expected),
+        ]
