@@ -190,7 +190,7 @@ const useAutoSaveFlow = () => {
       await queueTail(currentFlowId);
     };
     queuedAutoSave.enqueue = (
-      flow: FlowType,
+      flow?: FlowType,
       options?: SaveFlowOptions,
     ): Promise<void> => {
       debouncedAutoSave.flush?.();
