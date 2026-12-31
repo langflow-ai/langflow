@@ -199,3 +199,11 @@ it("classifies Atomic Mail as a sidebar bundle", () => {
     icon: "Mail",
   });
 });
+
+it("classifies Stonebridge YouTube as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Stonebridge YouTube",
+    name: "stonebridge",
+    icon: "Captions",
+  });
+});

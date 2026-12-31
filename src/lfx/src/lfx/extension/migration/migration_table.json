@@ -5340,6 +5340,31 @@
       "bare_class_name": "AtomicMailSendEmailComponent",
       "target": "ext:atomicmail:AtomicMailSendEmailComponent@official",
       "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "StonebridgeYouTubeChannelComponent",
+      "target": "ext:stonebridge:StonebridgeYouTubeChannelComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "StonebridgeYouTubeCommentsComponent",
+      "target": "ext:stonebridge:StonebridgeYouTubeCommentsComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "StonebridgeYouTubeSearchComponent",
+      "target": "ext:stonebridge:StonebridgeYouTubeSearchComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "StonebridgeYouTubeTranscriptComponent",
+      "target": "ext:stonebridge:StonebridgeYouTubeTranscriptComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "StonebridgeYouTubeVideoDetailsComponent",
+      "target": "ext:stonebridge:StonebridgeYouTubeVideoDetailsComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [
