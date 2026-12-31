@@ -79,14 +79,18 @@ def _restore_or_none(wire: dict[str, Any] | None, vertex_id: str, field: str, un
 def _restore_vertices(graph: Graph, checkpoint: GraphCheckpoint) -> set[str]:
     """Restore per-vertex state, returning the ids whose built state could not be fully restored."""
     from lfx.graph.vertex.base import VertexStates
+    from lfx.run.hitl import request_id_targets_vertex
 
+    deferred = (checkpoint.pause_context or {}).get("deferred_request_ids", [])
     unrestorable: set[str] = set()
     for vertex_id, vertex_data in checkpoint.vertex_results.items():
         try:
             vertex = graph.get_vertex(vertex_id)
         except ValueError:
             continue
-        vertex.built = vertex_data.built
+        vertex.built = vertex_data.built and not any(
+            request_id_targets_vertex(request_id, vertex_id, checkpoint.run_id) for request_id in deferred
+        )
         # Restore ACTIVE/INACTIVE so a branch a ConditionalRouter stopped stays stopped on resume.
         if vertex_data.state in VertexStates.__members__:
             vertex.state = VertexStates[vertex_data.state]
