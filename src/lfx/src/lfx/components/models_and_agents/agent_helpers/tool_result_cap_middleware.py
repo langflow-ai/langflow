@@ -20,7 +20,7 @@ from lfx.log.logger import logger
 
 
 class ToolResultCapMiddleware(AgentMiddleware):
-    """Cut every tool result to `max_tokens`. Results that are not a ToolMessage pass unchanged."""
+    """Cut every tool result to `max_tokens`. Handle direct messages and command updates."""
 
     def __init__(self, max_tokens: int = TOOL_RESULT_CAP_TOKENS) -> None:
         super().__init__()
@@ -33,6 +33,10 @@ class ToolResultCapMiddleware(AgentMiddleware):
         return self._cap(await handler(request))
 
     def _cap(self, result: Any) -> Any:
+        # One LangGraph tool call can return several state updates and a
+        # terminating ToolMessage, either directly or inside a Command.
+        if isinstance(result, list) and result and all(isinstance(item, (Command, ToolMessage)) for item in result):
+            return [self._cap(item) for item in result]
         if isinstance(result, Command) and isinstance(result.update, dict):
             # A tool can return a Command whose update carries its ToolMessage.
             messages = result.update.get("messages")

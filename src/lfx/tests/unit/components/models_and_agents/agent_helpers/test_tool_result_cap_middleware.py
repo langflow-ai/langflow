@@ -85,3 +85,27 @@ def test_should_cap_a_tool_message_inside_a_command():
     assert estimate_tokens(inner.content) <= 1_030
     assert capped.update["other"] == 1
     assert message.content == BIG  # the tool's own result is not changed
+
+
+async def test_cap_tool_result_in_a_list_of_commands():
+    message = ToolMessage(content=BIG, tool_call_id="call_1")
+
+    @tool
+    def command_log() -> list[Command]:
+        """Return a state update and a large result together."""
+        return [Command(update={}), Command(update={"messages": [message]})]
+
+    model = ToolCapableFakeChat(
+        responses=[
+            AIMessage(content="", tool_calls=[{"id": "call_1", "name": "command_log", "args": {}}]),
+            AIMessage(content="done"),
+        ]
+    )
+    agent = create_agent(model=model, tools=[command_log], middleware=[ToolResultCapMiddleware(max_tokens=1_000)])
+
+    state = await agent.ainvoke({"messages": [("user", "go")]})
+
+    (result,) = [m for m in state["messages"] if isinstance(m, ToolMessage)]
+    assert result.tool_call_id == "call_1"
+    assert result.content == cap_text(BIG, 1_000)
+    assert message.content == BIG
