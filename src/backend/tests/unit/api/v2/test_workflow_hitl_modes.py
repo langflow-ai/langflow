@@ -334,6 +334,8 @@ async def test_persisted_human_input_card_keeps_session_source(monkeypatch):
 
     message = store.await_args.args[0]
     assert message.session_metadata == {"source": "api"}
+    assert message.text == ""
+    assert message.data["text"] == ""
 
 
 def test_pending_created_at_carries_a_utc_offset_for_a_naive_timestamp():

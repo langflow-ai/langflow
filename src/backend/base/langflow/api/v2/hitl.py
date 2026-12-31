@@ -165,7 +165,7 @@ async def persist_human_input_card(
     )
     block = ContentBlock(title="Human input required", contents=[content])
     message = Message(
-        text="",
+        data={"text": ""},
         sender="Machine",
         sender_name="AI",
         session_id=session_id,
