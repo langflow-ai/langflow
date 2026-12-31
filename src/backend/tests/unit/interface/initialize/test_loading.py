@@ -1,11 +1,20 @@
+import json
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
+import httpx
 import pytest
+import respx
+from lfx.components.data_source.api_request import APIRequestComponent
+from lfx.custom.eval import eval_custom_component_code
+from lfx.graph import Graph
 from lfx.interface.initialize.loading import (
     update_params_with_load_from_db_fields,
     update_table_params_with_load_from_db_fields,
 )
+from lfx.schema.data import Data
+from lfx.schema.dataframe import DataFrame
 
 
 @pytest.mark.asyncio
@@ -466,6 +475,54 @@ async def test_update_table_params_empty_table():
     # Should return empty table and remove metadata
     assert result["table_data"] == []
     assert "table_data_load_from_db_columns" not in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("value", [Data(data={"username": "ADMIN_USER"}), DataFrame([{"username": "ADMIN_USER"}])])
+async def test_update_table_params_keeps_a_connected_value(value):
+    """A component connected to a table field sends its output, which has no cells to resolve."""
+    params = {"table_data": value, "table_data_load_from_db_columns": ["username"]}
+
+    result = await update_table_params_with_load_from_db_fields(MagicMock(), params, "table_data")
+
+    assert result["table_data"] is value
+    assert "table_data_load_from_db_columns" not in result
+
+
+MAKE_DATA_CODE = """
+from lfx.custom import Component
+from lfx.io import Output
+from lfx.schema.data import Data
+
+
+class MakeData(Component):
+    outputs = [Output(name="data", display_name="Data", method="build_data")]
+
+    def build_data(self) -> Data:
+        return Data(data={"name": "acme"})
+"""
+
+
+@pytest.mark.asyncio
+@respx.mock
+async def test_saved_flow_sends_data_connected_to_the_api_request_body():
+    """The cells of the body table can hold global variables, and the table also accepts a connection."""
+    source = eval_custom_component_code(MAKE_DATA_CODE)(_id="source", _code=MAKE_DATA_CODE)
+    request = APIRequestComponent(_id="request")
+    request.set(url_input="https://example.com/api", method="POST", body=source.build_data)
+    route = respx.post("https://example.com/api").mock(return_value=httpx.Response(200, json={}))
+    flow = Graph(source, request).dump(name="flow")["data"]
+    graph = Graph.from_payload(flow, flow_id=str(uuid4()), user_id=str(uuid4()))
+
+    with (
+        patch("lfx.interface.initialize.loading.session_scope") as session_scope,
+        patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "false"}),
+    ):
+        session_scope.return_value.__aenter__.return_value = MagicMock()
+        async for _ in graph.async_start():
+            pass
+
+    assert json.loads(route.calls.last.request.content) == {"name": "acme"}
 
 
 @pytest.mark.asyncio

@@ -340,7 +340,8 @@ async def update_table_params_with_load_from_db_fields(
     metadata_key = f"{table_field_name}_load_from_db_columns"
     load_from_db_columns = params.pop(metadata_key, [])
 
-    if not table_data or not load_from_db_columns:
+    # Only typed rows have cells to resolve. A connected component sends its own value, such as Data.
+    if not isinstance(table_data, list) or not table_data or not load_from_db_columns:
         return params
 
     # Extract context once for use throughout the function
