@@ -10310,6 +10310,7 @@ dev = [
     { name = "asgi-lifespan" },
     { name = "blockbuster" },
     { name = "coverage" },
+    { name = "google-api-python-client" },
     { name = "hypothesis" },
     { name = "langchain-anthropic" },
     { name = "langchain-community" },
@@ -10415,6 +10416,7 @@ dev = [
     { name = "asgi-lifespan", specifier = ">=2.1.0" },
     { name = "blockbuster", specifier = ">=1.5.25" },
     { name = "coverage", specifier = ">=7.9.2" },
+    { name = "google-api-python-client", specifier = "~=2.161" },
     { name = "hypothesis", specifier = ">=6.136.3" },
     { name = "langchain-anthropic", specifier = "~=1.4.6" },
     { name = "langchain-community", specifier = ">=0.4.1,<1.0.0" },
@@ -11465,7 +11467,7 @@ requires-dist = [
 
 [[package]]
 name = "lfx-ibm"
-version = "0.6.0"
+version = "0.6.1"
 source = { editable = "src/bundles/ibm" }
 dependencies = [
     { name = "httpx" },

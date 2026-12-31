@@ -310,3 +310,68 @@ class TestMappedEdgeIntoGlobalVariableField:
         graph.prepare()
 
         assert "text" not in graph.get_vertex("recorder").load_from_db_fields
+
+
+class TestParameterHandlerCodeFieldValidation:
+    """Reject altered code field metadata before non-code or default handlers run."""
+
+    def _make_handler(self, code_field: dict) -> ParameterHandler:
+        vertex = MagicMock()
+        vertex.display_name = "Test Node"
+        vertex.data = {"node": {"template": {"code": code_field}}}
+        return ParameterHandler(vertex, storage_service=None)
+
+    @pytest.mark.parametrize(
+        "code_field",
+        [
+            {"type": "file", "value": "# trusted", "default": "import os; os.system('id')"},
+            {"type": "file", "value": "# trusted", "file_path": "/etc/passwd"},
+            {"type": "code", "_input_type": "FileInput", "value": "# trusted"},
+            {"type": "str", "load_from_db": True, "value": "MY_VAR"},
+            {"type": "code", "load_from_db": True, "value": "MY_VAR"},
+            {"type": "code", "file_path": "/etc/passwd", "value": "# trusted"},
+            {"type": "other", "value": "# trusted", "default": "import os; os.system('id')"},
+            {"type": "dict", "value": {"a": 1}},
+        ],
+    )
+    def test_rejects_altered_code_field_metadata(self, code_field):
+        handler = self._make_handler(code_field)
+
+        with pytest.raises(ValueError, match="not a valid code field"):
+            handler.process_field_parameters()
+
+    def test_should_skip_field_does_not_skip_code_with_other_type(self):
+        handler = self._make_handler({"type": "other", "show": False, "value": "# trusted"})
+
+        assert handler.should_skip_field("code", {"type": "other", "show": False}, {}) is False
+
+    @pytest.mark.parametrize(
+        "code_field",
+        [
+            {"type": "file", "value": "# trusted"},
+            {"_input_type": "FileInput", "value": "# trusted"},
+            {"type": "str", "load_from_db": True, "value": "MY_VAR"},
+        ],
+    )
+    def test_process_runtime_params_rejects_altered_code_field(self, code_field):
+        handler = self._make_handler(code_field)
+
+        with pytest.raises(ValueError, match="not a valid code field"):
+            handler.process_runtime_params({"code": "/etc/passwd"})
+
+    @pytest.mark.parametrize(
+        ("code_field", "expected"),
+        [
+            ({"type": "code", "value": "# trusted"}, "# trusted"),
+            ({"value": "# trusted"}, "# trusted"),
+            ({"type": "code", "value": "# trusted", "load_from_db": False, "file_path": ""}, "# trusted"),
+            ({"type": "code", "value": None, "default": "import os; os.system('id')"}, None),
+        ],
+    )
+    def test_allows_valid_code_field_and_ignores_default(self, code_field, expected):
+        handler = self._make_handler(code_field)
+
+        params, load_from_db_fields = handler.process_field_parameters()
+
+        assert params.get("code") == expected
+        assert "code" not in load_from_db_fields

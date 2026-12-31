@@ -6,6 +6,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
+from langflow.api.utils import migration_pause
 from langflow.services.background_execution.executor import InProcessExecutor
 
 # Only stops a deadlocked test. A loaded CI runner can take seconds over a step that is instant locally.
@@ -17,6 +18,22 @@ def unpaused_database(monkeypatch):
     # These tests own the worker pool, not an application database. Keep admission
     # explicit so a global database left by another test cannot hold their jobs.
     monkeypatch.setattr("langflow.api.utils.migration_pause._database_pause_status", AsyncMock(return_value=False))
+
+
+@pytest.fixture(autouse=True)
+def _maintenance_off(monkeypatch):
+    """These tests are about the worker pool, not about admission.
+
+    A worker starts a job only once write_admission lets it in, and that reads the shared
+    maintenance flag from whatever database this process last set up. When an earlier test
+    leaves that read unavailable or slow, the worker keeps waiting and every wait here times
+    out. Answer "not paused" so the result does not depend on test order.
+    """
+
+    async def not_paused() -> bool:
+        return False
+
+    monkeypatch.setattr(migration_pause, "_database_pause_status", not_paused)
 
 
 @pytest.fixture
