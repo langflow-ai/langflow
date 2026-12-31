@@ -356,42 +356,47 @@ async def test_an_upload_keeps_its_file_when_a_hook_fails_the_request(
     assert "kept" in [item["name"] for item in listed.json()]
 
 
-async def test_an_upload_that_loses_its_name_gets_409_and_leaves_the_winners_file(files_client, files_created_api_key):
-    """Before: both picked the name before either row existed, and the loser's cleanup deleted the file.
+async def test_an_upload_that_loses_its_name_gets_409_and_leaves_the_winners_file(
+    files_client, files_created_api_key, monkeypatch
+):
+    """An upload that loses the race for a name must not touch the winner's stored file.
 
-    That left the winner's row pointing at nothing: a retry after a 504 on local disk lost the upload.
+    The competing row is committed by another session after this upload chose its name and
+    before it claims the name, which is the window in which both uploads pick the same name.
     """
     from langflow.services.database.models.file.model import File as UserFile
-    from langflow.services.deps import get_session_service, get_settings_service
-    from langflow.services.storage.local import LocalStorageService
-    from lfx.services.manager import get_service_manager
-    from lfx.services.schema import ServiceType
+    from langflow.services.deps import get_storage_service
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
     user_id = files_created_api_key.user_id
+    original_commit = AsyncSession.commit
+    fired = False
 
-    class OtherUploadFinishesFirst(LocalStorageService):
-        async def save_upload_stream(self, flow_id, file_name, chunks):
-            written = await super().save_upload_stream(flow_id, file_name, chunks)
-            async with session_scope() as session:
-                session.add(UserFile(user_id=user_id, name="race", path=f"{flow_id}/{file_name}", size=written))
-            return written
+    async def commit_after_other_upload_claims_the_name(self, *args, **kwargs):
+        nonlocal fired
+        if not fired and any(isinstance(obj, UserFile) and obj.name == "race" for obj in self.new):
+            fired = True
+            storage = get_storage_service()
+            await storage.save_file(flow_id=f"user-{user_id}", file_name="race.txt", data=b"winner bytes")
+            async with session_scope() as other:
+                other.add(
+                    UserFile(user_id=user_id, name="race", path=f"user-{user_id}/race.txt", size=len(b"winner bytes"))
+                )
+        return await original_commit(self, *args, **kwargs)
 
-    storage = OtherUploadFinishesFirst(get_session_service(), get_settings_service())
-    services = get_service_manager().services
-    usual = services[ServiceType.STORAGE_SERVICE]
-    services[ServiceType.STORAGE_SERVICE] = storage
-    try:
-        response = await files_client.post(
-            "api/v2/files",
-            files={"file": ("race.txt", b"same bytes")},
-            headers={"x-api-key": files_created_api_key.api_key},
-        )
-    finally:
-        services[ServiceType.STORAGE_SERVICE] = usual
+    monkeypatch.setattr(AsyncSession, "commit", commit_after_other_upload_claims_the_name)
+    response = await files_client.post(
+        "api/v2/files",
+        files={"file": ("race.txt", b"loser bytes")},
+        headers={"x-api-key": files_created_api_key.api_key},
+    )
+    monkeypatch.undo()
 
+    assert fired
     assert response.status_code == 409, response.text
     assert "Another upload named race.txt finished first" in response.json()["detail"]
-    assert await storage.get_file(flow_id=f"user-{user_id}", file_name="race.txt") == b"same bytes"
+    storage = get_storage_service()
+    assert await storage.get_file(flow_id=f"user-{user_id}", file_name="race.txt") == b"winner bytes"
 
 
 async def test_should_not_persist_in_my_files_when_upload_is_ephemeral(files_client, files_created_api_key):
@@ -2164,3 +2169,34 @@ async def test_a_storage_failure_on_upload_names_no_address():
 
     assert raised.value.status_code == 500
     assert "amazonaws" not in str(raised.value.detail)
+
+
+async def test_concurrent_same_name_uploads_keep_the_accepted_content(files_client, files_created_api_key):
+    headers = {"x-api-key": files_created_api_key.api_key}
+    bad = []
+    for i in range(30):
+        stem = f"race-concurrent-{i}"
+        name = f"{stem}.txt"
+        a = f"AAAA content from upload A round {i}".encode()
+        b = f"BBBB content from upload B round {i}".encode()
+        ra, rb = await asyncio.gather(
+            files_client.post("api/v2/files", files={"file": (name, a)}, headers=headers),
+            files_client.post("api/v2/files", files={"file": (name, b)}, headers=headers),
+        )
+        listed = (await files_client.get("api/v2/files", headers=headers)).json()
+        rows = [f for f in listed if f["name"].startswith(stem)]
+        stored = {}
+        for row in rows:
+            dl = await files_client.get(f"api/v2/files/{row['id']}", headers=headers)
+            stored[row["name"]] = dl.content
+        codes = sorted([ra.status_code, rb.status_code])
+        if codes == [201, 409]:
+            winner = a if ra.status_code == 201 else b
+            ok = stored.get(stem) == winner
+        elif codes == [201, 201]:
+            ok = sorted(stored.values()) == sorted([a, b])
+        else:
+            ok = False
+        if not ok:
+            bad.append((i, ra.status_code, rb.status_code, stored))
+    assert not bad, bad
