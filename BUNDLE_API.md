@@ -228,7 +228,8 @@ the deserialize half is covered by
   Component message storage now incorporates server-controlled
   graph session metadata to distinguish API-created and
   Playground-created sessions. Runtime metadata takes precedence
-  over component-provided values for matching keys. No public
+  over component-provided values for matching keys. Older saved components
+  inherit runtime session metadata when invoking the shared child-run helper. No public
   signature changes; `BUNDLE_API_VERSION` remains `1`.
 
 - **Rejected token on a credential lease (2026-12-07).**

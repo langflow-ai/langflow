@@ -312,7 +312,9 @@ async def run_flow(
         graph.user_id = user_id
     if execution_principal is not None:
         graph.execution_principal = execution_principal
-    graph.session_metadata = dict(session_metadata) if session_metadata is not None else None
+    from lfx.memory.flow_context import get_current_session_metadata
+
+    graph.session_metadata = dict(session_metadata) if session_metadata is not None else get_current_session_metadata()
 
     if inputs is None:
         inputs = []

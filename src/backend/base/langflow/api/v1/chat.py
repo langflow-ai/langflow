@@ -62,6 +62,7 @@ from langflow.api.v1.schemas import (
     VerticesOrderResponse,
 )
 from langflow.exceptions.component import ComponentBuildError
+from langflow.services.auth.context import current_auth_is_api_key
 from langflow.services.auth.utils import get_current_user_optional
 from langflow.services.authorization import FlowAction, ensure_flow_permission
 from langflow.services.authorization.fetch import deny_to_404_unless_readable
@@ -373,6 +374,7 @@ async def build_flow(
         flow_name=flow_name,
         event_delivery=event_delivery,
         execution_family=FAMILY_INTERACTIVE_CHAT,
+        session_source="api" if current_auth_is_api_key() else "playground",
     )
 
 
@@ -1115,7 +1117,7 @@ async def build_flow_and_stream(flow_id, inputs, background_tasks, current_user,
         queue_service=queue_service,
         event_delivery=EventDeliveryType.STREAMING,
         execution_family=execution_family,
-        session_source="api",
+        session_source="api" if current_auth_is_api_key() else "playground",
     )
     job_id = build_response["job_id"]
     return await get_flow_events_response(

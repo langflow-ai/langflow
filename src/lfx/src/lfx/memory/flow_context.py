@@ -120,6 +120,26 @@ def reset_current_message_execution_principal(token: contextvars.Token[Execution
     _current_execution_principal.reset(token)
 
 
+# Runtime session metadata is inherited by older embedded component code when
+# it invokes the shared run_flow helper without the newer keyword argument.
+_current_session_metadata: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "lfx_current_session_metadata", default=None
+)
+
+
+def get_current_session_metadata() -> dict | None:
+    metadata = _current_session_metadata.get()
+    return dict(metadata) if metadata is not None else None
+
+
+def set_current_session_metadata(metadata: dict | None) -> contextvars.Token[dict | None]:
+    return _current_session_metadata.set(dict(metadata) if isinstance(metadata, dict) else None)
+
+
+def reset_current_session_metadata(token: contextvars.Token[dict | None]) -> None:
+    _current_session_metadata.reset(token)
+
+
 # Ambient "may this run persist chat memory?" flag. Bound per component execution
 # (next to the flow-id scope) from ``graph.persist_messages`` so ``astore_message``
 # can skip the DB write for anonymous serving requests, which must run ephemerally.

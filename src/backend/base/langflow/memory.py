@@ -521,7 +521,7 @@ async def astore_message(
     # memory. The flag is bound per component execution in get_instance_results
     # from graph.persist_messages, so this is a no-op for every normal run (the
     # default is True) and returns the message unpersisted for an anonymous one.
-    from lfx.memory.flow_context import has_current_flow_scope, should_persist_messages
+    from lfx.memory.flow_context import get_current_session_metadata, has_current_flow_scope, should_persist_messages
 
     if not should_persist_messages():
         return [message]
@@ -532,6 +532,11 @@ async def astore_message(
         )
         raise ValueError(msg)
     flow_id, user_id = _write_message_scope(flow_id, user_id)
+    # Legacy saved Message History / Store Message nodes bypass Component._store_message.
+    # Apply the executing graph's metadata at the common storage seam as well.
+    runtime_metadata = get_current_session_metadata()
+    if runtime_metadata is not None:
+        message.session_metadata = {**(message.session_metadata or {}), **runtime_metadata}
     if hasattr(message, "id") and message.id:
         # An existing ID may come from a nested flow's Chat Output. Its parent
         # must get a fresh row, while the child row remains untouched.

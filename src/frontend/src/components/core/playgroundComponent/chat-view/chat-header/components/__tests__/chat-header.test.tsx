@@ -1,12 +1,5 @@
 import { fireEvent, render, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
 import { ChatHeader } from "../chat-header";
-
-jest.mock("@/components/ui/animated-close", () => ({
-  AnimatedConditional: ({ children }: { children: ReactNode }) => (
-    <>{children}</>
-  ),
-}));
 
 jest.mock("../chat-sessions-dropdown", () => ({
   ChatSessionsDropdown: ({
@@ -80,7 +73,7 @@ describe("ChatHeader", () => {
       />,
     );
 
-    const dropdown = screen.getByTestId("fullscreen-session-dropdown");
+    const dropdown = screen.getByRole("button", { name: "sessions" });
     expect(dropdown).toHaveAttribute("data-show-api-sessions", "false");
 
     fireEvent.click(dropdown);

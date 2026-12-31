@@ -66,7 +66,12 @@ class LangflowWorkflowHost(WorkflowHostBase):
         token = await oauth2_login(request)
         query_param = await api_key_query(request)
         header_param = await api_key_header(request)
-        return await get_current_user_for_workflow(request, token, query_param, header_param)
+        caller = await get_current_user_for_workflow(request, token, query_param, header_param)
+
+        from langflow.api.v2.workflow_execution import set_workflow_playground_request
+
+        set_workflow_playground_request(request)
+        return caller
 
     async def get_flow(self, flow_id: str, caller: Any) -> ResolvedFlow:
         """Share-aware fetch + langflow error mapping; carries the ``FlowRead``.

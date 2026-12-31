@@ -44,10 +44,12 @@ from lfx.memory.flow_context import (
     reset_current_flow_id,
     reset_current_message_executor_id,
     reset_current_message_owner_id,
+    reset_current_session_metadata,
     reset_messages_persist,
     set_current_flow_id,
     set_current_message_executor_id,
     set_current_message_owner_id,
+    set_current_session_metadata,
     set_messages_persist,
     should_persist_messages,
 )
@@ -504,20 +506,24 @@ async def test_deactivated_message_store_fills_missing_owner_from_graph(client, 
     session_id = "shared-deactivated-store"
     message = Message(text="alice deactivated text", sender="User", sender_name="User", session_id=session_id)
     component = StoreMessageComponent()
+    message.session_metadata = {"source": "playground", "custom": "kept"}
 
     flow_token = set_current_flow_id(flow_id)
     owner_token = set_current_message_owner_id(owner_id)
     executor_token = set_current_message_executor_id(executor_id)
+    metadata_token = set_current_session_metadata({"source": "api"})
     try:
         await component.build(message)
         assert [stored.text for stored in component.status] == ["alice deactivated text"]
     finally:
+        reset_current_session_metadata(metadata_token)
         reset_current_flow_id(flow_token)
         reset_current_message_owner_id(owner_token)
         reset_current_message_executor_id(executor_token)
 
     stored = await aget_messages(session_id=session_id, flow_id=flow_id, user_id=owner_id)
     assert [row.text for row in stored] == ["alice deactivated text"]
+    assert stored[0].session_metadata == {"source": "api", "custom": "kept"}
 
 
 @pytest.mark.parametrize("frozen", [False, True])

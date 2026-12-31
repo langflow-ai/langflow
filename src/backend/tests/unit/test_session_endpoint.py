@@ -9,15 +9,15 @@ from langflow.services.deps import session_scope
 
 
 @pytest.fixture
-async def messages_with_flow_ids(session, logged_in_user):  # noqa: ARG001
+async def messages_with_flow_ids(session, active_user):  # noqa: ARG001
     """Create messages with different session_ids and flow_ids for testing sessions endpoint."""
     async with session_scope() as _session:
         flow_id_1 = uuid4()
         flow_id_2 = uuid4()
         _session.add_all(
             [
-                Flow(id=flow_id_1, name="Session endpoint flow 1", user_id=logged_in_user.id, data={}),
-                Flow(id=flow_id_2, name="Session endpoint flow 2", user_id=logged_in_user.id, data={}),
+                Flow(id=flow_id_1, name="Session endpoint flow 1", user_id=active_user.id, data={}),
+                Flow(id=flow_id_2, name="Session endpoint flow 2", user_id=active_user.id, data={}),
             ]
         )
         await _session.flush()
@@ -91,7 +91,7 @@ async def messages_with_flow_ids(session, logged_in_user):  # noqa: ARG001
             "flow_id_2": flow_id_2,
             "expected_sessions_flow_1": {"session_A", "session_B", "session_F", "session_G"},
             "expected_sessions_flow_2": {"session_C", "session_D"},
-            "expected_all_sessions": {"session_A", "session_B", "session_C", "session_D", "session_E"},
+            "expected_all_sessions": {"session_A", "session_B", "session_C", "session_D", "session_F", "session_G"},
         }
 
 

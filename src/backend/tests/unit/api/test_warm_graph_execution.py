@@ -476,7 +476,7 @@ async def test_v2_sync_run_requests_a_non_streaming_warm_copy(monkeypatch: pytes
     )
 
     assert result is expected
-    assert graph.session_metadata == {"source": "playground"}
+    assert graph.session_metadata == {"source": "api"}
     principal = captured.pop("execution_principal")
     assert principal.family == "workflow_v2"
     assert principal.kind == "actor"

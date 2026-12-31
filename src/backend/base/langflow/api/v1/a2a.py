@@ -498,6 +498,7 @@ async def _resume_flow(
     # Shared HITL resume seam (restore + inject decision + un-build the paused vertex), so this path
     # can't drift from the CLI resume loop; see lfx.run.hitl.resume_graph_with_decision.
     graph = resume_graph_with_decision(checkpoint, store, pending.get("request_id"), decision)
+    graph.session_metadata = {"source": "api"}
     # A checkpoint carries a user_id but never an execution principal, so the restored
     # graph is ``unknown()``. Recompute from the principal THIS resume was admitted
     # under (``_prepare_a2a_resume_checkpoint`` re-ran the public/owner admission

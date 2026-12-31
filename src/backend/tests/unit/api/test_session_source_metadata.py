@@ -7,21 +7,26 @@ import pytest
 
 
 @pytest.mark.parametrize(
-    ("protocol", "api_key", "expected"),
+    ("protocol", "api_key", "editor", "expected"),
     [
-        ("v2", True, "api"),
-        ("v2.background", True, "api"),
-        ("v2", False, "playground"),
-        ("v2.background", False, "playground"),
-        ("v2.public", True, "playground"),
+        ("v2", True, False, "api"),
+        ("v2.background", True, True, "api"),
+        ("v2", False, False, "api"),
+        ("v2", False, True, "playground"),
+        ("v2.background", False, True, "playground"),
+        ("v2.public", True, False, "playground"),
     ],
 )
-def test_v2_session_source_comes_from_server_execution_context(protocol, api_key, expected):
+def test_v2_session_source_comes_from_server_execution_context(protocol, api_key, editor, expected):
     """Request metadata cannot change the source selected by the server path."""
-    from langflow.api.v2.workflow_execution import _session_source_for_protocol
+    from langflow.api.v2.workflow_execution import _playground_request, _session_source_for_protocol
 
-    with patch("langflow.api.v2.workflow_execution.current_auth_is_api_key", return_value=api_key):
-        assert _session_source_for_protocol(protocol) == expected
+    token = _playground_request.set(editor)
+    try:
+        with patch("langflow.api.v2.workflow_execution.current_auth_is_api_key", return_value=api_key):
+            assert _session_source_for_protocol(protocol) == expected
+    finally:
+        _playground_request.reset(token)
 
 
 def test_monitor_message_edits_cannot_change_server_session_source():

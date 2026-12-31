@@ -22,6 +22,7 @@ import contextlib
 import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator
+from contextvars import ContextVar
 from copy import deepcopy
 from typing import Final
 from uuid import UUID, uuid4
@@ -56,6 +57,7 @@ from lfx.workflow.converters import (
 
 from langflow.api.utils.execution_errors import caller_owns_flow, error_for_client
 from langflow.api.utils.execution_principal import (
+    FAMILY_A2A,
     FAMILY_WORKFLOW_V2,
     execution_principal_for,
     stamp_execution_principal,
@@ -109,11 +111,20 @@ _EVENT_QUEUE_MAX_SIZE = 256
 _BACKGROUND_BURST_BYTES = 4 * 1024 * 1024
 
 
+# Request-local UI intent. This is a display preference, not an authentication or authorization claim.
+_playground_request = ContextVar("workflow_playground_request", default=False)
+
+
+def set_workflow_playground_request(request: Request) -> None:
+    """Capture the editor's explicit UI intent after authentication."""
+    _playground_request.set(request.headers.get("X-Langflow-Playground") == "true" and not current_auth_is_api_key())
+
+
 def _session_source_for_protocol(protocol: str) -> str:
-    """Resolve session origin from server execution context, never request metadata."""
+    """Default direct requests to API; public and explicitly marked editor requests are Playground."""
     if protocol == "v2.public":
         return "playground"
-    return "api" if current_auth_is_api_key() else "playground"
+    return "playground" if _playground_request.get() and not current_auth_is_api_key() else "api"
 
 
 class _CeilingFromSettings:
@@ -299,6 +310,7 @@ async def _stream_event_frames(
     # input, so it is required rather than defaulted. ``protocol`` is telemetry;
     # ``execution_family`` decides whose connections the run may resolve.
     execution_family: str,
+    session_source: str | None = None,
     emit_output_capture: bool = False,
     expose_error_details: bool = False,
     execution_timeout: float | _CeilingFromSettings | None = _CEILING_FROM_SETTINGS,
@@ -430,7 +442,7 @@ async def _stream_event_frames(
                         tweaks=parsed.tweaks,
                         expose_error_details=expose_error_details,
                         execution_family=execution_family,
-                        session_source=_session_source_for_protocol(protocol),
+                        session_source=session_source or _session_source_for_protocol(protocol),
                         redact_build_params=(
                             provider_policy_flow is not None
                             and not caller_owns_flow(provider_policy_flow, current_user)
@@ -947,7 +959,9 @@ async def execute_sync_workflow(
                     authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
                 )
         stamp_execution_principal(graph, execution_principal)
-        graph.session_metadata = {"source": "api" if current_auth_is_api_key() else "playground"}
+        graph.session_metadata = {
+            "source": "api" if execution_family == FAMILY_A2A else _session_source_for_protocol("v2")
+        }
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
         # graph non-persisting (astore_message honors this per component). Defaults
         # True for every other run.
