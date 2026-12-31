@@ -3,6 +3,9 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import pytest
+from lfx.components.input_output import ChatInput, ChatOutput
+from lfx.graph import Graph
 from lfx.graph.schema import ResultData
 from lfx.graph.vertex.base import Vertex
 from lfx.schema.properties import Usage
@@ -131,6 +134,41 @@ class TestAccumulateUpstreamTokenUsage:
         assert result.input_tokens == 100
         assert result.output_tokens == 50
         assert result.total_tokens == 150
+
+    def test_scans_edges_once_for_upstream_cycle(self):
+        """Walking a cycle should count each vertex once without rescanning the graph."""
+        llm = _make_vertex_stub("LLM-1", token_usage=Usage(input_tokens=10, output_tokens=5, total_tokens=15))
+        loop = _make_vertex_stub("Loop-1")
+        output = _make_vertex_stub("ChatOutput-1", is_output=True)
+        edges = MagicMock(spec=list)
+        edges.__iter__.return_value = [
+            _make_edge("LLM-1", "Loop-1"),
+            _make_edge("Loop-1", "LLM-1"),
+            _make_edge("Loop-1", "ChatOutput-1"),
+        ]
+        _wire_graph(output, {"LLM-1": llm, "Loop-1": loop}, edges)
+
+        result = output._accumulate_upstream_token_usage()
+
+        assert result == Usage(input_tokens=10, output_tokens=5, total_tokens=15)
+        edges.__iter__.assert_called_once()
+
+    @pytest.mark.asyncio
+    async def test_chat_output_counts_completed_predecessor(self):
+        """Chat Output still needs usage after the scheduler clears the input dependency."""
+        chat_input = ChatInput(_id="chat_input", input_value="hello")
+        chat_input.set(should_store_message=False)
+        chat_output = ChatOutput(_id="chat_output")
+        chat_output.set(input_value=chat_input.message_response, should_store_message=False)
+        graph = Graph(chat_input, chat_output)
+        usage = Usage(input_tokens=10, output_tokens=5, total_tokens=15)
+
+        async for step in graph.async_start():
+            if hasattr(step, "vertex") and step.vertex.id == "chat_input":
+                step.vertex.result.token_usage = usage
+
+        message = graph.get_vertex("chat_output").built_object["message"]
+        assert message.properties.usage == usage
 
     def test_includes_own_token_usage(self):
         """Output vertex with its own _token_usage includes it in the total."""

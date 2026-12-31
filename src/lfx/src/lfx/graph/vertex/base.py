@@ -7,6 +7,7 @@ import inspect
 import os
 import traceback
 import types
+from collections import defaultdict
 from collections.abc import AsyncIterator, Callable, Generator, Iterator, Mapping
 from enum import Enum
 from typing import TYPE_CHECKING, Any
@@ -610,20 +611,25 @@ class Vertex:
 
     def _get_all_upstream_vertices(self) -> list[Vertex]:
         """Walk all upstream vertices using edges, deduplicating by ID."""
-        visited: set[str] = set()
-        result: list[Vertex] = []
-        stack = [edge.source_id for edge in self.graph.edges if edge.target_id == self.id]
+        # The run manager can remove completed predecessors from the graph's lists.
+        # Index the full edge list once so completed vertices still contribute usage.
+        incoming: dict[str, list[str]] = defaultdict(list)
+        for edge in self.graph.edges:
+            incoming[edge.target_id].append(edge.source_id)
+
+        # Keep first-visit order without a separate visited set.
+        upstream: dict[str, Vertex] = {}
+        stack = list(incoming.get(self.id, ()))
+        get_vertex = self.graph.get_vertex
 
         while stack:
             vid = stack.pop()
-            if vid in visited:
+            if vid in upstream:
                 continue
-            visited.add(vid)
-            vertex = self.graph.get_vertex(vid)
-            result.append(vertex)
-            stack.extend(edge.source_id for edge in self.graph.edges if edge.target_id == vid)
+            upstream[vid] = get_vertex(vid)
+            stack.extend(incoming.pop(vid, ()))
 
-        return result
+        return list(upstream.values())
 
     def _accumulate_upstream_token_usage(self) -> Usage | None:
         """Accumulate token usage from all upstream vertices.
