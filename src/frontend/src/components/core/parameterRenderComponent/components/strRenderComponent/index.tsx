@@ -26,7 +26,7 @@ export function StrRenderComponent({
 
   if (noOptions) {
     if (isMultiline) {
-      if (isWebhook) {
+      if (isWebhook && (name === "endpoint" || name === "curl")) {
         return <WebhookFieldComponent {...baseInputProps} nodeId={nodeId} />;
       }
 

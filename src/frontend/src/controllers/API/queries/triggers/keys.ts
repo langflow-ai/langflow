@@ -19,6 +19,8 @@ export const triggersKeys = {
     ] as const,
   one: (id: string) => [...triggersKeys.all, "one", id] as const,
   events: (id: string) => [...triggersKeys.all, "events", id] as const,
+  event: (id: string, eventId: string) =>
+    [...triggersKeys.all, "event", id, eventId] as const,
   ingress: (id: string) => [...triggersKeys.all, "ingress", id] as const,
   sessions: (flowId: string, sessionIds: readonly string[]) =>
     [...triggersKeys.all, "sessions", flowId, ...sessionIds] as const,
