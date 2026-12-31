@@ -75,7 +75,7 @@ def _normalize_message(message: AIMessage) -> AIMessage | None:
         tool_blocks = [
             (index, block)
             for index, block in enumerate(content)
-            if isinstance(block, dict) and block.get("type") == "tool_use"
+            if isinstance(block, dict) and block.get("type") in ("tool_use", "tool_call")
         ]
 
     normalized_calls = list(tool_calls)
