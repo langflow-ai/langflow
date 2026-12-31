@@ -264,6 +264,8 @@ MCP_SERVER_FIELD_TYPE = "mcp"
 
 # The public execution principal is shared by visitors and cannot own a workspace.
 FILE_SYSTEM_TOOL_TYPES = frozenset({"FileSystemTool", "FileSystemToolComponent", "File System"})
+# Keep pre-hardening FileSystemTool source blocked even when the index lookup changes or is unavailable.
+FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES = frozenset({"e6b6b744886b"})
 
 API_REQUEST_COMPONENT_TYPES: frozenset[str] = frozenset({"APIRequest", "APIRequestComponent", "API Request"})
 API_REQUEST_DESTINATION_FIELDS: frozenset[str] = frozenset({"url_input", "curl_input"})
@@ -587,14 +589,29 @@ def _get_invalid_components(
         if not isinstance(node_template, dict):
             blocked.append(f"malformed component ({node_id})")
             continue
-        node_code_field = node_template.get("code", {})
+        has_code_field = "code" in node_template
+        node_code_field = node_template.get("code") if has_code_field else None
+        display_name = node_info.get("display_name") or component_type or "unknown"
+        node_id = node_data.get("id") or node_id
+        label = f"{display_name} ({node_id})"
+
+        if has_code_field:
+            if not isinstance(node_code_field, dict):
+                blocked.append(label)
+                continue
+            if (
+                node_code_field.get("type") not in (None, "code")
+                or node_code_field.get("_input_type") == "FileInput"
+                or node_code_field.get("load_from_db")
+                or node_code_field.get("file_path")
+                or node_code_field.get("default")
+            ):
+                blocked.append(label)
+                continue
+
         node_code = node_code_field.get("value") if isinstance(node_code_field, dict) else None
 
         if node_code:
-            display_name = node_info.get("display_name") or component_type or "unknown"
-            node_id = node_data.get("id") or node_id
-            label = f"{display_name} ({node_id})"
-
             if not isinstance(node_code, str):
                 blocked.append(label)
                 continue
@@ -811,6 +828,9 @@ def get_trusted_code_and_hashes_for_validation(code: str) -> tuple[str | None, d
         return (code_by_hash.get(code_hash) if code_by_hash else None, component_cache.type_to_current_hash)
 
 
+_CODE_FIELD_METADATA_KEYS = ("default", "file_path", "load_from_db")
+
+
 def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | None = None) -> list[str]:
     """Replace code-bearing nodes with the matching server-trusted source.
 
@@ -836,6 +856,10 @@ def _substitute_trusted_code_by_hash(nodes: list[dict], cache: ComponentCache | 
 
         template = node_info.get("template")
         code_field = template.get("code") if isinstance(template, dict) else None
+        if isinstance(code_field, dict):
+            for key in _CODE_FIELD_METADATA_KEYS:
+                if code_field.get(key):
+                    code_field.pop(key, None)
         code = code_field.get("value") if isinstance(code_field, dict) else None
         if isinstance(code, str) and code:
             trusted = get_trusted_code_for_validation(code, cache)
@@ -1700,11 +1724,11 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
                 collect(nested)
 
     collect(result["nodes"])
-    executable_code = {}
+    executable_code_fields: dict[str, dict[str, Any]] = {}
     for node in executable["nodes"]:
         code = node.get("data", {}).get("node", {}).get("template", {}).get("code")
         if isinstance(code, dict) and isinstance(node.get("id"), str):
-            executable_code[node["id"]] = code.get("value")
+            executable_code_fields[node["id"]] = code
 
     def resolved_code(node_id: str, field_name: str) -> Any | None:
         seen = set()
@@ -1720,7 +1744,8 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
             if isinstance(proxy, dict) and isinstance(proxy.get("id"), str) and isinstance(proxy.get("field"), str):
                 node_id, field_name = proxy["id"], proxy["field"]
             else:
-                return executable_code.get(node_id) if field_name == "code" else None
+                exec_code = executable_code_fields.get(node_id)
+                return exec_code.get("value") if exec_code is not None and field_name == "code" else None
         return None
 
     for node_id, node in nodes_by_id.items():
@@ -1728,8 +1753,12 @@ def _restore_grouped_validated_flow(grouped: dict, executable: dict) -> dict:
         if not isinstance(template, dict):
             continue
         code = template.get("code")
-        if isinstance(code, dict) and node_id in executable_code:
-            code["value"] = executable_code[node_id]
+        if isinstance(code, dict) and node_id in executable_code_fields:
+            exec_code = executable_code_fields[node_id]
+            code["value"] = exec_code.get("value")
+            for key in _CODE_FIELD_METADATA_KEYS:
+                if key not in exec_code:
+                    code.pop(key, None)
         for field in template.values():
             if not isinstance(field, dict) or not isinstance(field.get("proxy"), dict):
                 continue
@@ -2233,7 +2262,10 @@ def validate_public_flow_no_code_execution(
     if _collect_blocked_components(
         nodes,
         blocked_types=FILE_SYSTEM_TOOL_TYPES,
-        blocked_hashes=_blocked_code_hashes(FILE_SYSTEM_TOOL_TYPES, type_to_current_hash=type_to_current_hash),
+        blocked_hashes=(
+            _blocked_code_hashes(FILE_SYSTEM_TOOL_TYPES, type_to_current_hash=type_to_current_hash)
+            | FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES
+        ),
     ):
         message = "The File System tool requires an authenticated user."
         raise PublicFlowValidationError(message)
