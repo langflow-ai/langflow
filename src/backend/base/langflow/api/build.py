@@ -737,7 +737,7 @@ async def _generate_flow_events(
             flow_id_str = str(flow_id)
             # Create a fresh session for database operations
             async with session_scope() as fresh_session:
-                graph = await create_graph(fresh_session, flow_id_str, flow_name)
+                graph = await create_graph(fresh_session, flow_id_str, flow_name, build_run_id)
 
             # Apply request tweaks to the built graph. The sync path applies
             # tweaks before Graph construction; the streaming/background path
@@ -818,7 +818,9 @@ async def _generate_flow_events(
             ),
         )
 
-    async def create_graph(fresh_session, flow_id_str: str, flow_name: str | None) -> Graph:
+    async def create_graph(fresh_session, flow_id_str: str, flow_name: str | None, build_run_id: str) -> Graph:
+        # Graph construction starts the tracers. Pinning the build's run_id first keeps one ID for
+        # the trace, the vertex builds, and the run_id sent on vertices_sorted.
         if inputs is not None and getattr(inputs, "session", None) is not None:
             effective_session_id = inputs.session
         else:
@@ -834,7 +836,7 @@ async def _generate_flow_events(
                 chat_service=chat_service,
                 user_id=str(current_user.id),
                 session_id=effective_session_id,
-                run_id=str(job_id) if job_id is not None else run_id,
+                run_id=build_run_id,
                 execution_principal=execution_principal,
             )
         else:
@@ -854,7 +856,7 @@ async def _generate_flow_events(
                 user_id=str(current_user.id),
                 flow_name=flow_name,
                 session_id=effective_session_id,
-                run_id=str(job_id) if job_id is not None else run_id,
+                run_id=build_run_id,
                 execution_principal=execution_principal,
             )
 
@@ -1128,9 +1130,12 @@ async def _generate_flow_events(
             _build_job_svc = get_job_service()
             # Background path already created the job; re-creating it = UNIQUE violation.
             if await _build_job_svc.get_job_by_job_id(_build_run_id) is None:
+                # Pending Human Input and resume checks use the saved flow and job owner.
+                # Anonymous playground jobs stay under the visitor's virtual ID.
+                job_flow_id = source_flow_id if source_flow_id and execution_principal.kind == "actor" else flow_id
                 await _build_job_svc.create_job(
                     job_id=_build_run_id,
-                    flow_id=flow_id,
+                    flow_id=job_flow_id,
                     user_id=current_user.id,
                     job_type=JobType.WORKFLOW,
                     # Live from insert, then kept alive by execute_with_status, so an orphan
@@ -1148,7 +1153,9 @@ async def _generate_flow_events(
         )
         _build_job_svc = None
 
-    event_manager.on_vertices_sorted(data={"ids": ids, "to_run": vertices_to_run})
+    # run_id is the trace ID the native tracer records this run under, so the canvas can
+    # read the run's component records once it ends. The webhook stream already sends it.
+    event_manager.on_vertices_sorted(data={"ids": ids, "to_run": vertices_to_run, "run_id": graph.run_id})
 
     vertex_timedeltas: list[float] = []
     event_manager.on_build_start(data={})

@@ -77,6 +77,7 @@ interface CapabilityTag {
 
 /** Stable left-to-right ordering for the capability badges. */
 const TAG_ORDER: Array<CapabilityTag["id"]> = [
+  "voice-assistant",
   "embedding",
   "tool",
   "reasoning",
@@ -98,6 +99,14 @@ const buildCapabilityTags = (
     tags.embedding = {
       id: "embedding",
       label: t("modelProviders.tag.embedding", { defaultValue: "embedding" }),
+    };
+  }
+  if (metadata.voice_assistant === true) {
+    tags["voice-assistant"] = {
+      id: "voice-assistant",
+      label: t("modelProviders.tag.voiceAssistant", {
+        defaultValue: "voice assistant",
+      }),
     };
   }
   if (metadata.tool_calling === true) {
@@ -212,7 +221,7 @@ const ModelRow = ({
 };
 
 /**
- * Displays lists of language, embedding and decision models with toggle switches.
+ * Displays lists of language, embedding, decision and voice models with toggle switches.
  * Allows users to enable/disable individual models for a provider.
  */
 const ModelSelection = ({
@@ -233,6 +242,7 @@ const ModelSelection = ({
     llm: t("modelProviders.languageModels"),
     embeddings: t("modelProviders.embeddingModels"),
     decision: t("modelProviders.decisionModels"),
+    voice: t("modelProviders.voiceModels"),
   };
   const {
     data: enabledModelsData,

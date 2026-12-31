@@ -1137,7 +1137,26 @@ def test_require_model_still_reports_denied_provider_without_model_detail():
         snapshot.require_model("Anthropic", "claude-ok", model_type="llm")
 
     assert exc_info.value.model_name is None
-    assert str(exc_info.value) == "The requested model provider is not available"
+    assert str(exc_info.value) == (
+        "The requested model provider is not available: Anthropic is blocked by the current model provider policy. "
+        "Ask an administrator to enable it."
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider_id", "expected"),
+    [
+        (
+            "acme-models",
+            "The requested model provider is not available: acme-models is blocked by the current model provider "
+            "policy. Ask an administrator to enable it.",
+        ),
+        # Components send this when they can't tell which provider a selection uses.
+        ("unknown", "The requested model provider is not available"),
+    ],
+)
+def test_provider_error_names_a_provider_that_has_a_name(provider_id, expected):
+    assert str(ModelProviderPolicyError(provider_id, ModelProviderPolicyPurpose.USE)) == expected
 
 
 def test_base_service_resolves_blocked_model_keys_into_snapshot():
@@ -1247,7 +1266,15 @@ def test_runtime_denies_blocked_model_before_credential_resolution(monkeypatch):
     assert credential_lookup_called is False
 
 
-def test_embedding_runtime_denies_blocked_model_before_credential_resolution(monkeypatch):
+@pytest.mark.parametrize(
+    ("selection", "kwargs"),
+    [
+        ("embed-blocked", {}),
+        ("allowed", {"model": "embed-blocked"}),
+        ("allowed", {"extra_body": {"model": "embed-blocked"}}),
+    ],
+)
+def test_embedding_runtime_denies_blocked_model_before_credential_resolution(monkeypatch, selection, kwargs):
     credential_lookup_called = False
 
     def _credential_lookup(*_args, **_kwargs):
@@ -1259,7 +1286,8 @@ def test_embedding_runtime_denies_blocked_model_before_credential_resolution(mon
 
     with pytest.raises(ModelProviderPolicyError) as exc_info:
         get_embeddings(
-            [{"name": "embed-blocked", "provider": "OpenAI", "metadata": {}}],
+            [{"name": selection, "provider": "OpenAI", "metadata": {}}],
+            model_kwargs=kwargs,
             user_id="user-1",
             provider_policy=_snapshot_with_blocked("openai::embeddings::embed-blocked"),
         )

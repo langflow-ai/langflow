@@ -103,6 +103,11 @@ module.exports = {
           id: "Flows/langflow-assistant",
           label: "Build flows and components with Langflow Assistant"
         },
+        {
+          type: "doc",
+          id: "Flows/voice-assistant",
+          label: "Control Langflow with your voice"
+        },
       ],
     },
     {

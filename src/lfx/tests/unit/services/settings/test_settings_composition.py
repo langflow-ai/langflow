@@ -237,6 +237,7 @@ EXPECTED_FIELDS = {
     "deployment_typed_variables_enabled",
     "variables_to_get_from_environment",
     "agentic_experience",
+    "voice_controll",
     "developer_api_enabled",
     # ---- Added after the original Settings split and folded into the mixins ----
     # PathSettings

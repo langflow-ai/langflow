@@ -87,11 +87,19 @@ export const useUtilityStore = create<UtilityStoreType>((set, get) => ({
     set({ blockedComponentTypes: new Set(blockedComponentTypes) }),
   a2aEnabled: false,
   setA2aEnabled: (a2aEnabled: boolean) => set({ a2aEnabled }),
+  voiceControlEnabled: false,
+  setVoiceControlEnabled: (voiceControlEnabled: boolean) =>
+    set({ voiceControlEnabled }),
   // Default true (backend default) so the panel doesn't flash the disabled
   // state before the /config reply lands.
   agenticExperienceEnabled: true,
   setAgenticExperienceEnabled: (agenticExperienceEnabled: boolean) =>
     set({ agenticExperienceEnabled }),
+  // Default true so the run inspector doesn't flash "recording is off" before
+  // the /config reply lands; the reply sets the server's real value.
+  nativeTracingEnabled: true,
+  setNativeTracingEnabled: (nativeTracingEnabled: boolean) =>
+    set({ nativeTracingEnabled }),
   assistantMaxMessageLength: DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,
   setAssistantMaxMessageLength: (assistantMaxMessageLength: number) =>
     set({ assistantMaxMessageLength }),

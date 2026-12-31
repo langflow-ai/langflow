@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from lfx.base.embeddings.embeddings_class import EmbeddingsWithModels
 from lfx.base.models import models_dev_catalog
+from lfx.base.models.model_utils import OPENAI_DEFAULT_BASE_URL
 from lfx.base.models.unified_models import (
     _get_all_provider_mapped_fields,
     apply_provider_variable_config_to_build_config,
@@ -735,7 +736,7 @@ def test_get_embeddings_openai_api_base_env_fallback(
     mock_ssrf_protection.assert_called_once_with(expected_base_url)
 
 
-@pytest.mark.parametrize("variable_name", ["OPENAI_EMBEDDINGS_API_BASE", "OPENAI_API_BASE"])
+@pytest.mark.parametrize("variable_name", ["OPENAI_EMBEDDINGS_API_BASE", "OPENAI_API_BASE", "OPENAI_BASE_URL"])
 @patch("lfx.base.models.unified_models.get_api_key_for_provider")
 @patch("lfx.base.models.unified_models.get_embedding_class")
 def test_get_embeddings_openai_api_base_env_fallback_can_be_disabled(
@@ -752,7 +753,8 @@ def test_get_embeddings_openai_api_base_env_fallback_can_be_disabled(
     finally:
         reset_no_env_fallback(token)
 
-    assert "base_url" not in mock_embedding_class.call_args.kwargs
+    # An omitted URL lets LangChain or the OpenAI SDK read the environment again.
+    assert mock_embedding_class.call_args.kwargs["base_url"] == OPENAI_DEFAULT_BASE_URL
 
 
 @patch("lfx.base.models.unified_models.get_api_key_for_provider")

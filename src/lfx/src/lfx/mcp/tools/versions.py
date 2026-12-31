@@ -100,6 +100,9 @@ async def _precondition(flow_id: str, flow_token: str) -> dict[str, str] | None:
 async def restore_flow_version(flow_id: str, version_id: str, flow_token: str = "") -> dict[str, Any]:
     """Restore (undo to) a saved flow version. Langflow first saves the current state as a new version.
 
+    Ask the person to confirm before you call this, even when they asked for the change,
+    and call it only after they answer yes.
+
     If the flow was saved after you read flow_token, nothing changes and the call fails
     with a conflict: list the versions again and decide with the fresh state.
 

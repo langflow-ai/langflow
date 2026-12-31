@@ -41,9 +41,9 @@ OPENABLE_PAGES = Literal[
 ]
 
 _NAVIGATION = "/flows/events/navigation"
-_HINTS = {
-    404: "This Langflow version cannot open pages in the browser. Tell the person which page to open",
-}
+_NO_PAGES = "This Langflow version cannot open pages in the browser. Tell the person which page to open"
+# An older Langflow that serves its UI answers a POST to a route it did not mount with 405, not 404.
+_HINTS = {404: _NO_PAGES, 405: _NO_PAGES}
 _FLOW_NOT_FOUND = "Flow not found"
 _POLL_SECONDS = 0.5
 # Langflow drops a request that no tab takes within 10 seconds, so this wait always sees how it ended.

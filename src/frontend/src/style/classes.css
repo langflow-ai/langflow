@@ -182,6 +182,20 @@ textarea[class^="ag-"] {
   z-index: -1 !important;
 }
 
+/* A locked or read-only canvas lets a builder select a component to inspect
+   its run data, and nothing more (see getCanvasSelection). Selection gives
+   each node box pointer events, so the node's contents are turned off again
+   here, as they are when selection is off: a click lands on the box, and the
+   fields inside cannot be edited. Notes stay out of reach; the !important
+   beats React Flow's inline pointer-events on the node box. */
+.react-flow.canvas-inspect-only .react-flow__node > * {
+  pointer-events: none;
+}
+
+.react-flow.canvas-inspect-only .react-flow__node-noteNode {
+  pointer-events: none !important;
+}
+
 /* A node awaiting human input paints above its neighbors (selected nodes sit at 1000),
    so the inline decision card is never occluded by an overlapping node. */
 .react-flow__node:has([data-testid="human-input-node-badge"]) {
@@ -585,4 +599,62 @@ input[type="search"]::-webkit-search-cancel-button {
     hsl(var(--accent-assistant-brand)),
     hsl(var(--accent-assistant-purple))
   );
+}
+
+/* Voice assistant: the sphere glows while awake and rests dimmed while asleep. */
+.voice-orb {
+  box-shadow:
+    0 0 24px hsl(var(--accent-assistant-purple) / 0.45),
+    0 0 48px hsl(var(--accent-assistant-brand) / 0.3);
+  transition:
+    transform 400ms cubic-bezier(0.34, 1.56, 0.64, 1),
+    opacity 400ms ease-out,
+    filter 400ms ease-out,
+    box-shadow 400ms ease-out;
+}
+
+.voice-orb-asleep {
+  transform: scale(0.72);
+  transform-origin: bottom right;
+  opacity: 0.7;
+  filter: saturate(0.5);
+  box-shadow: 0 0 0 1px hsl(var(--accent-assistant-purple) / 0.5);
+}
+
+.voice-orb-connecting {
+  transform: scale(0.86);
+  transform-origin: bottom right;
+  box-shadow: 0 0 16px hsl(var(--accent-assistant-purple) / 0.3);
+}
+
+[data-voice-control]:is(
+    [data-near],
+    :has(:focus-visible),
+    :has([aria-expanded="true"])
+  )
+  .voice-orb-asleep {
+  opacity: 1;
+  filter: none;
+}
+
+.voice-review {
+  box-shadow:
+    0 0 15px hsl(var(--accent-assistant-purple) / 0.18),
+    0 0 30px hsl(var(--accent-assistant-brand) / 0.12);
+  animation: voice-review-in 250ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes voice-review-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb,
+  .voice-review {
+    transition: none;
+    animation: none;
+  }
 }

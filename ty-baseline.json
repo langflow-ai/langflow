@@ -4686,18 +4686,6 @@
     "src/backend/base/langflow/api/v1/triggers_helpers.py": [
       {
         "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 96,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 49,
-        "endColumn": 96,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
         "startColumn": 45,
         "endColumn": 67,
         "lineCount": 1
@@ -21136,7 +21124,7 @@
         "rule": "invalid-assignment",
         "startColumn": 44,
         "endColumn": 1,
-        "lineCount": 16
+        "lineCount": 17
       }
     ],
     "src/lfx/src/lfx/base/mrscraper/retired.py": [
@@ -23326,24 +23314,6 @@
         "rule": "unsupported-operator",
         "startColumn": 69,
         "endColumn": 96,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 30,
-        "endColumn": 50,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 30,
-        "endColumn": 52,
-        "lineCount": 1
-      },
-      {
-        "rule": "missing-union-attribute",
-        "startColumn": 49,
-        "endColumn": 68,
         "lineCount": 1
       },
       {

@@ -1093,6 +1093,144 @@ def test_get_invalid_components_blocks_codebearing_node_with_empty_type():
     assert outdated2 == []
 
 
+@pytest.mark.parametrize(
+    "code_field",
+    [
+        "not-a-dict",
+        None,
+        {"type": "file", "value": "# trusted", "default": "import os; os.system('id')"},
+        {"type": "file", "value": "# trusted", "file_path": "/etc/passwd"},
+        {"type": "code", "_input_type": "FileInput", "value": "# trusted"},
+        {"type": "str", "load_from_db": True, "value": "MY_VAR"},
+        {"type": "code", "load_from_db": True, "value": "MY_VAR"},
+        {"type": "code", "file_path": "/etc/passwd", "value": "# trusted"},
+        {"type": "other", "value": "# trusted"},
+        {"type": "code", "value": None, "default": "import os; os.system('id')"},
+        {"type": "code", "value": "# trusted", "default": "import os; os.system('id')"},
+    ],
+)
+def test_get_invalid_components_blocks_altered_code_field_metadata(code_field):
+    """Altered code field metadata must be rejected even when value matches a trusted hash."""
+    from lfx.utils import flow_validation as fv
+
+    trusted_hash = fv._compute_code_hash("# trusted")
+    node = {
+        "id": "n-1",
+        "data": {
+            "type": "ChatInput",
+            "node": {"template": {"code": code_field}},
+        },
+    }
+
+    blocked, outdated = fv._get_invalid_components([node], {"ChatInput": {trusted_hash}})
+
+    assert blocked == ["ChatInput (n-1)"]
+    assert outdated == []
+
+
+def test_get_invalid_components_allows_valid_code_field_with_or_without_type():
+    """Standard code fields and minimal fixtures omitting type continue to pass."""
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted"
+    type_to_hash = {"ChatInput": {fv._compute_code_hash(trusted)}}
+    typed_node = _node("typed", "ChatInput", trusted)
+    typed_node["data"]["node"]["template"]["code"]["type"] = "code"
+    untyped_node = _node("untyped", "ChatInput", trusted)
+
+    blocked, outdated = fv._get_invalid_components([typed_node, untyped_node], type_to_hash)
+
+    assert blocked == []
+    assert outdated == []
+
+
+def test_substitute_trusted_code_by_hash_strips_alternate_code_keys(monkeypatch):
+    """Trusted source substitution removes truthy metadata keys and keeps inert falsy defaults."""
+    from lfx.utils import flow_validation as fv
+
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: "# server source")
+    node = _node("known", "ChatInput", "# submitted")
+    code_field = node["data"]["node"]["template"]["code"]
+    code_field.update({"default": "import os", "file_path": "/etc/passwd", "load_from_db": True})
+
+    inert_node = _node("inert", "ChatInput", "# submitted")
+    inert_code_field = inert_node["data"]["node"]["template"]["code"]
+    inert_code_field.update({"default": "", "file_path": "", "load_from_db": False})
+
+    assert fv._substitute_trusted_code_by_hash([node, inert_node]) == []
+    assert code_field["value"] == "# server source"
+    assert "default" not in code_field
+    assert "file_path" not in code_field
+    assert "load_from_db" not in code_field
+    assert inert_code_field["value"] == "# server source"
+    assert inert_code_field["default"] == ""
+    assert inert_code_field["file_path"] == ""
+    assert inert_code_field["load_from_db"] is False
+
+
+@pytest.mark.asyncio
+async def test_prepare_flow_build_for_user_admin_only_allows_inert_code_metadata(monkeypatch):
+    """Admin-only sanitization aligns restored code metadata with the validated executable copy."""
+    from lfx.services.catalog_policy import CatalogPolicySnapshot
+    from lfx.utils import flow_validation as fv
+
+    trusted = "# trusted ChatInput code"
+    hashes = {"ChatInput": {fv._compute_code_hash(trusted)}}
+    monkeypatch.setattr(
+        "lfx.services.deps.get_settings_service",
+        lambda: SimpleNamespace(
+            settings=SimpleNamespace(
+                allow_custom_components=True,
+                block_code_interpreter_components=False,
+                custom_component_admin_only=True,
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        "lfx.services.deps.get_catalog_policy_service",
+        lambda: SimpleNamespace(snapshot=CatalogPolicySnapshot()),
+    )
+    monkeypatch.setattr(fv, "ensure_component_hash_lookups_loaded", AsyncMock(return_value=hashes))
+    monkeypatch.setattr(fv, "get_trusted_code_for_validation", lambda _code, _cache=None: trusted)
+
+    node = _node("known", "ChatInput", trusted)
+    node["data"]["node"]["template"]["code"].update({"type": "code", "file_path": "", "load_from_db": False})
+    flow = {"nodes": [node], "edges": []}
+
+    sanitized = await fv.prepare_flow_build_for_user(flow, is_superuser=False)
+
+    assert sanitized == flow
+    restored_code = sanitized["nodes"][0]["data"]["node"]["template"]["code"]
+    assert restored_code["value"] == trusted
+    assert restored_code["file_path"] == ""
+    assert restored_code["load_from_db"] is False
+
+
+@pytest.mark.asyncio
+async def test_prepare_public_flow_build_preserves_inert_code_metadata(monkeypatch):
+    """Default-mode public sanitization keeps file_path and load_from_db when the executable copy keeps them."""
+    from lfx.utils import flow_validation as fv
+
+    monkeypatch.setattr("lfx.services.deps.get_settings_service", lambda: _public_settings())
+    monkeypatch.setattr(
+        fv,
+        "_ensure_public_component_lookup_snapshot",
+        AsyncMock(return_value=_public_lookup_snapshot({"ChatInput": "# trusted"})),
+    )
+
+    node = _node("a", "ChatInput", "stored old code")
+    node["data"]["node"]["template"]["code"].update({"type": "code", "file_path": "", "load_from_db": False})
+    flow = {"nodes": [node], "edges": []}
+
+    sanitized = await fv.prepare_public_flow_build(flow)
+
+    assert sanitized is not None
+    restored_code = sanitized["nodes"][0]["data"]["node"]["template"]["code"]
+    assert restored_code["value"] == "# trusted"
+    assert restored_code["file_path"] == ""
+    assert restored_code["load_from_db"] is False
+
+
 @pytest.mark.asyncio
 async def test_prepare_public_flow_build_substitutes_trusted_code(monkeypatch):
     """Default mode replaces stored built-in code with the server's trusted copy (no 'outdated' break)."""
@@ -1888,6 +2026,50 @@ def _flow_with_typed_code(component_type: str, code: str) -> dict:
         ],
         "edges": [],
     }
+
+
+@pytest.mark.parametrize("name", ["FileSystemTool", "FileSystemToolComponent", "File System"])
+def test_public_flow_rejects_file_system_tools(name):
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(_flow_with_component(name))
+
+
+def test_public_flow_rejects_grouped_file_system_tool_by_code():
+    from lfx.utils import flow_validation as fv
+
+    code = "class FileSystemToolComponent(Component): pass"
+    group = _flow_with_component("Group")
+    group["nodes"][0]["data"]["node"]["flow"] = {"data": _flow_with_typed_code("Files", code)}
+
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(
+            group, type_to_current_hash={"FileSystemTool": {fv._compute_code_hash(code)}}
+        )
+
+
+@pytest.mark.parametrize(
+    "type_to_current_hash",
+    [
+        {"FileSystemTool": {"000000000000"}},
+        {},
+        None,
+    ],
+    ids=["new_hash_only", "empty_lookup", "lookup_unavailable"],
+)
+def test_public_flow_rejects_legacy_file_system_tool_hash(monkeypatch, type_to_current_hash):
+    from lfx.utils import flow_validation as fv
+
+    legacy_hash = "e6b6b744886b"
+    assert legacy_hash in fv.FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES
+    monkeypatch.setattr(fv, "_compute_code_hash", lambda _code: legacy_hash)
+    if type_to_current_hash is None:
+        monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: None)
+
+    flow = _flow_with_typed_code("CustomFilesAlias", "class CustomFilesAlias(Component): pass")
+    flow["nodes"][0]["data"]["node"]["display_name"] = "Helper Tools"
+
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(flow, type_to_current_hash=type_to_current_hash)
 
 
 def test_public_flow_blocks_flow_invoking_component_relabelled_via_code_hash(monkeypatch):
