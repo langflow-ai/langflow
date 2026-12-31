@@ -687,6 +687,8 @@ _CODE_EXECUTION_TYPES_WITHOUT_TWEAK_CODE_FIELDS = {
     "CodeAct Agent (Smolagents)",
     "CodeActAgentSmolagents",
     "Cuga",
+    "LLMMathChain",
+    "LLMMathChainComponent",
     "OpenDsStar Agent",
     "OpenDsStarAgent",
     "Policies",

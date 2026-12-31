@@ -25,7 +25,8 @@ export function modelKindOfField(field: unknown): ModelType | null {
 /**
  * Decision models are never filled or swapped on the user's behalf: the chosen
  * provider receives the flow's messages, so only the user picks it. One the
- * user switched off in Model Providers is cleared, never replaced.
+ * user switched off in Model Providers stays, marked switched off, and its runs
+ * are refused; one never switched on is cleared.
  */
 export function isUserOwnedModelKind(kind: ModelType | null): boolean {
   return kind === "decision";

@@ -13,7 +13,7 @@ from langflow.services.database.models.message.model import MessageTable
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.transactions.model import TransactionTable
 from langflow.services.database.models.user.model import User
-from langflow.services.deps import session_scope
+from langflow.services.deps import get_storage_service, session_scope
 
 
 @pytest.fixture
@@ -291,3 +291,85 @@ async def test_trace_history_requires_a_persisted_flow_namespace(client, logged_
     async with session_scope() as session:
         assert (await session.get(TraceTable, trace_id) is not None) is reserved
         assert (await session.get(SpanTable, span_id) is not None) is reserved
+
+
+@pytest.mark.parametrize("entry_point", ["post", "put", "batch", "json", "zip", "project-json", "project-zip"])
+async def test_new_flow_cannot_inherit_existing_files(client, logged_in_headers, entry_point):
+    flow_id = uuid4()
+    storage = get_storage_service()
+    namespace = f"flow-{flow_id}"
+    await storage.save_file(namespace, "previous.txt", b"saved attachment")
+    try:
+        response = await _create_with_id(client, logged_in_headers, flow_id, entry_point)
+        assert response.status_code == 409, response.text
+        async with session_scope() as session:
+            assert await session.get(Flow, flow_id) is None
+        assert await storage.get_file(namespace, "previous.txt") == b"saved attachment"
+    finally:
+        await storage.delete_namespace(namespace)
+
+
+async def test_new_flow_cannot_inherit_legacy_files(client, logged_in_headers):
+    flow_id = uuid4()
+    storage = get_storage_service()
+    await storage.save_file(str(flow_id), "previous.txt", b"saved attachment")
+    try:
+        response = await _create_with_id(client, logged_in_headers, flow_id, "post")
+        assert response.status_code == 409, response.text
+    finally:
+        await storage.delete_namespace(str(flow_id))
+
+
+async def test_storage_check_failure_does_not_grant_a_flow_id(client, logged_in_headers, monkeypatch):
+    async def unavailable(_namespace):
+        raise OSError
+
+    flow_id = uuid4()
+    monkeypatch.setattr(get_storage_service(), "namespace_in_use", unavailable)
+    response = await _create_with_id(client, logged_in_headers, flow_id, "post")
+    assert response.status_code == 503, response.text
+    async with session_scope() as session:
+        assert await session.get(Flow, flow_id) is None
+
+
+async def test_mixed_upload_writes_files_only_after_all_storage_checks_pass(client, logged_in_headers, active_user):
+    storage = get_storage_service()
+    existing_id, new_id, occupied_id = uuid4(), uuid4(), uuid4()
+    existing = {"id": str(existing_id), "name": "Original", "fs_path": f"{existing_id}.json", "data": {}}
+    created = await client.post("api/v1/flows/", json=existing, headers=logged_in_headers)
+    assert created.status_code == 201, created.text
+    directory = storage.data_dir / "flows" / str(active_user.id)
+    original = directory / existing["fs_path"]
+    added = directory / f"{new_id}.json"
+    before = await original.read_bytes()
+    update = {"id": str(existing_id), "name": "Updated", "data": {"nodes": [], "edges": []}}
+    new = {"id": str(new_id), "name": "New", "fs_path": added.name, "data": {}}
+    namespace = f"flow-{occupied_id}"
+    await storage.save_file(namespace, "previous.txt", b"saved attachment")
+
+    async def upload(flows):
+        return await client.post(
+            "api/v1/flows/upload/",
+            files={"file": ("flows.json", json.dumps({"flows": flows}).encode(), "application/json")},
+            headers=logged_in_headers,
+        )
+
+    try:
+        rejected = await upload([update, new, {"id": str(occupied_id), "name": "Occupied", "data": {}}])
+        assert rejected.status_code == 409, rejected.text
+        assert await original.read_bytes() == before
+        assert not await added.exists()
+        async with session_scope() as session:
+            stored = await session.get(Flow, existing_id)
+            assert stored is not None
+            assert stored.name == "Original"
+            assert await session.get(Flow, new_id) is None
+
+        accepted = await upload([update, new])
+        assert accepted.status_code == 201, accepted.text
+        assert json.loads(await original.read_bytes())["name"] == "Updated"
+        assert json.loads(await added.read_bytes())["id"] == str(new_id)
+    finally:
+        await storage.delete_namespace(namespace)
+        await original.unlink(missing_ok=True)
+        await added.unlink(missing_ok=True)

@@ -46,6 +46,17 @@ class TestFindRemediation:
         assert rem is not None
         assert rem.overrides == {"use_responses_api": True}
 
+    def test_should_match_openai_responses_api_wording_that_names_no_endpoint_fix(self):
+        error = (
+            "Error code: 400 - {'error': {'message': \"On this model, function tools conflict with the "
+            "default 'reasoning_effort' in Chat Completions. To disable reasoning in Chat, set "
+            "'reasoning_effort' to 'none'. For reasoning across tool turns, check whether /v1/responses "
+            "supports your model and settings.\", 'type': 'invalid_request_error'}}"
+        )
+        rem = find_remediation(error, provider="OpenAI", already_applied=set())
+        assert rem is not None
+        assert rem.overrides == {"use_responses_api": True}
+
     def test_should_not_match_for_a_different_provider(self):
         assert find_remediation(GPT56_ERROR, provider="Anthropic", already_applied=set()) is None
 

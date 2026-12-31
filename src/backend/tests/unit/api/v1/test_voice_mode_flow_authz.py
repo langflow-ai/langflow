@@ -65,7 +65,10 @@ async def test_openai_voice_policy_denial_precedes_secret_lookup(monkeypatch):
         {
             "type": "error",
             "code": "policy_blocked",
-            "message": "The requested model provider is not available",
+            "message": (
+                "The requested model provider is not available: OpenAI is blocked by the current model provider "
+                "policy. Ask an administrator to enable it."
+            ),
         }
     )
 

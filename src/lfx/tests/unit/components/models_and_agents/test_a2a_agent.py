@@ -656,3 +656,12 @@ class TestNestedRunConfigIsolation:
             assert var_child_runnable_config.get() == sentinel  # restored for the caller loop
         finally:
             var_child_runnable_config.reset(token)
+
+
+def test_agent_client_checks_operator_key_before_use(monkeypatch):
+    key = "fixture-operator-key"  # pragma: allowlist secret
+    monkeypatch.setenv("AGENT_KEY", key)
+    monkeypatch.setattr("lfx.base.models.provider_ssrf.get_provider_credential_allowed_hosts", list)
+
+    with pytest.raises(ValueError, match="server-provisioned"):
+        build_a2a_client("https://agent.example", [], api_key=key)
