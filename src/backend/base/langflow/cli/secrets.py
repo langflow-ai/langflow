@@ -3,14 +3,15 @@
 import json
 import os
 import re
-from collections.abc import Sequence
+from collections.abc import Generator, Sequence
+from contextlib import contextmanager
 from dataclasses import asdict
 from enum import Enum
 from pathlib import Path
 from typing import Annotated
 
 import typer
-from sqlalchemy import create_engine
+from sqlalchemy import Engine, create_engine, inspect, make_url
 
 from langflow.services.auth.keyring import (
     KeyringError,
@@ -19,6 +20,7 @@ from langflow.services.auth.keyring import (
     parse_secret_fallbacks,
     secret_key_id,
 )
+from langflow.services.database.revision import sqlite_database_target
 from langflow.services.secrets.crypto import receipt_fingerprint
 from langflow.services.secrets.online import reencrypt
 from langflow.services.secrets.rotation import AuditReport, RotationError, audit, load_participants, off_format, rotate
@@ -44,6 +46,32 @@ def _env(name: str) -> str:
         msg = "A required environment variable is unset or empty."
         raise RotationError(msg)
     return value
+
+
+@contextmanager
+def _rotation_database(database_url_env: str, *, read_only: bool) -> Generator[Engine, None, None]:
+    """Open an existing database and check the core schema before an audit or online rewrite."""
+    url = make_url(_env(database_url_env))
+    target = sqlite_database_target(url)
+    if target is not None:
+        if target.in_memory or not target.database:
+            msg = "The SQLite URL must name an existing Langflow database file."
+            raise RotationError(msg)
+        # SQLite's default mode creates a new file on a typo. Preserve an explicitly read-only URI.
+        mode = "ro" if read_only or url.query.get("mode") == "ro" else "rw"
+        url = url.set(database=Path(target.database).absolute().as_uri()).update_query_dict(
+            {"uri": "true", "mode": mode}
+        )
+
+    engine = create_engine(url, hide_parameters=True)
+    try:
+        # The scanner skips absent optional tables. A missing core schema must never count as zero secrets.
+        if not {"user", "variable"}.issubset(inspect(engine).get_table_names()):
+            msg = "Missing core Langflow tables. Check the database URL and schema."
+            raise RotationError(msg)
+        yield engine
+    finally:
+        engine.dispose()
 
 
 def _validate_key_id(value: str) -> None:
@@ -181,15 +209,13 @@ def audit_command(
     if require_active and not expect_fallback_key_id:
         msg = "--require-active needs --expect-fallback-key-id, once for each fallback key."
         raise typer.BadParameter(msg)
-    engine = None
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
         fallbacks = _fallback_keys(key, fallback_keys_env, required=require_active)
         _check_expected_fallback_key_ids(fallbacks, expect_fallback_key_id)
-        engine = create_engine(_env(database_url_env), hide_parameters=True)
         participants = load_participants()
-        with engine.connect() as conn:
+        with _rotation_database(database_url_env, read_only=True) as engine, engine.connect() as conn:
             report = audit(conn, key, fallbacks=fallbacks, participants=participants)
         typer.echo(json.dumps(_report_payload(report, key_report=bool(fallbacks) or require_active)))
         failed = bool(report.failures) or (require_active and report.under_fallback > 0)
@@ -201,9 +227,6 @@ def audit_command(
         raise
     except Exception:  # noqa: BLE001 - sanitize driver and plugin errors that can contain secrets
         _failure(RotationError("Secret audit failed. Check the database configuration and schema."))
-    finally:
-        if engine is not None:
-            engine.dispose()
 
 
 @secrets_app.command("reencrypt")
@@ -256,23 +279,22 @@ def reencrypt_command(
         msg = "Give --expect-fallback-key-id once for each fallback key, or --no-fallback-keys, but not both."
         raise typer.BadParameter(msg)
     target = encryption_format.value
-    engine = None
     try:
         key = _env(key_env)
         _check_expected_key_id(key, expect_active_key_id)
         fallbacks = _fallback_keys(key, fallback_keys_env, required=not no_fallback_keys, forbidden=no_fallback_keys)
         _check_expected_fallback_key_ids(fallbacks, expect_fallback_key_id)
         participants = load_participants()
-        engine = create_engine(_env(database_url_env), hide_parameters=True)
-        report = reencrypt(
-            engine=engine,
-            active_key=key,
-            fallback_keys=fallbacks,
-            encryption_format=target,
-            participants=participants,
-            batch_size=batch_size,
-            allow_missing_key_ids=allow_missing_key_ids,
-        )
+        with _rotation_database(database_url_env, read_only=False) as engine:
+            report = reencrypt(
+                engine=engine,
+                active_key=key,
+                fallback_keys=fallbacks,
+                encryption_format=target,
+                participants=participants,
+                batch_size=batch_size,
+                allow_missing_key_ids=allow_missing_key_ids,
+            )
         typer.echo(json.dumps({"reencrypt": asdict(report)}))
         # A partial recovery may still move readable values, but it cannot certify retirement.
         if report.audit.failures or report.audit.under_fallback > 0 or off_format(report.audit, target) > 0:
@@ -287,9 +309,6 @@ def reencrypt_command(
                 "Secret re-encryption failed. Check the database configuration and schema. Re-running it is safe."
             )
         )
-    finally:
-        if engine is not None:
-            engine.dispose()
 
 
 @secrets_app.command("sign-out-all")

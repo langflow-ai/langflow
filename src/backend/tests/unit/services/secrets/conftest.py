@@ -33,6 +33,7 @@ def _seed(tmp_path: Path, key: str, encryption_format: str) -> Engine:
     engine = create_engine(f"sqlite:///{tmp_path / 'live.db'}")
     with engine.begin() as conn:
         for ddl in (
+            'CREATE TABLE "user" (id TEXT PRIMARY KEY, store_api_key TEXT)',
             "CREATE TABLE variable (id TEXT PRIMARY KEY, type TEXT, value TEXT)",
             "CREATE TABLE trigger_cleanup (id TEXT PRIMARY KEY, encrypted_credential TEXT)",
             "CREATE TABLE connection_oauth (connection_id TEXT PRIMARY KEY, encrypted_verifier TEXT)",

@@ -39,6 +39,7 @@ def database(tmp_path, monkeypatch):
     url = f"sqlite:///{tmp_path / 'live.db'}"
     engine = create_engine(url)
     with engine.begin() as conn:
+        conn.execute(text('CREATE TABLE "user" (id TEXT PRIMARY KEY, store_api_key TEXT)'))
         conn.execute(text("CREATE TABLE variable (id TEXT PRIMARY KEY, type TEXT, value TEXT)"))
 
     def store(*values_by_key: str, encryption_format: str = AES_256_GCM) -> None:
@@ -561,6 +562,59 @@ def gate(monkeypatch, keys, command, *expected, fallbacks=(0,)):
         fallbacks=fallbacks,
         command=command,
     )
+
+
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+@pytest.mark.parametrize("target", ["missing", "empty", "unrelated"])
+def test_gate_refuses_a_non_langflow_database(tmp_path, keys, monkeypatch, command, target):
+    path = tmp_path / "wrong.db"
+    monkeypatch.setenv("TEST_AUDIT_DATABASE", f"sqlite:///{path}")
+    if target == "empty":
+        path.touch()
+    elif target == "unrelated":
+        execute("CREATE TABLE variable (id TEXT PRIMARY KEY, type TEXT, value TEXT)")
+        execute("INSERT INTO variable VALUES ('1', 'Credential', :value)", value=encrypt_with_key("private", keys[0]))
+    before = path.read_bytes() if path.exists() else None
+
+    result = gate(monkeypatch, keys, command, 0)
+
+    assert result.exit_code == 1, result.output
+    assert "error" in json.loads(result.output)
+    assert str(path) not in result.output
+    assert (path.read_bytes() if path.exists() else None) == before
+
+
+def test_format_audit_refuses_a_missing_sqlite_uri(tmp_path, keys, monkeypatch):
+    path = tmp_path / "not there.db"
+    monkeypatch.setenv("TEST_AUDIT_DATABASE", f"sqlite:///{path.as_uri()}?mode=rwc&uri=true")
+
+    result = run(monkeypatch, keys, "--require-format", AES_256_GCM)
+
+    assert result.exit_code == 1, result.output
+    assert not path.exists()
+
+
+def test_gate_preserves_a_read_only_sqlite_uri(database, tmp_path, keys, monkeypatch):
+    database(keys[0])
+    path = tmp_path / "read only.db"
+    path.write_bytes((tmp_path / "live.db").read_bytes())
+    monkeypatch.setenv("TEST_AUDIT_DATABASE", f"sqlite:///{path.as_uri()}?mode=ro&uri=true")
+
+    result = gate(monkeypatch, keys, "audit", 0)
+    assert json.loads(result.output)["under_fallback"] == 1
+    assert gate(monkeypatch, keys, "reencrypt", 0).exit_code == 1
+    assert path.read_bytes() == (tmp_path / "live.db").read_bytes()
+
+
+@pytest.mark.usefixtures("database")
+@pytest.mark.parametrize("command", ["reencrypt", "audit"])
+def test_gate_accepts_an_empty_langflow_database(keys, monkeypatch, command):
+    result = gate(monkeypatch, keys, command, 0)
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    report = payload["reencrypt"]["audit"] if command == "reencrypt" else payload
+    assert report["encrypted"] == 0
 
 
 @pytest.mark.parametrize("command", ["reencrypt", "audit"])
