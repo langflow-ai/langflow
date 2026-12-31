@@ -1,9 +1,14 @@
+const mockIBMBobIcon = jest.fn();
 const mockVllmIcon = jest.fn();
 const mockOpenRAGIcon = jest.fn();
 const mockFigraniumIcon = jest.fn();
 const mockKeenableIcon = jest.fn();
 const mockLusorIcon = jest.fn();
 const mockOlostepIcon = jest.fn();
+
+jest.mock("@/icons/IBM", () => ({
+  IBMBobIcon: mockIBMBobIcon,
+}));
 
 jest.mock("@/icons/vLLM", () => ({
   VllmIcon: mockVllmIcon,
@@ -32,6 +37,12 @@ jest.mock("@/icons/Olostep", () => ({
 import { lazyIconsMapping } from "../lazyIconImports";
 
 describe("lazyIconsMapping", () => {
+  it("loads the IBM Bob pictogram", async () => {
+    const { default: icon } = await lazyIconsMapping.IBMBob();
+
+    expect(icon).toBe(mockIBMBobIcon);
+  });
+
   it("loads the vLLM provider icon", async () => {
     const { default: icon } = await lazyIconsMapping.vLLM();
 

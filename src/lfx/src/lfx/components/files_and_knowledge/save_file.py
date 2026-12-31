@@ -1020,9 +1020,9 @@ class SaveToFileComponent(Component):
         import time
 
         if app_type == "slides":
-            from googleapiclient.discovery import build
+            from lfx.base.data.cloud_storage_utils import build_google_api_service
 
-            slides_service = build("slides", "v1", credentials=credentials)
+            slides_service = build_google_api_service("slides", "v1", credentials)
 
             file_metadata = {
                 "name": self.file_name,
@@ -1069,9 +1069,9 @@ class SaveToFileComponent(Component):
             file_url = f"https://docs.google.com/presentation/d/{presentation_id}/edit"
 
         elif app_type == "docs":
-            from googleapiclient.discovery import build
+            from lfx.base.data.cloud_storage_utils import build_google_api_service
 
-            docs_service = build("docs", "v1", credentials=credentials)
+            docs_service = build_google_api_service("docs", "v1", credentials)
 
             file_metadata = {
                 "name": self.file_name,

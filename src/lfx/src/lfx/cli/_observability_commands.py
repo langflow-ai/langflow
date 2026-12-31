@@ -102,7 +102,7 @@ def doctor_command(
                     # here would be a confident lie on exactly the box where it is wrong.
                     "    [dim]database span export is enabled. When the instrumentation "
                     "attaches, these are most of the volume (~50 spans per flow run). Set "
-                    "LANGFLOW_OTEL_DB_SPANS=false to send flow and request spans only, at "
+                    "LANGFLOW_OTEL_DB_SPANS=false to leave them out, at "
                     "the cost of losing database latency[/dim]"
                 )
             else:

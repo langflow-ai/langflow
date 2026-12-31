@@ -930,9 +930,10 @@ class KnowledgeComponent(Component):
             raise TypeError(msg)
         if backend_type == BackendType.OPENSEARCH.value:
             return backend_type, {**_DEFAULT_OPENSEARCH_CONFIG, **backend_config}
-        if backend_type in {BackendType.SQLITE.value, BackendType.POSTGRES.value}:
+        # MongoDB Atlas, like pgVector, needs no defaults here: its settings come from variables.
+        if backend_type in {BackendType.SQLITE.value, BackendType.POSTGRES.value, BackendType.MONGODB.value}:
             return backend_type, backend_config
-        msg = "Chroma is retired. Choose SQLite, pgVector, or OpenSearch for a new knowledge base."
+        msg = "Chroma is retired. Choose SQLite, pgVector, OpenSearch, or MongoDB Atlas for a new knowledge base."
         raise ValueError(msg)
 
     async def _knowledge_base_exists(self, *, user_id: Any, name: str) -> bool:

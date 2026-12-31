@@ -33,6 +33,9 @@ frozen_source = storage_tests.frozen_source
 
 pytestmark = pytest.mark.no_blockbuster
 
+# Only stops a deadlocked test. A loaded CI runner can take seconds over a step that is instant locally.
+_HANG_GUARD_S = 30
+
 
 @pytest.mark.parametrize("name", ["../victim/knowledge", ".", "..", "bad\\name", "bad\0name"])
 async def test_create_service_rejects_unsafe_names_before_disk_or_persistence(database, monkeypatch, name):
@@ -73,12 +76,12 @@ async def test_legacy_name_cannot_be_claimed_while_discovery_is_running(database
     def paused_discovery(path):
         if path == source and not started.is_set():
             started.set()
-            assert release.wait(timeout=10)
+            assert release.wait(timeout=_HANG_GUARD_S)
         return fingerprint(path)
 
     monkeypatch.setattr(coordinator, "tree_fingerprint", paused_discovery)
     discovery = asyncio.create_task(coordinator.run_pending())
-    assert await asyncio.to_thread(started.wait, 5)
+    assert await asyncio.to_thread(started.wait, _HANG_GUARD_S)
     try:
         if entrypoint == "service":
             creation = knowledge_base_service.create_record(user_id=database.user.id, name="fixture-l2")
@@ -129,16 +132,16 @@ async def test_knowledge_component_embeds_without_lock_and_rechecks_before_write
             record=row,
         )
     )
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), _HANG_GUARD_S)
     try:
-        assert await asyncio.wait_for(reader.count(), 1) == 0
+        assert await asyncio.wait_for(reader.count(), _HANG_GUARD_S) == 0
         if action == "duplicate":
             doc_hash = hashlib.sha256(b"overlapping document").hexdigest()
             await asyncio.wait_for(
                 reader.add_embedded_documents(
                     [IngestedDocument("winning concurrent write", {"_id": doc_hash}, [1.0, 2.0], id="winner")]
                 ),
-                1,
+                _HANG_GUARD_S,
             )
         else:
             async with runtime.operation(row), database.sessions() as session:
@@ -300,7 +303,7 @@ async def test_backend_construction_overlaps_an_existing_shared_reader(database)
         return backend
 
     async with runtime.operation(row, shared=True):
-        backend = await asyncio.wait_for(asyncio.create_task(prepare_reader()), 1)
+        backend = await asyncio.wait_for(asyncio.create_task(prepare_reader()), _HANG_GUARD_S)
     await backend.teardown()
 
 
@@ -337,7 +340,7 @@ async def test_embeddings_do_not_hold_storage_lease_and_stale_routing_refuses_wr
     )
     guarded = runtime._GuardedMethods(native, row)
     writing = asyncio.create_task(guarded.add_documents([Document(page_content="computed outside lock")]))
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), _HANG_GUARD_S)
     async with runtime.operation(row), database.sessions() as db:
         current = await db.get(KnowledgeBaseRecord, row.id)
         current.storage_state = "detached"
@@ -368,7 +371,7 @@ async def test_extension_ingestion_without_preembedded_write_keeps_guard_and_sou
     guarded = runtime._GuardedMethods(extension, row, before_write=callback)
     document = Document(page_content="extension-owned ingestion")
     writing = asyncio.create_task(guarded.add_documents([document]))
-    await asyncio.wait_for(started.wait(), 1)
+    await asyncio.wait_for(started.wait(), _HANG_GUARD_S)
     callback.assert_awaited_once()
     acquired = asyncio.Event()
 
@@ -503,7 +506,7 @@ async def test_failed_worker_cannot_replace_received_cancellation(runner):
 
     def fail_after_release():
         started.set()
-        assert release.wait(5)
+        assert release.wait(_HANG_GUARD_S)
         msg = "Worker failed after cancellation"
         raise OSError(msg)
 
@@ -518,7 +521,7 @@ async def test_failed_worker_cannot_replace_received_cancellation(runner):
     else:
         task = asyncio.create_task(runners[runner](fail_after_release))
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, _HANG_GUARD_S)
         task.cancel()
         await asyncio.sleep(0)
     finally:
@@ -599,7 +602,7 @@ async def test_accepted_retry_replays_failures_from_an_active_batch(monkeypatch)
     assert coordinator.schedule_upgrade(retry=True) is task
     assert await coordinator.readiness(require_storage_ready=False)
     finish_first.set()
-    await asyncio.wait_for(task, 1)
+    await asyncio.wait_for(task, _HANG_GUARD_S)
     assert len(calls) == 2
 
 
@@ -637,7 +640,7 @@ async def test_configurable_remote_coordination_pool_supports_more_than_four_cal
 
     tasks = [asyncio.create_task(reader()) for _ in range(6)]
     try:
-        await asyncio.wait_for(entered.wait(), 1)
+        await asyncio.wait_for(entered.wait(), _HANG_GUARD_S)
         assert configured[0]["pool_size"] == 8
         assert configured[0]["max_overflow"] == 0
     finally:
@@ -806,7 +809,7 @@ async def test_real_postgres_coordination_allows_more_than_four_callers(monkeypa
 
     tasks = [asyncio.create_task(reader()) for _ in range(6)]
     try:
-        await asyncio.wait_for(entered.wait(), 5)
+        await asyncio.wait_for(entered.wait(), _HANG_GUARD_S)
     finally:
         release.set()
         await asyncio.gather(*tasks)

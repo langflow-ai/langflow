@@ -278,6 +278,8 @@ async def test_get_enabled_models_returns_type_map_and_flat_union(monkeypatch):
             "embeddings": {shared_name: False},
         }
     }
+    # Only the switch the user turned off, not every model that is off.
+    assert result["disabled_models_by_type"] == {provider: {"embeddings": {shared_name: True}}}
 
 
 def test_inject_custom_enabled_models_appends_missing_deployments():

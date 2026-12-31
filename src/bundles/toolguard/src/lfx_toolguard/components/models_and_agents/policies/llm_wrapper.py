@@ -1,12 +1,23 @@
 """Language-model adapter used by the ToolGuard Policies extension."""
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks.base import Callbacks
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import messages_from_dict
 from lfx.services.tracing.base import callback_invocation_scope
-from toolguard.buildtime.llm import LanguageModelBase
+
+# Extension discovery imports this module even where toolguard is not installed, such as on Python 3.15.
+# PoliciesComponent reports the missing package before it uses this class.
+if TYPE_CHECKING:
+    from toolguard.buildtime.llm import LanguageModelBase
+else:
+    try:
+        from toolguard.buildtime.llm import LanguageModelBase
+    except ModuleNotFoundError as exc:
+        if exc.name != "toolguard":
+            raise
+        LanguageModelBase = object
 
 
 class LangchainModelWrapper(LanguageModelBase):

@@ -1,13 +1,24 @@
 """Tool invocation adapters for the ToolGuard Policies extension."""
 
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from langchain_core.messages import ToolMessage
 from lfx.field_typing.constants import BaseTool
 from lfx.log.logger import logger
 from mcp.types import CallToolResult
 from pydantic import BaseModel
-from toolguard.runtime import IToolInvoker
+
+# Extension discovery imports this module even where toolguard is not installed, such as on Python 3.15.
+# PoliciesComponent reports the missing package before it uses this class.
+if TYPE_CHECKING:
+    from toolguard.runtime import IToolInvoker
+else:
+    try:
+        from toolguard.runtime import IToolInvoker
+    except ModuleNotFoundError as exc:
+        if exc.name != "toolguard":
+            raise
+        IToolInvoker = object
 
 T = TypeVar("T")
 

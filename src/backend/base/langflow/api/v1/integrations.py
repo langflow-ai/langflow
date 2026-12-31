@@ -96,8 +96,35 @@ class IntegrationProviderRead(BaseModel):
     manual_token_profiles: list[ManualTokenProfileRead] = Field(default_factory=list)
 
 
+class RestrictedIntegrationProviderRead(BaseModel):
+    """A loaded provider that organization policy keeps the caller from using.
+
+    It carries only enough to explain why the provider is missing from the
+    palette: never its actions, their policy keys, or the configured ceiling.
+    """
+
+    provider_id: str
+    display_name: str
+    icon: str | None = None
+    reason: Literal["organization_policy"] = Field(
+        default="organization_policy",
+        description=(
+            "Why the provider is unavailable. Every policy source, including a plugin that narrows the "
+            "ceiling, reports the same generic reason."
+        ),
+    )
+
+
 class IntegrationListRead(BaseModel):
     providers: list[IntegrationProviderRead]
+    restricted_providers: list[RestrictedIntegrationProviderRead] = Field(
+        default_factory=list,
+        description=(
+            "Loaded providers the caller cannot use: outside the effective ceiling, or approved with every "
+            "action blocked. Listed for every caller so a builder can see that an integration was turned off "
+            "rather than missing."
+        ),
+    )
     deployment_context: Literal["self_managed", "hosted", "desktop"] = Field(
         default="self_managed",
         description=(
@@ -137,12 +164,19 @@ async def list_integrations(
 ) -> IntegrationListRead:
     """List loaded integration providers and the caller's effective access.
 
-    Blocked providers and actions are omitted by default so a picker cannot
-    advertise what execution would refuse. ``include_blocked`` returns them with
-    their decision attached, which is what the operator panel renders, and is
-    superuser-only for the same reason every other ``include_blocked`` surface
-    is (``/api/v1/all``, starter projects, basic examples): the deny decision is
-    operator information, not something a plain caller may enumerate.
+    Blocked providers and actions are omitted from ``providers`` by default so a
+    picker cannot advertise what execution would refuse. ``include_blocked``
+    returns them with their decision attached, which is what the operator panel
+    renders, and is superuser-only for the same reason every other
+    ``include_blocked`` surface is (``/api/v1/all``, starter projects, basic
+    examples): which actions are denied, and by which policy key, is operator
+    information, not something a plain caller may enumerate.
+
+    ``restricted_providers`` names every unusable provider for every caller, at
+    provider level only: its id, display name, icon, and a generic reason. That
+    lets a builder tell an integration an administrator turned off from one that
+    is not installed, without learning the ceiling or any action key. It follows
+    the same ``provider`` filter and flow or project scope as ``providers``.
     """
     check_rate_limit(
         request,
@@ -173,9 +207,21 @@ async def list_integrations(
     counts = await service.count_for_user(session, user=current_user, provider_ids=frozenset(manifests))
 
     providers: list[IntegrationProviderRead] = []
+    restricted_providers: list[RestrictedIntegrationProviderRead] = []
     for provider_id in sorted(manifests):
         manifest = manifests[provider_id]
         approved = policy.allows_provider(provider_id)
+        # Mirrors the palette filter on ``/api/v1/all``, which drops the
+        # provider's components when it is outside the ceiling or when every
+        # action it declares is blocked.
+        if not approved or not any(policy.allows_capability(capability) for capability in manifest.capabilities):
+            restricted_providers.append(
+                RestrictedIntegrationProviderRead(
+                    provider_id=provider_id,
+                    display_name=manifest.display_name,
+                    icon=manifest.icon,
+                )
+            )
         if not approved and not include_blocked:
             continue
         capabilities: list[IntegrationCapabilityRead] = []
@@ -248,7 +294,11 @@ async def list_integrations(
                 manual_token_profiles=manual_profiles,
             )
         )
-    return IntegrationListRead(providers=providers, deployment_context=deployment_context())
+    return IntegrationListRead(
+        providers=providers,
+        restricted_providers=restricted_providers,
+        deployment_context=deployment_context(),
+    )
 
 
 @router.get("/policy/effective", response_model=EffectiveIntegrationPolicyRead)
@@ -303,6 +353,7 @@ __all__ = [
     "IntegrationCapabilityRead",
     "IntegrationListRead",
     "IntegrationProviderRead",
+    "RestrictedIntegrationProviderRead",
     "loaded_integrations",
     "router",
 ]

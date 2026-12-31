@@ -8,12 +8,11 @@ from langflow.services.database.revision import DatabaseRevisionError, read_revi
 from langflow.services.database.service import DatabaseService
 from langflow.services.database.utils import initialize_database
 from lfx.services.settings.base import Settings
-from sqlalchemy import event, inspect, text
-from sqlalchemy.engine import Engine
+from sqlalchemy import inspect, text
 
 
 @pytest.fixture
-def memory_service(tmp_path, request):
+async def memory_service(tmp_path, request):
     settings = Settings.model_construct(
         database_url=request.param,
         config_dir=str(tmp_path),
@@ -21,7 +20,7 @@ def memory_service(tmp_path, request):
     )
     service = DatabaseService(SimpleNamespace(settings=settings))
     yield service
-    event.remove(Engine, "connect", service.on_connection)
+    await service.teardown()
 
 
 @pytest.mark.parametrize(
