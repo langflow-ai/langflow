@@ -566,7 +566,17 @@ async def simple_run_flow(
             # load_from_db=true, so variables with "Apply to Fields" silently fail.
             # See: https://github.com/langflow-ai/langflow/issues/11781
             if user_id is not None:
-                graph_data = await apply_global_variable_defaults(graph_data, user_id)
+                bound_graph_data = await apply_global_variable_defaults(graph_data, user_id)
+                if bound_graph_data is not graph_data:
+                    # Re-apply the caller-aware component policy after global-variable
+                    # binding so no rewritten payload can introduce untrusted code.
+                    revalidated_graph_data = await prepare_flow_build_for_user(
+                        bound_graph_data,
+                        is_superuser=bool(getattr(api_key_user, "is_superuser", False)),
+                    )
+                    graph_data = revalidated_graph_data if revalidated_graph_data is not None else bound_graph_data
+                else:
+                    graph_data = bound_graph_data
             graph = Graph.from_payload(
                 graph_data,
                 flow_id=flow_id_str,
