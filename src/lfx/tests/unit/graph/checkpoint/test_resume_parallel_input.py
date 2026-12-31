@@ -41,3 +41,40 @@ def test_resume_waits_for_both_inputs(chosen, first):
         if step == first:
             assert runnable() == []
     assert runnable() == [chosen]
+
+
+async def test_resumed_step_does_not_requeue_a_pending_sibling(monkeypatch):
+    from lfx.graph.graph.base import Graph
+
+    graph = Graph(snapshot_history_limit=0)
+    graph.resumed_from_checkpoint = True
+    graph._prepared = True
+    graph.run_manager.build_run_map({"sink": ["figures", "review"]}, {"figures", "review", "sink"})
+    graph.extend_run_queue(["figures", "review"])
+    vertices = {
+        name: SimpleNamespace(
+            id=name,
+            successors_ids=[] if name == "sink" else ["sink"],
+            is_active=lambda: True,
+            is_loop=False,
+            is_state=False,
+            built=False,
+        )
+        for name in ("figures", "review", "sink")
+    }
+    built = []
+
+    async def build(*, vertex_id, **_kwargs):
+        built.append(vertex_id)
+        vertices[vertex_id].built = True
+        return SimpleNamespace(vertex=vertices[vertex_id])
+
+    monkeypatch.setattr("lfx.graph.graph.base.get_chat_service", lambda: None)
+    monkeypatch.setattr(graph, "get_vertex", vertices.__getitem__)
+    monkeypatch.setattr(graph, "build_vertex", build)
+
+    for _ in range(3):
+        await graph.astep()
+
+    assert built == ["figures", "review", "sink"]
+    assert graph.get_next_in_queue() is None
