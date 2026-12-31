@@ -4,6 +4,7 @@ import { BASE_URL_API_V2 } from "../../../constants/constants";
 export const URLs = {
   TRANSACTIONS: `monitor/transactions`,
   TRACES: `monitor/traces`,
+  RUNS: `monitor/runs`,
   API_KEY: `api_key`,
   FILES: `files`,
   FILE_MANAGEMENT: `files`,

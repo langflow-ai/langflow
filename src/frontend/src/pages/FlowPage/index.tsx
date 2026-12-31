@@ -46,6 +46,7 @@ import Page from "./components/PageComponent";
 import { FlowInsightsContent } from "./components/TraceComponent/FlowInsightsContent";
 import TriggerEventsMainContent from "./components/TriggerEventsMainContent";
 import useLoadFlowForRoute from "./hooks/use-load-flow-for-route";
+import { useRunInspectionSync } from "./hooks/use-run-inspection-sync";
 import { saveBeforeLeaving } from "./save-before-leaving";
 
 function FlowPageMainContent({
@@ -145,6 +146,8 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
 
   // Restore the Human Input awaiting-input badge after a reload (LE-1603 reconnect).
   useRestoreCanvasHitl(currentFlowId);
+  // Run selection for the canvas run inspector, including `?run=` links.
+  useRunInspectionSync(currentFlowId);
 
   const updatedAt = currentSavedFlow?.updated_at;
   const autoSaving = useFlowsManagerStore((state) => state.autoSaving);
