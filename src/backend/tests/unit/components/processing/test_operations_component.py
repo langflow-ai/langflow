@@ -633,6 +633,20 @@ class TestTextOperations:
         )
         assert component.as_message().text == "hello world"
 
+    def test_text_to_dataframe_keeps_leading_zeros(self):
+        """Zero-padded values such as postcodes and IDs stay text; other numbers still convert."""
+        component = OperationsComponent(
+            text_input="zip,qty\n00501,0\n10001,10",
+            operation=[{"name": "Text to DataFrame"}],
+            table_separator=",",
+            has_header=True,
+        )
+
+        result = component.as_dataframe()
+
+        assert result["zip"].tolist() == ["00501", "10001"]
+        assert result["qty"].tolist() == [0, 10]
+
     def test_text_clean_spaces_and_empty_lines_together(self):
         """remove_extra_spaces must preserve newlines so remove_empty_lines stays effective."""
         component = OperationsComponent(

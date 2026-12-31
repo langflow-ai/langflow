@@ -398,8 +398,12 @@ class TextOperations(Component):
     def _convert_numeric_columns(self, df: pd.DataFrame) -> None:
         """Attempt to convert string columns to numeric where possible."""
         for col in df.columns:
+            values = df[col]
+            # Keep columns with zero-padded numbers (IDs, zip codes) as text so leading zeros survive
+            if isinstance(values, pd.Series) and values.str.match(r"[+-]?0\d", na=False).any():
+                continue
             with contextlib.suppress(ValueError, TypeError):
-                df[col] = pd.to_numeric(df[col])
+                df[col] = pd.to_numeric(values)
 
     def _word_count(self, text: str) -> dict[str, Any]:
         """Count words, characters, and lines in text."""
