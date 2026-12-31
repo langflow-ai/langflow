@@ -49,6 +49,9 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
   const sessions = useSessionManagerStore(
     useShallow((s) => s.getOrderedSessionIds()),
   );
+  const allSessionIds = useSessionManagerStore(
+    useShallow((s) => s.sessions.map((session) => session.id)),
+  );
   const activeSessionIdFromStore = useSessionManagerStore(
     (s) => s.activeSessionId,
   );
@@ -115,7 +118,10 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
       setActiveSessionId(sessionId);
       clearSessionMessages(sessionId, flowId);
     };
-    const firstNumber = nextNewSessionNumber(sessions);
+    // Include hidden API sessions in allocation. Reusing their name would
+    // reopen the existing conversation and its memory instead of creating a
+    // new session.
+    const firstNumber = nextNewSessionNumber(allSessionIds);
     if (allSessionsLoaded) {
       startSession(`${NEW_SESSION_NAME} ${firstNumber}`);
       return;
@@ -152,6 +158,7 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
   }, [
     flowId,
     sessions,
+    allSessionIds,
     allSessionsLoaded,
     addSession,
     setActiveSessionId,
@@ -234,20 +241,34 @@ export function useSessionManager({ flowId }: UseSessionManagerProps) {
     (sessionIds: string[], onSuccess?: () => void) => {
       if (!flowId || sessionIds.length === 0) return;
 
+      const store = useSessionManagerStore.getState();
+      const visibleSessionIds = new Set(
+        store
+          .getOrderedSessionIds()
+          .filter((sessionId) => sessionId !== flowId),
+      );
+      // The sidebar can retain a selection while the list changes (for example,
+      // when API sessions are hidden). Never let a stale selection delete a
+      // session that is no longer visible to the user.
+      const deletableSessionIds = sessionIds.filter((sessionId) =>
+        visibleSessionIds.has(sessionId),
+      );
+      if (deletableSessionIds.length === 0) {
+        onSuccess?.();
+        return;
+      }
+
       // Separate local-only sessions from server sessions. Ask the store, not
       // the loaded pages: the open session can be saved but outside them.
       const localIds = new Set(
-        useSessionManagerStore
-          .getState()
-          .sessions.filter((s) => s.isLocal)
-          .map((s) => s.id),
+        store.sessions.filter((s) => s.isLocal).map((s) => s.id),
       );
-      const serverSessions = sessionIds.filter(
+      const serverSessions = deletableSessionIds.filter(
         (sessionId) => !localIds.has(sessionId),
       );
 
       // Perform local cleanup for all sessions
-      sessionIds.forEach((sessionId) => {
+      deletableSessionIds.forEach((sessionId) => {
         deleteSessionLocalOnly(sessionId);
       });
 

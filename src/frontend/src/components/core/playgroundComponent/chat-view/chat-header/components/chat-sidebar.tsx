@@ -1,4 +1,4 @@
-import { memo, useCallback, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
@@ -92,13 +92,37 @@ export function ChatSidebar({
     () => sessions.filter((session) => session !== currentFlowId),
     [sessions, currentFlowId],
   );
+  const selectableSessionIds = useMemo(
+    () => new Set(selectableSessions),
+    [selectableSessions],
+  );
+  const visibleSelectedSessions = useMemo(
+    () =>
+      new Set(
+        [...selectedSessions].filter((sessionId) =>
+          selectableSessionIds.has(sessionId),
+        ),
+      ),
+    [selectedSessions, selectableSessionIds],
+  );
+
+  useEffect(() => {
+    setSelectedSessions((previous) => {
+      const next = new Set(
+        [...previous].filter((sessionId) =>
+          selectableSessionIds.has(sessionId),
+        ),
+      );
+      return next.size === previous.size ? previous : next;
+    });
+  }, [selectableSessionIds]);
 
   const visibleSession = currentSessionId;
 
   // Check if all selectable sessions are selected
   const allSelected =
     selectableSessions.length > 0 &&
-    selectableSessions.every((session) => selectedSessions.has(session));
+    selectableSessions.every((session) => visibleSelectedSessions.has(session));
 
   const handleDeleteSession = useCallback(
     (session: string) => {
@@ -155,9 +179,9 @@ export function ChatSidebar({
   }, []);
 
   const handleBulkDelete = () => {
-    if (selectedSessions.size === 0 || !onBulkDeleteSessions) return;
+    if (visibleSelectedSessions.size === 0 || !onBulkDeleteSessions) return;
 
-    const sessionsToDelete = Array.from(selectedSessions);
+    const sessionsToDelete = Array.from(visibleSelectedSessions);
     const count = sessionsToDelete.length;
 
     onBulkDeleteSessions(sessionsToDelete, () => {
@@ -240,11 +264,11 @@ export function ChatSidebar({
                           : t("chat.selectAll")}
                       </span>
                     </button>
-                    {selectedSessions.size > 0 && (
+                    {visibleSelectedSessions.size > 0 && (
                       <ShadTooltip
                         styleClasses="z-50"
                         content={t("chat.deleteSessionsCount", {
-                          count: selectedSessions.size,
+                          count: visibleSelectedSessions.size,
                         })}
                         side="top"
                       >
@@ -255,7 +279,7 @@ export function ChatSidebar({
                           className="h-8 w-8 p-2 rounded text-status-red hover:text-status-red hover:bg-error-background"
                           onClick={handleBulkDelete}
                           aria-label={t("chat.deleteSessionsCount", {
-                            count: selectedSessions.size,
+                            count: visibleSelectedSessions.size,
                           })}
                         >
                           <ForwardedIconComponent
@@ -281,7 +305,7 @@ export function ChatSidebar({
                   }
                   menuOpen={openMenuSession === session}
                   onMenuOpenChange={handleMenuOpenChange}
-                  isSelected={selectedSessions.has(session)}
+                  isSelected={visibleSelectedSessions.has(session)}
                   onToggleSelect={handleToggleSession}
                   showCheckbox={session !== currentFlowId}
                 />

@@ -212,6 +212,21 @@ class TestRunFlow:
         assert mock_graph.user_id == user_id
 
     @pytest.mark.asyncio
+    async def test_run_flow_sets_runtime_session_metadata(self):
+        """Child runs receive server-controlled session provenance."""
+        mock_graph = MagicMock(spec=Graph)
+        mock_graph.vertices = []
+        mock_graph.arun = AsyncMock(return_value=[])
+
+        await run_flow(
+            user_id=str(uuid4()),
+            graph=mock_graph,
+            session_metadata={"source": "api", "tenant": "runtime"},
+        )
+
+        assert mock_graph.session_metadata == {"source": "api", "tenant": "runtime"}
+
+    @pytest.mark.asyncio
     async def test_run_flow_calls_graph_arun_with_inputs(self):
         """Test that run_flow calls graph.arun with correct inputs."""
         user_id = str(uuid4())

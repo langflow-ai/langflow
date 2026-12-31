@@ -269,6 +269,7 @@ async def run_flow(
     session_id: str | None = None,
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
+    session_metadata: dict | None = None,
     request_variables: Mapping[str, str] | None = None,  # noqa: ARG001
 ) -> list[RunOutputs]:
     """Run a flow with given inputs.
@@ -286,6 +287,7 @@ async def run_flow(
         execution_principal: Identity the child graph resolves connections under.
             A sub-flow inherits its parent's principal; without it the child would
             carry ``ExecutionPrincipal.unknown()`` and deny every connection.
+        session_metadata: Server-controlled metadata inherited by a child run.
         request_variables: The calling run's request variables. Ignored here: a
             child may read them only when the caller owns it, and without a flow
             store lfx cannot tell who owns the graph it was handed.
@@ -310,6 +312,8 @@ async def run_flow(
         graph.user_id = user_id
     if execution_principal is not None:
         graph.execution_principal = execution_principal
+    if session_metadata is not None:
+        graph.session_metadata = dict(session_metadata)
 
     if inputs is None:
         inputs = []

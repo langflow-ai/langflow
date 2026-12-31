@@ -394,6 +394,7 @@ async def test_v1_streaming_run_requests_a_streaming_warm_copy(monkeypatch: pyte
     )
 
     assert result.session_id == "effective-session"
+    assert graph.session_metadata == {"source": "api"}
     # INT-6: the warm copy carries this run's family, not the lfx headless default
     # ``apply_run_defaults`` would otherwise leave on it.
     principal = captured.pop("execution_principal")
@@ -412,6 +413,8 @@ async def test_v2_sync_run_requests_a_non_streaming_warm_copy(monkeypatch: pytes
     """The V2 sync warm path explicitly overrides persisted streaming defaults."""
     from langflow.api.v2 import workflow_execution
     from lfx.workflow.converters import ParsedWorkflowRun
+
+    monkeypatch.setattr(workflow_execution, "current_auth_is_api_key", lambda: False)
 
     captured: dict = {}
     graph = SimpleNamespace(vertices=[], run_id=None, get_terminal_nodes=list)
@@ -473,6 +476,7 @@ async def test_v2_sync_run_requests_a_non_streaming_warm_copy(monkeypatch: pytes
     )
 
     assert result is expected
+    assert graph.session_metadata == {"source": "playground"}
     principal = captured.pop("execution_principal")
     assert principal.family == "workflow_v2"
     assert principal.kind == "actor"

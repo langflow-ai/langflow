@@ -391,6 +391,7 @@ async def _build_flow_impl(
     flow_name: str | None = None,
     event_delivery: EventDeliveryType = EventDeliveryType.POLLING,
     execution_family: str = FAMILY_INTERACTIVE_CHAT,
+    session_source: str = "playground",
 ):
     """Build and process a flow, returning a job ID for event polling.
 
@@ -413,6 +414,7 @@ async def _build_flow_impl(
         execution_family: Matrix family for connection resolution. Chosen by the
             caller in code (interactive_chat, legacy_public_chat, voice), never by
             the request.
+        session_source: Server-selected origin for persisted session metadata.
 
     Returns:
         Dict with job_id that can be used to poll for build status
@@ -568,6 +570,7 @@ async def _build_flow_impl(
             source_flow_owner_id=flow.user_id,
             expose_error_details=flow.user_id == current_user.id,
             execution_family=execution_family,
+            session_source=session_source,
             redact_build_params=flow.user_id != current_user.id,
         )
     await _register_job_owner_or_cancel(queue_service, job_id, current_user.id)
@@ -1112,6 +1115,7 @@ async def build_flow_and_stream(flow_id, inputs, background_tasks, current_user,
         queue_service=queue_service,
         event_delivery=EventDeliveryType.STREAMING,
         execution_family=execution_family,
+        session_source="api",
     )
     job_id = build_response["job_id"]
     return await get_flow_events_response(
@@ -1295,6 +1299,7 @@ async def build_public_tmp(
                 # Anonymous direct-link traffic: the graph runs under the stable
                 # non-user principal, which resolves no user connection at all.
                 execution_family=FAMILY_LEGACY_PUBLIC_CHAT,
+                session_source="playground",
                 expose_error_details=False,
             )
         # Gate the public events/cancel endpoints to jobs that were actually

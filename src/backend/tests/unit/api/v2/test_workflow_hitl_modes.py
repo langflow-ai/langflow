@@ -314,6 +314,28 @@ async def test_public_run_is_refused_when_human_input_is_inside_a_group(client: 
     assert await _branch_message_count() == before
 
 
+@pytest.mark.asyncio
+async def test_persisted_human_input_card_keeps_session_source(monkeypatch):
+    """A pause-only session is still classified by the runtime source."""
+    from unittest.mock import AsyncMock
+
+    from langflow.api.v2.hitl import persist_human_input_card
+
+    store = AsyncMock(return_value=[])
+    monkeypatch.setattr("langflow.memory.astore_message", store)
+
+    await persist_human_input_card(
+        {"request_id": "request-1", "prompt": "Approve?"},
+        uuid4(),
+        "session-1",
+        None,
+        session_metadata={"source": "api"},
+    )
+
+    message = store.await_args.args[0]
+    assert message.session_metadata == {"source": "api"}
+
+
 def test_pending_created_at_carries_a_utc_offset_for_a_naive_timestamp():
     """SQLite returns created_timestamp without tzinfo; the pending list must still say it is UTC."""
     from datetime import datetime, timedelta, timezone

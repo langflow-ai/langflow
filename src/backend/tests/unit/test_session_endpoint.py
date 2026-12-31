@@ -3,16 +3,24 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from langflow.memory import aadd_messagetables
+from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import session_scope
 
 
 @pytest.fixture
-async def messages_with_flow_ids(session):  # noqa: ARG001
+async def messages_with_flow_ids(session, logged_in_user):  # noqa: ARG001
     """Create messages with different session_ids and flow_ids for testing sessions endpoint."""
     async with session_scope() as _session:
         flow_id_1 = uuid4()
         flow_id_2 = uuid4()
+        _session.add_all(
+            [
+                Flow(id=flow_id_1, name="Session endpoint flow 1", user_id=logged_in_user.id, data={}),
+                Flow(id=flow_id_2, name="Session endpoint flow 2", user_id=logged_in_user.id, data={}),
+            ]
+        )
+        await _session.flush()
 
         # Create MessageTable objects directly since MessageCreate doesn't have flow_id field
         messagetables = [

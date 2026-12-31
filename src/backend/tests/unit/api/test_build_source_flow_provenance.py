@@ -68,6 +68,7 @@ async def test_generate_flow_events_sets_source_flow_provenance_for_public_graph
 
     assert graph.source_flow_id == str(source_flow_id)
     assert graph.flow_id == str(virtual_flow_id)
+    assert graph.session_metadata == {"source": "playground"}
     if use_sanitized_data:
         build_from_data.assert_awaited_once()
         assert build_from_data.await_args.kwargs["flow_id"] == str(source_flow_id)

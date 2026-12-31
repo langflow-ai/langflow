@@ -52,6 +52,19 @@ router = APIRouter(prefix="/monitor", tags=["Monitor"])
 MESSAGE_UPDATE_FAILED = "Could not update the message."
 
 
+def _preserve_server_session_source(db_message: MessageTable, message_dict: dict) -> None:
+    """Keep the persisted session source outside client-controlled message edits."""
+    requested_metadata = message_dict.get("session_metadata")
+    if not isinstance(requested_metadata, dict):
+        return
+
+    existing_metadata = db_message.session_metadata
+    if isinstance(existing_metadata, dict) and existing_metadata.get("source") is not None:
+        requested_metadata["source"] = existing_metadata["source"]
+    else:
+        requested_metadata.pop("source", None)
+
+
 def _validate_message_attachment_scopes(files: list[str] | None, scope_ids: tuple[object, ...]) -> None:
     """Keep edited attachments inside the authenticated user's message storage namespaces."""
     scopes = tuple(scope for scope in scope_ids if scope is not None)
@@ -92,7 +105,7 @@ _MESSAGES_MAX_LIMIT = 200
 
 
 def _session_source_column():
-    source = MessageTable.session_metadata["source"].as_string()
+    source = col(MessageTable.session_metadata)["source"].as_string()
     return func.max(case((source == "api", 2), (source == "playground", 1), else_=0)).label("source")
 
 
@@ -300,20 +313,22 @@ async def get_message_sessions(
             flow = await _ensure_flow_action_or_404(session, flow_id=flow_id, user=current_user, action=FlowAction.READ)
             if flow is None:
                 return []
-            stmt = select(MessageTable.session_id)
             if include_source:
-                stmt = stmt.add_columns(_session_source_column())
-            stmt = stmt.where(MessageTable.flow_id == flow_id)
+                stmt = select(MessageTable.session_id, _session_source_column())
+            else:
+                stmt = select(MessageTable.session_id)
+            stmt = stmt.where(col(MessageTable.flow_id) == flow_id)
             stmt = stmt.where(~col(MessageTable.session_id).startswith("agentic_"))
             session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
             return format_sessions(session_ids)
 
-        stmt = select(MessageTable.session_id)
         if include_source:
-            stmt = stmt.add_columns(_session_source_column())
-        stmt = stmt.join(Flow, MessageTable.flow_id == Flow.id)
+            stmt = select(MessageTable.session_id, _session_source_column())
+        else:
+            stmt = select(MessageTable.session_id)
+        stmt = stmt.join(Flow, col(MessageTable.flow_id) == col(Flow.id))
         stmt = stmt.where(~col(MessageTable.session_id).startswith("agentic_"))
-        stmt = stmt.where(Flow.user_id == current_user.id, persisted_flow_history_filter())
+        stmt = stmt.where(col(Flow.user_id) == current_user.id, persisted_flow_history_filter())
 
         session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
         return format_sessions(session_ids)
@@ -472,6 +487,7 @@ async def update_message(
         if "text" in message_dict and message_dict["text"] != db_message.text:
             # Keep edit flag consistent for UI/audit consumers when content changes.
             message_dict["edit"] = True
+        _preserve_server_session_source(db_message, message_dict)
         db_message.sqlmodel_update(message_dict)
         session.add(db_message)
         await session.flush()
@@ -696,10 +712,11 @@ async def get_shared_message_sessions(
     """
     try:
         virtual_flow_id = _compute_shared_message_flow_id(current_user.id, source_flow_id)
-        stmt = select(MessageTable.session_id)
         if include_source:
-            stmt = stmt.add_columns(_session_source_column())
-        stmt = stmt.where(MessageTable.flow_id == virtual_flow_id)
+            stmt = select(MessageTable.session_id, _session_source_column())
+        else:
+            stmt = select(MessageTable.session_id)
+        stmt = stmt.where(col(MessageTable.flow_id) == virtual_flow_id)
 
         session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
         if not include_source:
@@ -807,6 +824,7 @@ async def update_shared_message(
         message_dict = message.model_dump(exclude_unset=True, exclude_none=True)
         if "text" in message_dict and message_dict["text"] != db_message.text:
             message_dict["edit"] = True
+        _preserve_server_session_source(db_message, message_dict)
         db_message.sqlmodel_update(message_dict)
         session.add(db_message)
         await session.flush()

@@ -1,6 +1,7 @@
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import lfx.custom.custom_component.component as component_module
 import pytest
 from lfx.components.input_output import ChatInput, ChatOutput
 from lfx.custom.custom_component.component import Component
@@ -174,6 +175,89 @@ async def test_send_message_without_database():
     component._store_message.assert_called_once()
     # The focus is on testing the message handling logic, not the database persistence layer
     assert event_manager.on_message.called
+
+
+@pytest.mark.asyncio
+async def test_store_message_merges_runtime_session_metadata(monkeypatch):
+    """Runtime provenance overrides component metadata before persistence."""
+    component = Component()
+    component.graph = MagicMock(
+        flow_id=None,
+        run_id=None,
+        user_id=None,
+        end_user_id=None,
+        session_metadata={"source": "api", "runtime_key": "runtime"},
+    )
+    component.tracing_service = None
+    message = Message(
+        text="hello",
+        sender="User",
+        sender_name="User",
+        session_id="session",
+        session_metadata={"source": "playground", "component_key": "component"},
+    )
+    stored = AsyncMock(return_value=[message])
+    monkeypatch.setattr(component_module, "astore_message", stored)
+
+    result = await component._store_message(message)
+
+    assert result.session_metadata == {
+        "source": "api",
+        "component_key": "component",
+        "runtime_key": "runtime",
+    }
+    assert stored.await_args.kwargs == {"flow_id": None, "run_id": None, "user_id": None}
+
+
+@pytest.mark.asyncio
+async def test_store_message_drops_untrusted_source_metadata(monkeypatch):
+    """A client-provided source is not persisted without trusted graph metadata."""
+    component = Component()
+    component.graph = MagicMock(
+        flow_id=None,
+        run_id=None,
+        user_id=None,
+        end_user_id=None,
+        session_metadata=None,
+    )
+    component.tracing_service = None
+    message = Message(
+        text="hello",
+        sender="User",
+        sender_name="User",
+        session_id="session",
+        session_metadata={"source": "api", "component_key": "component"},
+    )
+    stored = AsyncMock(return_value=[message])
+    monkeypatch.setattr(component_module, "astore_message", stored)
+
+    result = await component._store_message(message)
+
+    assert result.session_metadata == {"component_key": "component"}
+
+
+@pytest.mark.asyncio
+async def test_update_stored_message_preserves_runtime_session_source(monkeypatch):
+    """Streaming updates cannot overwrite the server's source classification."""
+    component = Component()
+    component.graph = MagicMock(session_metadata={"source": "api", "runtime_key": "trusted"})
+    message = Message(
+        text="hello",
+        sender="User",
+        sender_name="User",
+        session_id="session",
+        session_metadata={"source": "playground", "component_key": "component"},
+    )
+    stored = AsyncMock(side_effect=lambda current: [current])
+    monkeypatch.setattr(component_module, "aupdate_messages", stored)
+
+    result = await component._update_stored_message(message)
+
+    assert result.session_metadata == {
+        "source": "api",
+        "component_key": "component",
+        "runtime_key": "trusted",
+    }
 
 
 @pytest.mark.asyncio

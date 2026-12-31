@@ -290,6 +290,7 @@ async def start_flow_build(
     source_flow_owner_id: uuid.UUID | None = None,
     expose_error_details: bool = False,
     execution_family: str = FAMILY_INTERACTIVE_CHAT,
+    session_source: str = "playground",
     redact_build_params: bool = False,
 ) -> str:
     """Start the flow build process by setting up the queue and starting the build task.
@@ -319,6 +320,7 @@ async def start_flow_build(
         execution_family: The caller's row in ``scripts/ci/execution_principal_matrix.json``
             (interactive_chat, legacy_public_chat, or voice). It decides the identity the
             built graph resolves connections under.
+        session_source: Server-selected origin for persisted session metadata.
         redact_build_params: Hide raw vertex parameters from non-owner event consumers.
 
     Returns:
@@ -372,6 +374,7 @@ async def start_flow_build(
             source_flow_owner_id=source_flow_owner_id,
             expose_error_details=expose_error_details,
             execution_family=execution_family,
+            session_source=session_source,
             redact_build_params=redact_build_params,
         )
         queue_service.start_job(job_id, task_coro)
@@ -617,6 +620,7 @@ async def _generate_flow_events(
     persist_messages: bool = True,
     end_user_id: str | None = None,
     execution_family: str = FAMILY_INTERACTIVE_CHAT,
+    session_source: str = "playground",
 ) -> None:
     """Generate events for flow building process.
 
@@ -1097,7 +1101,7 @@ async def _generate_flow_events(
     try:
         ids, vertices_to_run, graph = await build_graph_and_get_order()
         graph.expose_error_details = expose_error_details
-        graph.session_metadata = {"source": "playground"}
+        graph.session_metadata = {"source": session_source}
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
         # graph non-persisting (astore_message honors this per component). Defaults
         # True, so the Playground and every other caller are unaffected.
@@ -1228,7 +1232,13 @@ async def _generate_flow_events(
         # Non-terminal: persist the card to history, emit the pause event, end without on_end.
         from langflow.api.v2.hitl import persist_human_input_card
 
-        await persist_human_input_card(exc.data or {}, flow_id, graph.session_id or str(flow_id), job_id)
+        await persist_human_input_card(
+            exc.data or {},
+            flow_id,
+            graph.session_id or str(flow_id),
+            job_id,
+            session_metadata=graph.session_metadata,
+        )
         # Why: persist spans that ran before the pause so the trace detail isn't empty (merge is idempotent on resume).
         try:
             await graph.end_all_traces()

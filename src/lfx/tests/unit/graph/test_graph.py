@@ -392,6 +392,21 @@ def test_graph_state_preserves_lazy_template_flag_and_defaults_old_payloads():
     assert restored._instantiate_components_on_initialize is True
 
 
+def test_graph_runtime_session_metadata_does_not_leak_into_cached_run_copies():
+    """Per-run source metadata is omitted from serialized templates and new copies."""
+    template = Graph(instantiate_components=False)
+    template.session_metadata = {"source": "api"}
+
+    state = template.__getstate__()
+    restored = Graph.__new__(Graph)
+    restored.__setstate__(state.copy())
+    run_copy = template.copy_for_run(user_id=None)
+
+    assert "session_metadata" not in state
+    assert restored.session_metadata is None
+    assert run_copy.session_metadata is None
+
+
 def test_find_last_node(grouped_chat_json_flow):
     grouped_chat_data = json.loads(grouped_chat_json_flow).get("data")
     nodes, edges = grouped_chat_data["nodes"], grouped_chat_data["edges"]

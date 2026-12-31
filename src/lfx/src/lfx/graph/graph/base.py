@@ -1962,6 +1962,9 @@ class Graph:
         # loadable and simply have no additional trusted storage namespace.
         state.setdefault("source_flow_id", None)
         state.setdefault("runs_stored_flow", True)
+        # Runtime provenance belongs to one execution and is never stored in a
+        # template snapshot. Restored cached templates therefore start clean.
+        state.setdefault("session_metadata", None)
         state.setdefault("authorized_legacy_flow_ids", frozenset())
         state.setdefault("authorized_extra_file_scopes", frozenset())
         state.setdefault("execution_principal", ExecutionPrincipal.unknown())
@@ -3573,6 +3576,7 @@ class Graph:
         subgraph.end_user_id = self.end_user_id
         subgraph.source_flow_id = self.source_flow_id
         subgraph.runs_stored_flow = self.runs_stored_flow
+        subgraph.session_metadata = copy.deepcopy(self.session_metadata) if self.session_metadata else None
         subgraph._is_subgraph = True
 
         # Add the filtered nodes and edges

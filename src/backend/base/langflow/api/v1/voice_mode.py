@@ -292,6 +292,7 @@ async def add_message_to_db(message, session, flow_id, session_id, sender, sende
         properties=Properties().model_dump(),
         content_blocks=[],
         category="message",
+        session_metadata={"source": "api"},
     )
 
     await message_queues[queue_key].put(message_obj)

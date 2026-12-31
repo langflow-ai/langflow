@@ -595,6 +595,7 @@ class CustomComponent(BaseComponent):
             # it must resolve connections under exactly the parent's principal, and
             # never fall back to the fail-closed unknown() a fresh graph carries.
             execution_principal=getattr(self.graph, "execution_principal", None),
+            session_metadata=getattr(self.graph, "session_metadata", None),
         )
 
     def list_flows(self) -> list[Data]:

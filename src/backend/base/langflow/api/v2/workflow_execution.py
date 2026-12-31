@@ -67,6 +67,7 @@ from langflow.api.v2.workflow_validation import _validate_output_ids
 from langflow.api.warm_graph import warm_deepcopy
 from langflow.exceptions.api import WorkflowServiceUnavailableError, WorkflowTimeoutError, WorkflowValidationError
 from langflow.processing.process import process_tweaks, run_graph_internal
+from langflow.services.auth.context import current_auth_is_api_key
 from langflow.services.database.models.flow.model import AccessTypeEnum, FlowRead
 from langflow.services.database.models.user.model import UserRead
 from langflow.services.deps import get_job_service, get_memory_base_service, get_settings_service, get_task_service
@@ -106,6 +107,13 @@ _EVENT_QUEUE_MAX_SIZE = 256
 # Synchronous custom callbacks have no await point. Give their bursts a bounded
 # reserve while the background runner commits the preceding events.
 _BACKGROUND_BURST_BYTES = 4 * 1024 * 1024
+
+
+def _session_source_for_protocol(protocol: str) -> str:
+    """Resolve session origin from server execution context, never request metadata."""
+    if protocol == "v2.public":
+        return "playground"
+    return "api" if current_auth_is_api_key() else "playground"
 
 
 class _CeilingFromSettings:
@@ -422,6 +430,7 @@ async def _stream_event_frames(
                         tweaks=parsed.tweaks,
                         expose_error_details=expose_error_details,
                         execution_family=execution_family,
+                        session_source=_session_source_for_protocol(protocol),
                         redact_build_params=(
                             provider_policy_flow is not None
                             and not caller_owns_flow(provider_policy_flow, current_user)
@@ -938,6 +947,7 @@ async def execute_sync_workflow(
                     authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
                 )
         stamp_execution_principal(graph, execution_principal)
+        graph.session_metadata = {"source": "api" if current_auth_is_api_key() else "playground"}
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
         # graph non-persisting (astore_message honors this per component). Defaults
         # True for every other run.

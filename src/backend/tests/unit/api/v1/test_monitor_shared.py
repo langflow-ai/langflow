@@ -138,6 +138,7 @@ async def shared_messages_setup(active_user):
                 files=[],
                 properties={},
                 content_blocks=[],
+                session_metadata={"source": "api"},
                 timestamp=base_timestamp + timedelta(minutes=i),
             )
             session.add(msg)
@@ -153,6 +154,7 @@ async def shared_messages_setup(active_user):
             files=[],
             properties={},
             content_blocks=[],
+            session_metadata={"source": "playground"},
         )
         session.add(msg_other_session)
 
@@ -171,6 +173,41 @@ async def test_get_shared_sessions_returns_user_sessions(client: AsyncClient, lo
     assert isinstance(sessions, list)
     assert "test-session-1" in sessions
     assert "test-session-2" in sessions
+
+
+@pytest.mark.usefixtures("active_user")
+async def test_get_shared_sessions_includes_source_only_when_requested(
+    client: AsyncClient, logged_in_headers, shared_messages_setup
+):
+    """Shared session responses preserve legacy IDs and optionally expose source metadata."""
+    source_flow_id = shared_messages_setup["source_flow_id"]
+    response = await client.get(
+        "api/v1/monitor/messages/shared/sessions",
+        headers=logged_in_headers,
+        params={"source_flow_id": str(source_flow_id), "include_source": True},
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    sessions = {item["id"]: item["source"] for item in response.json()}
+    assert sessions == {"test-session-1": "api", "test-session-2": "playground"}
+
+    legacy_response = await client.get(
+        "api/v1/monitor/messages/shared/sessions",
+        headers=logged_in_headers,
+        params={"source_flow_id": str(source_flow_id)},
+    )
+    assert legacy_response.status_code == status.HTTP_200_OK
+    assert all(isinstance(session_id, str) for session_id in legacy_response.json())
+
+
+async def test_get_shared_sessions_rejects_invalid_include_source(client: AsyncClient, logged_in_headers):
+    response = await client.get(
+        "api/v1/monitor/messages/shared/sessions",
+        headers=logged_in_headers,
+        params={"source_flow_id": FAKE_FLOW_ID, "include_source": "not-a-bool"},
+    )
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY
 
 
 @pytest.mark.usefixtures("active_user")
@@ -202,6 +239,7 @@ async def test_get_shared_sessions_is_bounded_and_newest_first(
                 files=[],
                 properties={},
                 content_blocks=[],
+                session_metadata={"source": "api"},
                 timestamp=base_timestamp + timedelta(minutes=i),
             )
             for i in range(250)
@@ -402,6 +440,28 @@ async def test_update_shared_message_updates_properties(client: AsyncClient, log
     assert response.status_code == status.HTTP_200_OK
     updated = response.json()
     assert updated["properties"]["build_duration"] == 1500
+
+
+@pytest.mark.usefixtures("active_user")
+async def test_update_shared_message_cannot_overwrite_server_session_source(
+    client: AsyncClient, logged_in_headers, shared_messages_setup
+):
+    source_flow_id = shared_messages_setup["source_flow_id"]
+    response = await client.get(
+        f"api/v1/monitor/messages/shared?source_flow_id={source_flow_id}&session_id=test-session-1",
+        headers=logged_in_headers,
+    )
+    assert response.status_code == status.HTTP_200_OK, response.text
+    message_id = response.json()[0]["id"]
+
+    update_response = await client.put(
+        f"api/v1/monitor/messages/shared/{message_id}?source_flow_id={source_flow_id}",
+        headers=logged_in_headers,
+        json={"session_metadata": {"source": "playground", "tenant": "edited"}},
+    )
+
+    assert update_response.status_code == status.HTTP_200_OK, update_response.text
+    assert update_response.json()["session_metadata"] == {"source": "api", "tenant": "edited"}
 
 
 @pytest.mark.usefixtures("active_user")

@@ -588,6 +588,7 @@ class A2AAgentComponent(Component):
                 # caller graph's principal instead of the fail-closed ``unknown()``
                 # a freshly loaded target graph carries.
                 execution_principal=getattr(self.graph, "execution_principal", None),
+                session_metadata=getattr(self.graph, "session_metadata", None),
             )
 
         if var_child_runnable_config is None:
