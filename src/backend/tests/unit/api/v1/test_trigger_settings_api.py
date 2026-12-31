@@ -199,7 +199,7 @@ async def test_every_trigger_read_carries_server_allowed_actions(
     assert single.status_code == 200, single.text
     body = single.json()
     assert body["reason"] is None
-    assert body["allowed_actions"] == ["pause", "test", "replay", "delete", "rotate_secret"]
+    assert body["allowed_actions"] == ["pause", "test", "listen", "replay", "delete", "rotate_secret"]
     assert body["blocked_actions"] == {}
 
     paused = await client.post(f"api/v1/triggers/{trigger_id}/disable", headers=logged_in_headers)
@@ -207,7 +207,7 @@ async def test_every_trigger_read_carries_server_allowed_actions(
     body = paused.json()
     assert body["reason"] == "paused"
     assert body["allowed_actions"] == ["resume", "delete", "rotate_secret"]
-    assert body["blocked_actions"] == {"test": "paused", "replay": "paused"}
+    assert body["blocked_actions"] == {"test": "paused", "listen": "paused", "replay": "paused"}
 
 
 @pytest.mark.parametrize(
