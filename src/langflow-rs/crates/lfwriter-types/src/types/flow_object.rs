@@ -323,26 +323,6 @@ impl FlowObject {
         })
     }
 
-    /// Visit disjoint mutable values in insertion order.
-    pub(crate) fn for_each_mut<'a>(
-        &'a mut self,
-        mut visit: impl FnMut(&FlowString, &'a mut FlowValue),
-    ) {
-        match &mut self.data {
-            DataLayout::Array(array) => {
-                let array = Arc::make_mut(array);
-                for (key, value) in &mut array.items[..array.len] {
-                    visit(key, value);
-                }
-            }
-            DataLayout::Map(map) => {
-                for (key, value) in Arc::make_mut(map) {
-                    visit(key, value);
-                }
-            }
-        }
-    }
-
     /// The keys, in order.
     pub fn keys(&self) -> impl Iterator<Item = &FlowString> {
         self.iter().map(|(key, _)| key)
