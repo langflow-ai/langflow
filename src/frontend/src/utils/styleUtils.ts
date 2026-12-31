@@ -480,6 +480,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "GitHub", name: "github", icon: "Github" },
   { display_name: "GitLab", name: "gitlab", icon: "Gitlab" },
   { display_name: "Glean", name: "glean", icon: "Glean" },
+  { display_name: "GMI Cloud", name: "gmicloud", icon: "GMICloud" },
   { display_name: "Google", name: "google", icon: "Google" },
   { display_name: "Groq", name: "groq", icon: "Groq" },
   {

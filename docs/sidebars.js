@@ -599,6 +599,7 @@ module.exports = {
             "Components/bundles-glean",
             "Components/bundles-github",
             "Components/bundles-gitlab",
+            "Components/bundles-gmicloud",
             "Components/bundles-google",
             "Components/bundles-groq",
             "Components/bundles-huggingface",
