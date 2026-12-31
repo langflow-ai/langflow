@@ -57,7 +57,10 @@ async def test_native_worker_and_database_flush_complete_before_return(async_ses
     original_wait = NativeTracer.wait_for_flush
 
     async def wait_for_flush(self):
+        flush_task = self._flush_task
+        assert flush_task is not None
         await original_wait(self)
+        assert flush_task.done()
         flushed.append(self)
 
     monkeypatch.setattr(NativeTracer, "wait_for_flush", wait_for_flush)
@@ -122,7 +125,7 @@ async def test_native_worker_and_database_flush_complete_before_return(async_ses
     assert committed == [True]
     assert len(flushed) == 1
     tracer = flushed[0]
-    assert tracer._flush_task.done()
+    assert tracer._flush_task is None
     assert contexts[0].worker_task is None
     assert contexts[0].traces_queue.empty()
     traces = (await async_session.exec(select(TraceTable).where(TraceTable.id == UUID(graph._run_id)))).all()

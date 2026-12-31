@@ -80,6 +80,31 @@ def _run(body: str) -> dict:
     return json.loads(line.removeprefix("RESULT "))
 
 
+def test_unconfigured_tracer_does_not_flush_the_application_provider():
+    result = _run("""
+        from opentelemetry import trace
+        from opentelemetry.sdk.trace import TracerProvider
+        from langflow.services.tracing.traceloop import TraceloopTracer
+
+        class CountingProvider(TracerProvider):
+            flushes = 0
+
+            def force_flush(self, timeout_millis=30000):
+                self.flushes += 1
+                return super().force_flush(timeout_millis)
+
+        provider = CountingProvider()
+        trace.set_tracer_provider(provider)
+        del os.environ["TRACELOOP_API_KEY"]
+        tracer = TraceloopTracer("probe", "chain", "project", uuid.uuid4())
+        assert not tracer.ready
+        tracer.close()
+        report(flushes=provider.flushes)
+    """)
+
+    assert result["flushes"] == 0
+
+
 def test_application_spans_do_not_reach_the_llm_vendor():
     """The service's own telemetry must not be shipped to Traceloop's backend.
 

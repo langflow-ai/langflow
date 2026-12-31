@@ -289,19 +289,22 @@ def serialize(
     if obj is None:
         return None
 
-    # Fast-path common immutable primitives when no truncation/limits requested.
-    # This avoids the relatively expensive dispatcher for the common case.
-    # Non-finite floats (NaN, Inf) are excluded so the dispatcher can sanitize them.
-    no_limits = max_length is None and max_items is None
-    is_simple_primitive = isinstance(obj, (str, int, float, bool))
-
-    if no_limits and not to_str and is_simple_primitive:
-        if isinstance(obj, float) and (math.isnan(obj) or math.isinf(obj)):
-            return None
-        return obj
-
     try:
-        # First try type-specific serialization
+        # Most trace and transaction payloads are already JSON-shaped. Dispatch
+        # exact builtins here so nested containers skip the iterator/model checks.
+        # Subclasses can implement another protocol, so keep their existing order.
+        kind = type(obj)
+        if kind is str:
+            return _serialize_str(obj, max_length, max_items)
+        if kind is int or kind is bool:
+            return obj
+        if kind is float:
+            return obj if math.isfinite(obj) else None
+        if kind is dict:
+            return _serialize_dict(obj, max_length, max_items)
+        if kind is list or kind is tuple:
+            return _serialize_list_tuple(obj, max_length, max_items)
+
         result = _serialize_dispatcher(obj, max_length, max_items)
         if result is not UNSERIALIZABLE_SENTINEL:  # Special check for None since it's a valid result
             return result

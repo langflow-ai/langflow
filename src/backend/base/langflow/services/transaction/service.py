@@ -11,7 +11,7 @@ from lfx.services.interfaces import TransactionServiceProtocol
 
 from langflow.services.base import Service
 from langflow.services.database.models.transactions.crud import log_transaction as crud_log_transaction
-from langflow.services.database.models.transactions.model import TransactionBase, TransactionTable
+from langflow.services.database.models.transactions.model import TransactionBase, transaction_writer_row
 
 if TYPE_CHECKING:
     from langflow.services.settings.service import SettingsService
@@ -91,8 +91,7 @@ class TransactionService(Service, TransactionServiceProtocol):
 
                 writer = get_telemetry_writer_service()
                 if writer is not None and writer.is_running():
-                    table = TransactionTable(**transaction.model_dump())
-                    if writer.enqueue_transaction(table.model_dump(mode="python")):
+                    if writer.enqueue_transaction(transaction_writer_row(transaction)):
                         return
                 elif not self._legacy_fallback_logged:
                     self._legacy_fallback_logged = True

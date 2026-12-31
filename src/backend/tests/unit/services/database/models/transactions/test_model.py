@@ -2,7 +2,85 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from langflow.services.database.models.transactions.model import TransactionBase
+from langflow.services.database.models.transactions import model
+from langflow.services.database.models.transactions.model import (
+    TransactionBase,
+    TransactionTable,
+    transaction_writer_row,
+)
+from pydantic import BaseModel
+
+
+class _NestedPayload(BaseModel):
+    api_key: str
+    code: str
+
+
+def test_writer_reuses_only_the_owned_snapshot_of_plain_json(monkeypatch):
+    monkeypatch.setattr(model, "get_max_text_length", lambda: 16)
+    monkeypatch.setattr(model, "get_max_items_length", lambda: 2)
+    source = {"items": [{"name": "x" * 16}, 2]}
+    tx = TransactionBase(flow_id=uuid.uuid4(), vertex_id="vertex", inputs=source, status="success")
+    row = transaction_writer_row(tx)
+    assert row["inputs"] is tx.inputs
+    source["items"][0]["name"] = "mutated"
+    assert row["inputs"] == {"items": [{"name": "x" * 16}, 2]}
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        {},
+        {"items": [{"number": 3, "ok": False, "float": 3.7, "value": None}], "label": "visible"},
+        {"api_key": "short", "body": [{"db_password": "long-test-value", "code": "omit"}]},  # pragma: allowlist secret
+        {"body": ({"nestedToken": "short", "code": "omit"},)},
+        {"body": _NestedPayload(api_key="short", code="omit")},  # pragma: allowlist secret
+        {"body": {"nested": ["x" * 50, "y", "z", "overflow"]}},
+        {"values": [float("nan"), float("inf"), float("-inf")]},
+        {"nested": {"value": datetime(2025, 1, 1, tzinfo=timezone.utc), "id": uuid.UUID(int=1)}},
+    ],
+)
+def test_writer_row_matches_table_serialization(payload, monkeypatch):
+    monkeypatch.setattr(model, "get_max_text_length", lambda: 16)
+    monkeypatch.setattr(model, "get_max_items_length", lambda: 3)
+    tx = TransactionBase(
+        flow_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        session_id="session",
+        vertex_id="vertex",
+        target_id="target",
+        inputs=payload,
+        outputs={"result": payload},
+        status="error",
+        error="failure",
+    )
+    expected = TransactionTable(**tx.model_dump()).model_dump(mode="python")
+    row = transaction_writer_row(tx)
+    assert isinstance(row["id"], uuid.UUID)
+    assert row["id"] != expected["id"]
+    assert row == {**expected, "id": row["id"]}
+    assert "short" not in str(row)
+    assert "omit" not in str(row)
+
+
+@pytest.mark.parametrize(
+    ("key", "sensitive"),
+    [
+        ("prefixAPiKey", True),
+        ("prefixPRIVATEKEY", True),
+        ("prefixAccess-Key", True),
+        ("prefix_access_key", True),
+        ("prefixcredent\u0131al", True),  # Unicode dotless i matches re.IGNORECASE.
+        ("prefixPASSWORD\n", True),
+        ("prefixAUTH", True),
+        ("max_tokens", False),
+        ("my_credentials", False),
+        ("authentication", False),
+    ],
+)
+def test_sensitive_suffixes(key, sensitive):
+    assert model._is_sensitive_key(key) is sensitive
 
 
 def test_serialize_inputs_excludes_code_key():

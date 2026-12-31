@@ -577,6 +577,20 @@ async def test_cleanup_inputs_empty_dict():
     assert cleaned == {}
 
 
+def test_cleanup_inputs_masks_wrapped_inputs_and_keeps_snapshots_independent():
+    from types import MappingProxyType
+
+    sample = "hidden"
+    original = {"items": [{"my_API_key": sample, "value": 1}]}
+    queued = TracingService._cleanup_inputs(MappingProxyType(original))
+    queued["items"][0]["new_PASSWORD"] = original["items"][0]["my_API_key"]
+    provider = TracingService._cleanup_inputs(queued)
+    provider["items"][0]["value"] = 2
+    assert original == {"items": [{"my_API_key": sample, "value": 1}]}
+    assert queued["items"][0]["value"] == 1
+    assert provider == {"items": [{"my_API_key": "*****", "value": 2, "new_PASSWORD": "*****"}]}
+
+
 @pytest.mark.asyncio
 async def test_start_tracers_with_exception(tracing_service):
     """Test starting tracers with exception handling."""

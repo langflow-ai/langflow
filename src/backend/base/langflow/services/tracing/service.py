@@ -12,6 +12,7 @@ from lfx.log.logger import logger
 from langflow.services.base import Service
 
 if TYPE_CHECKING:
+    from types import MappingProxyType
     from uuid import UUID
 
     from langchain_core.callbacks.base import BaseCallbackHandler
@@ -21,6 +22,21 @@ if TYPE_CHECKING:
 
     from langflow.services.tracing.base import BaseTracer
     from langflow.services.tracing.schema import Log
+
+
+def _mask_trace_inputs(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        result = {}
+        for key, value in obj.items():
+            name = key.lower()
+            if "api_key" in name or "password" in name or "server_url" in name:
+                result[key] = "*****"
+            else:
+                result[key] = _mask_trace_inputs(value)
+        return result
+    if isinstance(obj, list):
+        return [_mask_trace_inputs(item) for item in obj]
+    return obj
 
 
 def _get_langsmith_tracer():
@@ -385,21 +401,9 @@ class TracingService(Service):
                 await native_tracer.wait_for_flush()
 
     @staticmethod
-    def _cleanup_inputs(inputs: dict[str, Any]):
-        inputs = inputs.copy()
-        sensitive_keywords = {"api_key", "password", "server_url"}
-
-        def _mask(obj: Any):
-            if isinstance(obj, dict):
-                return {
-                    k: "*****" if any(word in k.lower() for word in sensitive_keywords) else _mask(v)
-                    for k, v in obj.items()
-                }
-            if isinstance(obj, list):
-                return [_mask(i) for i in obj]
-            return obj
-
-        return _mask(inputs)
+    def _cleanup_inputs(inputs: dict[str, Any] | MappingProxyType[str, Any]) -> dict[str, Any]:
+        # Some mapping wrappers expose their underlying dict only via copy().
+        return _mask_trace_inputs(inputs if type(inputs) is dict else inputs.copy())
 
     def _start_component_traces(
         self,
