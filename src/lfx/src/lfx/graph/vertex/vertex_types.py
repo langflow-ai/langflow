@@ -294,6 +294,7 @@ class InterfaceVertex(ComponentVertex):
                 text_output,
                 sender=sender,
                 sender_name=sender_name,
+                files=files,
             )
         elif not isinstance(text_output, UnbuiltObject):
             if isinstance(text_output, dict):
