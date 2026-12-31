@@ -93,4 +93,17 @@ def _clamp_ai_message(message: AIMessage) -> AIMessage | None:
         tool_calls[0].get("name"),
         [tc.get("name") for tc in tool_calls[1:]],
     )
-    return message.model_copy(update={"tool_calls": tool_calls[:1]})
+    if not isinstance(message.content, list):
+        return message.model_copy(update={"tool_calls": tool_calls[:1]})
+
+    # Structured content can replay dropped calls on the next model request.
+    content = []
+    kept_call = False
+    first_id = tool_calls[0].get("id")
+    for block in message.content:
+        if isinstance(block, dict) and block.get("type") in ("tool_call", "tool_use"):
+            if kept_call or (first_id and block.get("id") and block["id"] != first_id):
+                continue
+            kept_call = True
+        content.append(block)
+    return message.model_copy(update={"tool_calls": tool_calls[:1], "content": content})
