@@ -15,13 +15,20 @@ jest.mock("@tanstack/react-query", () => ({
   ...jest.requireActual("@tanstack/react-query"),
   useQueryClient: () => ({ setQueryData: jest.fn() }),
 }));
-jest.mock("@/controllers/API/queries/connections/use-connections", () => ({
-  useIntegrationsQuery: () => ({
-    data: { providers: [] },
-    isSuccess: true,
-    refetch: jest.fn(),
+jest.mock(
+  "@/controllers/API/queries/connections/use-integration-availability",
+  () => ({
+    useIntegrationAvailability: () => ({
+      available: new Map(),
+      restricted: [],
+      query: {
+        data: { providers: [], restricted_providers: [] },
+        isSuccess: true,
+        refetch: jest.fn(),
+      },
+    }),
   }),
-}));
+);
 jest.mock(
   "@/pages/SettingsPage/pages/ConnectionsPage/components/AddConnectionDialog",
   () => ({
