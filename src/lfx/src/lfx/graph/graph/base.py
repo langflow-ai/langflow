@@ -2574,6 +2574,10 @@ class Graph:
         )
         if self.stop_vertex and self.stop_vertex in next_runnable_vertices:
             next_runnable_vertices = [self.stop_vertex]
+        # On resume, the predecessor walk can rediscover a sibling already waiting in the step queue.
+        if self.resumed_from_checkpoint and self._run_queue and next_runnable_vertices:
+            queued = set(self._run_queue)
+            next_runnable_vertices = [vid for vid in next_runnable_vertices if vid not in queued]
         self.extend_run_queue(next_runnable_vertices)
         self.reset_inactivated_vertices(vertex_id)
         self.reset_activated_vertices()
