@@ -140,6 +140,50 @@ describe("TriggerListenControl", () => {
     expect(screen.queryByTestId("trigger-listen-status")).toBeNull();
   });
 
+  it("says a trigger that is off keeps the event as a sample", () => {
+    render(
+      <TriggerListenControl
+        layout="button"
+        trigger={idle({
+          state: "paused",
+          reason: "paused",
+          allowed_actions: ["resume", "test", "listen", "delete"],
+        })}
+      />,
+    );
+
+    expect(
+      screen
+        .getByRole("button", { name: "Listen for test event" })
+        .closest("[data-tooltip]"),
+    ).toHaveAttribute(
+      "data-tooltip",
+      "Waits for one real event from Slack and keeps it as a sample without running the flow.",
+    );
+  });
+
+  it("keeps a sample-only window listening while the push source it armed subscribes", () => {
+    render(
+      <TriggerListenControl
+        trigger={makeTrigger({
+          state: "pending",
+          reason: "pending",
+          last_error: null,
+          allowed_actions: ["resume", "test", "stop_listening", "delete"],
+          capture: makeCapture({ mode: "sample_only" }),
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("trigger-listen")).toHaveAttribute(
+      "data-state",
+      "listening",
+    );
+    expect(status()).toHaveTextContent(
+      "The flow won't run. The event is kept as a sample.",
+    );
+  });
+
   it("starts listening and remembers that this tab started it", async () => {
     mockStart.mockResolvedValue(makeCapture({ id: "cap-new" }));
     render(<TriggerListenControl layout="button" trigger={idle()} />);

@@ -29,14 +29,21 @@ export const captureStateOf = (
  * Whether the trigger's capture is still open at `now` on a trigger that left
  * `active`. Such a window can no longer capture an event, and the maintenance
  * pass ends it as `failed` with the trigger's state reason, so the reader sees
- * that outcome now instead of "Listening".
+ * that outcome now instead of "Listening". A sample-only window also waits
+ * through `pending` with no error, while the push source it armed subscribes.
  */
 export const isCaptureStranded = (
-  trigger: Pick<TriggerRead, "capture" | "state">,
+  trigger: Pick<TriggerRead, "capture" | "state"> &
+    Partial<Pick<TriggerRead, "last_error">>,
   now: number,
 ): boolean =>
   trigger.state !== "active" &&
   !!trigger.capture &&
+  !(
+    trigger.capture.mode === "sample_only" &&
+    trigger.state === "pending" &&
+    !trigger.last_error
+  ) &&
   captureStateOf(trigger.capture, now) === "listening";
 
 /**

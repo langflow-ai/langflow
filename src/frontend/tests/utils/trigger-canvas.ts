@@ -37,7 +37,7 @@ export async function placeScheduleTrigger(
 }
 
 /**
- * Adds the Inbound Webhook trigger, already on, the way a saved flow comes
+ * Adds Webhook in signed mode, already on, the way a saved flow comes
  * back once its trigger is enabled. Unlike a schedule it receives real
  * events, so it can listen for one. Returns the canvas node.
  */
@@ -52,11 +52,11 @@ export async function placeWebhookTrigger(
 ) {
   return placeTrigger(page, server, {
     search: "webhook",
-    component: "inbound-webhook",
+    component: "webhook",
     trigger: {
       id: triggerId,
       flow_name: flowName,
-      name: "Inbound Webhook",
+      name: "Webhook",
       kind: "inbound_webhook",
       config: {},
       state: "active",
@@ -89,6 +89,16 @@ async function placeTrigger(
   await adjustScreenView(page);
 
   const node = page.locator(".react-flow__node").first();
+  if (component === "webhook") {
+    await expect(
+      page.getByTestId("add-component-button-inbound-webhook"),
+    ).toHaveCount(0);
+    const signing = node.getByRole("switch", { name: "Signed requests" });
+    await expect(signing).toHaveAttribute("aria-checked", "false");
+    await expect(node.getByTestId("trigger-node-unsaved")).toHaveCount(0);
+    await signing.click();
+    await expect(signing).toHaveAttribute("aria-checked", "true");
+  }
   // Nothing on the server yet: the node asks for a save, not a state.
   await expect(node.getByTestId("trigger-node-unsaved")).toBeVisible({
     timeout: TIMEOUTS.standard,

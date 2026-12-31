@@ -29,6 +29,7 @@ import {
 import {
   availabilityOf,
   blockedReasonKey,
+  listensForSample,
   parseServerTime,
   reasonKey,
   sourceKeyOf,
@@ -45,8 +46,8 @@ export interface TriggerListenControlProps {
 }
 
 /**
- * Listen for one real event while building a flow. The first event the
- * trigger runs in the window becomes its sample; the tab that started
+ * Listen for one real event while building a flow. The first matching
+ * event in the window becomes its sample; the tab that started
  * listening then opens it in the events drawer.
  *
  * Rendered only for triggers that can listen: a schedule never receives a
@@ -188,7 +189,11 @@ function TriggerListenControlBody({
       size="xs"
       className="min-h-7 gap-1 whitespace-normal px-2 text-xs [&_svg]:size-3.5"
       variant="outline"
-      tooltip={t("triggers.actions.listenTooltip", { provider })}
+      tooltip={
+        listensForSample(trigger)
+          ? t("triggers.actions.listenSampleTooltip", { provider })
+          : t("triggers.actions.listenTooltip", { provider })
+      }
       blockedReason={listenBlock}
       loading={start.isPending}
       onClick={() => void onListen()}
@@ -215,7 +220,12 @@ function TriggerListenControlBody({
   const expires = capture ? parseServerTime(capture.expires_at) : null;
   const hint =
     listen?.blockedReason === "paused_by_admin" || !shownState
-      ? (listenBlock ?? t("triggers.listen.hint"))
+      ? (listenBlock ??
+        t(
+          listensForSample(trigger)
+            ? "triggers.listen.sampleHint"
+            : "triggers.listen.hint",
+        ))
       : null;
 
   return (

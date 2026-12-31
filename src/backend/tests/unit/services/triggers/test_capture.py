@@ -22,6 +22,7 @@ from langflow.services.database.models.trigger.schemas import (
 from langflow.services.deps import session_scope
 from langflow.services.triggers import capture, dispatcher, ledger
 from langflow.services.triggers.cleanup import delete_triggers
+from langflow.services.triggers.reconciliation import NODE_REMOVED_ERROR
 from langflow.services.triggers.source_delivery import SOURCE_HINT_FIELD
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import select, update
@@ -103,8 +104,12 @@ async def test_the_database_refuses_a_second_open_capture(make_trigger) -> None:
     ("fields", "reason"),
     [
         pytest.param({"kind": "schedule"}, TriggerReason.LISTEN_UNSUPPORTED, id="schedule"),
-        pytest.param({**WEBHOOK, "state": "pending"}, TriggerReason.PENDING, id="pending"),
-        pytest.param({**WEBHOOK, "state": "paused"}, TriggerReason.PAUSED, id="paused"),
+        pytest.param({**WEBHOOK, "state": "pending", "last_error": "bad"}, TriggerReason.CONFIG_INVALID, id="invalid"),
+        pytest.param(
+            {**WEBHOOK, "state": "paused", "last_error": NODE_REMOVED_ERROR}, TriggerReason.NODE_REMOVED, id="removed"
+        ),
+        pytest.param({**WEBHOOK, "state": "needs_reconnect"}, TriggerReason.NEEDS_RECONNECT, id="reconnect"),
+        pytest.param({**WEBHOOK, "state": "error", "last_error": "boom"}, TriggerReason.ERROR, id="error"),
         pytest.param({**WEBHOOK, "state": "dead"}, TriggerReason.DEAD, id="dead"),
         pytest.param(
             {**WEBHOOK, "state": "paused", "admin_paused_at": datetime.now(timezone.utc)},
@@ -126,11 +131,14 @@ async def test_a_trigger_that_cannot_receive_events_refuses_with_its_reason(make
         ).first() is None
 
 
-async def test_a_paused_trigger_is_told_to_turn_on(make_trigger) -> None:
-    trigger_id = await make_trigger(**{**WEBHOOK, "state": "paused"})
+async def test_an_admin_paused_trigger_is_told_who_paused_it(make_trigger) -> None:
+    """An operator's pause is not the owner's to work around by listening."""
+    trigger_id = await make_trigger(**{**WEBHOOK, "state": "paused", "admin_paused_at": datetime.now(timezone.utc)})
 
-    with pytest.raises(capture.CaptureRefusedError, match="Turn on the trigger"):
+    with pytest.raises(capture.CaptureRefusedError, match="An administrator paused this trigger"):
         await _start(trigger_id)
+    async with session_scope() as session:
+        assert (await session.get(Trigger, trigger_id)).state == TriggerState.PAUSED.value
 
 
 async def test_the_first_real_event_is_captured_and_still_runs(make_trigger, fake_background_service) -> None:
@@ -634,10 +642,10 @@ async def test_with_no_window_open_the_hook_adds_one_read(make_trigger, fake_bac
     listening = await make_trigger(**{**WEBHOOK, "node_id": "WebhookTrigger-other"})
     window, _ = await _start(listening)
     engine = get_db_service().engine.sync_engine
-    real_hook = dispatcher._fill_open_capture
+    real_hook = dispatcher._capture_windows
 
-    async def no_hook(_session, *, trigger, event) -> None:  # noqa: ARG001
-        return
+    async def no_hook(_session, *, trigger, event):  # noqa: ARG001
+        return capture.NO_WINDOWS
 
     async def dispatch_one(dedupe_key: str, hook) -> list[str]:
         await _append(trigger_id, dedupe_key)
@@ -650,7 +658,7 @@ async def test_with_no_window_open_the_hook_adds_one_read(make_trigger, fake_bac
             if asyncio.current_task() is this_dispatch:
                 statements.append(statement.lstrip().upper())
 
-        monkeypatch.setattr(dispatcher, "_fill_open_capture", hook)
+        monkeypatch.setattr(dispatcher, "_capture_windows", hook)
         sa_event.listen(engine, "before_cursor_execute", record)
         try:
             assert await dispatcher.run_once(owner="capture") == 1

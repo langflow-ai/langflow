@@ -56,7 +56,7 @@ from langflow.services.database.models.trigger.schemas import (
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service
 from langflow.services.triggers.capabilities import NO_ACCESS, TriggerCaller, trigger_capabilities
-from langflow.services.triggers.capture import latest_captures, latest_samples, present_capture
+from langflow.services.triggers.capture import holds_for_sample, latest_captures, latest_samples, present_capture
 from langflow.services.triggers.connection_recovery import as_utc, connection_failure
 from langflow.services.triggers.error_codes import CodedTriggerError, last_error_code
 from langflow.services.triggers.ownership import is_owned_by
@@ -71,6 +71,10 @@ if TYPE_CHECKING:
     from langflow.services.database.models.user.model import UserRead
 
 _MAX_JOB_ERROR_DEPTH = 8
+
+#: States in which a trigger fed only by a listener process needs one running:
+#: to receive events, or to fill a sample-only window that would arm it.
+_LISTENER_FED_STATES = frozenset({TriggerState.ACTIVE.value, TriggerState.PENDING.value, TriggerState.PAUSED.value})
 
 
 async def _may(user: User | UserRead, flow: Flow, action: FlowAction) -> bool:
@@ -136,12 +140,13 @@ async def present(
         if row.state == TriggerState.NEEDS_RECONNECT.value and row.connection_id is not None
     }
     connections = await _connection_metadata(session, connection_ids)
-    resume_blocks = await _canvas_resume_blocks(session, rows)
-    unheard = await _without_a_listener(session, rows)
     # One query each for the page's newest captures and samples, never one per trigger.
     trigger_ids = [row.id for row, _flow, _owner in rows]
     captures = await latest_captures(session, trigger_ids)
     samples = await latest_samples(session, trigger_ids)
+    sampling = {row.id for row, _flow, _owner in rows if holds_for_sample(row, captures.get(row.id))}
+    resume_blocks = await _canvas_resume_blocks(session, rows, sampling=sampling)
+    unheard = await _without_a_listener(session, rows)
     cleanup_errors: dict[UUID, str] = {}
     if rows:
         failures = (
@@ -179,6 +184,7 @@ async def present(
             resume_block=resume_blocks.get(flow.id),
             listener_unavailable=row.id in unheard,
             capture_open=capture_read is not None and capture_read.state is TriggerCaptureState.LISTENING,
+            sample_armed=row.id in sampling,
         )
         responses.append(
             TriggerRead.model_validate(row).model_copy(
@@ -271,26 +277,33 @@ async def present_events(
 
 
 async def _without_a_listener(session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]]) -> set[UUID]:
-    """Active triggers only a listener process can feed, when none is running.
+    """Triggers only a listener process can feed, when none is running.
 
-    Such a trigger is armed and would otherwise read as healthy while it never
-    receives an event. The database is asked at most once per call, and only
-    when the page holds a trigger the answer could change.
+    An active one is armed and would otherwise read as healthy while it never
+    receives an event. A pending or paused one could not fill a sample-only
+    window. The database is asked at most once per call, and only when the page
+    holds a trigger the answer could change.
     """
     from langflow.services.triggers.listeners.availability import listener_running, needs_listener
 
-    waiting = {row.id for row, _flow, _owner in rows if row.state == TriggerState.ACTIVE.value and needs_listener(row)}
+    waiting = {row.id for row, _flow, _owner in rows if row.state in _LISTENER_FED_STATES and needs_listener(row)}
     if not waiting or await listener_running(session):
         return set()
     return waiting
 
 
 async def _canvas_resume_blocks(
-    session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]]
+    session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]], *, sampling: set[UUID] | None = None
 ) -> dict[UUID, TriggerReason]:
-    """Check the displayed resume candidates in one query without loading every flow."""
+    """Check the displayed resume candidates in one query without loading every flow.
+
+    ``sampling`` holds the active rows that are on only for a sample, which
+    still offer a resume.
+    """
     flow_ids = {
-        flow.id for row, flow, _ in rows if row.state not in {TriggerState.ACTIVE.value, TriggerState.DEAD.value}
+        flow.id
+        for row, flow, _ in rows
+        if row.state not in {TriggerState.ACTIVE.value, TriggerState.DEAD.value} or row.id in (sampling or set())
     }
     if not flow_ids:
         return {}

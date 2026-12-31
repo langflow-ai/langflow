@@ -15,6 +15,31 @@ function edge(id: string, source: string, target: string) {
 }
 
 describe("getPresentComponentTypes", () => {
+  it("counts only a signed Webhook against the trigger limit", () => {
+    const signed = { template: { signed_requests: { value: true } } };
+    expect(placementKeysOf("Webhook", signed)).toEqual([
+      "Webhook",
+      TRIGGER_PLACEMENT_KEY,
+    ]);
+    expect(placementKeysOf("Webhook", {})).toEqual(["Webhook"]);
+    expect(
+      placementKeysOf("Webhook", {
+        template: { signed_requests: { value: "false" } },
+      }),
+    ).toEqual(["Webhook"]);
+    expect(placementKeysOf("Other", signed)).toEqual(["Other"]);
+  });
+
+  it("blocks a second webhook beside a saved Inbound Webhook", () => {
+    const legacy = node("a", "InboundWebhookTrigger");
+    expect(
+      evaluatePlacement("Webhook", getPresentComponentTypes([legacy])),
+    ).toEqual({
+      type: "Webhook",
+      reason: "singleton",
+    });
+  });
+
   it("collects distinct component types and ignores nodes without a type", () => {
     const types = getPresentComponentTypes([
       node("a", "ChatInput"),
