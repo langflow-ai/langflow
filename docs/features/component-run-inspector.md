@@ -6,7 +6,7 @@ selected run, from the flow builder canvas.
 The feature lands in steps:
 
 1. A shared structured value tree. Trigger payloads and run records render
-   through the same component.
+   through the same component. This step is described below.
 2. Recording metadata on native trace spans and a read API that returns one
    component's inputs and outputs for one run, with redaction and truncation
    annotations.

@@ -4,7 +4,6 @@ from pathlib import Path
 
 from lfx.io import CodeInput
 from lfx.log.logger import logger
-from toolguard.runtime.runtime import RESULTS_FILENAME
 
 GENERATED_GUARD_INFO_PREFIX = "Auto-generated ToolGuard code for "
 
@@ -50,6 +49,9 @@ def sync_generated_guard_code_inputs(
     Returns:
         Updated build_config dictionary with synchronized code inputs
     """
+    # Extension discovery imports this module even where toolguard is not installed, such as on Python 3.15.
+    from toolguard.runtime.runtime import RESULTS_FILENAME
+
     logger.debug("Syncing generated guard code files...")
     generated_field_names = {key for key, value in build_config.items() if is_generated_guard_field(value)}
 

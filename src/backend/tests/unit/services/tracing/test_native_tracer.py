@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import UUID, uuid4
 
 import pytest
+from langchain_core.tools import StructuredTool
 from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.native import (
     COMPONENT_EXECUTION_ATTRIBUTE,
@@ -20,6 +21,7 @@ from langflow.services.tracing.native import (
     component_execution_number,
 )
 from langflow.services.tracing.span_sorting import resolve_span_uuids, topological_sort_spans
+from langgraph.graph import START, StateGraph
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -173,6 +175,15 @@ class TestAddEndTrace:
         assert span["status"] == SpanStatus.ERROR
         assert span["error"] == "something broke"
         assert span["outputs"]["error"] == "something broke"
+
+    def test_end_trace_with_an_error_without_a_message(self):
+        tracer = _make_tracer()
+        tracer.add_trace("comp-1", "Comp (comp-1)", "chain", {})
+        tracer.end_trace("comp-1", "Comp", error=TimeoutError())
+
+        [span] = tracer.completed_spans
+        assert (span["status"], span["error"]) == (SpanStatus.ERROR, "TimeoutError")
+        assert span["outputs"]["error"] == "TimeoutError"
 
     def test_end_trace_with_logs(self):
         tracer = _make_tracer()
@@ -715,6 +726,21 @@ class TestLangchainSpans:
         assert span["status"] == SpanStatus.ERROR
         assert span["error"] == "timeout error"
 
+    @pytest.mark.parametrize(
+        ("error", "status", "text"),
+        [(TimeoutError(), SpanStatus.ERROR, "TimeoutError"), (asyncio.CancelledError(), SpanStatus.OK, "")],
+    )
+    def test_step_that_ends_with_an_error_without_a_message(self, error, status, text):
+        """LangChain reports a stopped run as CancelledError(). Stopping a run isn't a failure."""
+        tracer = _make_tracer()
+        callback = tracer.get_langchain_callback()
+        run_id = uuid4()
+        callback.on_chain_start({}, {}, run_id=run_id)
+        callback.on_chain_error(error, run_id=run_id)
+
+        [span] = tracer.completed_spans
+        assert (span["status"], span["error"]) == (status, text)
+
     def test_end_langchain_span_accumulates_tokens_to_component(self):
         tracer = _make_tracer()
         tracer._current_component_id = "comp-1"
@@ -789,6 +815,21 @@ class TestGetLangchainCallback:
         assert callback is not None
         assert isinstance(callback, NativeCallbackHandler)
         assert callback.parent_span_id is None
+
+    def test_agent_called_as_a_tool_records_each_step_once(self):
+        """An agent that is a tool of another agent brings its own callback into the call."""
+        tracer = _make_tracer()
+        outer, inner = tracer.get_langchain_callback(), tracer.get_langchain_callback()
+        helper = StateGraph(dict).add_node("think", lambda state: state).add_edge(START, "think").compile(name="helper")
+        ask = StructuredTool.from_function(
+            func=lambda: helper.invoke({"go": 1}, {"callbacks": [inner]}), name="ask", description="Ask the helper"
+        )
+        ask.invoke({}, {"callbacks": [outer]})
+
+        node, graph, tool = tracer.completed_spans
+        assert tool["span_type"] == SpanType.TOOL
+        assert str(graph["parent_span_id"]) == tool["id"]
+        assert str(node["parent_span_id"]) == graph["id"]
 
 
 # ---------------------------------------------------------------------------

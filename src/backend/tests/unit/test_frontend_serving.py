@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import AsyncMock
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from langflow.api.utils import migration_pause
 from langflow.main import setup_app, setup_static_files
@@ -58,6 +58,26 @@ def test_unknown_api_path_returns_json_404(frontend_client: TestClient):
     assert response.status_code == 404
     assert response.headers["content-type"].startswith("application/json")
     assert response.json() == {"detail": "Not Found"}
+
+
+def test_a_coded_api_404_keeps_its_detail(tmp_path: Path):
+    # Clients read detail.code; the Workflow API also documents the same fields at the top level.
+    dist = tmp_path / "frontend"
+    dist.mkdir()
+    (dist / "index.html").write_text(INDEX_HTML)
+    app = FastAPI()
+
+    @app.post("/api/v1/coded-missing")
+    async def coded_missing():
+        raise HTTPException(status_code=404, detail={"code": "not_found", "message": "No such flow"})
+
+    setup_static_files(app, dist)
+    response = TestClient(app).post("/api/v1/coded-missing")
+
+    assert response.status_code == 404
+    body = response.json()
+    assert body["detail"] == {"code": "not_found", "message": "No such flow"}
+    assert body["code"] == "not_found"
 
 
 def test_wrong_method_on_real_api_route_returns_405(frontend_client: TestClient, monkeypatch: pytest.MonkeyPatch):

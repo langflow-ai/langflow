@@ -1,6 +1,7 @@
 import type { EnabledModelsResponse } from "@/controllers/API/queries/models/use-get-enabled-models";
 import {
   getEnabledModelsForType,
+  getSwitchedOffModelsForType,
   isModelEnabledForType,
 } from "../enabled-model-policy";
 
@@ -63,5 +64,26 @@ describe("getEnabledModelsForType", () => {
       Legacy: { "jev-latest": true },
       TypeSafe: {},
     });
+  });
+});
+
+describe("getSwitchedOffModelsForType", () => {
+  it("lists only the models of that kind the user switched off", () => {
+    expect(
+      getSwitchedOffModelsForType(
+        {
+          ...data,
+          disabled_models_by_type: {
+            OpenAI: { llm: { "gpt-6-luna": true } },
+            TypeSafe: { decision: { "jev-latest": true } },
+          },
+        },
+        "decision",
+      ),
+    ).toEqual({ OpenAI: {}, TypeSafe: { "jev-latest": true } });
+  });
+
+  it("is empty when the server does not say", () => {
+    expect(getSwitchedOffModelsForType(data, "decision")).toEqual({});
   });
 });

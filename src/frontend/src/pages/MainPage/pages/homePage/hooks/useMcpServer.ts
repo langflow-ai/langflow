@@ -189,6 +189,27 @@ export const useMcpServer = ({
     [patchInstallMCP, setSuccessData, setErrorData],
   );
 
+  const showSaveError = useCallback(
+    (title: string, e: unknown) => {
+      const err = e as {
+        response?: { status?: number; data?: { detail?: unknown } };
+        message?: string;
+      };
+      // A server error's detail can hold the database's address and SQL.
+      const detail =
+        (err?.response?.status ?? 0) < 500
+          ? err?.response?.data?.detail
+          : undefined;
+      setErrorData({
+        title,
+        list: [
+          typeof detail === "string" ? detail : (err?.message ?? String(e)),
+        ],
+      });
+    },
+    [setErrorData],
+  );
+
   const handleOnNewValue = useCallback(
     (changes: Partial<InputFieldType>) => {
       if (!changes.value || !Array.isArray(changes.value)) return;
@@ -201,14 +222,15 @@ export const useMcpServer = ({
           mcp_enabled: !!flow.status,
         }),
       );
-      patchFlowsMCP({
-        settings,
-        auth_settings: ENABLE_MCP_COMPOSER
-          ? currentAuthSettings
-          : { auth_type: "none" },
-      });
+      // Leave auth_settings out: the backend then keeps the project's stored auth.
+      patchFlowsMCP(
+        { settings },
+        {
+          onError: (e) => showSaveError(i18n.t("mcp.failedToUpdateTools"), e),
+        },
+      );
     },
-    [patchFlowsMCP, currentAuthSettings],
+    [patchFlowsMCP, showSaveError],
   );
 
   const handleAuthSave = useCallback(
@@ -230,9 +252,17 @@ export const useMcpServer = ({
         setS((prev) => ({ ...prev, isWaitingForComposer: true }));
       }
 
-      patchFlowsMCP({ settings, auth_settings: authSettings });
+      patchFlowsMCP(
+        { settings, auth_settings: authSettings },
+        {
+          onError: (e) => {
+            setS((prev) => ({ ...prev, isWaitingForComposer: false }));
+            showSaveError(i18n.t("mcp.failedToUpdateAuth"), e);
+          },
+        },
+      );
     },
-    [patchFlowsMCP, flows, queryClient, projectId],
+    [patchFlowsMCP, flows, queryClient, projectId, showSaveError],
   );
 
   const authHeadersFragment = useMemo(

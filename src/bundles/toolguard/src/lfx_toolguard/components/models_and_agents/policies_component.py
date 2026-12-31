@@ -54,7 +54,8 @@ GENERATED_GUARD_INFO_PREFIX = "Auto-generated ToolGuard code for "
 
 _TOOLGUARD_INSTALL_HINT = (
     "The 'toolguard' package is required to use PoliciesComponent. "
-    "Install the extension extra: `pip install 'lfx[toolguard]'`."
+    "Install the extension extra: `pip install 'lfx[toolguard]'`. "
+    "toolguard does not support Python 3.15 yet; use Python 3.11-3.14."
 )
 
 

@@ -11,7 +11,7 @@ from lfx.log.logger import logger
 from lfx.schema import Data
 from lfx.schema.dotdict import dotdict
 from lfx.utils.component_utils import set_current_fields, set_field_display
-from lfx.utils.jq_security import validate_jq_program
+from lfx.utils.jq_security import restricted_jq_program
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -271,8 +271,7 @@ class DataOperationsComponent(Component):
             repaired = repair_json(input_str)
             data_json = json.loads(repaired)
             jq_input = data_json["data"] if isinstance(data_json, dict) and "data" in data_json else data_json
-            validate_jq_program(self.query)
-            results = jq.compile(self.query).input(jq_input).all()
+            results = jq.compile(restricted_jq_program(self.query)).input(jq_input).all()
             if not results:
                 msg = "No result from JSON query."
                 raise ValueError(msg)
@@ -549,8 +548,7 @@ class DataOperationsComponent(Component):
                 msg = "Missing input data or selected key."
                 raise ValueError(msg)
             input_payload = self.data[0].data if isinstance(self.data, list) else self.data.data
-            validate_jq_program(self.selected_key)
-            compiled = jq.compile(self.selected_key)
+            compiled = jq.compile(restricted_jq_program(self.selected_key))
             result = compiled.input(input_payload).first()
             if isinstance(result, dict):
                 return Data(data=result)
