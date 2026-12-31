@@ -1,0 +1,187 @@
+name: Experimental Python 3.15 backend unit tests
+on:
+  workflow_call:
+    inputs:
+      ref:
+        type: string
+        default: ''
+      runs-on:
+        type: string
+        default: ubuntu-latest
+      shards:
+        type: number
+        default: 10
+      workers:
+        type: number
+        default: 2
+      distribution:
+        type: string
+        default: load
+    secrets:
+      OPENAI_API_KEY:
+        required: false
+      ANTHROPIC_API_KEY:
+        required: false
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      groups: ${{ steps.plan.outputs.groups }}
+      namespace: ${{ steps.plan.outputs.namespace }}
+      commit: ${{ steps.plan.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - id: plan
+        env:
+          SHARDS: ${{ inputs.shards }}
+          WORKERS: ${{ inputs.workers }}
+          DISTRIBUTION: ${{ inputs.distribution }}
+          BASE_REF: ${{ github.base_ref || inputs.ref || github.ref_name }}
+          RUNNER_SPEC: ${{ inputs.runs-on }}
+        run: |
+          [[ "$SHARDS" =~ ^[0-9]+$ && "$WORKERS" =~ ^[0-9]+$ ]]
+          (( SHARDS >= 1 && SHARDS <= 20 && WORKERS >= 1 && WORKERS <= 8 ))
+          [[ "$DISTRIBUTION" == load || "$DISTRIBUTION" == worksteal ]]
+          echo "groups=$(jq -cn --argjson count "$SHARDS" '[range(1; $count + 1)]')" >> "$GITHUB_OUTPUT"
+          branch="${BASE_REF#refs/heads/}"
+          namespace=$(printf '%s\n%s' "$branch" "$RUNNER_SPEC" | sha256sum | cut -c1-16)
+          echo "namespace=$namespace" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+  baseline-experimental:
+    name: Experimental / Timing baseline - Python 3.15
+    needs: plan
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/cache/restore@v6
+        with:
+          path: ci-durations/durations.json
+          key: backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-
+      - name: Fall back to checked-in durations on a cold cache
+        run: |
+          mkdir -p ci-durations
+          if [ ! -f ci-durations/durations.json ]; then
+            cp src/backend/tests/.test_durations ci-durations/durations.json
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-preview-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          path: ci-durations/durations.json
+          retention-days: 7
+  test-experimental:
+    name: Experimental / Unit Tests - Python 3.15 - Group ${{ matrix.group }}
+    needs: [plan, baseline-experimental]
+    continue-on-error: true
+    runs-on: ${{ startsWith(inputs.runs-on, '[') && fromJSON(inputs.runs-on) || inputs.runs-on }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      UV_MANAGED_PYTHON: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+      - uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: '0.13.0'
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+          python-version: '3.15'
+          prune-cache: false
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+      - name: Install the project
+        run: uv sync --frozen
+      - uses: actions/download-artifact@v8
+        with:
+          name: backend-preview-baseline-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          path: ci-durations
+      - name: Run unit tests
+        timeout-minutes: 50
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          WORKERS: ${{ inputs.workers }}
+          DISTRIBUTION: ${{ inputs.distribution }}
+          SHARDS: ${{ inputs.shards }}
+          GROUP: ${{ matrix.group }}
+        run: |
+          mkdir -p test-results
+          CI_TEST_COMMIT=$(git rev-parse HEAD)
+          export CI_TEST_COMMIT
+          uv run --no-sync python scripts/ci/log_runner_resources.py \
+            --parent-pid "$$" --interval 15 --output test-results/resources.jsonl &
+          monitor_pid=$!
+          trap 'kill "$monitor_pid" 2>/dev/null || true; wait "$monitor_pid" 2>/dev/null || true' EXIT
+          /usr/bin/time -v -o test-results/resources.txt \
+            uv run --no-sync python -m pytest src/backend/tests/unit \
+            --ignore=src/backend/tests/unit/template -m 'not api_key_required' \
+            -n "$WORKERS" --dist "$DISTRIBUTION" --max-worker-restart=1 \
+            --splits "$SHARDS" --group "$GROUP" --splitting-algorithm least_duration \
+            --durations-path ci-durations/durations.json --durations=20 \
+            -p scripts.ci.backend_test_metrics --ci-baseline ci-durations/durations.json \
+            --ci-report-dir test-results --junitxml=test-results/junit.xml \
+            --reruns=0 --instafail -ra -q --no-cov
+      - name: Upload test evidence, including failed runs
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: backend-preview-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g${{ matrix.group }}
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn
+  report-experimental:
+    name: Experimental / Backend performance - Python 3.15
+    needs: [plan, test-experimental]
+    if: always() && !cancelled() && needs.plan.result == 'success'
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: backend-preview-results-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}-g*
+          path: results
+      - uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: latest-known
+          python-version: '3.13'
+      - name: Summarize and validate complete timings
+        run: |
+          uv run --no-project --with pytest python scripts/ci/backend_test_metrics.py results \
+            --expected-shards '${{ inputs.shards }}' --output ci-durations/durations.json
+      - name: Save timings for the next run on this branch
+        uses: actions/cache/save@v6
+        with:
+          path: ci-durations/durations.json
+          key: backend-preview-timings-v1-${{ needs.plan.outputs.namespace }}-py3.15-no-cov-w${{ inputs.workers }}-${{ inputs.distribution }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: backend-preview-timings-${{ needs.plan.outputs.namespace }}-py3.15-s${{ inputs.shards }}-w${{ inputs.workers }}-${{ inputs.distribution }}
+          path: ci-durations/durations.json
+          retention-days: 30
