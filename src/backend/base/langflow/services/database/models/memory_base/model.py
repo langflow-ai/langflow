@@ -62,8 +62,8 @@ class MemoryBaseCreate(MemoryBaseBase):
     @model_validator(mode="after")
     def preprocessing_defaults(self) -> "MemoryBaseCreate":
         """Validate storage selection and populate preprocessing defaults when enabled."""
-        if self.backend_type not in (None, "sqlite", "postgres", "opensearch"):
-            msg = "Memory bases support SQLite Local, pgVector and OpenSearch"
+        if self.backend_type not in (None, "sqlite", "postgres", "opensearch", "mongodb"):
+            msg = "Memory bases support SQLite Local, pgVector, OpenSearch and MongoDB Atlas"
             raise ValueError(msg)
         if self.preprocessing and not self.preproc_model:
             msg = "preproc_model is required when preprocessing is enabled"

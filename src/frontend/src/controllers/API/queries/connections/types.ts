@@ -192,8 +192,26 @@ export interface ManualTokenProfileRead {
 /** Which deployment this instance is (`LANGFLOW_CONNECTION_OAUTH_CONTEXT`). */
 export type DeploymentContext = "self_managed" | "hosted" | "desktop";
 
+/**
+ * A loaded provider that organization policy keeps the caller from using. It
+ * says only that the provider was turned off: never its actions, their policy
+ * keys, or the configured ceiling.
+ */
+export interface RestrictedIntegrationProviderRead {
+  provider_id: string;
+  display_name: string;
+  icon?: string | null;
+  /** Every policy source, a plugin or license check included, reports this one reason. */
+  reason: "organization_policy";
+}
+
 export interface IntegrationListRead {
   providers: IntegrationProviderRead[];
+  /**
+   * Providers outside the effective ceiling, or approved with every action
+   * blocked. Listed for every caller; a server that predates the field omits it.
+   */
+  restricted_providers?: RestrictedIntegrationProviderRead[];
   /** Hosted has no Slack Socket Mode, Desktop no Slack Events API. */
   deployment_context?: DeploymentContext;
 }

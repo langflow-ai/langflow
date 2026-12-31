@@ -1,11 +1,9 @@
 import {
   type Connection,
-  type Edge,
   type NodeChange,
   type OnNodeDrag,
   type OnSelectionChangeParams,
   ReactFlow,
-  reconnectEdge,
   type SelectionDragHandler,
 } from "@xyflow/react";
 import _ from "lodash";
@@ -21,12 +19,12 @@ import {
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
-import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import {
   FIT_VIEW_OPTIONS,
   MAX_ZOOM,
   MIN_ZOOM,
 } from "@/components/core/canvasControlsComponent/fit-view-options";
+import FieldMappingDialog from "@/components/core/fieldMapping/FieldMappingDialog";
 import { FlowBuilderWelcomeMount } from "@/components/core/flowBuilderWelcome/flow-builder-welcome-mount";
 import {
   ConflictBanner,
@@ -45,16 +43,19 @@ import { getURL } from "@/controllers/API/helpers/constants";
 import { useGetBuildsQuery } from "@/controllers/API/queries/_builds";
 import CustomLoader from "@/customization/components/custom-loader";
 import { track } from "@/customization/utils/analytics";
+import { mayRepaintAgentChange } from "@/hooks/flows/agent-repaint-guard";
+import { useAgentLiveRefresh } from "@/hooks/flows/use-agent-live-refresh";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useAutoSaveFlow from "@/hooks/flows/use-autosave-flow";
 import { useFlowEvents } from "@/hooks/flows/use-flow-events";
 import useUploadFlow from "@/hooks/flows/use-upload-flow";
 import { useAddComponent } from "@/hooks/use-add-component";
 import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
+import PinnedRunChip from "@/pages/FlowPage/components/InspectionPanel/components/RunData/PinnedRunChip";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import { nodeColorsName } from "@/utils/styleUtils";
-import { brokenEdgeMessage, isSupportedNodeTypes } from "@/utils/utils";
+import { brokenEdgeMessage, cn, isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
 import useFlowStore from "../../../../stores/flowStore";
@@ -70,10 +71,9 @@ import type {
   NoteNodeType,
 } from "../../../../types/flow";
 import {
+  connectionNeedsFieldMapping,
   getNodeId,
   groupSelection,
-  isValidConnection,
-  scapeJSONParse,
   validateSelection,
 } from "../../../../utils/reactflowUtils";
 import { edgeTypes, nodeTypes } from "../../consts";
@@ -81,7 +81,7 @@ import ConnectionLineComponent from "../ConnectionLineComponent";
 import FlowBuildingComponent from "../flowBuildingComponent";
 import SelectionMenu from "../SelectionMenuComponent";
 import UpdateAllComponents from "../UpdateAllComponents";
-import { CanvasBadge } from "./components/CanvasBanner";
+import { AgentWorkingPill } from "./components/AgentWorkingPill";
 import HelperLines from "./components/helper-lines";
 import VersionPreviewOverlay from "./components/VersionPreviewOverlay";
 import {
@@ -89,6 +89,7 @@ import {
   getSnapPosition,
   type HelperLinesState,
 } from "./helpers/helper-lines";
+import { useEdgeReconnect } from "./hooks/use-edge-reconnect";
 import { useFitViewWhenMeasured } from "./hooks/use-fit-view-when-measured";
 import { useKeyboardMovePersistence } from "./hooks/use-keyboard-move-persistence";
 import { useCanvasDragSelectFix } from "./hooks/useCanvasDragSelectFix";
@@ -99,6 +100,7 @@ import {
   MemoizedSidebarTrigger,
 } from "./MemoizedComponents";
 import { computeNoteScreenPosition } from "./utils/compute-note-position";
+import { getCanvasSelection } from "./utils/get-canvas-selection";
 import { getEdgeAriaLabel } from "./utils/get-edge-aria-label";
 import { getNodeAriaLabels } from "./utils/get-node-aria-label";
 import getRandomName from "./utils/get-random-name";
@@ -198,7 +200,6 @@ export default function Page({
   const onNodesChange = useFlowStore((state) => state.onNodesChange);
   const onEdgesChange = useFlowStore((state) => state.onEdgesChange);
   const setNodes = useFlowStore((state) => state.setNodes);
-  const setEdges = useFlowStore((state) => state.setEdges);
   const deleteNode = useFlowStore((state) => state.deleteNode);
   const deleteEdge = useFlowStore((state) => state.deleteEdge);
   const undo = useFlowsManagerStore((state) => state.undo);
@@ -219,7 +220,6 @@ export default function Page({
   const updateCurrentFlow = useFlowStore((state) => state.updateCurrentFlow);
   const [selectionMenuVisible, setSelectionMenuVisible] = useState(false);
   const [openExportModal, setOpenExportModal] = useState(false);
-  const edgeUpdateSuccessful = useRef(true);
 
   const isLocked = useFlowStore(
     useShallow((state) => state.currentFlow?.locked),
@@ -235,47 +235,25 @@ export default function Page({
   const { isAgentWorking, events, lastSettledAt, clearEvents } = useFlowEvents(
     currentFlowId || undefined,
   );
+  useAgentLiveRefresh(currentFlowId || undefined, isAgentWorking, events);
   const isAssistantProcessing = useAssistantManagerStore(
     (state) => state.isAssistantProcessing,
   );
   const effectiveLocked =
     isLocked || isPermissionReadOnly || isAgentWorking || isAssistantProcessing;
+  // A canvas that cannot be edited still lets the builder select a component
+  // to inspect its run data, unless the flow is being changed right now.
+  const canvasSelection = getCanvasSelection({
+    isPreviewActive,
+    effectiveLocked,
+    isBeingChanged: isAgentWorking || isAssistantProcessing,
+  });
 
-  // Keep banner mounted during exit animation, preserve last text
-  const [bannerVisible, setBannerVisible] = useState(false);
-  const bannerVisibleRef = useRef(false);
-  const [bannerExiting, setBannerExiting] = useState(false);
-  const [bannerText, setBannerText] = useState(
-    "Agent is working on this flow...",
-  );
-
-  // Update banner text while active (not during exit)
-  useEffect(() => {
-    if (isAgentWorking && events.length > 0) {
-      const last = events[events.length - 1];
-      if (last.summary) {
-        setBannerText(`Agent: ${last.summary}`);
-      }
-    }
-  }, [isAgentWorking, events]);
-
-  useEffect(() => {
-    if (isAgentWorking) {
-      setBannerExiting(false);
-      setBannerVisible(true);
-      bannerVisibleRef.current = true;
-    } else if (bannerVisibleRef.current) {
-      // bannerText is already frozen - don't update it during exit
-      setBannerExiting(true);
-      const timer = setTimeout(() => {
-        setBannerVisible(false);
-        bannerVisibleRef.current = false;
-        setBannerExiting(false);
-        setBannerText("Agent is working on this flow...");
-      }, 350);
-      return () => clearTimeout(timer);
-    }
-  }, [isAgentWorking]);
+  // The canvas marks each component the agent changes; screen readers hear it.
+  const lastAgentEvent = isAgentWorking ? events[events.length - 1] : undefined;
+  const agentStatus = lastAgentEvent?.summary
+    ? `Agent: ${lastAgentEvent.summary}`
+    : "";
   const applyFlowToCanvas = useApplyFlowToCanvas();
   const setSuccessData = useAlertStore((state) => state.setSuccessData);
   const prevSettledRef = useRef<number | null>(null);
@@ -298,23 +276,31 @@ export default function Page({
 
       const controller = new AbortController();
 
-      api
-        .get<FlowType>(`${getURL("FLOWS")}/${targetFlowId}`, {
-          signal: controller.signal,
-        })
+      mayRepaintAgentChange(targetFlowId)
+        .then((mayRepaint) =>
+          mayRepaint && !controller.signal.aborted
+            ? api.get<FlowType>(`${getURL("FLOWS")}/${targetFlowId}`, {
+                signal: controller.signal,
+              })
+            : null,
+        )
         .then((response) => {
+          if (!response) return;
           // Verify we're still on the same flow
           if (useFlowsManagerStore.getState().currentFlowId !== targetFlowId) {
             return;
           }
 
-          // A settle refresh is a background sync of a canvas the user is
-          // already working in, so it reloads the graph without re-framing it.
-          applyFlowToCanvas(response.data, { fitView: false });
-
           const nonSettleEvents = settleEvents.filter(
             (e) => e.type !== "flow_settled",
           );
+          // A settle refresh reloads the graph without re-framing it, unless
+          // the agent's last change added a component the live view has not
+          // framed yet.
+          const lastChange = nonSettleEvents[nonSettleEvents.length - 1];
+          applyFlowToCanvas(response.data, {
+            fitView: lastChange?.type === "component_added",
+          });
           if (nonSettleEvents.length > 0) {
             const counts: Record<string, number> = {};
             for (const e of nonSettleEvents) {
@@ -602,6 +588,12 @@ export default function Page({
   const onConnectMod = useCallback(
     (params: Connection) => {
       if (effectiveLocked) return;
+      // A connection that needs a field only opens the picker here. The
+      // picker takes the undo snapshot when it adds the edge.
+      if (connectionNeedsFieldMapping(params)) {
+        onConnect(params);
+        return;
+      }
       takeSnapshot();
       onConnect(params);
       track("New Component Connection Added");
@@ -807,30 +799,7 @@ export default function Page({
     [effectiveLocked, takeSnapshot, addComponent],
   );
 
-  const onEdgeUpdateStart = useCallback(() => {
-    edgeUpdateSuccessful.current = false;
-  }, []);
-
-  const onEdgeUpdate = useCallback(
-    (oldEdge: EdgeType, newConnection: Connection) => {
-      if (isValidConnection(newConnection, nodes, edges)) {
-        edgeUpdateSuccessful.current = true;
-        oldEdge.data = {
-          targetHandle: scapeJSONParse(newConnection.targetHandle!),
-          sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
-        };
-        setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
-      }
-    },
-    [setEdges],
-  );
-
-  const onEdgeUpdateEnd = useCallback((_, edge: Edge): void => {
-    if (!edgeUpdateSuccessful.current) {
-      setEdges((eds) => eds.filter((edg) => edg.id !== edge.id));
-    }
-    edgeUpdateSuccessful.current = true;
-  }, []);
+  const { onReconnectStart, onReconnect, onReconnectEnd } = useEdgeReconnect();
 
   const [selectionEnded, setSelectionEnded] = useState(true);
 
@@ -1016,8 +985,15 @@ export default function Page({
                   isReadOnly={isPermissionReadOnly}
                 />
                 {!isPreviewActive && <FlowToolbar />}
-                {inspectionPanelVisible && !effectiveLocked && (
-                  <InspectionPanel selectedNode={selectedNode} />
+                {!isPreviewActive && <PinnedRunChip />}
+                {/* A canvas that cannot be edited still shows run data; the
+                    panel hides its Parameters tab there. See
+                    getCanvasSelection for how a component is selected. */}
+                {inspectionPanelVisible && (
+                  <InspectionPanel
+                    selectedNode={selectedNode}
+                    readOnly={effectiveLocked}
+                  />
                 )}
               </>
             )}
@@ -1042,19 +1018,21 @@ export default function Page({
               edgesFocusable={!effectiveLocked && !isPreviewActive}
               nodesDraggable={!isPreviewActive && !effectiveLocked}
               nodesConnectable={!isPreviewActive && !effectiveLocked}
-              elementsSelectable={!isPreviewActive && !effectiveLocked}
+              elementsSelectable={canvasSelection.elementsSelectable}
+              selectionKeyCode={canvasSelection.selectionKeyCode}
+              defaultEdgeOptions={canvasSelection.defaultEdgeOptions}
               onInit={setReactFlowInstance}
               nodeTypes={nodeTypes}
               onReconnect={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdate
+                effectiveLocked || isPreviewActive ? undefined : onReconnect
               }
               onReconnectStart={
                 effectiveLocked || isPreviewActive
                   ? undefined
-                  : onEdgeUpdateStart
+                  : onReconnectStart
               }
               onReconnectEnd={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdateEnd
+                effectiveLocked || isPreviewActive ? undefined : onReconnectEnd
               }
               onNodeDrag={
                 isPreviewActive || effectiveLocked ? undefined : onNodeDrag
@@ -1095,7 +1073,10 @@ export default function Page({
               deleteKeyCode={[]}
               fitView={isEmptyFlow.current ? false : true}
               fitViewOptions={FIT_VIEW_OPTIONS}
-              className="theme-attribution"
+              className={cn(
+                "theme-attribution",
+                canvasSelection.inspectOnly && "canvas-inspect-only",
+              )}
               tabIndex={effectiveLocked ? -1 : undefined}
               minZoom={MIN_ZOOM}
               maxZoom={MAX_ZOOM}
@@ -1121,25 +1102,12 @@ export default function Page({
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
             <FlowBuildingComponent />
-            {bannerVisible && (
-              <div
-                className={`pointer-events-none absolute inset-0 z-50 ${bannerExiting ? "agent-badge-exit" : "agent-badge-enter"}`}
-              >
-                <CanvasBadge>
-                  <ForwardedIconComponent
-                    name="Loader2"
-                    className="h-4 w-4 animate-spin"
-                  />
-                  <span
-                    key={bannerExiting ? "exit" : bannerText}
-                    className={
-                      bannerExiting ? "text-sm" : "agent-text-enter text-sm"
-                    }
-                  >
-                    {bannerText}
-                  </span>
-                </CanvasBadge>
-              </div>
+            <FieldMappingDialog />
+            <div className="sr-only" role="status">
+              {agentStatus}
+            </div>
+            {isAgentWorking && (
+              <AgentWorkingPill summary={lastAgentEvent?.summary} />
             )}
             {isPreviewActive && <VersionPreviewOverlay />}
             {/* Welcome overlay surfaces on freshly-created empty flows —

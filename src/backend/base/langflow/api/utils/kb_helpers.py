@@ -228,7 +228,7 @@ def local_chroma_rejection_reason(
     label = "SQLite" if backend_type == BackendType.SQLITE else "Chroma"
     return (
         f"Local {label} is not available in the production deployment profile, so this {resource} "
-        "cannot be created with it. Choose a shared vector store (pgVector or OpenSearch), "
+        "cannot be created with it. Choose a shared vector store (pgVector, OpenSearch or MongoDB Atlas), "
         "or run with LANGFLOW_DEPLOYMENT_PROFILE=dev for local-only storage."
     )
 
@@ -955,6 +955,7 @@ class KBIngestionHelper:
             backend = await backend_for_name(user_id, kb_name)
             await backend.delete_by({METADATA_KEY_JOB_ID: str(job_id)})
             await logger.ainfo(f"Cleaned up chunks for job {job_id} in knowledge base '{kb_name}'")
+            await KBIngestionHelper._forget_rolled_back_chunks(user_id, kb_name)
         except Exception as cleanup_error:  # noqa: BLE001 - rollback must preserve the ingestion failure
             await logger.aerror(f"Failed to clean up chunks for job {job_id}: {cleanup_error}")
         finally:
@@ -963,6 +964,15 @@ class KBIngestionHelper:
                     await backend.teardown()
                 except Exception as cleanup_error:  # noqa: BLE001 - closing cleanup must preserve the ingestion failure
                     await logger.aerror("Failed to close ingestion cleanup backend: %s", cleanup_error)
+
+    @staticmethod
+    async def _forget_rolled_back_chunks(user_id, kb_name: str) -> None:
+        """Correct the count that a first MongoDB Atlas upload saved early, once its chunks are gone again."""
+        from langflow.api.utils import knowledge_base_service
+
+        record = await knowledge_base_service.get_by_user_and_name(user_id, kb_name)
+        if record is not None and record.backend_type == BackendType.MONGODB.value and record.chunks:
+            await knowledge_base_service.update_stats(record.id, chunks=0)  # saves what the store really holds
 
     @staticmethod
     async def write_documents_to_backend(

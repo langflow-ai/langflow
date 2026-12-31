@@ -14,7 +14,7 @@ class ModelMetadata(TypedDict, total=False):
     not_supported: bool  # Whether model is not supported or deprecated (defaults to False)
     deprecated: bool  # Whether model is deprecated (defaults to False)
     default: bool  # Whether model is a default/recommended option (defaults to False)
-    model_type: str  # "llm", "embeddings", or "decision"
+    model_type: str  # "llm", "embeddings", "decision", or "voice"
     capabilities: list[str]  # Supported decision primitives: choice, boolean, score
     # Optional release date as a Unix epoch (seconds). Populated by live
     # fetches (OpenRouter ``created`` field) and by the models.dev override
@@ -22,6 +22,7 @@ class ModelMetadata(TypedDict, total=False):
     # the unified catalog. 0/absent → unknown; stable sort then preserves the
     # original list order for that tier.
     created: int
+    voice_assistant: bool  # Whether the model can drive the voice assistant (defaults to False)
 
 
 def create_model_metadata(

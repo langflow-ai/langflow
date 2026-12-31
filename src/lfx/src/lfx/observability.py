@@ -262,6 +262,24 @@ def db_spans_enabled() -> bool:
     return os.getenv("LANGFLOW_OTEL_DB_SPANS", "true").strip().lower() not in _FALSE_VALUES
 
 
+COMPONENT_SPANS_ENV = "LANGFLOW_OTEL_COMPONENT_SPANS"
+
+
+def component_spans_enabled() -> bool:
+    """Whether each component execution gets its own ``component.execute`` span. On by default.
+
+    These split a run's latency by component, which ``flow.execute`` alone cannot: under load the
+    question is which stage grows, and the native tracer that otherwise answers it writes to the
+    same database the load is usually measuring. They cost one span per top-level component per
+    run, a small fraction of the database spans, and subgraph (Loop) iterations add none.
+
+    Read per execution rather than resolved into the scope allowlist, because these share
+    APPLICATION_TRACER_NAME with the flow span: filtering by scope would drop both. Same parsing
+    as ``db_spans_enabled``, so a typo cannot silently turn off telemetry the operator expects.
+    """
+    return os.getenv(COMPONENT_SPANS_ENV, "true").strip().lower() not in _FALSE_VALUES
+
+
 def exported_span_scopes() -> frozenset[str]:
     """The scopes this process actually exports, after operator configuration.
 
@@ -445,7 +463,9 @@ if _OTEL_AVAILABLE:
         relationship, which is worse than the gap.
 
         Scrubbing attributes instead of dropping would also keep the tree intact, but the
-        requirement is no component spans, not merely no content.
+        requirement is that the LLM integrations' component spans not reach the APM at all, not
+        merely without content. Langflow's own ``component.execute`` span is a different thing:
+        emitted under APPLICATION_TRACER_NAME, with identifiers only.
         """
 
         # Bounds the lineage map against spans that start and never end. Entries are removed

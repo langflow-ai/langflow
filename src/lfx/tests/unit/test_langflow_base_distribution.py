@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+from packaging.markers import Marker
 from packaging.requirements import Requirement
 
 try:
@@ -61,12 +63,74 @@ def test_langflow_base_default_is_service_complete_without_extensions_or_torch()
     assert not any(name.startswith("lfx-") for name in requirement_names)
     assert requirement_names.isdisjoint({"torch", "torchvision", "chromadb", "langchain-chroma", "altk"})
 
-    # Opik brings in LiteLLM, so the default metadata must publish its security guard.
-    litellm = next(requirement for requirement in requirements if requirement.name == "litellm")
-    assert litellm.marker is None
-    assert "1.107.0" not in litellm.specifier
-    assert "1.109.0" not in litellm.specifier
-    assert "1.109.1" in litellm.specifier
+    # Opik brings in LiteLLM, so the default metadata must publish its security guard per Python line.
+    litellm_requirements = [requirement for requirement in requirements if requirement.name == "litellm"]
+    stable_env = {"python_version": "3.14", "python_full_version": "3.14.0", "sys_platform": "linux"}
+    preview_env = {"python_version": "3.15", "python_full_version": "3.15.0", "sys_platform": "linux"}
+
+    stable_active = [req for req in litellm_requirements if req.marker is None or req.marker.evaluate(stable_env)]
+    assert len(stable_active) == 1
+    assert "1.107.0" not in stable_active[0].specifier
+    assert "1.109.0" not in stable_active[0].specifier
+    assert "1.109.1" in stable_active[0].specifier
+    assert "1.109.5" in stable_active[0].specifier
+    assert "1.110.0" not in stable_active[0].specifier
+
+    preview_active = [req for req in litellm_requirements if req.marker is None or req.marker.evaluate(preview_env)]
+    assert len(preview_active) == 1
+    assert str(preview_active[0].specifier) == "==1.110.4"
+
+    lock = _load_pyproject(REPO_ROOT / "uv.lock")
+    litellm_locked = [pkg for pkg in lock["package"] if pkg["name"] == "litellm"]
+    for env, expected_version in ((stable_env, "1.109.5"), (preview_env, "1.110.4")):
+        resolved = [
+            pkg["version"]
+            for pkg in litellm_locked
+            if not pkg.get("resolution-markers")
+            or any(Marker(marker).evaluate(env) for marker in pkg["resolution-markers"])
+        ]
+        assert resolved == [expected_version]
+
+
+@pytest.mark.parametrize(
+    ("distribution", "dependency"),
+    [
+        ("src/backend/base", "dynaconf"),
+        ("src/backend/base", "ibm-watsonx-ai"),
+        ("src/backend/base", "langchain-ibm"),
+        ("src/backend/base", "openinference-instrumentation-langchain"),
+        ("src/bundles/ibm", "ibm-watsonx-ai"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-clients"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-core"),
+        ("src/bundles/ibm", "langchain-ibm"),
+        ("src/bundles/toolguard", "toolguard"),
+    ],
+)
+def test_default_install_omits_dependencies_that_reject_python_315(distribution, dependency):
+    """These releases declare Requires-Python <3.15, so pip cannot install Langflow on 3.15 while it needs them."""
+    project = _load_pyproject(REPO_ROOT / distribution / "pyproject.toml")["project"]
+    requirements = [
+        requirement for value in project["dependencies"] if (requirement := Requirement(value)).name == dependency
+    ]
+
+    def active(python_version: str) -> list[Requirement]:
+        env = {"python_version": python_version, "python_full_version": f"{python_version}.0", "sys_platform": "linux"}
+        return [req for req in requirements if req.marker is None or req.marker.evaluate(env)]
+
+    assert len(active("3.11")) == 1
+    assert len(active("3.14")) == 1
+    assert active("3.15") == []
+
+
+def test_langflow_base_rejects_weaviate_clients_that_predate_httpx():
+    """Python 3.15 resolves httpx 0.29, which only the pre-httpx 4.4 betas of weaviate-client accept."""
+    project = _load_pyproject(BASE_ROOT / "pyproject.toml")["project"]
+    dependencies = [Requirement(value) for value in project["dependencies"]]
+    requirements = [requirement for requirement in dependencies if requirement.name == "weaviate-client"]
+
+    assert len(requirements) == 1
+    assert requirements[0].marker is None
+    assert not requirements[0].specifier.contains("4.4b6", prereleases=True)
 
 
 def test_full_langflow_consumes_base_workspace_distribution():

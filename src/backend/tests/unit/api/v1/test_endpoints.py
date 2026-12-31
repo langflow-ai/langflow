@@ -58,23 +58,48 @@ async def test_get_config_mirrors_assistant_message_length(client: AsyncClient, 
 
 
 @pytest.mark.parametrize(
-    ("pgvector", "opensearch", "expected"),
+    ("tracing_off", "native_tracing", "expected"),
+    [(False, "true", True), (False, "false", False), (True, "true", False), (True, "false", False)],
+)
+async def test_get_config_reports_whether_runs_are_recorded_for_inspection(
+    client: AsyncClient, logged_in_headers: dict, monkeypatch, tracing_off, native_tracing, expected
+):
+    """The canvas run inspector reads recorded runs from native tracing, so it needs both switches on."""
+    from lfx.services.deps import get_settings_service
+
+    monkeypatch.setattr(get_settings_service().settings, "deactivate_tracing", tracing_off)
+    monkeypatch.setenv("LANGFLOW_NATIVE_TRACING", native_tracing)
+
+    response = await client.get("api/v1/config", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["native_tracing_enabled"] is expected
+
+
+@pytest.mark.parametrize(
+    ("pgvector", "opensearch", "mongodb", "expected"),
     [
-        ("postgresql://u:pw@db/lf", None, "postgres"),  # pragma: allowlist secret
-        (None, "https://opensearch.internal:9200", "opensearch"),
-        ("postgresql://u:pw@db/lf", "https://opensearch.internal:9200", "postgres"),  # pragma: allowlist secret
-        (None, None, "sqlite"),
+        ("postgresql://u:pw@db/lf", None, None, "postgres"),  # pragma: allowlist secret
+        (None, "https://opensearch.internal:9200", None, "opensearch"),
+        ("postgresql://u:pw@db/lf", "https://opensearch.internal:9200", None, "postgres"),  # pragma: allowlist secret
+        (None, "https://opensearch.internal:9200", "mongodb://u:pw@db", "opensearch"),  # pragma: allowlist secret
+        (None, None, "mongodb://u:pw@db", "mongodb"),  # pragma: allowlist secret
+        (None, None, None, "sqlite"),
     ],
 )
 async def test_get_config_reports_server_resolved_default_vector_store(
-    client: AsyncClient, logged_in_headers: dict, monkeypatch, pgvector, opensearch, expected
+    client: AsyncClient, logged_in_headers: dict, monkeypatch, pgvector, opensearch, mongodb, expected
 ):
     """The UI defaults its provider picker to this instead of assuming pgVector.
 
     An OpenSearch-only deployment must report ``opensearch``, matching what a create request with
     no ``backend_type`` resolves to server-side.
     """
-    for name, value in (("PGVECTOR_CONNECTION_STRING", pgvector), ("OPENSEARCH_URL", opensearch)):
+    for name, value in (
+        ("PGVECTOR_CONNECTION_STRING", pgvector),
+        ("OPENSEARCH_URL", opensearch),
+        ("MONGODB_ATLAS_URI", mongodb),
+    ):
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:
@@ -85,10 +110,13 @@ async def test_get_config_reports_server_resolved_default_vector_store(
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["default_vector_store_backend"] == expected
     assert response.json()["configured_vector_store_backends"] == [
-        backend for backend, value in (("postgres", pgvector), ("opensearch", opensearch)) if value
+        backend
+        for backend, value in (("postgres", pgvector), ("opensearch", opensearch), ("mongodb", mongodb))
+        if value
     ]
     assert not pgvector or pgvector not in response.text
     assert not opensearch or opensearch not in response.text
+    assert not mongodb or mongodb not in response.text
 
 
 @pytest.mark.parametrize(

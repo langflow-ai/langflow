@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Literal
 from fastapi import HTTPException
 from lfx.graph.graph.base import Graph
 from lfx.log.logger import logger
+from lfx.memory.flow_context import compute_virtual_flow_id
 from lfx.services.deps import session_scope
 from lfx.utils.file_path_security import (
     FLOW_STORAGE_SCOPE_PREFIX,
@@ -34,6 +35,7 @@ from langflow.services.database.models.deployment.guards import check_flow_has_d
 from langflow.services.database.models.flow.model import Flow, is_virtual_flow_id
 from langflow.services.database.models.flow_version.model import FlowVersion
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.session_memory.model import SessionMemoryStateTable
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.transactions.model import TransactionTable
 from langflow.services.database.models.trigger.model import Trigger
@@ -281,6 +283,7 @@ async def cascade_delete_flow(
         # it might cause unexpected behaviors because the session id could still be
         # used elsewhere to search for these messages.
         await session.exec(delete(MessageTable).where(MessageTable.flow_id == flow_id))
+        await session.exec(delete(SessionMemoryStateTable).where(col(SessionMemoryStateTable.flow_id) == flow_id))
         await session.exec(delete(TransactionTable).where(TransactionTable.flow_id == flow_id))
         await session.exec(delete(VertexBuildTable).where(VertexBuildTable.flow_id == flow_id))
         await detach_flow_from_evaluations(session, flow_id)
@@ -358,27 +361,6 @@ def validate_public_files(files: list[str] | None, source_flow_id: uuid.UUID) ->
             raise HTTPException(status_code=400, detail="File not in this flow's namespace")
         if basename in (".", ".."):
             raise HTTPException(status_code=400, detail="Invalid filename")
-
-
-def compute_virtual_flow_id(
-    identifier: str | uuid.UUID,
-    flow_id: uuid.UUID,
-    *,
-    principal_type: Literal["user", "client"] | None = None,
-) -> uuid.UUID:
-    """Compute a deterministic virtual flow ID for session/message isolation.
-
-    Args:
-        identifier: A unique identifier (user_id for authenticated users, client_id for anonymous).
-        flow_id: The original flow ID.
-        principal_type: Optional identity domain for public-flow callers. Authenticated
-            user IDs and anonymous client IDs must never share a UUID namespace.
-
-    Returns:
-        A deterministic UUID v5 derived from the identifier and flow_id.
-    """
-    namespaced_identifier = f"{principal_type}:{identifier}" if principal_type else str(identifier)
-    return uuid.uuid5(uuid.NAMESPACE_DNS, f"{namespaced_identifier}_{flow_id}")
 
 
 def scope_session_to_namespace(session: str | None, namespace: str) -> str | None:

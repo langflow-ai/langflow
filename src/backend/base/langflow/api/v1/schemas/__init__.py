@@ -3,6 +3,7 @@ from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
+from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
 from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured, resolve_default_kb_backend
 from lfx.custom.schema import ComponentUpdateWarning
@@ -503,6 +504,8 @@ class ConfigResponse(BaseConfigResponse):
     # Mirrors LANGFLOW_AGENTIC_EXPERIENCE (default on) so the Assistant panel
     # can explain, rather than 404, when the experience is disabled server-side.
     agentic_experience: bool = True
+    # Mirrors LANGFLOW_VOICE_CONTROLL (default off), so the UI asks for the voice assistant only when it exists.
+    voice_controll: bool = False
     # Mirrors LANGFLOW_ASSISTANT_MAX_MESSAGE_LENGTH so the Assistant composer enforces the same
     # cap the API does. A UI-only constant drifted below the API's and silently truncated long
     # prompts before they were ever sent.
@@ -515,7 +518,7 @@ class ConfigResponse(BaseConfigResponse):
     local_vector_store_available: bool = True
     # The backend a new knowledge base or memory base lands on when the client
     # names none (``resolve_default_kb_backend``): ``postgres`` when pgVector is
-    # provisioned via env, else ``opensearch`` when it is, else ``sqlite``. The UI
+    # provisioned via env, else ``opensearch`` when it is, else ``mongodb`` when it is, else ``sqlite``. The UI
     # defaults its provider picker to this instead of assuming pgVector, so an
     # OpenSearch-only deployment never offers a backend that is not configured.
     default_vector_store_backend: str = "sqlite"
@@ -529,6 +532,10 @@ class ConfigResponse(BaseConfigResponse):
     # truthfully. It reveals nothing the palette does not: these are exactly
     # the components already withheld from ``/all`` for this caller.
     blocked_component_types: list[str] = []
+    # True when this server records per-component run data: tracing is not deactivated
+    # (LANGFLOW_DEACTIVATE_TRACING) and the native tracer is on (LANGFLOW_NATIVE_TRACING). The
+    # canvas run inspector reads it to say recording is off, rather than show an empty run.
+    native_tracing_enabled: bool = False
 
     @classmethod
     def from_settings(
@@ -551,9 +558,11 @@ class ConfigResponse(BaseConfigResponse):
             ConfigResponse: An instance populated with configuration and feature flag values.
         """
         from langflow.services.database.models.folder.constants import DEFAULT_FOLDER_NAME
+        from langflow.services.tracing.native import native_tracing_enabled
 
         return cls(
             feature_flags=FEATURE_FLAGS,
+            native_tracing_enabled=not settings.deactivate_tracing and native_tracing_enabled(),
             serialization_max_items_length=settings.max_items_length,
             serialization_max_text_length=settings.max_text_length,
             frontend_timeout=settings.frontend_timeout,
@@ -587,6 +596,7 @@ class ConfigResponse(BaseConfigResponse):
             custom_component_admin_only=settings.custom_component_admin_only,
             a2a_enabled=settings.a2a_enabled,
             agentic_experience=settings.agentic_experience,
+            voice_controll=settings.voice_controll,
             assistant_max_message_length=settings.assistant_max_message_length,
             local_vector_store_available=settings.deployment_profile != "prod",
             default_vector_store_backend=resolve_default_kb_backend(),
@@ -595,6 +605,7 @@ class ConfigResponse(BaseConfigResponse):
                 for backend, configured in (
                     ("postgres", postgres_env_configured()),
                     ("opensearch", opensearch_env_configured()),
+                    ("mongodb", mongodb_env_configured()),
                 )
                 if configured
             ],

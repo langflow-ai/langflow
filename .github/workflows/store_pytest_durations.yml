@@ -72,6 +72,7 @@ jobs:
       workers: ${{ fromJSON(format('{0}', inputs.workers || 2)) }}
       distribution: ${{ inputs.distribution || 'load' }}
       publish-coverage: false
+      run-experimental: false
     secrets:
       OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}

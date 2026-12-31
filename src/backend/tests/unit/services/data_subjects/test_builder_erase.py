@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -18,6 +19,7 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.jobs.model import Job, JobEvent
 from langflow.services.database.models.message.model import MessageTable
+from langflow.services.database.models.session_memory.model import SessionMemoryStateTable
 from langflow.services.database.models.traces.model import SpanTable, TraceTable
 from langflow.services.database.models.transactions.model import TransactionTable
 from langflow.services.database.models.user.model import User
@@ -158,6 +160,29 @@ async def test_should_preserve_another_users_flow_when_its_id_collides_with_the_
 
 
 @pytest.mark.usefixtures("client")
+async def test_should_delete_summaries_in_other_peoples_flows_when_builder_erase_completes():
+    seeded = await seed_builder()
+    admin_id = await create_user("dsr-admin", superuser=True)
+    now = datetime.now(timezone.utc)
+    async with session_scope() as session:
+        session.add_all(
+            [
+                SessionMemoryStateTable(
+                    flow_id=seeded.colleague_flow_id, user_id=owner, session_id="s1", created_at=now, updated_at=now
+                )
+                for owner in (seeded.user_id, seeded.colleague_id)
+            ]
+        )
+
+    status = await run_request(await _request_and_approve(seeded.user_id, admin_id))
+
+    assert status == DataSubjectRequestStatus.DONE.value
+    async with session_scope() as session:
+        remaining = (await session.exec(select(SessionMemoryStateTable.user_id))).all()
+    assert remaining == [seeded.colleague_id]
+
+
+@pytest.mark.usefixtures("client")
 async def test_should_delete_access_exceptions_naming_the_builder_and_keep_ones_they_created():
     seeded = await seed_builder()
     admin_id = await create_user("dsr-admin", superuser=True)
@@ -188,6 +213,48 @@ async def test_should_delete_access_exceptions_naming_the_builder_and_keep_ones_
         assert kept.user_id == seeded.colleague_id
         assert kept.created_by is None
         assert await _count(session, AuthzAccessException, AuthzAccessException.user_id == seeded.user_id) == 0
+
+
+@pytest.mark.usefixtures("client")
+async def test_should_keep_an_owners_trigger_capture_and_forget_the_collaborator_who_started_it():
+    from datetime import datetime, timedelta, timezone
+
+    from langflow.services.database.models.trigger.model import Trigger, TriggerCapture
+
+    seeded = await seed_builder()
+    admin_id = await create_user("capture-erase-admin", superuser=True)
+    async with session_scope() as session:
+        trigger = Trigger(
+            flow_id=seeded.colleague_flow_id,
+            user_id=seeded.colleague_id,
+            name="incoming",
+            kind="inbound_webhook",
+            config={},
+            provider_state={},
+            state="active",
+            concurrency_limit=1,
+            max_attempts=3,
+        )
+        session.add(trigger)
+        await session.flush()
+        started = TriggerCapture(
+            trigger_id=trigger.id,
+            started_by_user_id=seeded.user_id,
+            mode="observe",
+            expires_at=datetime.now(timezone.utc) + timedelta(minutes=10),
+        )
+        session.add(started)
+        await session.commit()
+        capture_id = started.id
+
+    status = await run_request(await _request_and_approve(seeded.user_id, admin_id))
+
+    assert status == DataSubjectRequestStatus.DONE.value
+    async with session_scope() as session:
+        kept = await session.get(TriggerCapture, capture_id)
+        assert kept is not None
+        assert kept.started_by_user_id is None
+        assert kept.state == "listening"
 
 
 @pytest.mark.usefixtures("client")

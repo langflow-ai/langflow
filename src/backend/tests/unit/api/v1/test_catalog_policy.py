@@ -320,7 +320,6 @@ def test_concurrent_legacy_put_returns_bundle_revision_conflict(monkeypatch, res
     audit.assert_not_awaited()
 
 
-@pytest.mark.anyio
 async def test_x_api_key_puts_complete_and_persist_on_file_backed_sqlite(client, logged_in_headers_super_user):
     """API-key usage writes must not lock the policy service's separate SQLite transaction."""
     component_key = f"LE2097Component-{uuid4().hex}"
@@ -572,7 +571,6 @@ def test_usage_scan_cache_expires_after_the_ttl(monkeypatch):
     assert loader.await_count == 2
 
 
-@pytest.mark.anyio
 async def test_usage_scans_persisted_flows_and_excludes_saved_components(
     client, logged_in_headers_super_user, monkeypatch
 ):

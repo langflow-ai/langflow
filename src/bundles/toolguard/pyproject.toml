@@ -1,6 +1,6 @@
 [project]
 name = "lfx-toolguard"
-version = "0.4.0"
+version = "0.4.1"
 description = "Langflow Policies component powered by ToolGuard."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"
@@ -11,7 +11,9 @@ authors = [
 keywords = ["langflow", "lfx", "extension", "policies", "toolguard"]
 dependencies = [
     "lfx>=1.15.0.dev0,<2.0.0",
-    "toolguard>=0.2.20,<1.0.0",
+    # toolguard caps requires-python <3.15, so pip refuses to install the bundle on 3.15 while it is
+    # required. PoliciesComponent imports it when it runs; drop the gate once it supports 3.15.
+    "toolguard>=0.2.20,<1.0.0; python_version < '3.15'",
     "fastmcp>=3.4.10,<4.0.0",
     # ToolGuard installs LiteLLM; workspace constraints do not protect standalone installs.
     # Keep the patched stable floor for supported Python versions. The LFX ToolGuard

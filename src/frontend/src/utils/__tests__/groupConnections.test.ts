@@ -1,5 +1,6 @@
 import useFlowStore from "@/stores/flowStore";
 import type { EdgeType, GenericNodeType } from "@/types/flow";
+import { createFieldMapping, withFieldMapping } from "../field-mapping";
 import {
   cleanEdges,
   expandGroupNode,
@@ -108,6 +109,29 @@ describe("connections across a group", () => {
         expect.objectContaining(connect(right, output)),
       ]),
     );
+  });
+
+  it("keeps the field mapping when rewriting boundary handles", () => {
+    const mapping = createFieldMapping(["text"]);
+    const incoming = withFieldMapping(edges[0], mapping);
+    const grouped = groupSelection(
+      selection,
+      nodes,
+      [incoming, edges[1], edges[2]],
+      "Group",
+    );
+    const group = grouped.nodes[2] as GenericNodeType;
+    const { flow, template, outputs } = group.data.node;
+    expect(grouped.edges[0].data?.fieldMapping).toEqual(mapping);
+
+    const store = useFlowStore.getState();
+    store.setNodesAndEdges(grouped.nodes, grouped.edges);
+    expandGroupNode(group.id, flow!, template, store.setNodesAndEdges, outputs);
+    const restored = useFlowStore
+      .getState()
+      .edges.find((edge) => edge.source === input.id);
+    expect(restored?.data?.fieldMapping).toEqual(mapping);
+    expect(restored?.target).not.toBe(group.id);
   });
 
   it("keeps unrelated edges exactly once", () => {

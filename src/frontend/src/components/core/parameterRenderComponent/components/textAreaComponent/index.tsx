@@ -101,10 +101,9 @@ export default function TextAreaComponent({
       setCursor,
     });
 
-  const isWebhook = useMemo(
-    () => nodeInformationMetadata?.nodeType === "webhook",
-    [nodeInformationMetadata?.nodeType],
-  );
+  const isWebhook =
+    nodeInformationMetadata?.nodeType === "webhook" &&
+    nodeInformationMetadata.variableName === "curl";
 
   const _isMCPSSE = useMemo(
     () => nodeInformationMetadata?.nodeType === "mcp_sse",
