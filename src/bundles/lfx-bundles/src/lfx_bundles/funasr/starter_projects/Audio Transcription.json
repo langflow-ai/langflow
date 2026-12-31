@@ -858,7 +858,7 @@
         "data": {
           "id": "note-asr01",
           "node": {
-            "description": "# Audio Transcription\n1. In a separate environment install `torch torchaudio funasr fastapi uvicorn python-multipart` with pip.\n2. Start the server with `funasr-server --host 127.0.0.1 --device cpu --model sensevoice --port 8000`. The first run downloads the model.\n3. For a private local test, run `pip install langflow lfx-bundles` in the Langflow environment. Restart with `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1 langflow run --host 127.0.0.1`.\n4. Choose a WAV in **Audio File**. Leave **API Key** blank for this local server. Run **Chat Output** to see the transcript or a service error.",
+            "description": "# Audio Transcription\n1. In a separate environment install `torch torchaudio funasr fastapi uvicorn python-multipart` with pip.\n2. Start the server with `funasr-server --host 127.0.0.1 --device cpu --model sensevoice --port 8000`. The first run downloads the model.\n3. For a private local test, run `pip install langflow lfx-bundles` in the Langflow environment. Restart with `LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1 langflow run --host 127.0.0.1`.\n4. Select a WAV. Leave **API Key** blank for this local server. Run **Chat Output** and open its output inspector to read the transcript or error. **Store Messages** is off, so the Playground stays empty.",
             "display_name": "",
             "documentation": "",
             "template": {
@@ -890,7 +890,7 @@
       "zoom": 0.74
     }
   },
-  "description": "Transcribe an audio file with a self-hosted FunASR server and show the text in Chat Output. Install the bundle with `pip install lfx-bundles`.",
+  "description": "Transcribe an audio file with a self-hosted FunASR server and read the text in the Chat Output inspector. Install the bundle with `pip install lfx-bundles`.",
   "endpoint_name": null,
   "id": "015fe59f-c091-41f5-948a-0968529b6897",
   "is_component": false,
