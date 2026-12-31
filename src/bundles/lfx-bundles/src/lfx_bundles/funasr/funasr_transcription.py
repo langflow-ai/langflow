@@ -177,7 +177,7 @@ class FunASRTranscriptionComponent(Component):
                 )
             response.raise_for_status()
             payload = response.json()
-            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str) or not payload["text"].strip():
+            if not isinstance(payload, dict) or not isinstance(payload.get("text"), str) or payload.get("error"):
                 msg = "FunASR response is missing a text transcript."
                 raise ValueError(msg)
 
@@ -197,5 +197,5 @@ class FunASRTranscriptionComponent(Component):
         except (OSError, RuntimeError, TypeError, ValueError) as e:
             return self._error(str(e))
         else:
-            self.status = transcript
+            self.status = transcript or "FunASR returned an empty transcript."
             return result
