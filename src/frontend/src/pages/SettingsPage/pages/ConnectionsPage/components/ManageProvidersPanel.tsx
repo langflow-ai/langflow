@@ -689,6 +689,7 @@ export default function ManageProvidersPanel({
                           variant="ghost"
                           size="sm"
                           onClick={() => remove(row.id)}
+                          data-testid={`remove-provider-${row.id}`}
                         >
                           {t("connections.providers.remove")}
                         </Button>

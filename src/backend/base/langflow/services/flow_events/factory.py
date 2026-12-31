@@ -17,4 +17,12 @@ class FlowEventsServiceFactory(ServiceFactory):
 
     @override
     def create(self, settings_service: SettingsService):
-        return FlowEventsService(cache_dir=settings_service.settings.cache_dir)
+        settings = settings_service.settings
+        # Replicas share Redis, not their cache folders, so a Redis cache shares these records too.
+        if settings.cache_type == "redis":
+            from langflow.services.flow_events.redis_service import RedisFlowEventsService
+
+            return RedisFlowEventsService.connect(
+                url=settings.redis_url, host=settings.redis_host, port=settings.redis_port, db=settings.redis_db
+            )
+        return FlowEventsService(cache_dir=settings.cache_dir)
