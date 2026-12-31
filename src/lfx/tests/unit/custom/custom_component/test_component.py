@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -181,14 +182,18 @@ async def test_send_message_without_database():
 async def test_store_message_merges_runtime_session_metadata(monkeypatch):
     """Runtime provenance overrides component metadata before persistence."""
     component = Component()
-    component.graph = MagicMock(
-        flow_id=None,
-        run_id=None,
-        user_id=None,
-        end_user_id=None,
-        session_metadata={"source": "api", "runtime_key": "runtime"},
+    component.set_vertex(
+        SimpleNamespace(
+            graph=MagicMock(
+                flow_id=None,
+                run_id=None,
+                user_id=None,
+                end_user_id=None,
+                session_metadata={"source": "api", "runtime_key": "runtime"},
+            )
+        )
     )
-    component.tracing_service = None
+    monkeypatch.setattr("lfx.services.deps.get_tracing_service", lambda: None)
     message = Message(
         text="hello",
         sender="User",
@@ -213,14 +218,18 @@ async def test_store_message_merges_runtime_session_metadata(monkeypatch):
 async def test_store_message_drops_untrusted_source_metadata(monkeypatch):
     """A client-provided source is not persisted without trusted graph metadata."""
     component = Component()
-    component.graph = MagicMock(
-        flow_id=None,
-        run_id=None,
-        user_id=None,
-        end_user_id=None,
-        session_metadata=None,
+    component.set_vertex(
+        SimpleNamespace(
+            graph=MagicMock(
+                flow_id=None,
+                run_id=None,
+                user_id=None,
+                end_user_id=None,
+                session_metadata=None,
+            )
+        )
     )
-    component.tracing_service = None
+    monkeypatch.setattr("lfx.services.deps.get_tracing_service", lambda: None)
     message = Message(
         text="hello",
         sender="User",
@@ -237,10 +246,49 @@ async def test_store_message_drops_untrusted_source_metadata(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_store_message_clears_untrusted_source_only_metadata(monkeypatch):
+    """Sanitization clears metadata when source was its only untrusted key."""
+    component = Component()
+    component.set_vertex(
+        SimpleNamespace(
+            graph=MagicMock(
+                flow_id=None,
+                run_id=None,
+                user_id=None,
+                end_user_id=None,
+                session_metadata=None,
+            )
+        )
+    )
+    monkeypatch.setattr("lfx.services.deps.get_tracing_service", lambda: None)
+    message = Message(
+        text="hello",
+        sender="User",
+        sender_name="User",
+        session_id="session",
+        session_metadata={"source": "api"},
+    )
+    stored = AsyncMock(return_value=[message])
+    monkeypatch.setattr(component_module, "astore_message", stored)
+
+    result = await component._store_message(message)
+
+    assert result.session_metadata is None
+    assert stored.await_args.args[0].session_metadata is None
+
+
+@pytest.mark.asyncio
 async def test_update_stored_message_preserves_runtime_session_source(monkeypatch):
     """Streaming updates cannot overwrite the server's source classification."""
     component = Component()
-    component.graph = MagicMock(session_metadata={"source": "api", "runtime_key": "trusted"})
+    component.set_vertex(
+        SimpleNamespace(
+            graph=MagicMock(
+                flow_id=None,
+                session_metadata={"source": "api", "runtime_key": "trusted"},
+            )
+        )
+    )
     message = Message(
         text="hello",
         sender="User",

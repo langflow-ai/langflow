@@ -269,8 +269,8 @@ async def run_flow(
     session_id: str | None = None,
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
-    session_metadata: dict | None = None,
     request_variables: Mapping[str, str] | None = None,  # noqa: ARG001
+    session_metadata: dict | None = None,
 ) -> list[RunOutputs]:
     """Run a flow with given inputs.
 
@@ -312,8 +312,7 @@ async def run_flow(
         graph.user_id = user_id
     if execution_principal is not None:
         graph.execution_principal = execution_principal
-    if session_metadata is not None:
-        graph.session_metadata = dict(session_metadata)
+    graph.session_metadata = dict(session_metadata) if session_metadata is not None else None
 
     if inputs is None:
         inputs = []

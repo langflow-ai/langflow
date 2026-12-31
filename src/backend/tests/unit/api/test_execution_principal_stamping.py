@@ -370,6 +370,8 @@ async def test_a_sub_flow_inherits_the_parent_principal(monkeypatch: pytest.Monk
     async def _fake_arun(*_args, **_kwargs):
         return []
 
+    runtime_metadata = {"source": "api", "runtime_key": "trusted"}
+
     monkeypatch.setattr(flow_helpers, "scoped_model_provider_policy_for_target_flow", _fake_scope)
     monkeypatch.setattr(child, "arun", _fake_arun)
 
@@ -378,9 +380,16 @@ async def test_a_sub_flow_inherits_the_parent_principal(monkeypatch: pytest.Monk
         graph=child,
         user_id=str(uuid4()),
         execution_principal=parent_principal,
+        session_metadata=runtime_metadata,
     )
 
     assert child.execution_principal == parent_principal
+    assert child.session_metadata == runtime_metadata
+    assert child.session_metadata is not runtime_metadata
+
+    await flow_helpers.run_flow(inputs=[], graph=child, user_id=str(uuid4()))
+
+    assert child.session_metadata is None
 
 
 async def test_the_lfx_sub_flow_component_forwards_its_graph_principal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -400,14 +409,18 @@ async def test_the_lfx_sub_flow_component_forwards_its_graph_principal(monkeypat
     monkeypatch.setattr(custom_component_module, "run_flow", _record_run_flow)
 
     principal = execution_principal_for(FAMILY_INTERACTIVE_CHAT, user=_user())
+    session_metadata = {"source": "api", "runtime_key": "parent"}
     component = custom_component_module.CustomComponent()
     # ``graph`` is a read-only property over the component's vertex.
-    component._vertex = SimpleNamespace(graph=SimpleNamespace(run_id="run-1", execution_principal=principal))
+    component._vertex = SimpleNamespace(
+        graph=SimpleNamespace(run_id="run-1", execution_principal=principal, session_metadata=session_metadata)
+    )
     component._user_id = uuid4()
 
     await component.run_flow(inputs={"input_value": "hi"}, flow_id=str(uuid4()))
 
     assert forwarded["execution_principal"] == principal
+    assert forwarded["session_metadata"] == session_metadata
 
 
 async def test_the_run_flow_component_forwards_its_graph_principal(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -423,12 +436,15 @@ async def test_the_run_flow_component_forwards_its_graph_principal(monkeypatch: 
     monkeypatch.setattr(run_flow_module, "run_flow", _record_run_flow)
 
     principal = execution_principal_for(FAMILY_INTERACTIVE_CHAT, user=_user())
+    session_metadata = {"source": "api", "runtime_key": "parent"}
     component = run_flow_module.RunFlowBaseComponent()
     child_graph = SimpleNamespace()
     monkeypatch.setattr(component, "get_graph", lambda **_kwargs: _awaitable(child_graph))
     monkeypatch.setattr(component, "_build_flow_tweak_data", dict)
     monkeypatch.setattr(component, "_build_inputs", lambda _tweaks: {})
-    component._vertex = SimpleNamespace(graph=SimpleNamespace(execution_principal=principal))
+    component._vertex = SimpleNamespace(
+        graph=SimpleNamespace(execution_principal=principal, session_metadata=session_metadata)
+    )
     component.flow_name_selected = None
     component.flow_id_selected = None
     component.session_id = "session"
@@ -438,6 +454,7 @@ async def test_the_run_flow_component_forwards_its_graph_principal(monkeypatch: 
 
     assert forwarded["execution_principal"] == principal
     assert forwarded["graph"] is child_graph
+    assert forwarded["session_metadata"] == session_metadata
 
 
 async def _awaitable(value):

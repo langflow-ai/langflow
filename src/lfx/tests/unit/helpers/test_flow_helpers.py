@@ -217,14 +217,20 @@ class TestRunFlow:
         mock_graph = MagicMock(spec=Graph)
         mock_graph.vertices = []
         mock_graph.arun = AsyncMock(return_value=[])
+        session_metadata = {"source": "api", "tenant": "runtime"}
 
         await run_flow(
             user_id=str(uuid4()),
             graph=mock_graph,
-            session_metadata={"source": "api", "tenant": "runtime"},
+            session_metadata=session_metadata,
         )
 
-        assert mock_graph.session_metadata == {"source": "api", "tenant": "runtime"}
+        assert mock_graph.session_metadata == session_metadata
+        assert mock_graph.session_metadata is not session_metadata
+
+        await run_flow(user_id=str(uuid4()), graph=mock_graph)
+
+        assert mock_graph.session_metadata is None
 
     @pytest.mark.asyncio
     async def test_run_flow_calls_graph_arun_with_inputs(self):

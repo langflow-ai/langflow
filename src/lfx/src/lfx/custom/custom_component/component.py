@@ -2549,8 +2549,9 @@ class Component(CustomComponent):
                     session_metadata["langfuse_trace_id"] = langfuse_trace_id
                 if graph_run_id:
                     session_metadata["graph_run_id"] = graph_run_id
-        if session_metadata:
-            message.session_metadata = session_metadata
+        # Assign even when sanitization removed the only metadata key, so an
+        # untrusted source cannot survive on the original Message instance.
+        message.session_metadata = session_metadata or None
         if run_id and not getattr(message, "run_id", None):
             message.run_id = run_id
         stored_messages = await astore_message(message, flow_id=flow_id, run_id=run_id, user_id=user_id)

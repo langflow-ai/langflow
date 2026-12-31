@@ -109,18 +109,21 @@ async def test_cached_child_graph_uses_current_parent_request_variables():
     component.session_id = "session"
     component._cached_flow_updated_at = None
     seen = []
+    session_metadata = {"source": "api", "tenant": "runtime"}
 
     async def _run_flow(**kwargs):
-        seen.append(kwargs["request_variables"])
+        seen.append((kwargs["request_variables"], kwargs["session_metadata"]))
         return []
 
     with patch.object(run_flow_module, "run_flow", _run_flow):
         for parent_context in ({"request_variables": {"REGION": "west"}}, {}):
-            component._vertex = MagicMock(graph=Graph(flow_id="parent", context=parent_context))
+            parent_graph = Graph(flow_id="parent", context=parent_context)
+            parent_graph.session_metadata = session_metadata if parent_context else None
+            component._vertex = MagicMock(graph=parent_graph)
             await component._run_flow_with_cached_graph(user_id="user")
 
     # A later run must not hand over an earlier request's variables.
-    assert seen == [{"REGION": "west"}, None]
+    assert seen == [({"REGION": "west"}, session_metadata), (None, None)]
     # Only run_flow may write them, once it knows who owns the child.
     assert "request_variables" not in child.context
 
