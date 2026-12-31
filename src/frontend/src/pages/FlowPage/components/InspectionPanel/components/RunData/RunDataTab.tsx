@@ -25,6 +25,7 @@ import {
 import { useUtilityStore } from "@/stores/utilityStore";
 import type { NodeDataType } from "@/types/flow";
 import { parseApiTimestamp } from "@/utils/dateTime";
+import { keepSelectionOnEscape } from "./keep-selection-on-escape";
 import RunDataSections from "./RunDataSections";
 import RunSelector, { RunStatusIcon } from "./RunSelector";
 import {
@@ -376,6 +377,7 @@ export default function RunDataTab({ data }: RunDataTabProps) {
         <Dialog open={expanded} onOpenChange={setExpanded}>
           <DialogContent
             className="max-h-[85vh] max-w-4xl overflow-y-auto"
+            onEscapeKeyDown={keepSelectionOnEscape}
             data-testid="run-data-dialog"
           >
             <DialogHeader>
