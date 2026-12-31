@@ -1,0 +1,58 @@
+---
+title: FunASR
+slug: /bundles-funasr
+---
+
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+Use **FunASR Transcription** to convert a recording into text for a flow.
+For example, you can send the transcript of an interview to a summarization component.
+The component uploads the file to the FunASR server you configure.
+It doesn't download a speech model into Langflow.
+
+## Transcribe a sample recording
+
+This example runs Langflow and FunASR on the same computer in separate Python environments.
+
+1. In the first environment, follow the [FunASR HTTP server instructions](https://github.com/modelscope/FunASR/blob/main/docs/agent_integration.md#http-server) to start SenseVoice on CPU.
+   Leave the server running and wait for the model to load.
+2. In a second terminal, activate the Langflow environment and install the `funasr` extra.
+   For a new environment, install Langflow and the bundle together so the installer can resolve compatible versions.
+
+   ```bash
+   uv pip install langflow "lfx-bundles[funasr]"
+   ```
+
+3. For a single-user local test, allow Langflow to reach the server on the loopback address and start Langflow.
+
+   ```bash
+   LANGFLOW_SSRF_ALLOWED_HOSTS=127.0.0.1 langflow run --host 127.0.0.1 --port 7860
+   ```
+
+4. Download the [sample Mandarin recording](https://github.com/modelscope/FunASR/raw/main/web-pages/product-site/assets/audio/speech-sample.wav).
+5. In Langflow, create a blank flow, add **FunASR Transcription**, and upload the recording in **Audio File**.
+   Keep **FunASR Base URL** set to `http://127.0.0.1:8000/v1` and **Model** set to `sensevoice`.
+   Leave **API Key** blank for this local server.
+6. Run the component and inspect **Transcript**.
+   The `text` field should contain `欢迎大家来体验达摩院推出的语音识别模型`.
+
+If Langflow runs in a container, `127.0.0.1` refers to that container.
+Use a server address reachable from the Langflow backend.
+For a shared deployment, use an authenticated endpoint and ask your administrator to allow the specific server host.
+
+## FunASR Transcription parameters
+
+| Name | Description |
+| --- | --- |
+| Audio File (`audio_file`) | A recording to transcribe, such as a WAV or MP3 file. |
+| FunASR Base URL (`base_url`) | The server's base URL ending in `/v1` or the full transcription endpoint ending in `/audio/transcriptions`. |
+| Model (`model`) | The model name exposed by your server. Defaults to `sensevoice`. |
+| API Key (`api_key`) | Optional bearer token for an authenticated gateway. |
+| Language (`language`) | Optional language code to send with the recording. |
+| Timeout (`timeout`) | Request timeout in seconds. Defaults to `120`. |
+| Transcript (`transcript`) | Output [`Data`](/data-types#json) with the transcript in `text`, the model, the requested language, and the endpoint. |
+
+If the output contains `error` instead of `text`, check the server address and model name from the Langflow environment.
+For the local example, run `curl -fsS http://127.0.0.1:8000/health` and confirm that `models_loaded` includes `sensevoice`.
