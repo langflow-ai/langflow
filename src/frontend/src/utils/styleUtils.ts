@@ -530,6 +530,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Salesforce", name: "salesforce", icon: "Salesforce" },
   { display_name: "SambaNova", name: "sambanova", icon: "SambaNova" },
   { display_name: "ScrapeGraph AI", name: "scrapegraph", icon: "ScrapeGraph" },
+  { display_name: "ScrapingRabbit", name: "scrapingrabbit", icon: "Rabbit" },
   { display_name: "SearchApi", name: "searchapi", icon: "SearchAPI" },
   { display_name: "SerpApi", name: "serpapi", icon: "SerpSearch" },
   { display_name: "Serper", name: "serper", icon: "Serper" },

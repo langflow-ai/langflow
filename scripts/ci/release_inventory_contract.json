@@ -369,6 +369,7 @@
         "redis",
         "sambanova",
         "scrapegraph",
+        "scrapingrabbit",
         "searchapi",
         "serpapi",
         "socialscrape",
