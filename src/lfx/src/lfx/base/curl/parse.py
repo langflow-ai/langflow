@@ -16,15 +16,14 @@ import re
 import shlex
 from collections import OrderedDict
 from http.cookies import SimpleCookie
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 
 class ParsedArgs(NamedTuple):
     command: str | None
     url: str | None
     data: str | None
-    data_binary: str | None
-    method: str
+    method: str | None
     headers: list[str]
     compressed: bool
     insecure: bool
@@ -34,6 +33,7 @@ class ParsedArgs(NamedTuple):
     proxy: str | None
     proxy_user: str | None
     cookies: dict[str, str]
+    data_in_query: bool
 
 
 class ParsedContext(NamedTuple):
@@ -57,12 +57,11 @@ def parse_curl_command(curl_command):
     if tokens and "curl" not in tokens[0]:
         msg = "Invalid curl command"
         raise ValueError(msg)
-    args_template = {
+    args_template: dict[str, Any] = {
         "command": None,
         "url": None,
         "data": None,
-        "data_binary": None,
-        "method": "get",
+        "method": None,
         "headers": [],
         "compressed": False,
         "insecure": False,
@@ -72,22 +71,31 @@ def parse_curl_command(curl_command):
         "proxy": None,
         "proxy_user": None,
         "cookies": {},
+        "data_in_query": False,
     }
     args = args_template.copy()
-    method_on_curl = None
     i = 0
     while i < len(tokens):
         token = tokens[i]
-        if token == "-X":
+        if token in {"-X", "--request"}:
             i += 1
             args["method"] = tokens[i].lower()
-            method_on_curl = tokens[i].lower()
-        elif token in {"-d", "--data"}:
+        elif token.startswith("-X"):
+            args["method"] = token.removeprefix("-X").lower()
+        elif token in {"-G", "--get"}:
+            args["data_in_query"] = True
+        elif token in {"-d", "--data", "--data-binary", "--data-raw"}:
             i += 1
-            args["data"] = tokens[i]
-        elif token in {"-b", "--data-binary", "--data-raw"}:
+            # curl joins repeated data options with "&", in the order they are given
+            args["data"] = f"{args['data']}&{tokens[i]}" if args["data"] else tokens[i]
+        elif token in {"-b", "--cookie"}:
             i += 1
-            args["data_binary"] = tokens[i]
+            # SimpleCookie rejects names that browsers accept, such as "AMCVS_1@AdobeOrg".
+            # Without a "=", curl takes the value as the name of a cookie file.
+            for pair in tokens[i].split(";"):
+                name, separator, value = pair.strip().partition("=")
+                if separator:
+                    args["cookies"][name] = value
         elif token in {"-H", "--header"}:
             i += 1
             args["headers"].append(tokens[i])
@@ -115,8 +123,6 @@ def parse_curl_command(curl_command):
                 args["url"] = token
         i += 1
 
-    args["method"] = method_on_curl or args["method"]
-
     return ParsedArgs(**args)
 
 
@@ -132,15 +138,21 @@ def parse_context(curl_command):
     parsed_args: ParsedArgs = parse_curl_command(curl_command)
 
     # Safeguard against missing parsed_args attributes
-    post_data = getattr(parsed_args, "data", None) or getattr(parsed_args, "data_binary", None)
-    if post_data:
+    post_data = getattr(parsed_args, "data", None)
+    url = getattr(parsed_args, "url", "")  # Default to empty string if URL is missing
+    if post_data and url and parsed_args.data_in_query:
+        # -G sends the data as the query string instead of the body
+        url, hash_mark, fragment = url.partition("#")
+        url += ("&" if "?" in url else "?") + post_data + hash_mark + fragment
+        post_data = None
+    elif post_data:
         method = "post"
 
-    # Prioritize explicit method from -X flag
-    if getattr(parsed_args, "method", None):
+    # An explicit method wins over the POST that a body implies
+    if parsed_args.method:
         method = parsed_args.method.lower()
 
-    cookie_dict = OrderedDict()
+    cookie_dict = OrderedDict(parsed_args.cookies)
     quoted_headers = OrderedDict()
 
     # Process headers safely
@@ -178,7 +190,7 @@ def parse_context(curl_command):
 
     return ParsedContext(
         method=method,
-        url=getattr(parsed_args, "url", ""),  # Default to empty string if URL is missing
+        url=url,
         data=post_data,
         headers=quoted_headers,
         cookies=cookie_dict,
