@@ -30,6 +30,7 @@ from langflow.services.auth.mcp_encryption import (
 from langflow.services.database.lock_retry import is_database_lock_error
 from langflow.services.database.models import MCPServer
 from langflow.services.deps import get_variable_service
+from langflow.services.secrets.formats import ciphertext_prefix
 from langflow.services.variable.constants import CREDENTIAL_TYPE
 from langflow.utils.flow_secrets import (
     bind_table_credentials_in_place,
@@ -225,6 +226,12 @@ def _restore_masked_flow_references(
             target_values[target.key] = value
             if variables.get(alias) == MCP_CONFIG_VALUE_MASK:
                 del variables[alias]
+        elif ciphertext_prefix(value) is not None:
+            # No configured key opens the stored credential, so there is no value for the variable.
+            # The server row keeps the ciphertext, and the flow still names the credential.
+            target_values[target.key] = alias
+            if variables.get(alias) == MCP_CONFIG_VALUE_MASK:
+                del variables[alias]
         else:
             # Management masks cover every map value, even an allowlisted header.
             # A stored credential must not become plaintext in the returned flow.
@@ -266,7 +273,8 @@ async def stage_mcp_secrets(
         existing = (
             await session.exec(select(MCPServer).where(MCPServer.user_id == user_id, MCPServer.name == name))
         ).first()
-        previous = decrypt_mcp_config(existing.config or {}) if existing is not None else None
+        # Keep a credential that no key opens as its ciphertext, so the save can replace it or leave it alone.
+        previous = decrypt_mcp_config(existing.config or {}, keep_unreadable=True) if existing is not None else None
         try:
             resolved_config = restore_mcp_config_secrets(config, previous)
         except ValueError as exc:
@@ -281,7 +289,12 @@ async def stage_mcp_secrets(
                 validate_mcp_server_config(rotated)
         _, config_variables, _ = strip_config_secrets(resolved_config, name)
         for variable_name, value in config_variables.items():
-            if resolved_variables.get(variable_name) == MCP_CONFIG_VALUE_MASK:
+            if resolved_variables.get(variable_name) != MCP_CONFIG_VALUE_MASK:
+                continue
+            if ciphertext_prefix(value) is not None:
+                # The mask stands for a credential that no key opens. A variable must never receive its ciphertext.
+                del resolved_variables[variable_name]
+            else:
                 resolved_variables[variable_name] = value
         _restore_masked_flow_references(config, resolved_config, name, masked_targets or [], resolved_variables)
         resolved_servers.append((name, resolved_config, existing))
@@ -401,7 +414,8 @@ def _rotated_config(stored: dict[str, Any], config: dict[str, Any]) -> dict[str,
 
 def _apply_rotated_secrets(existing: MCPServer, config: dict[str, Any]) -> None:
     """Overwrite only the secret-bearing maps of a stored server config."""
-    rotated = _rotated_config(decrypt_mcp_config(existing.config or {}), config)
+    stored = decrypt_mcp_config(existing.config or {}, keep_unreadable=True) or {}
+    rotated = _rotated_config(stored, config)
     if rotated is not None:
         existing.config = encrypt_mcp_config(rotated)
 

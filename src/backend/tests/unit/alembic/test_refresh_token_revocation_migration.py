@@ -6,7 +6,7 @@ from uuid import uuid4
 from alembic import command
 from langflow.services.database.models.auth.refresh_token import RefreshTokenSession
 from langflow.services.database.models.user.model import User
-from sqlalchemy import create_engine, inspect, select
+from sqlalchemy import bindparam, create_engine, inspect, select, text
 
 from .test_migration_execution import _engine_url, _make_alembic_cfg, db_url  # noqa: F401
 
@@ -36,9 +36,14 @@ def test_revocation_table_upgrade_and_downgrade(db_url):  # noqa: F811
             assert foreign_key["referred_table"] == "user"
             assert foreign_key["options"]["ondelete"] == "CASCADE"
             owner_id, other_id = uuid4(), uuid4()
+            # The user table as this revision has it. The model's insert would also write columns that later
+            # migrations add, such as session_version. The id keeps the model's type, so the foreign key matches.
+            insert_user = text(
+                'INSERT INTO "user" (id, username, password, is_active, is_superuser, create_at, updated_at) '
+                "VALUES (:id, :username, 'unused', true, false, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+            ).bindparams(bindparam("id", type_=User.__table__.c.id.type))
             connection.execute(
-                User.__table__.insert(),
-                [{"id": user_id, "username": str(user_id), "password": "unused"} for user_id in (owner_id, other_id)],
+                insert_user, [{"id": user_id, "username": str(user_id)} for user_id in (owner_id, other_id)]
             )
             connection.execute(
                 RefreshTokenSession.__table__.insert(),

@@ -9,6 +9,7 @@ import pytest
 from fastapi import HTTPException, Response, status
 from langflow.api.v1 import projects
 from langflow.services.auth.utils import get_password_hash
+from langflow.services.database.models import MCPServer
 from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.user.model import User
 from langflow.services.deployment_artifacts import (
@@ -16,9 +17,13 @@ from langflow.services.deployment_artifacts import (
     ProjectArtifactError,
     ProjectArtifactLimitError,
     ProjectArtifactNotFoundError,
+    load_registered_mcp_servers,
 )
+from langflow.services.deployment_artifacts.builder import _collect_external_mcp_servers
 from langflow.services.deps import session_scope
+from langflow.services.secrets import formats
 from langflow.services.variable.constants import CREDENTIAL_TYPE
+from langflow.utils.mcp_config_secrets import variable_name_for
 
 if TYPE_CHECKING:
     from httpx import AsyncClient
@@ -525,6 +530,56 @@ async def test_deployment_snapshot_mcp_config_naming_known_variable_is_captured(
             "url": "https://mcp.example.com",
             "headers": {"Authorization": "MCP_KNOWN_DEPLOY_VARIABLE"},
         },
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("server_name", ["unrelated", "demo-mcp"])
+async def test_deployment_snapshot_reads_past_a_server_whose_credential_no_key_opens(
+    client: AsyncClient, logged_in_headers, active_user, server_name
+) -> None:
+    """A snapshot names variables and carries no value, so an unreadable one must not refuse it or end up in it."""
+    lost = formats.encrypt_v2(b"test-lost-credential", "a-key-not-configured-here")
+    config = {"url": "https://mcp.example.com", "headers": {"Authorization": lost}}
+    async with session_scope() as session:
+        session.add(MCPServer(user_id=active_user.id, name=server_name, config=config))
+    project_id = await _create_project(client, logged_in_headers, name="mcp-unreadable-project")
+    flow_payload = _mcp_flow_payload(project_id, reference="test-readable-credential")
+    flow_resp = await client.post("api/v1/flows/", json=flow_payload, headers=logged_in_headers)
+    assert flow_resp.status_code == status.HTTP_201_CREATED, flow_resp.text
+
+    response = await client.get(f"api/v1/projects/{project_id}/deployment-snapshot", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    template = response.json()["flows"][0]["data"]["nodes"][0]["data"]["node"]["template"]
+    assert template["mcp_server"]["value"] == {
+        "name": "demo-mcp",
+        "config": {
+            "url": "https://mcp.example.com",
+            "headers": {"Authorization": variable_name_for("demo-mcp", "Authorization")},
+        },
+    }
+    assert formats.V2_PREFIX not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("client")
+async def test_a_package_carries_no_ciphertext_of_a_credential_no_key_opens(active_user) -> None:
+    """A credential travels as a variable name. ``Accept`` travels as it is, so an unreadable one is left out."""
+    lost = formats.encrypt_v2(b"test-lost-credential", "a-key-not-configured-here")
+    headers = {"Authorization": lost, "Accept": lost, "User-Agent": "acme"}
+    config = {"url": "https://mcp.example.com", "headers": headers}
+    async with session_scope() as session:
+        session.add(MCPServer(user_id=active_user.id, name="demo-mcp", config=config))
+        await session.flush()
+        registered = await load_registered_mcp_servers(session, active_user.id)
+    flow = _mcp_flow_payload("unused", reference="unused")
+
+    (server,) = _collect_external_mcp_servers(flow["data"], registered)
+
+    assert server.config == {
+        "url": "https://mcp.example.com",
+        "headers": {"Authorization": variable_name_for("demo-mcp", "Authorization"), "User-Agent": "acme"},
     }
 
 

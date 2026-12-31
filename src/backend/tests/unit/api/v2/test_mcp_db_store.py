@@ -20,6 +20,7 @@ import langflow.services.database.models  # noqa: F401  (register SQLModel table
 import pytest
 from langflow.api.v2.mcp import get_server, get_server_for_execution, get_server_list, update_server
 from langflow.services.database.models import MCPServer
+from langflow.services.secrets import formats
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import SQLModel, select
@@ -203,7 +204,7 @@ async def test_secrets_encrypted_at_rest(client):  # noqa: ARG001  (boots servic
             row = (await session.exec(select(MCPServer).where(MCPServer.user_id == user.id))).first()
             stored = row.config["headers"]["Authorization"]
             assert stored != "Bearer SECRET-TOKEN", "header stored in plaintext!"
-            assert stored.startswith("gAAAAA"), f"expected Fernet ciphertext, got {stored[:12]}"
+            assert formats.looks_like_ciphertext(stored), f"expected ciphertext, got {stored[:12]}"
 
             # Read path decrypts back to a runnable value.
             got = await get_server("secure", user, session, None, None)
@@ -376,7 +377,7 @@ async def test_patch_losing_to_concurrent_delete_returns_404(tmp_path):
     real_decrypt = mcp_mod.decrypt_mcp_config
     fired = {"done": False}
 
-    def decrypt_then_delete(config):
+    def decrypt_then_delete(config, **kwargs):
         # The PATCH calls decrypt between its read and its version-guarded UPDATE. Delete
         # the row right there (raw sqlite = synchronous) so the guarded UPDATE matches 0
         # rows and the re-read finds nothing -> a clean 404 rather than a raw DB error.
@@ -386,7 +387,7 @@ async def test_patch_losing_to_concurrent_delete_returns_404(tmp_path):
             con.execute("DELETE FROM mcp_server WHERE name = 'svc'")
             con.commit()
             con.close()
-        return real_decrypt(config)
+        return real_decrypt(config, **kwargs)
 
     with patch.multiple("langflow.api.v2.mcp", **CACHE_PATCH):
         async with AsyncSession(engine, expire_on_commit=False) as session:

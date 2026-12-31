@@ -55,6 +55,17 @@ def test_backfill_unique_keys_get_hashed(conn):
     assert _hashes(conn) == {"a": _hash_key("sk-one"), "b": _hash_key("sk-two")}
 
 
+def test_backfill_hashes_only_decrypted_v2_values(conn):
+    from langflow.services.auth.utils import decrypt_api_key, encrypt_api_key
+
+    value = encrypt_api_key("sk-active")
+    assert value.startswith("lf:v2:")
+    _insert(conn, [("active", value), ("damaged", "lf:v2:invalid")])
+
+    assert _backfill_hashes(conn, decrypt_api_key) == (1, 1, 0, 0)
+    assert _hashes(conn) == {"active": _hash_key("sk-active"), "damaged": None}
+
+
 def test_backfill_skips_undecryptable_rows(conn):
     """Rows whose decrypt returns empty string are counted as skipped, not hashed."""
     _insert(conn, [("a", "gAAAAA-orphan"), ("b", "gAAAAA-good")])

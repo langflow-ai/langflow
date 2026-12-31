@@ -19,6 +19,7 @@ from langflow.services.database.models.folder.constants import DEFAULT_FOLDER_NA
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import session_scope
+from langflow.services.secrets import formats
 from sqlmodel import select
 
 
@@ -361,6 +362,49 @@ class TestValidateMcpServerForProject:
 
         for candidate_name in candidate_names:
             await client.delete(f"/api/v2/mcp/servers/{candidate_name}", headers={"x-api-key": created_api_key.api_key})
+
+    @pytest.mark.asyncio
+    @pytest.mark.usefixtures("client")
+    @pytest.mark.parametrize("operation", ["create", "update", "delete"])
+    async def test_validate_reads_past_a_server_whose_credential_no_key_opens(
+        self, active_user, test_project, operation
+    ):
+        """One unreadable credential must not hide the user's other servers.
+
+        Without them a new project takes a name that is in use and overwrites that server,
+        and deleting a project leaves its server behind.
+        """
+        from langflow.services.deps import get_settings_service, get_storage_service
+
+        base_name, fallback_name = project_mcp_server_name_candidates(test_project.id, test_project.name)
+        _, own_config = _build_server_config("http://localhost:7860", test_project.id, "streamable")
+        lost = formats.encrypt_v2(b"test-lost-credential", "a-key-not-configured-here")
+        lost_config = {"url": "https://a.example.invalid/mcp", "headers": {"x-api-key": lost}}
+
+        async def validate(session):
+            return await validate_mcp_server_for_project(
+                test_project.id,
+                test_project.name,
+                active_user,
+                session,
+                get_storage_service(),
+                get_settings_service(),
+                operation=operation,
+            )
+
+        async with session_scope() as session:
+            session.add(MCPServer(user_id=active_user.id, name="unrelated", config=lost_config))
+            session.add(MCPServer(user_id=active_user.id, name=base_name, config={"command": "uvx", "args": ["mine"]}))
+            await session.flush()
+            taken = await validate(session)
+            session.add(MCPServer(user_id=active_user.id, name=fallback_name, config=own_config))
+            await session.flush()
+            own = await validate(session)
+            await session.rollback()
+
+        assert (taken.server_exists, taken.server_name) == (False, fallback_name)
+        assert (own.server_exists, own.project_id_matches, own.server_name) == (True, True, fallback_name)
+        assert own.existing_config == own_config
 
     @pytest.mark.asyncio
     async def test_validate_server_exception_handling(self, active_user, test_project, client: AsyncClient):  # noqa: ARG002

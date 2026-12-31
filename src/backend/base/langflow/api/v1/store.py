@@ -37,8 +37,8 @@ def get_optional_user_store_api_key(user: CurrentActiveUser):
     try:
         return auth_utils.decrypt_api_key(user.store_api_key)
     except Exception:  # noqa: BLE001
-        logger.exception("Failed to decrypt API key")
-        return user.store_api_key
+        logger.warning("Store API key is unreadable. Skipping optional authentication.")
+        return None
 
 
 @router.get("/check/")

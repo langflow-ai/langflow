@@ -33,7 +33,7 @@ class MockApiKeyObj:
 
 
 @pytest.mark.asyncio
-async def test_get_api_keys_decrypts_and_falls_back(monkeypatch):
+async def test_get_api_keys_decrypts_and_masks_unreadable_values(monkeypatch):
     user_id = uuid4()
 
     items = [
@@ -46,7 +46,7 @@ async def test_get_api_keys_decrypts_and_falls_back(monkeypatch):
 
     # Patch decrypt_api_key to:
     # - return 'sk-decrypted' for 'enc-1'
-    # - raise InvalidToken for 'bad-enc' to trigger fallback
+    # - raise InvalidToken for 'bad-enc' for an unreadable key
     def fake_decrypt(val, *, settings_service=None):  # noqa: ARG001
         if val == "enc-1":
             return "sk-decrypted"
@@ -67,7 +67,7 @@ async def test_get_api_keys_decrypts_and_falls_back(monkeypatch):
 
     # first decrypted
     assert result[0]["api_key"] == "sk-decrypted"
-    # second fell back to stored value 'bad-enc'
-    assert result[1]["api_key"] == "bad-enc"
+    # A key that cannot be read is still listed for revocation.
+    assert result[1]["api_key"] == "********"
     # third remains None
     assert result[2]["api_key"] is None

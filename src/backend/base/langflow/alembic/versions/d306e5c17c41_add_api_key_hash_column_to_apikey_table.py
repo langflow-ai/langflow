@@ -61,17 +61,16 @@ def _backfill_hashes(conn, decrypt_api_key) -> tuple[int, int, int, int]:
         if not stored_key:
             continue
 
-        # Plaintext keys (1.6.x style) don't start with gAAAAA
-        if not stored_key.startswith("gAAAAA"):
+        # A restored database can contain either encrypted format before this backfill.
+        if not stored_key.startswith(("gAAAAA", "lf:v2:")):
             plaintext = stored_key
         else:
-            # decrypt_api_key returns "" on failure (never raises for decryption errors)
             try:
                 plaintext = decrypt_api_key(stored_key)
             except Exception:  # noqa: BLE001
                 skipped += 1
                 continue
-            if not plaintext:
+            if not plaintext or plaintext == stored_key:
                 skipped += 1
                 continue
 

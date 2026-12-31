@@ -37,6 +37,8 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from langflow.services.auth.keyring import secret_keys
+
 if TYPE_CHECKING:
     from lfx.services.settings.service import SettingsService
 
@@ -59,26 +61,27 @@ class SSOSecretError(ValueError):
     """Raised when an SSO secret cannot be encoded or decoded safely."""
 
 
-def _master_key(settings_service: SettingsService | None) -> bytes:
+def _keys(settings_service: SettingsService | None) -> tuple[str, ...]:
+    """Return the active secret key first, then each fallback."""
     if settings_service is None:
         from langflow.services.deps import get_settings_service
 
         settings_service = get_settings_service()
 
-    secret_key = settings_service.auth_settings.SECRET_KEY.get_secret_value()
-    if not secret_key:
+    keys = secret_keys(settings_service)
+    if not keys[0]:
         msg = "LANGFLOW_SECRET_KEY is required for SSO secret encryption"
         raise SSOSecretError(msg)
-    return secret_key.encode()
+    return keys
 
 
-def _derive_key(settings_service: SettingsService | None) -> bytes:
+def _derive_key_from(secret: str) -> bytes:
     return HKDF(
         algorithm=hashes.SHA256(),
         length=32,
         salt=_HKDF_SALT,
         info=_HKDF_INFO,
-    ).derive(_master_key(settings_service))
+    ).derive(secret.encode())
 
 
 def _encode(value: bytes) -> str:
@@ -135,7 +138,7 @@ def encrypt_sso_client_secret(
         raise SSOSecretError(msg)
 
     nonce = os.urandom(_NONCE_BYTES)
-    ciphertext = AESGCM(_derive_key(settings_service)).encrypt(nonce, client_secret.encode(), _AAD)
+    ciphertext = AESGCM(_derive_key_from(_keys(settings_service)[0])).encrypt(nonce, client_secret.encode(), _AAD)
     return f"{_HEADER}:{_encode(nonce)}:{_encode(ciphertext)}"
 
 
@@ -150,11 +153,15 @@ def decrypt_sso_client_secret(
 
     nonce, ciphertext = _parse_envelope(envelope)
 
-    try:
-        plaintext = AESGCM(_derive_key(settings_service)).decrypt(nonce, ciphertext, _AAD)
-    except InvalidTag as exc:
+    for key in _keys(settings_service):
+        try:
+            plaintext = AESGCM(_derive_key_from(key)).decrypt(nonce, ciphertext, _AAD)
+            break
+        except InvalidTag:
+            continue
+    else:
         msg = "Unable to decrypt SSO client secret with LANGFLOW_SECRET_KEY"
-        raise SSOSecretError(msg) from exc
+        raise SSOSecretError(msg)
 
     try:
         return plaintext.decode()

@@ -66,7 +66,16 @@ DIAL_SETTINGS = (
     "LANGFLOW_KB_ALLOWED_HOSTS",
 )
 # What a copy still reads from this instance, and the stores it may dial to read them.
-_SOURCE_SETTINGS = ("LANGFLOW_CONFIG_DIR", "LANGFLOW_KNOWLEDGE_BASES_DIR", "LANGFLOW_SECRET_KEY", *DIAL_SETTINGS)
+_SOURCE_SETTINGS = (
+    "LANGFLOW_CONFIG_DIR",
+    "LANGFLOW_KNOWLEDGE_BASES_DIR",
+    "LANGFLOW_SECRET_KEY",
+    # In the middle of a rotation, these open the values that are not re-encrypted yet.
+    "LANGFLOW_SECRET_KEY_FALLBACKS",
+    # Not a secret. It says which format a copy writes. No token-signing variable is kept: a copy signs nothing.
+    "LANGFLOW_SECRET_KEY_MODE",
+    *DIAL_SETTINGS,
+)
 
 
 def copy_command(

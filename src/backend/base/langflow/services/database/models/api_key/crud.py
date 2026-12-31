@@ -77,10 +77,8 @@ async def get_api_keys(session: AsyncSession, user_id: UUID) -> list[ApiKeyRead]
             try:
                 actual_key = auth_utils.decrypt_api_key(api_key)
             except (ValueError, TypeError, InvalidToken, UnicodeDecodeError, AttributeError, binascii.Error):
-                actual_key = api_key
-            # decrypt_api_key returns "" on failure; fall back to stored value
-            if not actual_key:
-                actual_key = api_key
+                # Keep the key visible for revocation without displaying any stored bytes.
+                actual_key = "********"
         else:
             actual_key = api_key
 
@@ -401,14 +399,13 @@ async def _check_key_from_db_with_context(
         if stored_value is None:
             continue
 
-        # decrypt_api_key returns "" on failure (never raises for decryption errors)
-        if _api_keys_match(api_key, stored_value):
-            matched = True
-        else:
+        # The reader passes through old plaintext keys. Never compare against stored ciphertext.
+        try:
             candidate = auth_utils.decrypt_api_key(stored_value)
-            matched = _api_keys_match(api_key, candidate)
+        except InvalidToken:
+            continue
 
-        if matched:
+        if candidate and _api_keys_match(api_key, candidate):
             if _is_expired(api_key_obj.expires_at):
                 return None
             if not await _scoped_key_can_authenticate(api_key_obj, settings_service):

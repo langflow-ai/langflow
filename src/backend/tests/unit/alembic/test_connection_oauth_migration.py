@@ -125,6 +125,8 @@ def test_completed_registration_backfill_index_and_downgrade(db_url):  # noqa: F
         "legacy-pending-incomplete": ("pending", None, "legacy-app", None, None),
         "legacy-failed-incomplete": ("ready", "oauth-failed", "legacy-app", None, None),
         "legacy-undecryptable": ("ready", None, "legacy-app", None, "not-a-valid-envelope"),
+        "legacy-damaged-fernet": ("ready", None, "legacy-app", None, "gAAAAA-invalid"),
+        "damaged-v2": ("ready", None, "legacy-app", None, "lf:v2:invalid"),
         "legacy-malformed": (
             "ready",
             None,
@@ -159,6 +161,8 @@ def test_completed_registration_backfill_index_and_downgrade(db_url):  # noqa: F
         "legacy-pending-incomplete": None,
         "legacy-failed-incomplete": None,
         "legacy-undecryptable": None,
+        "legacy-damaged-fernet": None,
+        "damaged-v2": None,
         "legacy-malformed": None,
         "legacy-blank": None,
         "legacy-plaintext": None,

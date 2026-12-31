@@ -7,12 +7,13 @@ import time
 import warnings
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, NoReturn
 from uuid import UUID
 
 import jwt
+from cryptography.fernet import InvalidToken
 from fastapi import HTTPException, Request, WebSocketException, status
 from jwt import InvalidTokenError
 from lfx.log.logger import logger
@@ -54,6 +55,7 @@ from langflow.services.auth.external import (
     resolve_external_identity,
     set_current_external_access_context,
 )
+from langflow.services.auth.keyring import sign_jwt, verify_jwt
 from langflow.services.auth.refresh_tokens import create_refresh_session, refresh_session_id, register_refresh_session
 from langflow.services.auth.user_admission import admit_user_creation
 from langflow.services.creation_hooks import (
@@ -72,6 +74,7 @@ from langflow.services.database.models.user.crud import (
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_db_service, session_scope
 from langflow.services.schema import ServiceType
+from langflow.services.secrets import formats
 
 _MAX_EXTERNAL_AUTHORIZATION_GROUPS = 500
 _MAX_EXTERNAL_AUTHORIZATION_GROUP_LENGTH = 256
@@ -305,10 +308,11 @@ async def _safe_audit_directory_reconciliation(
 
 
 if TYPE_CHECKING:
-    from cryptography.fernet import Fernet, MultiFernet
     from lfx.services.authorization.base import ExecutionPrincipal
     from lfx.services.settings.service import SettingsService
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.auth.keyring import Decryptor, Encryptor
 
 
 @asynccontextmanager
@@ -534,13 +538,13 @@ class AuthService(BaseAuthService):
         from langflow.services.auth.utils import ACCESS_TOKEN_TYPE, get_jwt_verification_key
 
         settings_service = self.settings
-        algorithm = settings_service.auth_settings.ALGORITHM
-        verification_key = get_jwt_verification_key(settings_service)
+        # A missing active key must keep raising JWTKeyError here, outside the handlers below.
+        get_jwt_verification_key(settings_service)
 
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                payload = jwt.decode(token, verification_key, algorithms=[algorithm])
+                payload = verify_jwt(settings_service, token)
             user_id: UUID = payload.get("sub")  # type: ignore[assignment]
             token_type: str = payload.get("type")  # type: ignore[assignment]
 
@@ -1522,7 +1526,6 @@ class AuthService(BaseAuthService):
         return self.settings.auth_settings.pwd_context.hash(password)
 
     def create_token(self, data: dict, expires_delta: timedelta):
-        from langflow.services.auth.utils import get_jwt_signing_key
         from langflow.services.database.models.api_key.policy import ensure_api_key_management_allowed
 
         ensure_api_key_management_allowed()
@@ -1531,13 +1534,7 @@ class AuthService(BaseAuthService):
         expire = datetime.now(timezone.utc) + expires_delta
         to_encode["exp"] = expire
 
-        signing_key = get_jwt_signing_key(settings_service)
-
-        return jwt.encode(
-            to_encode,
-            signing_key,
-            algorithm=settings_service.auth_settings.ALGORITHM,
-        )
+        return sign_jwt(settings_service, to_encode)
 
     async def create_super_user(
         self,
@@ -1710,16 +1707,15 @@ class AuthService(BaseAuthService):
 
         settings_service = self.settings
 
-        algorithm = settings_service.auth_settings.ALGORITHM
-        verification_key = get_jwt_verification_key(settings_service)
+        # A missing active key must keep raising JWTKeyError here, outside the handlers below.
+        get_jwt_verification_key(settings_service)
 
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
-                payload = jwt.decode(
+                payload = verify_jwt(
+                    settings_service,
                     refresh_token,
-                    verification_key,
-                    algorithms=[algorithm],
                     options={"require": ["exp", "sub"]},
                 )
             user_id: UUID = payload.get("sub")  # type: ignore[assignment]
@@ -1832,12 +1828,12 @@ class AuthService(BaseAuthService):
             )
         return user
 
-    def _get_fernet(self) -> Fernet:
+    def _get_fernet(self) -> Encryptor:
         from langflow.services.auth.utils import get_fernet
 
         return get_fernet(self.settings)
 
-    def _get_decryption_fernet(self) -> Fernet | MultiFernet:
+    def _get_decryption_fernet(self) -> Decryptor:
         from langflow.services.auth.utils import get_fernet_for_decryption
 
         return get_fernet_for_decryption(self.settings)
@@ -1848,47 +1844,46 @@ class AuthService(BaseAuthService):
         return encrypted_key.decode()
 
     def decrypt_api_key(self, encrypted_api_key: str) -> str:
-        """Decrypt an encrypted API key.
+        """Read a stored credential, preserving legacy plaintext and absent values.
 
-        Args:
-            encrypted_api_key: The encrypted API key string
-
-        Returns:
-            Decrypted API key string, or empty string if decryption fails
-
-        Note:
-            - Returns empty string for invalid input (None, empty string)
-            - Returns plaintext keys as-is (not starting with "gAAAAA")
-            - Logs errors on decryption failures so they are visible at the default log level
+        Raises:
+            InvalidToken: The ciphertext cannot be opened or decoded. Returning a blank
+                credential here could cause a caller to save it over the original.
         """
         if not isinstance(encrypted_api_key, str) or not encrypted_api_key:
-            logger.debug("decrypt_api_key called with invalid input (empty or non-string)")
             return ""
-
-        # Fernet tokens always start with "gAAAAA" - if not, return as-is (plain text)
-        if not encrypted_api_key.startswith("gAAAAA"):
+        if formats.ciphertext_prefix(encrypted_api_key) is None:
             return encrypted_api_key
 
-        fernet = self._get_decryption_fernet()
         try:
-            return fernet.decrypt(encrypted_api_key.encode()).decode()
-        except Exception as primary_exception:  # noqa: BLE001
-            logger.debug(
-                "Decryption using UTF-8 encoded API key failed. Error: %r. "
-                "Retrying decryption using the raw string input.",
-                primary_exception,
+            return self._get_decryption_fernet().decrypt(encrypted_api_key).decode()
+        except (InvalidToken, ValueError) as exc:
+            # A decoding exception can contain the decrypted bytes. Report only key IDs.
+            missing_id = exc.key_id if isinstance(exc, formats.UnknownKeyIdError) else None
+            tried_ids = self._configured_key_ids()
+            logger.error(
+                "API key decryption failed. No configured key could read the credential "
+                "(tried %d key(s) with IDs %s%s).",
+                len(tried_ids),
+                ", ".join(tried_ids),
+                f", the value names key ID {missing_id}" if missing_id else "",
             )
-            try:
-                return fernet.decrypt(encrypted_api_key).decode()
-            except Exception as secondary_exception:  # noqa: BLE001
-                # Decryption failed completely - log at the default ERROR level and return empty string
-                logger.error(
-                    "API key decryption failed after retry. This may indicate a corrupted key or "
-                    "SECRET_KEY mismatch. Primary error: %r, Secondary error: %r",
-                    primary_exception,
-                    secondary_exception,
+            # A missing exporter must never replace the decryption error.
+            with suppress(Exception):
+                from langflow.services.deps import get_telemetry_service
+
+                get_telemetry_service().ot.increment_counter(
+                    "langflow_secret_decryption_failures_total",
+                    {"reason": "missing_key" if missing_id else "invalid_ciphertext"},
                 )
-                return ""
+            msg = "Unable to decrypt the stored credential. Check the configured keys."
+            raise InvalidToken(msg) from None
+
+    def _configured_key_ids(self) -> list[str]:
+        """Return the IDs of the active secret key and its fallbacks, in keyring order."""
+        from langflow.services.auth import keyring
+
+        return [keyring.secret_key_id(key) for key in keyring.secret_keys(self.settings)]
 
     async def get_current_user_mcp(
         self,

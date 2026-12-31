@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from io import BytesIO
 from typing import Annotated
 
+from cryptography.fernet import InvalidToken
 from fastapi import APIRouter, Body, Depends, HTTPException, UploadFile
 from lfx.base.agents.utils import safe_cache_get, safe_cache_set
 from lfx.base.mcp.util import update_tools
@@ -193,6 +194,8 @@ async def get_server_list(
     session: DbSession,
     storage_service: Annotated[StorageService, Depends(get_storage_service)],  # noqa: ARG001
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],  # noqa: ARG001
+    *,
+    keep_unreadable: bool = False,
 ):
     """Return the user's MCP servers as ``{"mcpServers": {name: config}}``.
 
@@ -200,9 +203,14 @@ async def get_server_list(
     JSON file. Secret-bearing values are decrypted on the way out so the response
     stays a runnable ``mcpServers`` map. ``storage_service`` / ``settings_service``
     are retained for signature compatibility with every caller.
+
+    A credential that no configured key opens raises ``InvalidToken``. A caller that never
+    runs the servers passes ``keep_unreadable=True`` to read past it (see ``decrypt_mcp_config``).
     """
     rows = await _list_server_rows(current_user, session)
-    return {"mcpServers": {row.name: decrypt_mcp_config(row.config or {}) for row in rows}}
+    return {
+        "mcpServers": {row.name: decrypt_mcp_config(row.config or {}, keep_unreadable=keep_unreadable) for row in rows}
+    }
 
 
 async def _list_server_rows(current_user: CurrentActiveUser, session: DbSession):
@@ -304,14 +312,19 @@ async def get_server(
     storage_service: Annotated[StorageService, Depends(get_storage_service)],  # noqa: ARG001
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],  # noqa: ARG001
     server_list: dict | None = None,
+    *,
+    keep_unreadable: bool = False,
 ):
-    """Get a specific server's config (decrypted), or ``None`` if it doesn't exist."""
+    """Get a specific server's config (decrypted), or ``None`` if it doesn't exist.
+
+    ``keep_unreadable`` is for responses that mask credentials. See ``decrypt_mcp_config``.
+    """
     _ensure_mcp_management_allowed()
     if server_list is not None:
         return server_list["mcpServers"].get(server_name)
 
     row = await _get_server_row(server_name, current_user, session)
-    return decrypt_mcp_config(row.config or {}) if row is not None else None
+    return decrypt_mcp_config(row.config or {}, keep_unreadable=keep_unreadable) if row is not None else None
 
 
 async def get_server_for_execution(
@@ -350,7 +363,21 @@ async def get_servers(
     if not action_count:
         return [{"name": row.name, "mode": None, "toolsCount": None} for row in rows]
 
-    configs = {row.name: decrypt_mcp_config(row.config or {}) for row in rows}
+    configs = {}
+    unreadable = []
+    for row in rows:
+        try:
+            configs[row.name] = decrypt_mcp_config(row.config or {})
+        except InvalidToken:
+            # Report this server and still check the others.
+            unreadable.append(
+                {
+                    "name": row.name,
+                    "mode": None,
+                    "toolsCount": None,
+                    "error": "Unable to decrypt a stored credential. Enter the credential again.",
+                }
+            )
     managed_names = {row.name for row in rows if row.allows_variable_resolution}
     for server_config in configs.values():
         ensure_mcp_stdio_access(server_config, current_user, settings_service.settings)
@@ -458,11 +485,12 @@ async def get_servers(
                     server_info["error"] = f"Error loading server: {e}"
         return server_info
 
-    return await run_server_checks(
+    checked = await run_server_checks(
         list(configs),
         check_server,
         timeout=settings_service.settings.mcp_server_timeout,
     )
+    return [*checked, *unreadable]
 
 
 @router.get("/servers/{server_name}")
@@ -474,7 +502,9 @@ async def get_server_endpoint(
     settings_service: Annotated[SettingsService, Depends(get_settings_service)],
 ):
     """Get a specific server."""
-    server = await get_server(server_name, current_user, session, storage_service, settings_service)
+    server = await get_server(
+        server_name, current_user, session, storage_service, settings_service, keep_unreadable=True
+    )
     if server is None:
         raise HTTPException(status_code=404, detail="Server not found.")
     return redact_mcp_config(server)
@@ -610,7 +640,7 @@ async def update_server(
             break
 
         if merge_existing:
-            previous = decrypt_mcp_config(existing.config or {})
+            previous = decrypt_mcp_config(existing.config or {}, keep_unreadable=True)
             resolved_config = _restore_config_secrets(server_config, previous)
             merged = {**previous, **resolved_config}
             validate_mcp_server_config(merged)
@@ -642,7 +672,9 @@ async def update_server(
         # (version = version + 1) so it stays strictly monotonic even when our ORM copy
         # is stale. An ORM `+= 1` off a stale read could reuse a version a concurrent
         # PATCH already consumed, letting a later guarded PATCH pass its version check.
-        resolved_config = _restore_config_secrets(server_config, decrypt_mcp_config(existing.config or {}))
+        resolved_config = _restore_config_secrets(
+            server_config, decrypt_mcp_config(existing.config or {}, keep_unreadable=True)
+        )
         replaced = await session.execute(
             update(MCPServer)
             .where(MCPServer.id == existing.id)
@@ -670,7 +702,7 @@ async def update_server(
     _clear_server_cache(server_name)
     result = await session.exec(select(MCPServer).where(MCPServer.user_id == user_id, MCPServer.name == server_name))
     row = result.first()
-    return decrypt_mcp_config(row.config or {}) if row is not None else None
+    return decrypt_mcp_config(row.config or {}, keep_unreadable=True) if row is not None else None
 
 
 @router.post("/servers/{server_name}")

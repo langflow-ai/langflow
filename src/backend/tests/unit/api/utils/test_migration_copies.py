@@ -132,6 +132,15 @@ def test_the_knowledge_base_copy_works_on_the_destination_database_and_puts_the_
     }
 
 
+def test_a_copy_opens_the_values_that_are_still_under_a_fallback_key():
+    # A knowledge base names its store's credentials by variable, and in the middle of a rotation a fallback opens them.
+    server = {**SERVER, "LANGFLOW_SECRET_KEY_FALLBACKS": "earlier-key"}  # pragma: allowlist secret
+
+    env = copy_environment("copy_knowledge_bases", server, {"database_url": DESTINATION})
+
+    assert env["LANGFLOW_SECRET_KEY_FALLBACKS"] == server["LANGFLOW_SECRET_KEY_FALLBACKS"]
+
+
 # The settings that say which stores this server may dial.
 DIAL = {
     "LANGFLOW_SSRF_PROTECTION_ENABLED": "true",

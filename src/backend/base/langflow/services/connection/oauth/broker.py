@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
+from cryptography.fernet import InvalidToken
 from lfx.integrations.capabilities import ScopeSet
 from sqlalchemy import update
 from sqlmodel import col
@@ -31,6 +32,17 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+
+def _read_verifier(encrypted: str) -> str:
+    try:
+        verifier = auth_utils.decrypt_api_key(encrypted)
+    except InvalidToken:
+        verifier = None
+    if not verifier:
+        msg = "OAuth verifier is unavailable. Start again."
+        raise OAuthError(msg)
+    return verifier
 
 
 def digest(value: str) -> str:
@@ -159,10 +171,7 @@ async def bind_desktop_browser(*, provider: str, state: str, handoff: str) -> tu
             await ensure_connection_permission(
                 user, ConnectionAction.WRITE, connection_id=row.id, connection_owner_id=row.owner_id
             )
-        verifier = auth_utils.decrypt_api_key(binding.encrypted_verifier)
-        if not verifier:
-            msg = "OAuth verifier is unavailable. Start again."
-            raise OAuthError(msg)
+        verifier = _read_verifier(binding.encrypted_verifier)
         url = providers.authorization_url(registration, state=state, verifier=verifier, scopes=binding.scopes)
     return url, browser, registration.redirect_uri.startswith("https:")
 
@@ -215,10 +224,7 @@ async def complete(*, provider: str, state: str, browser: str, code: str | None,
             await ensure_connection_permission(
                 user, ConnectionAction.WRITE, connection_id=row.id, connection_owner_id=row.owner_id
             )
-            verifier = auth_utils.decrypt_api_key(values["encrypted_verifier"])
-            if not verifier:
-                msg = "OAuth verifier is unavailable. Start again."
-                raise OAuthError(msg)
+            verifier = _read_verifier(values["encrypted_verifier"])
             payload, scopes, account = await providers.exchange(
                 registration, code=code, verifier=verifier, previous_scopes=values["scopes"]
             )

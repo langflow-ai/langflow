@@ -21,6 +21,9 @@ from langflow.api.v2.mcp import get_server
 from langflow.services.auth.mcp_encryption import MCP_CONFIG_VALUE_MASK, encrypt_mcp_config
 from langflow.services.database.models import MCPServer
 from langflow.services.deps import get_variable_service, session_scope
+from langflow.services.secrets import formats
+from langflow.services.variable.constants import CREDENTIAL_TYPE
+from sqlmodel import select
 
 SECRET = "sk-mcp-should-never-persist"  # noqa: S105  # pragma: allowlist secret
 
@@ -547,3 +550,100 @@ async def test_should_keep_a_masked_allowlisted_header_out_of_the_flow_response(
             user_id=active_user.id, name=alias, field="", session=session
         )
         assert credential.get_secret_value() == SECRET
+
+
+def _config_no_key_opens() -> dict:
+    """A stored config whose credential is under a key this process does not have."""
+    lost = formats.encrypt_v2(b"test-lost-credential", "a-key-not-configured-here")
+    return {"url": "https://serving.internal/mcp", "headers": {"x-api-key": lost}}
+
+
+async def _store_config(user_id, server_name: str, config: dict) -> None:
+    async with session_scope() as session:
+        statement = select(MCPServer).where(MCPServer.user_id == user_id, MCPServer.name == server_name)
+        row = (await session.exec(statement)).first() or MCPServer(user_id=user_id, name=server_name)
+        row.config = config
+        session.add(row)
+
+
+async def _stored_row_config(user_id, server_name: str) -> dict:
+    async with session_scope() as session:
+        statement = select(MCPServer).where(MCPServer.user_id == user_id, MCPServer.name == server_name)
+        return (await session.exec(statement)).one().config
+
+
+async def test_should_replace_a_credential_no_key_opens_when_saving_a_flow(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """Entering the credential again in the flow repairs a server whose stored one is unreadable."""
+    server_name = f"lost-{uuid.uuid4().hex[:6]}"
+    config = {"url": "https://serving.internal/mcp", "headers": {"x-api-key": "test-first-credential"}}
+    flow, _ = await _saved_flow(client, logged_in_headers, server_name, config)
+    await _store_config(active_user.id, server_name, _config_no_key_opens())
+
+    replacement = {**config, "headers": {"x-api-key": SECRET}}
+    response = await client.patch(
+        f"api/v1/flows/{flow['id']}",
+        json={"data": _flow_payload(server_name, replacement)["data"]},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert SECRET not in response.text
+    async with session_scope() as session:
+        assert await get_server(server_name, active_user, session, None, None) == replacement
+
+
+async def test_should_create_a_flow_that_names_a_server_no_key_opens(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """A new flow never overwrites the user's server, so an unreadable one must not fail the save either."""
+    server_name = f"lost-{uuid.uuid4().hex[:6]}"
+    stored = _config_no_key_opens()
+    await _store_config(active_user.id, server_name, stored)
+
+    config = {"url": "https://serving.internal/mcp", "headers": {"x-api-key": SECRET}}
+    await _saved_flow(client, logged_in_headers, server_name, config)
+
+    assert await _stored_row_config(active_user.id, server_name) == stored
+
+
+@pytest.mark.parametrize("header", ["x-api-key", "Content-Type"])
+async def test_should_keep_a_masked_credential_no_key_opens_when_saving_a_flow(
+    client: AsyncClient, logged_in_headers, active_user, header
+):
+    """A mask over an unreadable credential keeps it for a later key restore, and never copies its ciphertext."""
+    server_name = f"lost-{uuid.uuid4().hex[:6]}"
+    config = {"url": "https://serving.internal/mcp", "headers": {header: "test-first-credential"}}
+    flow, _ = await _saved_flow(client, logged_in_headers, server_name, config)
+    alias = variable_name_for(server_name, header)
+    async with session_scope() as session:
+        names = await get_variable_service().list_variables(active_user.id, session)
+        if alias not in names:
+            await get_variable_service().create_variable(
+                user_id=active_user.id,
+                name=alias,
+                value="test-first-credential",
+                type_=CREDENTIAL_TYPE,
+                session=session,
+            )
+    lost = _config_no_key_opens()
+    stored = {**lost, "headers": {header: lost["headers"]["x-api-key"]}}
+    await _store_config(active_user.id, server_name, stored)
+    editor = await client.get(f"api/v2/mcp/servers/{server_name}", headers=logged_in_headers)
+    assert editor.json()["headers"] == {header: MCP_CONFIG_VALUE_MASK}
+
+    response = await client.patch(
+        f"api/v1/flows/{flow['id']}",
+        json={"data": _flow_payload(server_name, editor.json())["data"]},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+    assert _stored_config(response.json())["headers"] == {header: alias}
+    assert await _stored_row_config(active_user.id, server_name) == stored
+    async with session_scope() as session:
+        credential = await get_variable_service().get_variable(
+            user_id=active_user.id, name=alias, field="", session=session
+        )
+        assert credential.get_secret_value() == "test-first-credential"

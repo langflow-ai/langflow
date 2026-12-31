@@ -2469,12 +2469,6 @@
         "startColumn": 22,
         "endColumn": 17,
         "lineCount": 3
-      },
-      {
-        "rule": "invalid-argument-type",
-        "startColumn": 30,
-        "endColumn": 71,
-        "lineCount": 1
       }
     ],
     "src/backend/base/langflow/api/utils/migration_jobs.py": [
@@ -6406,24 +6400,6 @@
         "rule": "not-subscriptable",
         "startColumn": 48,
         "endColumn": 59,
-        "lineCount": 1
-      },
-      {
-        "rule": "invalid-assignment",
-        "startColumn": 16,
-        "endColumn": 27,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 57,
-        "endColumn": 68,
-        "lineCount": 1
-      },
-      {
-        "rule": "not-subscriptable",
-        "startColumn": 15,
-        "endColumn": 26,
         "lineCount": 1
       },
       {

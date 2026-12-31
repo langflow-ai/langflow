@@ -220,6 +220,13 @@ class OpenTelemetry(metaclass=ThreadSafeSingletonMetaUsingWeakref):
             labels={"flow_id": mandatory_label},
         )
         self._add_metric(
+            name="langflow_secret_decryption_failures_total",
+            description="Stored credential reads that failed after trying the configured keys.",
+            unit="",
+            metric_type=MetricType.COUNTER,
+            labels={"reason": mandatory_label},
+        )
+        self._add_metric(
             name="langflow_job_queue_cancel_events_total",
             description=(
                 "Job queue cancel-channel and watchdog events. event_type is one of: "
