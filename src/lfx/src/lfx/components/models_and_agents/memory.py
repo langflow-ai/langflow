@@ -380,7 +380,7 @@ class MemoryComponent(Component):
             stored = [Message.from_lc_message(m) for m in stored]
             if sender_type:
                 expected_type = MESSAGE_SENDER_AI if sender_type == MESSAGE_SENDER_AI else MESSAGE_SENDER_USER
-                stored = [m for m in stored if m.type == expected_type]
+                stored = [m for m in stored if m.sender == expected_type]
         else:
             # For internal memory, fetch the last N messages by ordering DESC at the
             # DB layer so sessions with more than ``MAX_CHAT_HISTORY_FETCH_LIMIT``
