@@ -106,9 +106,11 @@ const mutationCallbacks: Array<{
   onSettled?: () => void;
 }> = [];
 
+let mutationOptions: { onSettled?: () => void } | undefined;
 jest.mock("@/controllers/API/queries/models/use-update-enabled-models", () => ({
-  useUpdateEnabledModels: () => ({
+  useUpdateEnabledModels: (options?: { onSettled?: () => void }) => ({
     mutate: jest.fn((vars, callbacks) => {
+      mutationOptions = options;
       mutationCalls.push(vars);
       mutationCallbacks.push(callbacks);
     }),
@@ -1131,6 +1133,29 @@ describe("useModelToggleQueue", () => {
         await result.current.flushPendingChanges();
       });
       expect(mutationCalls).toHaveLength(0);
+    });
+
+    it("refreshes the voice assistant even when the modal closed before the answer", () => {
+      const { result, unmount } = renderHook(() =>
+        useModelToggleQueue({ providerName: "OpenAI" }),
+      );
+      act(() => {
+        invokeTypedToggle(
+          result.current.handleModelToggle,
+          "gpt-4",
+          false,
+          "llm",
+        );
+      });
+      act(() => {
+        runDebounced();
+      });
+      unmount();
+      // After an unmount React Query runs only the callbacks of the mutation itself.
+      mutationOptions?.onSettled?.();
+      expect(trackingQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetVoiceStatus"],
+      });
     });
 
     it("invalidates useGetEnabledModels on success without relying on the caller", async () => {

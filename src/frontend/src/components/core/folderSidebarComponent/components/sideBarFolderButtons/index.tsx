@@ -328,7 +328,13 @@ const SideBarFoldersButtonsComponent = ({
 
   useEffect(() => {
     if (folders && folders.length > 0) {
-      setEditFolderName(folders.map((obj) => ({ id: obj.id!, edit: false })));
+      // A refetch can land while someone is typing a name, and must not close the input.
+      setEditFolderName((old) =>
+        folders.map((obj) => ({
+          id: obj.id!,
+          edit: old.some((folder) => folder.id === obj.id && folder.edit),
+        })),
+      );
     }
   }, [folders]);
 
@@ -583,7 +589,8 @@ const SideBarFoldersButtonsComponent = ({
                                   <div className="flex w-full items-center justify-between gap-2">
                                     <div className="flex flex-1 items-center gap-2">
                                       {editFolderName?.edit &&
-                                      !isUpdatingFolder ? (
+                                      !isPending &&
+                                      !isDeletingFolder ? (
                                         <InputEditFolderName
                                           handleEditFolderName={
                                             handleEditFolderName

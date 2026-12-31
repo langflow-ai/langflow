@@ -847,6 +847,13 @@ class TestConfigureComponentModelProviderOnly:
         assert value[0].get("name") == "claude-sonnet-4-5-20250929"
 
 
+def _provider_blocked(name: str) -> str:
+    return (
+        f"The requested model provider is not available: {name} is blocked by the current model provider policy. "
+        "Ask an administrator to enable it."
+    )
+
+
 class TestConfigureComponentModelProviderPolicy:
     """Denied providers must never enter the MCP flow-builder model field."""
 
@@ -865,7 +872,7 @@ class TestConfigureComponentModelProviderPolicy:
             allowed_provider_ids=frozenset(),
         )
 
-    def test_denied_provider_returns_generic_error_before_configure_default_or_mirror(self, monkeypatch):
+    def test_denied_provider_returns_error_before_configure_default_or_mirror(self, monkeypatch):
         from lfx.mcp.flow_builder_tools import ConfigureComponent, mutate_tools
         from lfx.services.model_provider_policy import ModelProviderPolicyPurpose
 
@@ -892,7 +899,7 @@ class TestConfigureComponentModelProviderPolicy:
         cfg.set(component_id=agent_id, params='{"model": [{"provider": "Anthropic"}]}')
         result = cfg.configure_component()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("Anthropic")}
         assert _read_model_field_value(agent_id) == original_value
         assert resolver_kwargs["purpose"] is ModelProviderPolicyPurpose.CONFIGURE
 
@@ -913,7 +920,7 @@ class TestConfigureComponentModelProviderPolicy:
         with pytest.raises(ModelProviderPolicyError) as exc_info:
             mutate_tools._resolve_default_model_name("Anthropic")
 
-        assert str(exc_info.value) == "The requested model provider is not available"
+        assert str(exc_info.value) == _provider_blocked("Anthropic")
 
     def test_policy_gate_does_not_execute_denied_extension_catalog(self, monkeypatch):
         from lfx.base.models.provider_registry import ProviderSpec, register_provider, unregister_provider
@@ -947,7 +954,7 @@ class TestConfigureComponentModelProviderPolicy:
         finally:
             unregister_provider(provider)
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked(provider)}
         assert _DENIED_CONFIGURE_CATALOG_CALLS == []
 
     def test_add_standalone_model_component_is_policy_gated(self, monkeypatch):
@@ -973,7 +980,7 @@ class TestConfigureComponentModelProviderPolicy:
         component.set(component_type="OpenAIModel")
         result = component.add_component()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("OpenAI")}
         assert _ensure_working_flow()["data"]["nodes"] == []
 
     def test_build_flow_spec_model_selection_is_policy_gated(self, monkeypatch):
@@ -1008,8 +1015,8 @@ class TestConfigureComponentModelProviderPolicy:
         result = builder.build_flow()
 
         assert result.data == {
-            "error": "The requested model provider is not available",
-            "text": "The requested model provider is not available",
+            "error": _provider_blocked("Anthropic"),
+            "text": _provider_blocked("Anthropic"),
         }
         assert _ensure_working_flow()["data"]["nodes"] == []
 
@@ -1050,7 +1057,7 @@ class TestConfigureComponentModelProviderPolicy:
         )
         result = cfg.configure_component()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("Anthropic")}
         template = get_working_flow()["data"]["nodes"][0]["data"]["node"]["template"]
         assert template["provider"]["value"] == ""
         assert template["model_name"]["value"] == ""
@@ -1089,7 +1096,7 @@ class TestConfigureComponentModelProviderPolicy:
         cfg.set(component_id="EmbeddingModel-1", params='{"model_name": "still-blocked"}')
         result = cfg.configure_component()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("Anthropic")}
         template = get_working_flow()["data"]["nodes"][0]["data"]["node"]["template"]
         assert template["model_name"]["value"] == "blocked-embedding"
 
@@ -1127,7 +1134,7 @@ class TestConfigureComponentModelProviderPolicy:
         cfg.set(component_id="OpenAIModel-1", params='{"temperature": 0.9}')
         result = cfg.configure_component()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("OpenAI")}
         template = get_working_flow()["data"]["nodes"][0]["data"]["node"]["template"]
         assert template["temperature"]["value"] == 0.1
 
@@ -1170,7 +1177,7 @@ class TestConfigureComponentModelProviderPolicy:
         edit.set(component_id="LanguageModel-1", field_name="provider", new_value="Anthropic")
         result = edit.propose_field_edit()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("Anthropic")}
         template = get_working_flow()["data"]["nodes"][0]["data"]["node"]["template"]
         assert template["provider"]["value"] == ""
         assert drain_flow_events() == []
@@ -1209,7 +1216,7 @@ class TestConfigureComponentModelProviderPolicy:
         edit.set(component_id="OpenAIModel-1", field_name="temperature", new_value="0.9")
         result = edit.propose_field_edit()
 
-        assert result.data == {"error": "The requested model provider is not available"}
+        assert result.data == {"error": _provider_blocked("OpenAI")}
         template = get_working_flow()["data"]["nodes"][0]["data"]["node"]["template"]
         assert template["temperature"]["value"] == 0.1
         assert drain_flow_events() == []
@@ -1255,8 +1262,8 @@ class TestConfigureComponentModelProviderPolicy:
         result = builder.build_flow()
 
         assert result.data == {
-            "error": "The requested model provider is not available",
-            "text": "The requested model provider is not available",
+            "error": _provider_blocked("Anthropic"),
+            "text": _provider_blocked("Anthropic"),
         }
         assert _ensure_working_flow()["data"]["nodes"] == []
 
@@ -1387,7 +1394,7 @@ class TestConfigureComponentModelProviderPolicy:
         configure.set(component_id="UserModel-1", params='{"temperature": 0.9}')
         configured = configure.configure_component()
 
-        assert configured.data == {"error": "The requested model provider is not available"}
+        assert configured.data == {"error": _provider_blocked("custom-usermodel")}
         assert flow["data"]["nodes"][0]["data"]["node"]["template"]["temperature"]["value"] == 0.1
 
     def test_stored_custom_model_without_provenance_fails_to_custom_namespace(self):

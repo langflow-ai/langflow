@@ -183,6 +183,17 @@ class ParameterHandler:
     def _is_file_field(field: Mapping[str, Any]) -> bool:
         return field.get("type") == "file" or field.get("_input_type") == "FileInput"
 
+    def _validate_code_field(self, field: Mapping[str, Any]) -> None:
+        """Reject altered metadata on the component source field."""
+        if (
+            field.get("type") not in (None, "code")
+            or field.get("_input_type") == "FileInput"
+            or field.get("load_from_db")
+            or field.get("file_path")
+        ):
+            msg = f"Field code in {self.vertex.display_name} is not a valid code field: {field.get('type')}"
+            raise ValueError(msg)
+
     def process_edge_parameters(self, edges: list[CycleEdge]) -> dict[str, Any]:
         """Process parameters from edges.
 
@@ -246,6 +257,11 @@ class ParameterHandler:
 
         restricted = is_local_file_access_restricted()
         for field_name, request_field in self.template_dict.items():
+            if field_name == "code":
+                self._validate_code_field(request_field)
+                params = self._handle_code_field("code", request_field.get("value"), params)
+                self.handle_optional_field("code", request_field, params)
+                continue
             field = self._effective_file_field(field_name, request_field) if restricted else request_field
             if self.should_skip_field(field_name, field, params):
                 continue
@@ -269,7 +285,7 @@ class ParameterHandler:
         if field.get("override_skip"):
             return False
         return (
-            field.get("type") == "other"
+            (field.get("type") == "other" and field_name != "code")
             or field_name in params
             or field_name == "_type"
             or (not field.get("show") and field_name != "code")
@@ -306,6 +322,9 @@ class ParameterHandler:
 
         for field_name, value in processed.items():
             request_field = self.template_dict.get(field_name, {})
+            if field_name == "code":
+                self._validate_code_field(request_field)
+                continue
             field = self._effective_file_field(field_name, request_field)
             empty_value = value is None or (isinstance(value, str | list) and not value)
             if not self._is_file_field(field) or empty_value:

@@ -40,6 +40,7 @@ export const URLs = {
   EVALUATION_RUNS: `evaluation-runs`,
   MEMORIES: `memories`,
   MODELS: `models`,
+  VOICE_CONTROL: `voice-control`,
   MODEL_PROVIDERS: `models/providers`,
   RUN: `run`,
   RUN_SESSION: `run/session`,
