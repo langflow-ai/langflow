@@ -65,6 +65,7 @@ async def test_concurrent_retrieve_keeps_sessions_isolated():
     # The shared instance itself is never re-scoped by a reader.
     assert memory.session_id == ""
 
+
 def _writer(memory: _SharedExternalMemory, session_id: str, text: str) -> MemoryComponent:
     component = MemoryComponent()
     component.set(mode="Store", memory=memory, session_id=session_id, message=text)
