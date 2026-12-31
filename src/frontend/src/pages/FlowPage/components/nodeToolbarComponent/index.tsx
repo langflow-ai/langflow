@@ -73,8 +73,7 @@ const NodeToolbarComponent = memo(
     const updateNodeInternals = useUpdateNodeInternals();
 
     const paste = useFlowStore((state) => state.paste);
-    const setNodes = useFlowStore((state) => state.setNodes);
-    const setEdges = useFlowStore((state) => state.setEdges);
+    const setNodesAndEdges = useFlowStore((state) => state.setNodesAndEdges);
     const getNodePosition = useFlowStore((state) => state.getNodePosition);
     const flows = useFlowsManagerStore((state) => state.flows);
     const takeSnapshot = useFlowsManagerStore((state) => state.takeSnapshot);
@@ -162,8 +161,7 @@ const NodeToolbarComponent = memo(
           data.id,
           updateFlowPosition(getNodePosition(data.id), data.node?.flow!),
           data.node!.template,
-          setNodes,
-          setEdges,
+          setNodesAndEdges,
           data.node?.outputs,
         );
       }
@@ -173,8 +171,7 @@ const NodeToolbarComponent = memo(
       data.node?.flow,
       data.node?.template,
       data.node?.outputs,
-      setNodes,
-      setEdges,
+      setNodesAndEdges,
       takeSnapshot,
       getNodePosition,
       updateFlowPosition,
