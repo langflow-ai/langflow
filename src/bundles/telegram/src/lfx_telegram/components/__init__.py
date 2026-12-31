@@ -1,1 +1,0 @@
-"""Telegram component namespace."""

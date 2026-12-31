@@ -1,1 +1,0 @@
-"""Installed Jira artifact verification."""

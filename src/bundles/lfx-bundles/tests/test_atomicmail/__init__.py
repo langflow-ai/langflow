@@ -1,1 +1,0 @@
-"""Atomic Mail bundle tests."""

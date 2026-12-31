@@ -1,1 +1,0 @@
-"""Discord bot Gateway runtime."""

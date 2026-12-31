@@ -1,1 +1,0 @@
-"""Telegram trigger provider contracts."""

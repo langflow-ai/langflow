@@ -172,8 +172,10 @@ If you set **Sender** to `User` and pass in a `Machine` message, the component s
 To store only messages from a specific sender, filter them before they reach **Message History**.
 
 With **External Memory**, use `User` or `Machine` as the sender.
-Langflow converts other senders, such as `System`, to `Machine`, which can cause an error when the component reads the message back.
-When Langflow retrieves these messages, it replaces custom sender names with `User` for user messages and `AI` for machine messages.
+Langflow converts other senders, such as `System`, to `Machine` when it reads the message back.
+If **Sender** is empty, an incoming `System` message can therefore be rejected by the store-side sender filter.
+External Memory also normalizes sender names instead of preserving custom names.
+For example, a `User` message named `Alice` is read back with the name `User`.
 
 | Name | Type | Description |
 |------|------|-------------|
@@ -181,7 +183,7 @@ When Langflow retrieves these messages, it replaces custom sender names with `Us
 | **Message** (`message`) | String | Input parameter. The message to store, typically provided by connecting a **Chat Output** component. |
 | **External Memory** (`memory`) | External Memory | Input parameter. Store messages in external memory. If empty, Langflow storage is used. |
 | **Sender** (`sender`) | String | Input parameter. Overrides the sender before storage. If you leave this field empty, Langflow uses the incoming sender and falls back to `Machine`. |
-| **Sender Name** (`sender_name`) | String | Input parameter. Overrides the sender name in Langflow storage. If you leave this field empty, Langflow uses the incoming name and falls back to `AI`. |
+| **Sender Name** (`sender_name`) | String | Input parameter. Overrides the sender name in Langflow storage. If you leave this field empty, Langflow uses the incoming name and falls back to `AI`. External Memory normalizes it to `User` or `AI` on read-back. |
 | **Session ID** (`session_id`) | String | Input parameter. The [session ID](/session-id) of the chat memories to store. If omitted or empty, the current session ID for the flow run is used. Use custom session IDs if you need to segregate chat memory for different users or applications that run the same flow. |
 | **Sender Type** (`sender_type`) | String | This filter applies only in **Retrieve** mode. It has no effect on which messages the component stores. |
 

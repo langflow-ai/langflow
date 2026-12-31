@@ -1,1 +1,0 @@
-"""GitHub component bundle."""
