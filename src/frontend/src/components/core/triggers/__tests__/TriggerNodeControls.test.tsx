@@ -251,9 +251,9 @@ describe("TriggerNodeControls", () => {
     render(<TriggerNodeControls nodeId="n1" />);
 
     expect(
-      screen.getByText(/Inbound Webhook has its own URL/),
+      screen.getByText(/Send signed requests to this URL/),
     ).toHaveTextContent(
-      "Inbound Webhook has its own URL for signed requests. Webhook uses the flow’s webhook URL.",
+      "Send signed requests to this URL. Use the signing secret to sign the request body.",
     );
     expect(screen.getByLabelText("Endpoint URL")).toHaveValue(
       "https://example.com/trigger",
@@ -293,7 +293,7 @@ describe("TriggerNodeControls", () => {
     mockConnections = [connection(true)];
     render(<TriggerNodeControls nodeId="n1" />);
 
-    expect(screen.queryByText(/Inbound Webhook has its own URL/)).toBeNull();
+    expect(screen.queryByText(/Send signed requests to this URL/)).toBeNull();
     expect(screen.getByText(/runs the flow automatically/)).toHaveTextContent(
       "Open the status badge to sample the next real event.",
     );
@@ -306,6 +306,56 @@ describe("TriggerNodeControls", () => {
     expect(useTriggerEventsStore.getState().openRequested).toBe(true);
     expect(useTriggerInspectorStore.getState().triggerId).toBeNull();
     expect(mockStartCapture).not.toHaveBeenCalled();
+  });
+
+  it("explains sample capture on a paused trigger and leaves Enabled off", () => {
+    mockTrigger = makeTrigger({
+      state: "paused",
+      reason: "paused",
+      allowed_actions: ["resume", "test", "listen", "delete"],
+    });
+    mockConnections = [connection(true)];
+    render(<TriggerNodeControls nodeId="n1" />);
+
+    expect(screen.getByRole("switch", { name: "Enabled" })).not.toBeChecked();
+    expect(screen.getByTestId("trigger-listen")).toHaveTextContent(
+      "Open the status badge to sample the next real event without running the flow.",
+    );
+    expect(
+      screen.queryByRole("button", { name: "Listen for test event" }),
+    ).toBeNull();
+  });
+
+  it("keeps Enabled off while a trigger is on only for a sample, and turning it on enables it", async () => {
+    mockTrigger = makeTrigger({
+      state: "active",
+      reason: "listening_for_sample",
+      allowed_actions: ["resume", "test", "stop_listening", "delete"],
+      capture: {
+        id: "cap-1",
+        trigger_id: "trg-1",
+        mode: "sample_only",
+        state: "listening",
+        started_at: new Date(Date.now() - 60_000).toISOString(),
+        expires_at: new Date(Date.now() + 540_000).toISOString(),
+        ended_at: null,
+        event_id: null,
+        end_reason: null,
+        started_by_user_id: null,
+      },
+    });
+    mockConnections = [connection(true)];
+    mockEnable.mockResolvedValue({});
+    render(<TriggerNodeControls nodeId="n1" />);
+    const enabled = screen.getByRole("switch", { name: "Enabled" });
+
+    expect(enabled).not.toBeChecked();
+    expect(screen.getByTestId("trigger-listen-status")).toHaveTextContent(
+      "The flow won't run. The event is kept as a sample.",
+    );
+    await userEvent.click(enabled);
+    expect(mockEnable).toHaveBeenCalledWith("trg-1");
+    expect(mockDisable).not.toHaveBeenCalled();
   });
 
   it("has no Listen control for a trigger that cannot listen", () => {
