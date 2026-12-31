@@ -1,0 +1,27 @@
+# Validate pull request conventions without running with write access.
+name: Validate PR
+on:
+  pull_request:
+    types: [opened, edited, synchronize]
+  merge_group:
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+jobs:
+  validate-pr:
+    name: Validate PR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate the pull request
+        id: validate
+        uses: Namchee/conventional-pr@v0.16.0
+        with:
+          access_token: ${{ secrets.GITHUB_TOKEN }}
+          issue: false
+          timeout: 15
+
+# Release labels are applied by conventional-labels-on-validation.yml after
+# this read-only workflow succeeds.
