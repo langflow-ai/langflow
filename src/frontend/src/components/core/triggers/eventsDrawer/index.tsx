@@ -9,12 +9,14 @@ import TriggerEventsPanel from "./TriggerEventsPanel";
 export interface TriggerEventsDrawerProps {
   trigger: TriggerRead | null;
   onOpenChange: (open: boolean) => void;
+  initialEventId?: string | null;
 }
 
 /** The events panel in a side drawer, for surfaces without a flow page. */
 export function TriggerEventsDrawer({
   trigger: opened,
   onOpenChange,
+  initialEventId,
 }: TriggerEventsDrawerProps) {
   const { t } = useTranslation();
   // The opener hands over a snapshot; the drawer keeps it live.
@@ -42,6 +44,7 @@ export function TriggerEventsDrawer({
         {trigger && (
           <TriggerEventsPanel
             trigger={trigger}
+            initialEventId={initialEventId}
             title={
               <DialogTitle className="truncate pr-8 text-base md:pr-0">
                 {t("triggers.events.title", {

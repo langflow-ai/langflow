@@ -33,6 +33,7 @@ jest.mock("@/controllers/API/queries/triggers", () => {
     },
     useTriggerQuery: () => ({ data: undefined }),
     useTriggerEventsQuery: () => ({ data: [], isLoading: false }),
+    useTriggerEventQuery: () => ({ data: undefined, isLoading: false }),
     useTriggerIngressQuery: () => ({ data: undefined }),
     useTriggerPollingInterval: () => 5000,
     useEnableTriggerMutation: () => ({

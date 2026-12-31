@@ -285,6 +285,7 @@ describe("eventErrorKeyOf", () => {
     ["job_failed", "triggers.eventError.job"],
     ["job_cancelled", "triggers.eventError.job"],
     ["submit_failed:TimeoutError", "triggers.eventError.submit"],
+    ["sample_only", "triggers.eventError.sample_only"],
     ["<script>alert(1)</script>", "triggers.eventError.other"],
   ])("maps %s", (error, key) => {
     expect(eventErrorKeyOf(error)).toBe(key);
