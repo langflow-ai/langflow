@@ -11,6 +11,7 @@ from textwrap import dedent
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 from lfx.custom.custom_component.component import Component
 from lfx.custom.eval import eval_custom_component_code
 from lfx.custom.utils import build_custom_component_template, create_component_template
@@ -85,6 +86,33 @@ def test_should_ignore_requested_name_when_it_is_not_a_component_class():
     )
 
     assert extract_class_name(code, "Helper") == "OnlyComponent"
+
+
+@pytest.mark.parametrize(
+    ("expression", "reason"),
+    [
+        ("undefined_name", "name 'undefined_name' is not defined"),
+        ("!", "Invalid Python code: invalid syntax"),
+    ],
+)
+def test_should_report_the_same_source_error_with_or_without_a_saved_class(expression, reason):
+    code = MULTI_COMPONENT_SOURCE.replace('display_name = "First"', f"display_name = {expression}")
+
+    def build_error(class_name: str | None) -> str:
+        with pytest.raises(HTTPException) as error:
+            build_custom_component_template(Component(_code=code), class_name=class_name)
+
+        assert error.value.status_code == 400
+        detail = error.value.detail
+        assert isinstance(detail, dict)
+        assert detail["traceback"]
+        return detail["error"]
+
+    new_error = build_error(None)
+    assert build_error("First") == new_error
+    assert reason in new_error
+    assert "400:" not in new_error
+    assert "Traceback" not in new_error
 
 
 def test_should_evaluate_requested_class_from_multi_component_source():
