@@ -1,5 +1,4 @@
 import importlib.util
-import socket
 import sys
 from types import ModuleType, SimpleNamespace
 from unittest import mock
@@ -7,7 +6,7 @@ from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException, status
-from httpx import AsyncClient
+from httpx import AsyncClient, Request, Response
 from langflow.services.variable.constants import CREDENTIAL_TYPE, GENERIC_TYPE
 
 pytestmark = pytest.mark.no_blockbuster
@@ -586,9 +585,8 @@ async def test_create_variable__ollama_base_url_validation_success(client: Async
     }
 
     # Mock successful Ollama API call
-    with mock.patch("requests.get") as mock_get:
-        mock_get.return_value.status_code = 200
-        mock_get.return_value.json.return_value = {"models": []}
+    ok = Response(200, json={"models": []}, request=Request("GET", "http://localhost:11434/api/tags"))
+    with mock.patch("lfx.base.models.unified_models.credentials.ssrf_safe_httpx_get", return_value=ok) as mock_get:
         response = await client.post("api/v1/variables/", json=ollama_variable, headers=logged_in_headers)
         result = response.json()
 
@@ -613,13 +611,8 @@ async def test_create_variable__ollama_base_url_validation_failure(client: Async
         "default_fields": [],
     }
 
-    # Keep DNS deterministic so SSRF validation reaches the mocked Ollama API call.
-    public_address = [(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP, "", ("93.184.216.34", 0))]
-    with (
-        mock.patch("socket.getaddrinfo", return_value=public_address),
-        mock.patch("requests.get") as mock_get,
-    ):
-        mock_get.return_value.status_code = 404
+    missing = Response(404, request=Request("GET", "http://invalid-url/api/tags"))
+    with mock.patch("lfx.base.models.unified_models.credentials.ssrf_safe_httpx_get", return_value=missing) as mock_get:
         response = await client.post("api/v1/variables/", json=ollama_variable, headers=logged_in_headers)
         result = response.json()
 
@@ -1158,4 +1151,4 @@ async def test_a_provider_key_that_no_longer_decrypts_can_be_replaced(client: As
 
     assert replaced.status_code == status.HTTP_200_OK, replaced.text
     validated.assert_called_once()
-    assert validated.call_args.args[1]["OPENAI_API_KEY"] == "sk-new-key"
+    assert validated.call_args.args[1]["OPENAI_API_KEY"] == "sk-new-key"  # pragma: allowlist secret

@@ -51,6 +51,86 @@ def test_rejects_library_execution_apis(module, member, source):
     assert any(member in violation for violation in result.violations)
 
 
+@pytest.mark.parametrize("module", ["lfx.custom.validate", "langflow.custom.validate", "langflow.utils.validate"])
+@pytest.mark.parametrize(
+    "member",
+    [
+        "eval_function",
+        "execute_function",
+        "create_function",
+        "create_class",
+        "prepare_global_scope",
+        "build_class_constructor",
+    ],
+)
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from {module} import {member} as loader",
+        "from {module} import *\nloader = {member}",
+        "import {module} as helpers\nloader = helpers.{member}",
+        "import {module} as helpers\nloader = getattr(helpers, '{member}')",
+        "import {module} as helpers\nloader = vars(helpers).get('{member}')",
+    ],
+)
+def test_rejects_source_loader_references(module: str, member: str, source: str) -> None:
+    result = scan_code_security(source.format(module=module, member=member))
+
+    assert not result.is_safe
+    assert any(member in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "from langflow.custom import create_function",
+        "from langflow.custom import *\nloader = validate.execute_function",
+        "from langflow.utils import *\nloader = validate.create_class",
+        "from lfx.custom import utils\nloader = utils.get_function",
+        "from langflow.custom.utils import *\nloader = validate.eval_function",
+        "from lfx.custom.custom_component.base_component import validate as helpers\nloader = helpers.create_function",
+        "from lfx.components.prototypes.python_function import get_function",
+        "from lfx.custom.eval import eval_custom_component_code",
+        "from langflow.interface.initialize.loading import eval_custom_component_code",
+        "import langflow.utils.validate as helpers\nmodules = [helpers]",
+    ],
+)
+def test_rejects_source_loader_wrappers_and_reexports(source: str) -> None:
+    assert not scan_code_security(source).is_safe
+
+
+@pytest.mark.parametrize("package", ["lfx", "langflow"])
+def test_rejects_source_loader_through_parent_wildcard(package: str) -> None:
+    source = f"from {package}.custom.custom_component import *\nloader = custom_component.validate.create_function"
+    result = scan_code_security(source)
+
+    assert not result.is_safe
+    assert any("create_function" in violation for violation in result.violations)
+
+
+@pytest.mark.parametrize("reference", ["component.get_function", "getattr(component, 'get_function')"])
+def test_rejects_bound_source_loader(reference: str) -> None:
+    result = scan_code_security(f"def build(component):\n    return {reference}")
+
+    assert not result.is_safe
+    assert any("get_function" in violation for violation in result.violations)
+
+
+def test_preserves_source_loader_names_in_data() -> None:
+    assert scan_code_security("label = row['get_function']\nvalue = row.get('create_function')").is_safe
+
+
+@pytest.mark.parametrize("module", ["lfx.custom.validate", "langflow.custom.validate", "langflow.utils.validate"])
+def test_preserves_static_validation_helpers(module: str) -> None:
+    source = (
+        f"from {module} import validate_code\n"
+        f"import {module} as helpers\n"
+        "errors = validate_code(source)\n"
+        "name = helpers.extract_function_name(source)"
+    )
+    assert scan_code_security(source).is_safe
+
+
 @pytest.mark.parametrize("module", ["duckdb", "_duckdb", "sqlite3", "_sqlite3"])
 @pytest.mark.parametrize("source", ["import {module}", "import {module} as sql", "from {module} import connect"])
 def test_rejects_embedded_sql_execution_modules(module, source):
@@ -202,6 +282,8 @@ def test_rejects_mutable_sandbox_before_rendering_external_template(constructor,
         "import sympy\nresult = sympy.sympify(source)",
         "import duckdb\nresult = duckdb.sql(source)",
         "import sqlite3",
+        "from lfx.custom.validate import eval_function as load\nfn = load('def identity(x): return x')",
+        "from langflow.custom import create_function",
         "from lfx.services.deps import get_settings_service",
         "import logging.config",
     ],

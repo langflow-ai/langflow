@@ -19,7 +19,8 @@ from lfx.services.model_provider_policy import (
 
 from langflow.api.utils.execution_principal import FAMILY_V1_RUN, execution_principal_for, stamp_execution_principal
 from langflow.processing.process import run_graph_internal
-from langflow.services.evaluations.pricing import cost_usd, model_identity
+from langflow.services.evaluations.model_overrides import active_model
+from langflow.services.evaluations.pricing import cost_usd
 from langflow.services.model_provider_policy_scope import provider_policy_attributes_for_flow
 
 if TYPE_CHECKING:
@@ -62,9 +63,7 @@ def output_text(graph: Graph, output_vertex_id: str) -> str | None:
 
 
 def _vertex_model(vertex: Any) -> dict[str, Any] | None:
-    template = ((vertex.data or {}).get("node") or {}).get("template") or {}
-    model_field = template.get("model")
-    return model_identity(model_field.get("value")) if isinstance(model_field, dict) else None
+    return active_model(((vertex.data or {}).get("node") or {}).get("template") or {})
 
 
 def flow_usage(graph: Graph) -> tuple[int | None, float | None]:

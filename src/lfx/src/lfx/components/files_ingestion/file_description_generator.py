@@ -19,6 +19,11 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import HandleInput, IntInput, Output, StrInput
 from lfx.schema.data import Data
 from lfx.schema.message import Message
+from lfx.utils.file_path_security import (
+    component_file_access_scopes,
+    enforce_local_file_access,
+    is_local_file_access_restricted,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -102,22 +107,22 @@ class FileDescriptionGeneratorComponent(Component):
             if isinstance(item, DataFrame):
                 fp = item.attrs.get("source_file_path", "")
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 elif "file_path" in item.columns and not item.empty:
                     unique_paths = item["file_path"].dropna().unique().tolist()
-                    file_paths.extend(str(Path(path)) for path in unique_paths if path)
+                    file_paths.extend(str(path) for path in unique_paths if path)
                 else:
                     logger.warning("item[%d] DataFrame has no source_file_path or file_path column, skipping", i)
             elif isinstance(item, Message):
                 fp = getattr(item, "file_path", "") or ""
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 else:
                     logger.warning("item[%d] Message has no file_path, skipping", i)
             elif isinstance(item, Data):
                 fp = item.data.get("file_path", "")
                 if fp:
-                    file_paths.append(str(Path(fp)))
+                    file_paths.append(str(fp))
                 else:
                     logger.warning("item[%d] Data has no file_path key, skipping", i)
             else:
@@ -132,15 +137,23 @@ class FileDescriptionGeneratorComponent(Component):
                 logger.warning("No file paths found, returning empty list")
                 return []
 
+            scopes = component_file_access_scopes(self)
+            paths = [enforce_local_file_access(path, scope_ids=scopes) for path in file_paths]
+            cache_dir = self.cache_dir
+            if is_local_file_access_restricted():
+                # Keep relative caches beside the first uploaded file, inside its storage scope.
+                cache_dir = paths[0].parent / cache_dir
+            cache_dir = enforce_local_file_access(cache_dir, scope_ids=scopes)
+
             logger.info("Processing %d file(s) in subprocess...", len(file_paths))
 
             # Serialize LLM
             llm_config = self._serialize_llm()
 
             config = {
-                "file_paths": file_paths,
+                "file_paths": [str(path) for path in paths],
                 "llm_config": llm_config,
-                "cache_dir": self.cache_dir,
+                "cache_dir": str(cache_dir),
                 "embedding_model": self.embedding_model,
                 "batch_size": self.batch_size,
             }
@@ -209,96 +222,103 @@ class FileDescriptionGeneratorComponent(Component):
 
             timeout_seconds = getattr(self, "timeout", _DEFAULT_TIMEOUT_SECONDS) or _DEFAULT_TIMEOUT_SECONDS
 
-            proc = subprocess.Popen(  # noqa: S603
+            with subprocess.Popen(  # noqa: S603
                 [sys.executable, "-u", "-c", script],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
-            )
+                errors="replace",
+            ) as proc:
+                try:
+                    if proc.stdin is None or proc.stdout is None or proc.stderr is None:
+                        msg = "Ingestion subprocess started without its pipes."
+                        raise RuntimeError(msg)
 
-            # Send config to stdin and close it so the subprocess can proceed
-            proc.stdin.write(json.dumps(config))
-            proc.stdin.close()
+                    # Send config to stdin and close it so the subprocess can proceed
+                    proc.stdin.write(json.dumps(config))
+                    proc.stdin.close()
 
-            # Stream stderr in real-time while draining stdout to avoid pipe deadlock.
-            # We must read both pipes concurrently — if stdout fills up (64KB default)
-            # while we only read stderr, the subprocess blocks on stdout.write().
-            import select
-            import time
+                    # Stream stderr in real-time while draining stdout to avoid pipe deadlock.
+                    # We must read both pipes concurrently — if stdout fills up (64KB default)
+                    # while we only read stderr, the subprocess blocks on stdout.write().
+                    import select
+                    import time
 
-            stderr_lines: list[str] = []
-            stdout_chunks: list[str] = []
-            start_time = time.monotonic()
-            stderr_buf = ""
+                    stderr_lines: list[str] = []
+                    stdout_chunks: list[str] = []
+                    start_time = time.monotonic()
+                    stderr_buf = ""
 
-            # Check if select() is usable: not available with StringIO in tests,
-            # and on Windows select() only works with sockets, not pipes.
-            try:
-                proc.stderr.fileno()
-                use_select = sys.platform != "win32"
-            except Exception:  # noqa: BLE001
-                use_select = False
+                    # Check if select() is usable: not available with StringIO in tests,
+                    # and on Windows select() only works with sockets, not pipes.
+                    try:
+                        proc.stderr.fileno()
+                        use_select = sys.platform != "win32"
+                    except Exception:  # noqa: BLE001
+                        use_select = False
 
-            while proc.poll() is None:
-                elapsed = time.monotonic() - start_time
-                if elapsed > timeout_seconds:
+                    while proc.poll() is None:
+                        elapsed = time.monotonic() - start_time
+                        if elapsed > timeout_seconds:
+                            msg = (
+                                f"Ingestion subprocess timed out after {timeout_seconds}s. "
+                                f"Increase the Timeout setting for large file sets."
+                            )
+                            raise TimeoutError(msg)
+
+                        if use_select:
+                            ready, _, _ = select.select([proc.stderr, proc.stdout], [], [], 1.0)
+                            for stream in ready:
+                                chunk = stream.read(4096)
+                                if not chunk:
+                                    continue
+                                if stream is proc.stderr:
+                                    stderr_buf += chunk
+                                    while "\n" in stderr_buf:
+                                        line, stderr_buf = stderr_buf.split("\n", 1)
+                                        line = line.strip()
+                                        if line:
+                                            self.log(line)
+                                            stderr_lines.append(line)
+                                else:
+                                    stdout_chunks.append(chunk)
+                        else:
+                            # Drain pipes to prevent deadlock when select() is unavailable.
+                            # Without draining, the subprocess can block if stdout/stderr
+                            # exceed the 64KB pipe buffer.
+                            chunk = proc.stdout.read(4096)
+                            if chunk:
+                                stdout_chunks.append(chunk)
+                            chunk = proc.stderr.read(4096)
+                            if chunk:
+                                stderr_buf += chunk
+                                while "\n" in stderr_buf:
+                                    line, stderr_buf = stderr_buf.split("\n", 1)
+                                    line = line.strip()
+                                    if line:
+                                        self.log(line)
+                                        stderr_lines.append(line)
+                            time.sleep(0.1)
+
+                    # Read any remaining data after process exits
+                    remaining_stderr = proc.stderr.read()
+                    if remaining_stderr:
+                        stderr_buf += remaining_stderr
+                    for remaining_line in stderr_buf.strip().split("\n"):
+                        stripped = remaining_line.strip()
+                        if stripped:
+                            self.log(stripped)
+                            stderr_lines.append(stripped)
+
+                    remaining_stdout = proc.stdout.read()
+                    if remaining_stdout:
+                        stdout_chunks.append(remaining_stdout)
+                    stdout_data = "".join(stdout_chunks)
+                except BaseException:
                     proc.kill()
                     proc.wait()
-                    msg = (
-                        f"Ingestion subprocess timed out after {timeout_seconds}s. "
-                        f"Increase the Timeout setting for large file sets."
-                    )
-                    raise TimeoutError(msg)
-
-                if use_select:
-                    ready, _, _ = select.select([proc.stderr, proc.stdout], [], [], 1.0)
-                    for stream in ready:
-                        chunk = stream.read(4096)
-                        if not chunk:
-                            continue
-                        if stream is proc.stderr:
-                            stderr_buf += chunk
-                            while "\n" in stderr_buf:
-                                line, stderr_buf = stderr_buf.split("\n", 1)
-                                line = line.strip()
-                                if line:
-                                    self.log(line)
-                                    stderr_lines.append(line)
-                        else:
-                            stdout_chunks.append(chunk)
-                else:
-                    # Drain pipes to prevent deadlock when select() is unavailable.
-                    # Without draining, the subprocess can block if stdout/stderr
-                    # exceed the 64KB pipe buffer.
-                    chunk = proc.stdout.read(4096)
-                    if chunk:
-                        stdout_chunks.append(chunk)
-                    chunk = proc.stderr.read(4096)
-                    if chunk:
-                        stderr_buf += chunk
-                        while "\n" in stderr_buf:
-                            line, stderr_buf = stderr_buf.split("\n", 1)
-                            line = line.strip()
-                            if line:
-                                self.log(line)
-                                stderr_lines.append(line)
-                    time.sleep(0.1)
-
-            # Read any remaining data after process exits
-            remaining_stderr = proc.stderr.read()
-            if remaining_stderr:
-                stderr_buf += remaining_stderr
-            for remaining_line in stderr_buf.strip().split("\n"):
-                stripped = remaining_line.strip()
-                if stripped:
-                    self.log(stripped)
-                    stderr_lines.append(stripped)
-
-            remaining_stdout = proc.stdout.read()
-            if remaining_stdout:
-                stdout_chunks.append(remaining_stdout)
-            stdout_data = "".join(stdout_chunks)
+                    raise
 
             if proc.returncode != 0:
                 stderr_tail = "\n".join(stderr_lines[-20:])

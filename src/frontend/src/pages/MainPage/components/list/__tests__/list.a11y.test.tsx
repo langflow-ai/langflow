@@ -47,12 +47,10 @@ const flowData = {
 const renderCard = async ({
   selected = false,
   setSelected = jest.fn(),
-  shiftPressed = false,
   flow = flowData,
 }: {
   selected?: boolean;
-  setSelected?: (selected: boolean) => void;
-  shiftPressed?: boolean;
+  setSelected?: (selected: boolean, extendRange: boolean) => void;
   flow?: FlowType;
 } = {}) => {
   const view = render(
@@ -60,7 +58,6 @@ const renderCard = async ({
       flowData={flow}
       selected={selected}
       setSelected={setSelected}
-      shiftPressed={shiftPressed}
     />,
   );
   await act(async () => {});
@@ -125,11 +122,13 @@ describe("Flow list card accessibility", () => {
   it("should_select_flow_from_primary_action_when_shift_pressed", async () => {
     const user = userEvent.setup();
     const setSelected = jest.fn();
-    await renderCard({ setSelected, shiftPressed: true });
+    await renderCard({ setSelected });
 
+    await user.keyboard("{Shift>}");
     await user.click(screen.getByTestId("list-card-open-button"));
+    await user.keyboard("{/Shift}");
 
-    expect(setSelected).toHaveBeenCalledWith(true);
+    expect(setSelected).toHaveBeenCalledWith(true, true);
     expect(mockNavigate).not.toHaveBeenCalled();
   });
 

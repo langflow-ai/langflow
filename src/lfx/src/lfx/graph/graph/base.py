@@ -22,7 +22,7 @@ from lfx.exceptions.component import ComponentBuildError
 from lfx.graph.edge.base import CycleEdge, Edge
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.graph.constants import Finish, lazy_load_vertex_dict
-from lfx.graph.graph.cycle_control import check_cycles_are_controlled
+from lfx.graph.graph.cycle_control import IF_ELSE_TYPE, check_cycles_are_controlled
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.graph.graph.schema import GraphData, GraphDump, StartConfigDict, VertexBuildResult
 from lfx.graph.graph.state_model import create_state_model_from_graph
@@ -60,12 +60,29 @@ try:
     from opentelemetry import trace as otel_trace
     from opentelemetry.context import Context as OtelContext
 except ImportError:
-    # lfx does not depend on opentelemetry. Under langflow it is installed and the application
-    # span is emitted; under bare lfx this stays None and the span code path is a no-op.
+    # lfx does not depend on opentelemetry directly, though opentelemetry-api can still be
+    # installed without opentelemetry-sdk (e.g., via FastAPI >= 0.142). So otel_trace is not None
+    # does not imply tracing is configured; see _has_configured_tracer_provider().
     otel_trace = None
     OtelContext = None
 
 FLOW_EXECUTION_SPAN_NAME = "flow.execute"
+
+# Routers that record what they skip for the whole run, so a list input can tell which sources to leave out.
+_RECORDING_ROUTER_TYPES = frozenset({IF_ELSE_TYPE, "SmartRouter"})
+
+
+def _has_configured_tracer_provider() -> bool:
+    """Return True when a real OpenTelemetry TracerProvider has been installed.
+
+    ``opentelemetry-api`` may be installed without ``opentelemetry-sdk`` (FastAPI >= 0.142
+    pulls in the API package), leaving the default ``ProxyTracerProvider`` in place where
+    every span is non-recording even after the caller opens ``flow_execution_span()``.
+    """
+    if otel_trace is None:
+        return False
+    provider = otel_trace.get_tracer_provider()
+    return not isinstance(provider, (otel_trace.ProxyTracerProvider, otel_trace.NoOpTracerProvider))
 
 
 class FlowSpanScope:
@@ -97,6 +114,8 @@ INPUT_TYPE_COMPONENT_TYPES = {
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator, Callable, Generator, Iterable
     from typing import Any
+
+    from opentelemetry.trace import Span
 
     from lfx.custom.custom_component.component import Component
     from lfx.events.event_manager import EventManager
@@ -211,6 +230,10 @@ class Graph:
         # anonymous serving-plane runs (ephemeral); bound per component execution
         # in get_instance_results so astore_message can skip the DB write.
         self.persist_messages: bool = True
+        # The caller's error policy, set by the API per run: True for the flow's owner,
+        # False for any other caller, who must not get raw component errors or server
+        # tracebacks. None when nothing sets it, as in lfx serve.
+        self.expose_error_details: bool | None = None
         self._start_time = datetime.now(timezone.utc)
         self.inactivated_vertices: set = set()
         # Branch stops are transient and must be released by the vertex that
@@ -248,9 +271,14 @@ class Graph:
         self._cycle_vertices: set[str] | None = None
         # Every vertex a branch stop made inactive this run; a stop releases its hold on completion.
         self.branch_skipped_vertices: set[str] = set()
+        # Vertices a router's skip left running, to schedule when that router completes. None of the
+        # vertices it skipped will complete to do it.
+        self._kept_after_skip: dict[str, set[str]] = defaultdict(set)
         self._call_order: list[str] = []
         self._snapshots: list[dict[str, Any]] = []
         self._end_trace_tasks: set[asyncio.Task] = set()
+        # The open flow.execute span, while one is open. See flow_execution_span.
+        self._flow_span: Span | None = None
         self._is_subgraph = False
         self.checkpointing_enabled = False
         self.pause_requested = False
@@ -528,7 +556,13 @@ class Graph:
             with self.flow_execution_span(make_current=False):
                 yield
             return
-        if otel_trace is not None and not otel_trace.get_current_span().is_recording():
+        if (
+            otel_trace is not None
+            and not self._is_subgraph
+            and _has_configured_tracer_provider()
+            # A sampled-out span still has a valid context.
+            and not otel_trace.get_current_span().get_span_context().is_valid
+        ):
             logger.warning(
                 "async_start was told the caller owns the flow span, but no span is current, "
                 "so this run will not be recorded. The caller should open "
@@ -902,6 +936,9 @@ class Graph:
             # A Loop runs each row in an isolated graph without a resumable checkpoint.
             msg = "A Loop iteration cannot pause for a human decision. Move the approval outside the Loop."
             raise ValueError(msg)
+        if reason == "human_input_required" and not self.checkpointing_enabled:
+            msg = "This run cannot pause for Human Input. Use a run mode that supports human decisions."
+            raise ValueError(msg)
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
@@ -1089,6 +1126,11 @@ class Graph:
             )
         else:
             span = tracer.start_span(FLOW_EXECUTION_SPAN_NAME)
+        # Held on the graph so each component.execute span can name this one as its parent even
+        # when it is not current, which is the async-generator path above. Restored rather than
+        # cleared, because a caller and async_start can each open one around the same run.
+        previous_flow_span = self._flow_span
+        self._flow_span = span
         status = "ok"
         try:
             with contextlib.ExitStack() as stack:
@@ -1127,6 +1169,7 @@ class Graph:
             span.set_attribute("error.type", error_type)
             raise
         finally:
+            self._flow_span = previous_flow_span
             if self.flow_id:
                 span.set_attribute("flow_id", str(self.flow_id))
             if self._run_id:
@@ -1559,6 +1602,90 @@ class Graph:
             return set()
         return self._collect_branch_vertices(vertex_id, other_output_names)
 
+    def _still_fed_through_lists(self, router_id: str, stopped_outputs: set[str], skipped: set[str]) -> set[str]:
+        """Return the vertices in ``skipped`` that keep running on the sources ``router_id`` left alone.
+
+        A list input takes whatever its sources send. So a vertex keeps running when the stopped outputs
+        reach it only through list inputs, and each of those lists still has a source that isn't skipped.
+
+        This applies only to routers that record what they skip for the whole run. Guardrails, Human Input
+        and Loop only call ``stop()``, and everything after the output they stop stays skipped.
+        """
+        if self.get_vertex(router_id).vertex_type not in _RECORDING_ROUTER_TYPES:
+            return set()
+        # A resumed run knows what was skipped before the pause, but not by which router.
+        skipped_by_others = self.conditionally_excluded_vertices - self.conditional_exclusion_sources.get(
+            router_id, set()
+        )
+        skipped_by_others = skipped_by_others.union(
+            *(excluded for source_id, excluded in self.conditional_exclusion_sources.items() if source_id != router_id)
+        )
+        # A vertex that leads back to the router is inside its loop, which the router ends by skipping it.
+        leads_back: set[str] = set()
+        to_visit = [router_id]
+        while to_visit:
+            sources = set(self.predecessor_map.get(to_visit.pop(), ())) - leads_back
+            leads_back |= sources
+            to_visit.extend(sources)
+        candidates = skipped - leads_back
+        kept: set[str] = set()
+
+        def is_skipped(edge: CycleEdge) -> bool:
+            if edge.source_id == router_id:
+                return edge.source_handle.name in stopped_outputs
+            if edge.source_handle.name in self.conditional_exclusion_outputs.get(edge.source_id, ()):
+                return True
+            return edge.source_id in (skipped - kept) or edge.source_id in skipped_by_others
+
+        def is_still_fed(vertex_id: str) -> bool:
+            sources_by_field: dict[str | None, list[bool]] = defaultdict(list)
+            for edge in self.edges:
+                if edge.target_id == vertex_id:
+                    sources_by_field[edge.target_param].append(is_skipped(edge))
+            template = self.get_vertex(vertex_id).data["node"]["template"]
+            return all(
+                not any(sources) or (not all(sources) and bool((template.get(field) or {}).get("list")))
+                for field, sources in sources_by_field.items()
+            )
+
+        # Keeping one vertex can give the next one a source again, so repeat until nothing changes.
+        while newly_kept := {vertex_id for vertex_id in candidates - kept if is_still_fed(vertex_id)}:
+            kept |= newly_kept
+        self._kept_after_skip[router_id] |= kept
+        return kept
+
+    def sends_nothing(self, vertex: Vertex, output_name: str | None, target_id: str) -> bool:
+        """Whether ``vertex`` has nothing to add to a list input of ``target_id`` in this run.
+
+        That is a vertex a router or a ``stop()`` skipped, even after the stop was released, or a router's
+        own output that it did not take.
+        """
+        if output_name in self.conditional_exclusion_outputs.get(vertex.id, ()):
+            return True
+        if vertex.built:
+            return self._is_from_an_earlier_pass(vertex.id, target_id)
+        return (
+            vertex.id in self.conditionally_excluded_vertices
+            or vertex.id in self.branch_skipped_vertices
+            or vertex.state == VertexStates.INACTIVE
+        )
+
+    def _is_from_an_earlier_pass(self, source_id: str, target_id: str) -> bool:
+        """Whether ``source_id`` ran on an earlier loop pass, and ``target_id`` now runs without it.
+
+        That is when a router skipped the source and left the target running only on its other sources.
+        A target that the router's taken output reaches still gets the earlier result: an If-Else ends a
+        loop by skipping its body, and the body's last result is what the loop produced.
+        """
+        return any(
+            source_id in excluded
+            and target_id
+            not in self._get_vertices_reachable_from_other_outputs(
+                router_id, self.conditional_exclusion_outputs.get(router_id, set())
+            )
+            for router_id, excluded in self.conditional_exclusion_sources.items()
+        )
+
     def _mark_branch(
         self,
         vertex_id: str,
@@ -1589,11 +1716,14 @@ class Graph:
         return visited
 
     def mark_branch(self, vertex_id: str, state: str, output_name: str | None = None) -> None:
-        protected_vertices = (
-            self._get_vertices_reachable_from_other_outputs(vertex_id, {output_name})
-            if state == VertexStates.INACTIVE and output_name
-            else None
-        )
+        protected_vertices = None
+        if state == VertexStates.INACTIVE and output_name:
+            protected_vertices = self._get_vertices_reachable_from_other_outputs(vertex_id, {output_name})
+            stopped = self._collect_branch_vertices(vertex_id, {output_name}) - protected_vertices
+            protected_vertices |= self._still_fed_through_lists(vertex_id, {output_name}, stopped)
+            # An If-Else at Max Iterations stops its other output without recording an exclusion.
+            if self.get_vertex(vertex_id).vertex_type == IF_ELSE_TYPE:
+                self.conditional_exclusion_outputs[vertex_id] = {output_name}
         visited = self._mark_branch(
             vertex_id=vertex_id,
             state=state,
@@ -1723,6 +1853,8 @@ class Graph:
         for output_name in output_names:
             excluded.update(self._collect_branch_vertices(vertex_id, {output_name}))
         excluded -= self._get_vertices_reachable_from_other_outputs(vertex_id, output_names_set)
+        # A list input that still has another source keeps running too.
+        excluded -= self._still_fed_through_lists(vertex_id, output_names_set, excluded)
         self._replace_conditional_exclusions(vertex_id, excluded, output_names_set)
 
     def get_edge(self, source_id: str, target_id: str) -> CycleEdge | None:
@@ -1941,9 +2073,17 @@ class Graph:
         state.setdefault("_headless_filesystem_user_id", None)
         state.setdefault("branch_inactivation_sources", {})
         state.setdefault("branch_skipped_vertices", set())
+        # __getstate__ omits these too, so a restored graph starts with nothing skipped by a router.
+        state.setdefault("conditionally_excluded_vertices", set())
+        state.setdefault("conditional_exclusion_sources", {})
+        state.setdefault("conditional_exclusion_outputs", {})
+        # Filled and used up within one vertex build, so __getstate__ omits it.
+        state.setdefault("_kept_after_skip", defaultdict(set))
         # __getstate__ omits end_user_id, so graphs restored from cache/checkpoint
         # payloads need the default for _vertex_result_cache_key to read it safely.
         state.setdefault("end_user_id", None)
+        # The caller's error policy is per run, so __getstate__ omits it too.
+        state.setdefault("expose_error_details", None)
         run_manager = state["run_manager"]
         if isinstance(run_manager, RunnableVerticesManager):
             state["run_manager"] = run_manager
@@ -1952,6 +2092,8 @@ class Graph:
         self.__dict__.update(state)
         self.__dict__.setdefault("_snapshots", [])
         self.__dict__.setdefault("_call_order", [])
+        # Never part of the saved state: a span belongs to the run that opened it.
+        self.__dict__.setdefault("_flow_span", None)
         self.vertex_map = {vertex.id: vertex for vertex in self.vertices}
         # Tracing service will be lazily initialized via property when needed
         self.set_run_id(self._run_id)
@@ -2423,6 +2565,10 @@ class Graph:
             fallback_to_env_vars=fallback_to_env_vars,
         )
 
+        # A caller can enable checkpoints even when driving the graph one step at a time.
+        if self.pause_requested and (self.pause_info or {}).get("reason") == "human_input_required":
+            await self.check_and_handle_pause()
+
         next_runnable_vertices = await self.get_next_runnable_vertices(
             self.lock, vertex=vertex_build_result.vertex, cache=False
         )
@@ -2824,7 +2970,7 @@ class Graph:
             A list of vertex IDs that are ready to be executed next.
         """
         v_id = vertex.id
-        v_successors_ids = vertex.successors_ids
+        v_successors_ids = [*vertex.successors_ids, *self._kept_after_skip.pop(v_id, ())]
         self.run_manager.ran_at_least_once.add(v_id)
         async with lock:
             self.run_manager.remove_vertex_from_runnables(v_id)
@@ -3536,6 +3682,9 @@ class Graph:
         # A subgraph extends the parent's run, so it inherits the ephemeral
         # (no-persist) decision too.
         subgraph.persist_messages = self.persist_messages
+        # A loop iteration streams its events to the parent's caller, so it follows the
+        # caller's error policy too.
+        subgraph.expose_error_details = self.expose_error_details
         # Sub-flows and loop iterations run under the same end user as the parent, so
         # the identity carrier propagates down (memory scopes to the same end user).
         subgraph.end_user_id = self.end_user_id

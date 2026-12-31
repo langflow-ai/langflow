@@ -93,17 +93,19 @@ async def selected_flow(store, *, legacy=False, **metadata):
             name="SQLite repair context",
             user_id=owner_id,
             data=graph(),
-            version_token=None if legacy else uuid4(),
             **metadata,
         )
         session.add(flow)
         await session.flush()
-        # SQLAlchemy insert defaults replace explicit None for Boolean fields.
+        # SQLAlchemy insert defaults replace explicit None for Boolean fields and the version token.
         # Use an UPDATE to represent actual nullable historical rows.
         nulls = {key: value for key, value in metadata.items() if value is None}
+        if legacy:
+            nulls["version_token"] = None
         if nulls:
             await session.exec(update(Flow).where(Flow.id == flow.id).values(**nulls))
             await session.refresh(flow)
+        assert (flow.version_token is None) == legacy
     payload = RepairApplyRequest(
         flows=[RepairSelection(flow_id=flow.id, version_token=flow.version_token, data_sha256=data_digest(flow.data))],
         target_sha256=data_digest(registry()),

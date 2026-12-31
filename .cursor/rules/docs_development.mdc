@@ -54,16 +54,17 @@ npm run start     # Start dev server
 ```
 docs/
 ├── docs/                    # Main documentation content
-│   ├── agents/              # Agent and MCP guides
-│   ├── get-started/         # Getting started guides
-│   ├── tutorials/           # Langflow tutorials
-│   ├── components/          # Component documentation
-│   ├── flows/               # Guides to build, run, and test flows
-│   ├── deployment/          # Guides for deploying and hosting a Langflow server
-│   ├── develop/             # Guides for developing apps with Langflow
-│   ├── support/             # Help and release notes
-│   ├── contributing/        # Contribution guidelines
-│   ├── api-reference/       # API documentation
+│   ├── Agents/              # Agent and MCP guides
+│   ├── Get-Started/         # Getting started guides
+│   ├── Tutorials/           # Langflow tutorials
+│   ├── Components/          # Component documentation
+│   ├── Flows/               # Guides to build, run, and test flows
+│   ├── Deployment/          # Guides for deploying and hosting a Langflow server
+│   ├── Develop/             # Guides for developing apps with Langflow
+│   ├── Lfx/                 # LFX CLI and library guides
+│   ├── Support/             # Help and release notes
+│   ├── Contributing/        # Contribution guidelines
+│   ├── API-Reference/       # API documentation
 │   └── _partial-*.mdx       # Shared content partials (imported by other pages)
 ├── src/                     # Custom React components
 ├── static/                  # Static assets (images, etc.)

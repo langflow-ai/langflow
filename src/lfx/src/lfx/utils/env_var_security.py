@@ -48,6 +48,8 @@ _RESERVED_ENV_NAMES: frozenset[str] = frozenset(
         "REDIS_URL",
         "REDIS_PASSWORD",
         "MONGODB_URI",
+        # The MongoDB Atlas KB backend's connection string; the backend reads it directly.
+        "MONGODB_ATLAS_URI",
         "MONGO_URL",
         # Cloud IAM
         "AWS_SECRET_ACCESS_KEY",

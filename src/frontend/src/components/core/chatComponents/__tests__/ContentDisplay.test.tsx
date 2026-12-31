@@ -31,7 +31,6 @@ jest.mock("react-markdown", () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-jest.mock("rehype-mathjax/browser", () => () => {});
 jest.mock("remark-gfm", () => () => {});
 // Mocks use module identifiers as the importer (ContentDisplay) sees them,
 // which is why these paths are relative to ContentDisplay.tsx (one dir up

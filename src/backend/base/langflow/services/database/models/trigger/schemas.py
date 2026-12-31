@@ -61,6 +61,8 @@ class TriggerAction(str, Enum):
     PAUSE = "pause"  # POST /triggers/{id}/disable
     RESUME = "resume"  # POST /triggers/{id}/enable
     TEST = "test"  # POST /triggers/{id}/test
+    LISTEN = "listen"  # POST /triggers/{id}/capture
+    STOP_LISTENING = "stop_listening"  # DELETE /triggers/{id}/capture
     RECONNECT = "reconnect"  # client navigation, then resume
     REPLAY = "replay"  # POST /triggers/{id}/replay
     DELETE = "delete"  # DELETE /triggers/{id}
@@ -98,6 +100,33 @@ class TriggerReason(str, Enum):
     INSUFFICIENT_PERMISSION = "insufficient_permission"
     NOT_CONNECTION_OWNER = "not_connection_owner"
     RECONNECT_NOT_NEEDED = "reconnect_not_needed"
+    #: A refused listen on a kind that never receives a provider event. The
+    #: capability itself is absent for those kinds, so this code only reaches a
+    #: client that calls the route directly.
+    LISTEN_UNSUPPORTED = "listen_unsupported"
+
+
+class TriggerCaptureMode(str, Enum):
+    """How a capture treats the events that arrive while it listens.
+
+    ``observe`` is for a trigger that is already on: every event runs the flow
+    as usual, and the capture only records which one came first.
+    ``sample_only`` is reserved for listening on a trigger that is not on, where
+    events are kept as samples and never run.
+    """
+
+    OBSERVE = "observe"
+    SAMPLE_ONLY = "sample_only"
+
+
+class TriggerCaptureState(str, Enum):
+    """Lifecycle of one listening window. Only ``listening`` is open."""
+
+    LISTENING = "listening"
+    CAPTURED = "captured"
+    CANCELED = "canceled"
+    TIMED_OUT = "timed_out"
+    FAILED = "failed"
 
 
 class TriggerEventState(str, Enum):
@@ -252,6 +281,46 @@ class TriggerTestRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+#: Bounds on how long one capture listens, in seconds. Push sources need a
+#: provider round trip and poll sources a baseline pass first, so the default
+#: leaves room for both.
+CAPTURE_DEFAULT_TIMEOUT_S = 600
+CAPTURE_MIN_TIMEOUT_S = 60
+CAPTURE_MAX_TIMEOUT_S = 1800
+
+
+class TriggerCaptureStart(BaseModel):
+    """Start listening for one real event on a trigger."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timeout_s: int = Field(default=CAPTURE_DEFAULT_TIMEOUT_S, ge=CAPTURE_MIN_TIMEOUT_S, le=CAPTURE_MAX_TIMEOUT_S)
+
+
+class TriggerCaptureRead(BaseModel):
+    """One listening window and how it ended.
+
+    An open capture past ``expires_at`` reads as ``timed_out`` even before the
+    maintenance pass records it, so a client never shows a countdown below zero.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    trigger_id: UUID
+    mode: TriggerCaptureMode
+    state: TriggerCaptureState
+    started_at: datetime | None
+    expires_at: datetime
+    ended_at: datetime | None = None
+    #: The captured event, the selected sample. Set only when ``state`` is ``captured``.
+    event_id: UUID | None = None
+    #: ``canceled``, ``timed_out``, or the trigger's state reason when it stopped
+    #: being able to receive events while listening.
+    end_reason: str | None = None
+    started_by_user_id: UUID | None = None
+
+
 class TriggerRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -289,6 +358,10 @@ class TriggerRead(BaseModel):
     # Filled on list responses. ``owner_username`` only in the operator view.
     flow_name: str | None = None
     owner_username: str | None = None
+    #: The newest capture on this trigger, open or ended.
+    capture: TriggerCaptureRead | None = None
+    #: The event of the newest successful capture, while that ledger row exists.
+    sample_event_id: UUID | None = None
 
 
 class TriggerListScope(str, Enum):
@@ -378,6 +451,12 @@ class TriggerEventRead(BaseModel):
     def _default_payload(cls, value: Any) -> Any:
         """Legacy/NULL payloads read back as ``{}`` rather than failing the response."""
         return {} if value is None else value
+
+
+class TriggerCaptureDetail(TriggerCaptureRead):
+    """A capture with its captured event, so a client can open it without a second request."""
+
+    event: TriggerEventRead | None = None
 
 
 class TriggerIngressRead(BaseModel):

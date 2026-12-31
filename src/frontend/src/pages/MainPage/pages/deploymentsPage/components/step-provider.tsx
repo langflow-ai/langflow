@@ -1,24 +1,21 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import ForwardedIconComponent from "@/components/common/genericIconComponent";
-import { Badge } from "@/components/ui/badge";
 import { useGetProviderAccounts } from "@/controllers/API/queries/deployment-provider-accounts/use-get-provider-accounts";
-import { decorateWxoUrl } from "@/utils/decorate-wxo-url";
 import { cn } from "@/utils/utils";
 import { useDeploymentStepper } from "../contexts/deployment-stepper-context";
-import type { DeploymentProvider, ProviderAccount } from "../types";
+import {
+  DEPLOYMENT_PROVIDERS,
+  type DeploymentProvider,
+  getProviderKeyForType,
+  type ProviderAccount,
+} from "../types";
 import { handleTabListKeyDown } from "../utils/tab-keyboard-navigation";
 import ProviderCredentialsForm from "./provider-credentials-form";
+import ProviderHelpText from "./provider-help-text";
+import ProviderPicker from "./provider-picker";
 import { RadioSelectItem } from "./radio-select-item";
 
-const PROVIDERS: DeploymentProvider[] = [
-  {
-    id: "watsonx",
-    type: "watsonx",
-    name: "watsonx Orchestrate",
-    icon: "WatsonxOrchestrate",
-  },
-];
+const PROVIDERS: DeploymentProvider[] = DEPLOYMENT_PROVIDERS;
 
 type EnvironmentTab = "existing" | "new";
 
@@ -112,9 +109,11 @@ function EnvironmentList({
                   {environment.name}
                 </span>
                 <span className="text-sm leading-tight text-muted-foreground">
-                  {typeof environment.provider_data?.url === "string"
-                    ? environment.provider_data.url
-                    : "—"}
+                  {typeof environment.provider_data?.org_slug === "string"
+                    ? environment.provider_data.org_slug
+                    : typeof environment.provider_data?.url === "string"
+                      ? environment.provider_data.url
+                      : "—"}
                 </span>
               </span>
             </RadioSelectItem>
@@ -128,6 +127,7 @@ function EnvironmentList({
 export default function StepProvider() {
   const { t } = useTranslation();
   const {
+    selectedProvider,
     setSelectedProvider,
     selectedInstance,
     setSelectedInstance,
@@ -135,65 +135,35 @@ export default function StepProvider() {
     setCredentials,
   } = useDeploymentStepper();
   const { data: providerAccountsData } = useGetProviderAccounts({});
-  const environments = providerAccountsData?.provider_accounts ?? [];
-
   useEffect(() => {
-    setSelectedProvider(PROVIDERS[0]);
-  }, [setSelectedProvider]);
+    if (!selectedProvider) setSelectedProvider(PROVIDERS[0]);
+  }, [selectedProvider, setSelectedProvider]);
 
-  const provider = PROVIDERS[0];
+  const provider = selectedProvider ?? PROVIDERS[0];
+  const isFly = provider.type === "fly";
+  const providerKey = getProviderKeyForType(provider.type);
+  // Each provider only offers the accounts that were connected to it.
+  const environments = (providerAccountsData?.provider_accounts ?? []).filter(
+    (environment) => environment.provider_key === providerKey,
+  );
   const hasEnvironments = environments.length > 0;
 
   const [environmentTab, setEnvironmentTab] = useState<EnvironmentTab>("new");
 
   useEffect(() => {
-    if (environments.length > 0) {
-      setEnvironmentTab("existing");
-    }
-  }, [environments.length]);
+    setEnvironmentTab(environments.length > 0 ? "existing" : "new");
+  }, [environments.length, providerKey]);
 
   return (
     <div className="flex h-full w-full flex-col gap-6 overflow-y-auto py-3">
       <h2 className="text-lg font-semibold">{t("deployments.provider")}</h2>
 
       <div className="flex flex-col gap-3">
-        <div className="flex items-center gap-3 rounded-lg border border-border bg-muted p-3">
-          <ForwardedIconComponent
-            name={provider.icon}
-            className="h-8 w-8 text-foreground"
-          />
-          <span className="text-sm font-medium">{provider.name}</span>
-          <Badge variant="purpleStatic" size="xq" className="shrink-0">
-            Beta
-          </Badge>
-        </div>
-        <p className="text-sm text-muted-foreground">
-          {t("deployments.wxoConfigureCredentials")}{" "}
-          <a
-            href={decorateWxoUrl(
-              "https://www.ibm.com/products/watsonx-orchestrate#pricing",
-              "signup-pricing",
-            )}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-primary hover:underline"
-          >
-            {t("deployments.wxoSignUp")}
-          </a>
-          . {t("deployments.wxoAlreadyHaveAccount")}{" "}
-          <a
-            href={decorateWxoUrl(
-              "https://www.ibm.com/docs/en/watsonx/watson-orchestrate/base?topic=api-getting-started",
-              "docs-credentials",
-            )}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="font-medium text-primary hover:underline"
-          >
-            {t("deployments.wxoFindCredentials")}
-          </a>
-          .
-        </p>
+        <ProviderPicker
+          selectedProviderId={provider.id}
+          onSelect={setSelectedProvider}
+        />
+        <ProviderHelpText providerType={provider.type} />
       </div>
 
       {hasEnvironments ? (
@@ -224,6 +194,7 @@ export default function StepProvider() {
               credentials={credentials}
               onCredentialsChange={setCredentials}
               layout="two-column"
+              variant={isFly ? "fly" : "watsonx"}
             />
           </div>
         </div>
@@ -232,6 +203,7 @@ export default function StepProvider() {
           credentials={credentials}
           onCredentialsChange={setCredentials}
           layout="two-column"
+          variant={isFly ? "fly" : "watsonx"}
         />
       )}
     </div>

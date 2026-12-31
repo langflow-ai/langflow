@@ -38,6 +38,8 @@ _TRIGGER_TABLES = {
         "e6f9a2b4c8d1",  # pragma: allowlist secret
         "a7c9e4b681f2",  # pragma: allowlist secret
         "d8f2c3a4b5e6",  # pragma: allowlist secret
+        "2c593df76d97",  # pragma: allowlist secret
+        "7ef5ddc25726",  # pragma: allowlist secret
     ],
 )
 def test_trigger_and_release_heads_upgrade_to_single_head(db_url, prior_revision):  # noqa: F811
@@ -62,6 +64,7 @@ def test_trigger_and_release_heads_upgrade_to_single_head(db_url, prior_revision
         with engine.connect() as connection:
             assert set(inspect(connection).get_table_names()) >= _TRIGGER_TABLES
             assert inspect(connection).has_table("trigger_source_version")
+            assert inspect(connection).has_table("trigger_capture")
             assert "is_personal" in {column["name"] for column in inspect(connection).get_columns("folder")}
             assert connection.execute(text('SELECT COUNT(*) FROM "user" WHERE id = :id'), {"id": user_id}).scalar() == 1
             assert MigrationContext.configure(connection).get_current_heads() == (
@@ -228,6 +231,59 @@ def test_admin_pause_marker_round_trip(db_url):  # noqa: F811
         command.downgrade(config, _ADMIN_PAUSE_PRIOR)
         with engine.connect() as connection:
             assert "admin_paused_at" not in {column["name"] for column in inspect(connection).get_columns("trigger")}
+            assert connection.execute(text("SELECT COUNT(*) FROM trigger")).scalar() == 1
+    finally:
+        engine.dispose()
+
+
+_CAPTURE_REVISION = "7ef5ddc25726"  # pragma: allowlist secret
+_CAPTURE_PRIOR = "4efe31d34220"  # pragma: allowlist secret
+
+
+def _insert_capture(connection, trigger_id, state):
+    connection.execute(
+        text(
+            "INSERT INTO trigger_capture (id, trigger_id, mode, state, started_at, expires_at) "
+            "VALUES (:id, :trigger_id, 'observe', :state, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)"
+        ),
+        {"id": str(uuid4()), "trigger_id": str(trigger_id), "state": state},
+    )
+
+
+def test_trigger_capture_round_trip_and_one_open_capture(db_url):  # noqa: F811
+    """One table, added and removed without touching triggers; the database allows one open window per trigger."""
+    config = _make_alembic_cfg(db_url)
+    command.upgrade(config, _CAPTURE_PRIOR)
+    engine = create_engine(_engine_url(db_url))
+    trigger_id = uuid4()
+    try:
+        with engine.begin() as connection:
+            _seed_flow_owner_and_trigger(connection, trigger_id)
+
+        command.upgrade(config, _CAPTURE_REVISION)
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            assert inspector.has_table("trigger_capture")
+            indexes = {index["name"]: index for index in inspector.get_indexes("trigger_capture")}
+            assert indexes["uq_trigger_capture_open"]["unique"]
+            assert {"ix_trigger_capture_trigger_id", "ix_trigger_capture_state_expires"} <= set(indexes)
+            checks = {check["name"] for check in inspector.get_check_constraints("trigger_capture")}
+            assert {"ck_trigger_capture_mode", "ck_trigger_capture_state"} <= checks
+
+        with engine.begin() as connection:
+            _insert_capture(connection, trigger_id, "listening")
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            _insert_capture(connection, trigger_id, "listening")
+        # The index is partial: ended windows pile up beside the open one.
+        with engine.begin() as connection:
+            _insert_capture(connection, trigger_id, "canceled")
+            _insert_capture(connection, trigger_id, "captured")
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            _insert_capture(connection, trigger_id, "paused")
+
+        command.downgrade(config, _CAPTURE_PRIOR)
+        with engine.connect() as connection:
+            assert not inspect(connection).has_table("trigger_capture")
             assert connection.execute(text("SELECT COUNT(*) FROM trigger")).scalar() == 1
     finally:
         engine.dispose()

@@ -35,7 +35,9 @@ def locked_packages(environment: dict[str, str]) -> dict[str, str]:
     return packages
 
 
-@pytest.mark.parametrize("python", [version for version in ("3.10", "3.11", "3.14") if version in PROJECT_PYTHON])
+@pytest.mark.parametrize(
+    "python", [version for version in ("3.10", "3.11", "3.14", "3.15") if version in PROJECT_PYTHON]
+)
 @pytest.mark.parametrize("platform", ["linux", "darwin", "win32"])
 def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, platform: str) -> None:
     """Check patched versions for the Python runtimes supported by this checkout."""
@@ -96,8 +98,24 @@ def test_fixed_dependencies_resolve_on_every_supported_python_line(python: str, 
     # Upstream fixes require Python 3.11. Keep the 3.10 runtime installable;
     # these three findings remain open for that runtime.
     if python != "3.10":
-        for name, minimum in {"dnspython": "2.9.2", "locust": "2.47.0", "pyarrow": "26.0.1"}.items():
+        for name, minimum in {"dnspython": "2.9.2", "pyarrow": "26.0.1"}.items():
             assert Version(packages[name]) >= Version(minimum), name
+        dev_group = tomllib.loads((ROOT / "pyproject.toml").read_text())["dependency-groups"]["dev"]
+        active_locust_reqs = [
+            req
+            for value in dev_group
+            if (req := Requirement(value)).name == "locust" and (req.marker is None or req.marker.evaluate(environment))
+        ]
+        lock = tomllib.loads((ROOT / "uv.lock").read_text())
+        root_pkg = next(pkg for pkg in lock["package"] if pkg["name"] == "langflow")
+        active_locust_edges = [
+            dep
+            for dep in root_pkg["dev-dependencies"]["dev"]
+            if dep["name"] == "locust" and ("marker" not in dep or Marker(dep["marker"]).evaluate(environment))
+        ]
+        assert len(active_locust_reqs) == 1
+        assert len(active_locust_edges) == 1
+        assert Version(packages["locust"]) >= Version("2.47.0")
 
 
 def test_opentelemetry_lock_updates_the_whole_official_release_set() -> None:
@@ -185,6 +203,14 @@ def test_published_security_floors_reject_affected_versions(
     assert requirements, f"{manifest} must declare its {dependency} security floor"
     for requirement in requirements:
         assert affected not in requirement.specifier, str(requirement)
+        if dependency == "litellm" and (
+            requirement.marker is not None
+            and requirement.marker.evaluate({"python_version": "3.15", "python_full_version": "3.15.0"})
+            and not requirement.marker.evaluate({"python_version": "3.14", "python_full_version": "3.14.0"})
+        ):
+            # Python-3.15-only release pin; the stable floor below applies to older Pythons.
+            assert str(requirement.specifier) == "==1.110.4", str(requirement)
+            continue
         assert patched in requirement.specifier, str(requirement)
         if dependency == "litellm":
             assert "1.104.0rc1" not in requirement.specifier
@@ -310,7 +336,7 @@ def test_generator_preserves_published_provider_security_requirements(provider: 
 
 
 @pytest.mark.parametrize("manifest", [MANIFESTS[0], "src/bundles/confluent/pyproject.toml"])
-@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14"])
+@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14", "3.15"])
 def test_published_pyarrow_requirements_patch_bundled_brotli_on_supported_python(manifest: str, python: str) -> None:
     """Use the patched Arrow maintenance release without breaking Python 3.10."""
     project = tomllib.loads((ROOT / manifest).read_text())["project"]
@@ -334,7 +360,7 @@ def test_published_pyarrow_requirements_patch_bundled_brotli_on_supported_python
         assert "27.0.0" not in requirement.specifier
 
 
-@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14"])
+@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14", "3.15"])
 def test_plain_base_requirements_patch_transitive_pyarrow_without_breaking_python310(python: str) -> None:
     """Protect the mandatory Openlayer path in published base wheels."""
     project = tomllib.loads((ROOT / MANIFESTS[0]).read_text())["project"]
@@ -368,7 +394,7 @@ def test_duckduckgo_bundle_requirement_matches_the_current_release_line() -> Non
     ("dependency", "affected", "patched", "next_major"),
     [("dnspython", "2.9.1", "2.9.2", "3.0.0"), ("joserfc", "1.7.5", "1.7.6", "2.0.0")],
 )
-@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14"])
+@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14", "3.15"])
 @pytest.mark.parametrize("manifest", ["pyproject.toml", MANIFESTS[0]])
 def test_base_and_workspace_requirements_protect_dns_and_jose_transitive_paths(
     dependency: str, affected: str, patched: str, next_major: str, python: str, manifest: str
@@ -396,7 +422,7 @@ def test_base_and_workspace_requirements_protect_dns_and_jose_transitive_paths(
             assert next_major not in requirements[0].specifier
 
 
-@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14"])
+@pytest.mark.parametrize("python", ["3.10", "3.11", "3.14", "3.15"])
 @pytest.mark.parametrize("regression", ["missing", "lowered"])
 def test_pyarrow_extra_rejects_missing_or_lowered_security_floor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, python: str, regression: str

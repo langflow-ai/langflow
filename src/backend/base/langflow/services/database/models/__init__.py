@@ -47,10 +47,12 @@ from .model_provider_policy import ModelProviderPolicy
 from .policy_bundle import PolicyBundleActive, PolicyBundleRevision
 from .project_replacement_operation import ProjectReplacementOperation
 from .secret_rotation import SecretRotation
+from .session_memory import SessionMemoryStateTable
 from .traces.model import SpanTable, TraceTable
 from .transactions import TransactionTable
 from .trigger import (
     Trigger,
+    TriggerCapture,
     TriggerCleanup,
     TriggerEvent,
     TriggerLease,
@@ -128,11 +130,13 @@ __all__ = [
     "SSOSettings",
     "SSOUserProfile",
     "SecretRotation",
+    "SessionMemoryStateTable",
     "SignalType",
     "SpanTable",
     "TraceTable",
     "TransactionTable",
     "Trigger",
+    "TriggerCapture",
     "TriggerCleanup",
     "TriggerEvent",
     "TriggerLease",

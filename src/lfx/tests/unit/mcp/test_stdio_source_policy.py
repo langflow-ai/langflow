@@ -79,6 +79,9 @@ def test_source_redirects_and_docker_host_access_are_rejected(command, args):
     [
         ("uvx", ["--from", "lfx", "lfx-mcp"]),
         ("uvx", ["--from=lfx==1.10.3", "lfx-mcp"]),
+        ("uvx", ["--from", "mcp_proxy", "mcp-proxy"]),
+        ("uvx", ["--from=mcp.proxy==1.2.3", "mcp-proxy"]),
+        ("uvx", ["--from", "MCP._-PROXY", "mcp-proxy"]),
         ("uvx", ["-wlfx", "mcp-server"]),
         ("uvx", ["mcp-proxy", "--transport", "streamablehttp", "https://mcp.example.com"]),
         ("npx", ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]),
@@ -95,6 +98,23 @@ def test_source_redirects_and_docker_host_access_are_rejected(command, args):
 )
 def test_trusted_registry_packages_and_isolated_docker_args_are_allowed(command, args):
     _validate_policy(command, args)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--from", "lfx", "other-tool"],
+        ["--from=lfx==1.10.3", "other-tool"],
+        ["--from", "lfx"],
+        ["--from", "lfx", "--from", "mcp-proxy", "lfx-mcp"],
+        ["--from", "unknown-tool", "unknown-tool"],
+        ["--from", "mcp_proxy", "mcp_proxy"],
+    ],
+)
+def test_explicit_uvx_commands_require_verified_entrypoints_without_an_allowlist(monkeypatch, args):
+    monkeypatch.setattr("lfx.base.mcp.source_policy._configured_allowed_packages", lambda: None)
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_mcp_stdio_source_policy("uvx", args)
 
 
 @pytest.mark.parametrize(

@@ -141,11 +141,19 @@ def application_spans(spans: list[dict]) -> list[dict]:
     return [s for s in spans if s["scope"] == "langflow.observability"]
 
 
-def test_a_successful_run_is_one_flow_span_and_no_component_spans():
-    """The unit of work is the run. A per-component span would also carry component payloads."""
+def test_a_successful_run_is_one_flow_span_and_one_identifier_only_span_per_component():
+    """The unit of work is the run; each component adds one span that names it and nothing else.
+
+    Component spans were left out at first because they could carry component payloads. These
+    carry the component's type and id only, and the prompt and exception sweeps below cover them.
+    """
     spans = application_spans(run_probe("success"))
 
-    assert [s["name"] for s in spans] == ["flow.execute"], [s["name"] for s in spans]
+    names = sorted(s["name"] for s in spans)
+    assert names == ["component.execute"] * 3 + ["flow.execute"], names
+    for span in spans:
+        if span["name"] == "component.execute":
+            assert set(span["attributes"]) == {"component.type", "component.id", "status"}, span
 
 
 def test_the_prompt_reaches_neither_an_attribute_nor_an_event():

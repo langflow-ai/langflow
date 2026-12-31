@@ -33,9 +33,6 @@
     "accessibility-checker": {
       "js-yaml": "^4.3.1"
     },
-    "speech-rule-engine": {
-      "@xmldom/xmldom": "^0.9.12"
-    },
     "postcss": {
       "nanoid": "^3.3.18"
     },
@@ -48,7 +45,7 @@
     "minimatch": "^11.0.10",
     "serialize-javascript": "^7.0.5",
     "undici": "^8.12.2",
-    "postcss-selector-parser": "^7.1.6",
+    "postcss-selector-parser": "^7.1.8",
     "form-data": "^4.0.6",
     "fast-uri": "^4.2.3",
     "proxy-addr": "^2.0.8",
@@ -111,16 +108,17 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^4.4.0",
-    "dompurify": "^3.4.18",
+    "dompurify": "^3.5.1",
     "dotenv": "^16.4.5",
     "elkjs": "^0.9.3",
     "emoji-regex": "^10.3.0",
-    "esbuild": "^0.25.0",
+    "esbuild": "^0.28.1",
     "fetch-intercept": "^2.4.0",
     "file-saver": "^2.0.5",
     "framer-motion": "^11.2.10",
     "fuse.js": "^7.0.0",
     "i18next": "^26.7.1",
+    "katex": "0.18.2",
     "lodash": "^4.17.21",
     "lucide-react": "^0.575.0",
     "moment": "^2.31.0",
@@ -147,7 +145,7 @@
     "react-sortablejs": "^6.1.4",
     "react-syntax-highlighter": "^16.1.0",
     "reactflow": "^11.11.3",
-    "rehype-mathjax": "^7.1.0",
+    "rehype-katex": "^7.0.1",
     "rehype-raw": "^7.0.0",
     "rehype-sanitize": "^6.0.0",
     "remark-gfm": "^4.0.1",

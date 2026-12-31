@@ -584,6 +584,80 @@ describe("runFlowAGUI end-to-end", () => {
     }
   });
 
+  describe("logs of a node that stops with an error", () => {
+    // The backend attaches logs to an output only after that output finishes,
+    // so a failed node's final output has none. The streamed log events are
+    // the only copy the canvas gets.
+    const logEvent = (message: string) => ({
+      type: "CUSTOM",
+      name: "langflow.log",
+      value: {
+        component_id: "node-a",
+        output: "pass_result",
+        name: "Evidence",
+        message,
+        type: "object",
+      },
+    });
+    const nodeDelta = (status: "success" | "error", logs = {}) => ({
+      type: "STATE_DELTA",
+      delta: [
+        {
+          op: "add",
+          path: "/nodes/node-a",
+          value: { status, output: { results: {}, outputs: {}, logs } },
+        },
+      ],
+    });
+    const runWith = async (events: object[]) => {
+      const fetchSpy = jest
+        .spyOn(global as { fetch: typeof fetch }, "fetch")
+        .mockImplementation((async () =>
+          sseResponse([
+            { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+            { type: "STATE_SNAPSHOT", snapshot: { nodes: {} } },
+            ...events,
+            { type: "RUN_ERROR", message: "boom" },
+          ])) as unknown as typeof fetch);
+      try {
+        await runFlowAGUI({ flowId: "flow-1", message: "hi" });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    };
+    const latestLogs = () =>
+      useFlowStore.getState().flowPool["node-a"].at(-1)?.data.logs;
+
+    it("keeps the logs streamed before the error", async () => {
+      await runWith([logEvent("asked"), nodeDelta("error")]);
+
+      expect(latestLogs()).toEqual({
+        pass_result: [{ name: "Evidence", message: "asked", type: "object" }],
+      });
+    });
+
+    it("does not show logs from an earlier run", async () => {
+      await runWith([logEvent("first run"), nodeDelta("error")]);
+      await runWith([nodeDelta("error")]);
+
+      expect(latestLogs()).toEqual({});
+    });
+
+    it("does not show logs from an earlier pass of a loop", async () => {
+      await runWith([
+        logEvent("first pass"),
+        nodeDelta("success", {
+          pass_result: [
+            { name: "Evidence", message: "first pass", type: "object" },
+          ],
+        }),
+        nodeDelta("error"),
+      ]);
+
+      expect(latestLogs()).toEqual({});
+    });
+  });
+
   it("records a failure when the stream closes without RUN_FINISHED or RUN_ERROR", async () => {
     /**
      * Server-side crash, truncated proxy response, or a buggy stream can

@@ -1,8 +1,6 @@
 import { ChevronDown } from "lucide-react";
 import { Fragment, type ReactNode, useState } from "react";
 import Markdown from "react-markdown";
-import rehypeMathjax from "rehype-mathjax/browser";
-import remarkGfm from "remark-gfm";
 import { formatSeconds } from "@/components/core/playgroundComponent/chat-view/chat-messages/utils/format";
 import type {
   ContentBlockItem,
@@ -10,6 +8,10 @@ import type {
   JSONValue,
 } from "@/types/chat";
 import { extractLanguage, isCodeBlock } from "@/utils/codeBlockUtils";
+import {
+  rehypeKatexPlugin,
+  useChatRemarkPlugins,
+} from "@/utils/markdownMathPlugins";
 import ForwardedIconComponent from "../../common/genericIconComponent";
 import SimplifiedCodeTabComponent from "../codeTabsComponent";
 import DurationDisplay from "./DurationDisplay";
@@ -25,6 +27,11 @@ import { ToolOutputDisplay } from "./ToolOutputDisplay";
 import { ToolSection } from "./ToolSection";
 import { safeUrl } from "./url";
 
+/**
+ * Render a chat content block according to its type, including text, media,
+ * tool results, and human input requests. Text renders `$$`, `\(\)` and
+ * `\[\]` math; single `$` (currency) and code stay literal.
+ */
 export default function ContentDisplay({
   content,
   chatId,
@@ -43,6 +50,7 @@ export default function ContentDisplay({
     decision: HumanInputDecision,
   ) => void;
 }) {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   // Reasoning blocks surface their own duration inline via ReasoningDisplay's
   // "Thought for Xs" label, so skip the absolute top-right DurationDisplay
   // there to avoid rendering the same duration twice.
@@ -61,8 +69,8 @@ export default function ContentDisplay({
       contentData = (
         <div className="ml-1 pr-20">
           <Markdown
-            remarkPlugins={[remarkGfm]}
-            rehypePlugins={[rehypeMathjax]}
+            remarkPlugins={chatRemarkPlugins}
+            rehypePlugins={[rehypeKatexPlugin]}
             className="markdown prose max-w-full text-sm font-normal dark:prose-invert"
             components={{
               a: ({ node, ...props }) => (

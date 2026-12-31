@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from lfx.base.models.decision_constants import LIVE_DECISION_PROVIDERS, is_decision_row
 from lfx.base.models.model_metadata import EXPLICIT_ENABLE_ONLY_PROVIDERS, get_provider_param_mapping
 from lfx.base.models.model_utils import apply_metadata_filters, inject_custom_enabled_models, replace_with_live_models
+from lfx.base.models.voice_constants import VOICE_MODEL_TYPE, is_voice_row, voice_assistant_enabled
 from lfx.utils.async_helpers import run_until_complete
 
 from .class_registry import EMBEDDING_PARAM_MAPPINGS, EMBEDDING_PROVIDER_CLASS_MAPPING
@@ -58,8 +59,8 @@ def get_unified_models_detailed(
         are filtered out.
     only_defaults : bool
         When True, only models marked as default are returned.
-        The first 5 non-decision models from each provider (in list order) are
-        automatically marked as default. Decision models require explicit selection.
+        The first 5 language and embedding models from each provider (in list order) are
+        automatically marked as default. Decision and voice models require explicit selection.
         Defaults to False to maintain backward compatibility.
     **metadata_filters
         Arbitrary key/value pairs to match against the model's metadata.
@@ -78,7 +79,11 @@ def get_unified_models_detailed(
 
     # Apply filters
     filtered_models: list[dict] = []
+    offers_voice_models = voice_assistant_enabled()
     for md in all_models:
+        if md.get("model_type") == VOICE_MODEL_TYPE and not offers_voice_models:
+            continue
+
         # Skip models flagged as not_supported unless explicitly included
         if (not include_unsupported) and md.get("not_supported", False):
             continue
@@ -133,10 +138,10 @@ def get_unified_models_detailed(
 
     for prov, models in provider_map.items():
         models.sort(key=_sort_key)
-        # Decision models require explicit selection and never displace a provider's chat defaults.
+        # Decision and voice models require explicit selection and never displace a provider's chat defaults.
         seen = 0
         for model in models:
-            if is_decision_row(model):
+            if is_decision_row(model) or is_voice_row(model):
                 model["metadata"]["default"] = False
                 continue
             model["metadata"]["default"] = seen < default_model_count

@@ -485,30 +485,29 @@ class S3StorageService(StorageService):
         Raises:
             Exception: If there's an error listing files from S3
         """
-        self._validate_identifiers(flow_id)
+        return [name async for name in self._iter_file_names(flow_id)]
 
+    async def namespace_in_use(self, namespace: str) -> bool:
+        """Stop as soon as S3 returns a file under the namespace."""
+        # Request room for the directory marker and one file in the same response.
+        async with contextlib.aclosing(self._iter_file_names(validate_namespace(namespace), page_size=2)) as files:
+            return await anext(files, None) is not None
+
+    async def _iter_file_names(self, flow_id: str, *, page_size: int | None = None) -> AsyncGenerator[str, None]:
         prefix = self.build_full_path(flow_id, "")
+        config = {"PageSize": page_size} if page_size is not None else {}
 
         try:
             async with self._get_client() as s3_client:
                 paginator = s3_client.get_paginator("list_objects_v2")
-                files = []
-
-                async for page in paginator.paginate(Bucket=self.bucket_name, Prefix=prefix):
-                    if "Contents" in page:
-                        for obj in page["Contents"]:
-                            # Extract just the filename (remove the prefix)
-                            full_key = obj["Key"]
-                            # Remove the flow_id prefix to get just the filename
-                            file_name = full_key[len(prefix) :]
-                            if file_name:  # Skip the directory marker if it exists
-                                files.append(file_name)
-
+                async for page in paginator.paginate(Bucket=self.bucket_name, Prefix=prefix, PaginationConfig=config):
+                    for obj in page.get("Contents", []):
+                        file_name = obj["Key"][len(prefix) :]
+                        if file_name:  # Skip the namespace's directory marker.
+                            yield file_name
         except Exception:
             logger.exception(f"Error listing files in S3 flow {flow_id}")
             raise
-        else:
-            return files
 
     async def delete_namespace(self, namespace: str) -> int:
         """Delete every key under ``<prefix><namespace>/``, nested keys included."""

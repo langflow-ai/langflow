@@ -1562,6 +1562,27 @@ async def test_metrics_snapshot_for_in_memory_queue():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("backend", ["memory", "redis"])
+async def test_stop_returns_after_cancelling_every_running_job(backend):
+    """A job's CancelledError must not leave stop(), or the shutdown skips every service after this one."""
+    if backend == "redis":
+        svc, _ = await _make_service()
+    else:
+        svc = JobQueueService()
+        svc.start()
+    for job_id in ("first", "second"):
+        svc.create_queue(job_id)
+        svc.start_job(job_id, asyncio.sleep(60))
+    tasks = [task for _, _, task, _ in svc._queues.values()]
+    await asyncio.sleep(0)
+
+    await svc.stop()
+
+    assert [task.cancelled() for task in tasks] == [True, True]
+    assert svc.metrics_snapshot()["active_jobs"] == 0
+
+
+@pytest.mark.asyncio
 async def test_post_cancel_cleanup_bounded_by_outer_timeout():
     """A hung cleanup_job must not pin a background task indefinitely.
 
