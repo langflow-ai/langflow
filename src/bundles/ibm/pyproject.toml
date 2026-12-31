@@ -1,6 +1,6 @@
 [project]
 name = "lfx-ibm"
-version = "0.6.0"
+version = "0.6.1"
 description = "IBM Bob inference, Db2 Vector Store, watsonx.ai models and embeddings, and watsonx.data components for Langflow."
 readme = "README.md"
 requires-python = ">=3.10,<3.16"

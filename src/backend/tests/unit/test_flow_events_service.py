@@ -1,5 +1,6 @@
 import multiprocessing
 import sqlite3
+import threading
 import time
 
 import pytest
@@ -439,3 +440,26 @@ def test_the_poll_memory_forgets_old_tabs(tmp_path, clock):
     svc.mark_viewed("user-1", "new", on_screen=True)
 
     assert list(svc._last_view_writes) == [("user-1", "new")]
+
+
+def test_the_poll_memory_survives_polls_from_many_threads(tmp_path):
+    # The routes run the service in worker threads, so one thread can prune while others record.
+    svc = FlowEventsService(cache_dir=tmp_path / "cache")
+    svc._VIEW_CACHE_LIMIT = 2
+    svc.TTL_SECONDS = 1e9
+    errors: list[BaseException] = []
+
+    def poll(worker: int) -> None:
+        try:
+            for i in range(3000):
+                svc._remember_view((f"user-{worker}", f"flow-{i}"), float(i), on_screen=True)
+        except RuntimeError as exc:
+            errors.append(exc)
+
+    threads = [threading.Thread(target=poll, args=(n,)) for n in range(8)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    assert errors == []

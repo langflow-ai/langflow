@@ -18,9 +18,9 @@
       "providers": [
         "lfx-amazon"
       ],
-      "requested": ">=0.3.1,<1.0.0",
-      "requirement": "lfx-amazon==0.3.1",
-      "resolved_version": "0.3.1"
+      "requested": ">=0.4.0,<1.0.0",
+      "requirement": "lfx-amazon==0.4.0",
+      "resolved_version": "0.4.0"
     },
     {
       "distribution": "lfx-anthropic",
@@ -68,9 +68,9 @@
       "providers": [
         "lfx-datastax"
       ],
-      "requested": ">=0.3.3,<1.0.0",
-      "requirement": "lfx-datastax==0.3.3",
-      "resolved_version": "0.3.3"
+      "requested": ">=0.4.0,<1.0.0",
+      "requirement": "lfx-datastax==0.4.0",
+      "resolved_version": "0.4.0"
     },
     {
       "distribution": "lfx-discord",
@@ -128,9 +128,9 @@
       "providers": [
         "lfx-ibm"
       ],
-      "requested": ">=0.6.0,<1.0.0",
-      "requirement": "lfx-ibm==0.6.0",
-      "resolved_version": "0.6.0"
+      "requested": ">=0.6.1,<1.0.0",
+      "requirement": "lfx-ibm==0.6.1",
+      "resolved_version": "0.6.1"
     },
     {
       "distribution": "lfx-jira",
@@ -158,9 +158,9 @@
       "providers": [
         "lfx-ollama"
       ],
-      "requested": ">=0.2.1,<1.0.0",
-      "requirement": "lfx-ollama==0.2.1",
-      "resolved_version": "0.2.1"
+      "requested": ">=0.4.0,<1.0.0",
+      "requirement": "lfx-ollama==0.4.0",
+      "resolved_version": "0.4.0"
     },
     {
       "distribution": "lfx-openai",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:70733f5f6a4fb9e8",
+  "profile_digest": "sha256:930d3f0a6cc77464",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

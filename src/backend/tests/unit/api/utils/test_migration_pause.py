@@ -288,6 +288,8 @@ READS = frozenset(
         "/api/v1/users/{user_id}",
         "/api/v1/variables/",
         "/api/v1/version",
+        "/api/v1/voice-control/models",
+        "/api/v1/voice-control/status",
         "/api/v1/voice/elevenlabs/voice_ids",
         "/api/v1/webhook-events/{flow_id_or_name}",
         "/api/v2/files",
@@ -447,6 +449,11 @@ async def test_a_change_is_refused_while_paused_and_passes_once_the_pause_ends(c
     _write_record(config_dir, PAUSED)
 
     browser = {**logged_in_headers, "Origin": "http://another.origin"}
+    # Login also set session cookies. The origin check runs before the migration guard.
+    assert (await client.post("api/v1/flows/", json=NEW_FLOW, headers=browser)).status_code == 403
+
+    # A cross-origin client using only its bearer token should see the pause.
+    client.cookies.clear()
     refused = await client.post("api/v1/flows/", json=NEW_FLOW, headers=browser)
 
     assert refused.status_code == 503
@@ -456,7 +463,7 @@ async def test_a_change_is_refused_while_paused_and_passes_once_the_pause_ends(c
 
     _write_record(config_dir, RECORD)
 
-    assert (await client.post("api/v1/flows/", json=NEW_FLOW, headers=logged_in_headers)).status_code == 201
+    assert (await client.post("api/v1/flows/", json=NEW_FLOW, headers=browser)).status_code == 201
 
 
 async def test_a_read_passes_while_paused(client, logged_in_headers, config_dir):

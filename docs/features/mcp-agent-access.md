@@ -112,7 +112,8 @@ Feature: Workspace access for agents
     Then create_dataset, run_evaluation and get_evaluation_results are not listed
 
   Scenario: Toolsets keep the default load small
-    Given LANGFLOW_MCP_TOOLSETS is unset
+    Given LANGFLOW_API_KEY is unset
+    And LANGFLOW_MCP_TOOLSETS is unset
     Then the local server lists 45 tools
     Given LANGFLOW_MCP_TOOLSETS=all
     Then the local server lists 57 tools
@@ -120,6 +121,28 @@ Feature: Workspace access for agents
     Then the local server lists the 23 tools that change nothing, and login
     Given LANGFLOW_MCP_TOOLSETS=evalz
     Then the local server stops with the valid toolset names
+
+  Scenario: An API key hides login
+    Given LANGFLOW_API_KEY is set
+    Then the local server does not list login with any toolsets
+    And a call to login fails as an unknown tool
+    Given LANGFLOW_API_KEY is unset or blank
+    Then login is listed with any toolsets
+
+  Scenario: The agent asks before it removes or overwrites work
+    Given the user asks the agent to delete a flow, without confirming the deletion
+    Then the agent asks the user to confirm before it calls delete_flow
+    And the flow is unchanged until the user answers yes
+    And the same holds for remove_component, disconnect_components, update_flow_from_spec, restore_flow_version, and those actions inside batch
+    Given the user's message confirms that exact change, such as "I confirm deleting flow X"
+    Then the agent calls the tool without asking again
+
+  Scenario: Replicas with a Redis cache share the browser state
+    Given two Langflow replicas with LANGFLOW_CACHE_TYPE=redis and the same Redis
+    When the flow page polls one replica and the agent calls get_open_flows on the other
+    Then the agent sees the open flow
+    And a page request made on one replica is taken by a tab polling the other
+    And only the first tab takes it
 
   Scenario: Create an API key from an agent
     When the agent calls create_api_key with expires_in_days 7
@@ -152,7 +175,7 @@ Context: `lfx` must not import `langflow`, and authorization must stay in one pl
 Context: hiding a tool from `tools/list` does not stop a call in SDK 1.30, and the spec forbids a list that changes as a side effect of other calls; GitHub removed its dynamic toolsets. Decision: `LANGFLOW_MCP_TOOLSETS` (`default`, `all`, or names) removes tools before the stdio server starts; an unknown name stops startup; the HTTP mount filters per request and falls back to the default groups on a bad value. Default: `builder` and `core`. Consequences: 45 tools by default, 57 with everything on.
 
 **ADR-004: No confirmation-token parameter** — Accepted.
-Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent.
+Context: a confirmation parameter does not protect, because the model sets it. Decision: honest behavior hints on every tool, `If-Match` on restore, and no delete tool. Consequences: clients that honor `destructiveHint` ask the person; Claude Code retries read-only and idempotent tools after a dropped connection, so creation tools are never marked idempotent. Hints alone did not stop an agent whose client runs the tools without asking, and a short request such as "delete flow X" never loads a skill, so the descriptions of the five tools that remove or overwrite work, and of `batch`, tell the model to ask the person first, even when the person asked for the change.
 
 **ADR-005: `create_api_key` is constrained** — Accepted.
 Decision: every key expires (1–365 days, default 30), gets a server-set name prefix, is returned once, carries `_meta["anthropic/requiresUserInteraction"]` (Claude Code asks on every call), and is not offered over the HTTP mount until that mount validates `Origin`. A restricted key still cannot mint keys (existing 403).
@@ -250,7 +273,7 @@ Context: SDK 1.30 parses JSON-looking strings for `str | None` parameters (`{"a"
 - **Migrations:** none.
 - **Rollback:** revert the feature commits; no data migration to undo. API keys created through the feature stay until they expire or are deleted in Settings > API Keys.
 - **Smoke tests:**
-  - [ ] `lfx-mcp` lists 45 tools by default and 57 with `LANGFLOW_MCP_TOOLSETS=all`
+  - [ ] Without an API key, `lfx-mcp` lists 45 tools by default and 57 with `LANGFLOW_MCP_TOOLSETS=all`; with `LANGFLOW_API_KEY` set, it lists one fewer, without `login`
   - [ ] Save, edit, restore a flow version; a UI save in between returns a conflict
   - [ ] Upload a file with `attach_to_*` and build the flow
   - [ ] `schedule_flow` with an interval runs the flow; `pause_trigger` stops it
@@ -299,7 +322,7 @@ C4Container
 | macOS, Linux | Supported; validated live on macOS against SQLite and PostgreSQL 17 |
 | Windows | Validated live on Windows 11 against SQLite: paths with spaces, accents, 8.3 short names, junctions, `::$DATA` and trailing dots resolve before the checks; UNC and device paths are refused; CRLF text reads back as stored. Files and folders with the hidden attribute are refused like dot-folders. The home's `AppData\Local\Temp` is accepted, as `/tmp` is on Linux |
 | Docker, Desktop | The tools only call the REST API by URL, so they behave the same; validated live against the `full` image with PostgreSQL |
-| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas |
+| Kubernetes | Validated live on kind with two replicas behind a Service: the HTTP endpoint is stateless, so calls can land on any pod. Files (under `LANGFLOW_CONFIG_DIR`) and knowledge bases (under `LANGFLOW_KNOWLEDGE_BASES_DIR`, default `~/.langflow/knowledge_bases`) live on a pod's disk, so with more than one replica both folders need shared storage (S3 storage for files, or a shared volume), as uploads in the UI do. With both folders on one shared volume, every scenario passed on two replicas. Langflow keeps the flows open in the browser, the page requests, and the agent events in an event store. Without Redis it is a SQLite file under each pod's `LANGFLOW_CACHE_DIR`, so with two replicas `get_open_flows` found the open flow 4 times out of 6 and `open_page` reached the tab 5 times out of 6. With `LANGFLOW_CACHE_TYPE=redis`, which the production profile already expects for several replicas, the store lives in that Redis and every replica sees it: validated with two Langflow processes on one database and a real Redis; the retest on Kubernetes waits for an image with the change. Without Redis, a `LANGFLOW_CACHE_DIR` on one shared `hostPath` volume also works (12 of 12), on one node only: SQLite's write-ahead log does not work over a network file system |
 | `lfx serve` | Not applicable: it has no projects, versions, files, knowledge, triggers or evals API |
 
 CI covers the new code with the `lfx` MCP unit suite, the HTTP mount tests, the Assistant suite, Jest (action card and hook) and a Playwright spec (`assistant-action-cards.spec.ts`).

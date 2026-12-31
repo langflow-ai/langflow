@@ -359,6 +359,13 @@ def _redact_url(match: re.Match[str]) -> str:
     return f"{head}?{_hide_query(query)}{hash_mark}{fragment}"
 
 
+def hide_known_keys(text: str, shown: str = "[hidden]") -> str:
+    """Replace every key of a known format in ``text``, and nothing else."""
+    for _, pattern in _SECRET_PATTERNS:
+        text = pattern.sub(shown, text)
+    return text
+
+
 def redact_sensitive_text(text: str) -> str:
     """Replace every secret and every copy of personal data in ``text`` with its masked form."""
     for _, pattern in _SECRET_PATTERNS:
