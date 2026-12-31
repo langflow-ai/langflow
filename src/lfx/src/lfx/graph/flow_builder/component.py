@@ -19,6 +19,7 @@ from typing import Any
 
 import yaml
 
+from lfx.base.prompts.api_utils import process_prompt_template, validate_prompt
 from lfx.field_typing.conditional_options import resolve_conditional_options
 from lfx.graph.edge.base import TYPE_MIGRATIONS
 from lfx.graph.flow_builder._utils import node_id as _node_id
@@ -31,6 +32,18 @@ from lfx.graph.flow_builder._utils import node_id as _node_id
 CUSTOM_COMPONENT_CANVAS_TYPE = "CustomComponent"
 FLOW_BUILDER_REGISTRY_TYPE_KEY = "_flow_builder_registry_type"
 FLOW_BUILDER_UNTRUSTED_CUSTOM_KEY = "_flow_builder_untrusted_custom"
+_PROMPT_FIELD_TYPES = {"prompt", "mustache"}
+
+
+def prompt_fields_to_sync(template: dict, params: dict) -> list[str]:
+    """Prompt fields whose {variables} need inputs after ``params`` are set, as the editor creates them."""
+    return [
+        key
+        for key, field in template.items()
+        if isinstance(field, dict)
+        and field.get("type") in _PROMPT_FIELD_TYPES
+        and (key in params or "use_double_brackets" in params)
+    ]
 
 
 def _generate_id(component_type: str) -> str:
@@ -488,6 +501,11 @@ def configure_component(
             allow_zero=key == "max_tokens" and node["data"].get("type") in {"Agent", "LanguageModelComponent"},
         )
 
+    prompt_fields = prompt_fields_to_sync(template, normalized_params)
+    is_mustache = candidate_values.get("use_double_brackets") is True
+    for key in prompt_fields:
+        validate_prompt(candidate_values[key] or "", is_mustache=is_mustache)
+
     router_outputs = None
     if node["data"].get("type") == "SmartRouter":
         validate_router_mode_update(template, normalized_params)
@@ -534,6 +552,17 @@ def configure_component(
             template[key]["load_from_db"] = False
     if router_outputs is not None:
         node["data"]["node"]["outputs"] = router_outputs
+    if prompt_fields:
+        if not isinstance(node["data"]["node"].get("custom_fields"), dict):
+            node["data"]["node"]["custom_fields"] = {}
+        for key in prompt_fields:
+            process_prompt_template(
+                template=template[key].get("value") or "",
+                name=key,
+                custom_fields=node["data"]["node"]["custom_fields"],
+                frontend_node_template=template,
+                is_mustache=is_mustache,
+            )
 
 
 def get_component(flow: dict, component_id: str) -> dict:
