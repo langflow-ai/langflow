@@ -156,3 +156,35 @@ class TestRunFlowIntentDeclared:
         run_phrase = re.compile(r"\b(rode o flow|run the flow|execute o flow|execute the flow)\b", re.IGNORECASE)
         offenders = [(i, intent) for i, intent in blocks if intent == "build_flow" and run_phrase.search(i)]
         assert not offenders, f"run-the-flow phrasings must be run_flow, not build_flow: {offenders}"
+
+
+class TestInspectFlowIntentDeclared:
+    """Bugfix LE-3790 — a question about the current flow is inspect_flow, not build_flow.
+
+    build_flow turns that change nothing trip the no-action guard, so a question
+    classified as build_flow ended in "I couldn't apply that change to the canvas".
+    """
+
+    def test_prompt_declares_inspect_flow_intent(self):
+        prompt = TRANSLATION_PROMPT
+        assert '"inspect_flow"' in prompt, "TRANSLATION_PROMPT must declare the inspect_flow intent"
+        m = re.search(r'"intent":\s*"<([^"]+)>"', prompt)
+        assert m is not None
+        assert "inspect_flow" in m.group(1).split("|"), f"inspect_flow must be in the output union, got: {m.group(1)}"
+
+    def test_current_flow_question_examples_are_inspect_flow(self):
+        blocks = dict(
+            re.findall(
+                r'Input:\s*"([^"]+)"\s*\nOutput:\s*\{\{"translation":\s*"[^"]+",\s*"intent":\s*"([^"]+)"\}\}',
+                TRANSLATION_PROMPT,
+            )
+        )
+        assert blocks.get("what does this flow do?") == "inspect_flow"
+        assert blocks.get("which model does the Language Model on my canvas use?") == "inspect_flow"
+        assert blocks.get("what does the Chat Input component do?") == "question"
+
+    def test_no_current_flow_question_is_taught_as_build_flow(self):
+        prompt = TRANSLATION_PROMPT
+        assert '"what does this flow do" = build_flow' not in prompt
+        build_line = next(line for line in prompt.splitlines() if line.startswith('- "build_flow"'))
+        assert "QUESTIONS ABOUT THEIR CURRENT FLOW" not in build_line.upper()
