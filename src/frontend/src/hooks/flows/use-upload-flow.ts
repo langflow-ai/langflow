@@ -12,6 +12,22 @@ import {
 } from "@/utils/reactflowUtils";
 import usePrepareFlows from "./use-prepare-flows";
 
+// Server exports store code fields as line arrays for git diffs. The backend
+// joins them on upload; a canvas drop skips the backend, so join them here.
+export const joinExportedCodeLines = (flow: FlowType): void => {
+  for (const node of flow.data?.nodes ?? []) {
+    const template = (node.data as { node?: { template?: unknown } })?.node
+      ?.template;
+    if (!template || typeof template !== "object") continue;
+    for (const field of Object.values(template as Record<string, unknown>)) {
+      const f = field as { type?: unknown; value?: unknown } | null;
+      if (f?.type === "code" && Array.isArray(f.value)) {
+        f.value = f.value.join("\n");
+      }
+    }
+  }
+};
+
 const useUploadFlow = () => {
   const prepareFlows = usePrepareFlows();
   const { mutateAsync: postUploadFlows } = usePostUploadFlows();
@@ -78,6 +94,7 @@ const useUploadFlow = () => {
 
     if (position) {
       for (const flow of flows) {
+        joinExportedCodeLines(flow);
         await processDataFromFlow(flow);
       }
       let currentPosition = position;

@@ -20,7 +20,7 @@ import ExportModal from "@/modals/exportModal";
 import FlowSettingsModal from "@/modals/flowSettingsModal";
 import useAlertStore from "@/stores/alertStore";
 import type { FlowType } from "@/types/flow";
-import { downloadFlow } from "@/utils/reactflowUtils";
+import { downloadFlow, removeApiKeys } from "@/utils/reactflowUtils";
 import { swatchColors } from "@/utils/styleUtils";
 import { cn, getNumberFromString } from "@/utils/utils";
 import useDescriptionModal from "../../hooks/use-description-modal";
@@ -105,7 +105,11 @@ const ListComponent = ({
 
   const handleExport = () => {
     if (flowData.is_component) {
-      downloadFlow(flowData, flowData.name, flowData.description);
+      downloadFlow(
+        removeApiKeys(flowData),
+        flowData.name,
+        flowData.description,
+      );
       setSuccessData({
         title: t("success.flowExported", { name: flowData.name }),
       });

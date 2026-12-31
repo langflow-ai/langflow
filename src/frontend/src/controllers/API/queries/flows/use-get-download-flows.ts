@@ -1,7 +1,7 @@
-import { getFetchCredentials } from "@/customization/utils/get-fetch-credentials";
+import { customDownloadFlow } from "@/customization/utils/custom-reactFlowUtils";
 import type { FlowType } from "@/types/flow";
 import { parseContentDispositionFilename } from "@/utils/parse-content-disposition-filename";
-import { downloadFlow, processFlows } from "@/utils/reactflowUtils";
+import { removeFileNameFromComponents } from "@/utils/reactflowUtils";
 import type { useMutationFunctionType } from "../../../../types/api";
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
@@ -19,50 +19,52 @@ export const useGetDownloadFlows: useMutationFunctionType<
 
   const getDownloadFlowsFn = async (params) => {
     if (!params) return;
-    // need to use fetch because axios convert blob data to string, and this convertion can corrupt the file
-    let response;
-    if (params.ids.length === 1) {
-      response = await api.get<FlowType>(`${getURL("FLOWS")}/${params.ids[0]}`);
+    // The server strips secrets on this endpoint: one id returns the flow as
+    // JSON, several return a zip. The axios client refreshes an expired
+    // session and replays; responseType blob keeps zip bytes intact.
+    const response = await api.post<Blob>(
+      getURL("FLOWS", { mode: "download/" }),
+      params.ids,
+      {
+        responseType: "blob",
+        headers: { Accept: "application/json, application/x-zip-compressed" },
+      },
+    );
+    const contentType = response.headers?.["content-type"];
+    const blob = response.data;
 
-      const flowsArrayToProcess = [response.data];
-      const { flows } = processFlows(flowsArrayToProcess);
-
-      const flow = flows[0];
-      if (flow) {
-        downloadFlow(flow, flow.name, flow.description);
-      }
-    } else {
-      response = await fetch(`${getURL("FLOWS", { mode: "download/" })}`, {
-        method: "POST",
-        body: JSON.stringify(params.ids),
-        headers: {
-          "Content-Type": "application/json",
-          Accept: "application/x-zip-compressed",
-        },
-        credentials: getFetchCredentials(),
-      });
-      if (!response.ok) {
-        throw new Error(`Failed to download flows: ${response.statusText}`);
-      }
-
-      const blob = await response.blob();
-      const url = URL.createObjectURL(blob);
-
-      const filename = parseContentDispositionFilename(
-        response.headers.get("Content-Disposition"),
-        "flows.zip",
+    if (
+      typeof contentType === "string" &&
+      contentType.includes("application/json")
+    ) {
+      const flow: FlowType = JSON.parse(await blob.text());
+      // Uploaded file paths are server-local; the old client export cleared them too.
+      if (flow.data) removeFileNameFromComponents(flow);
+      customDownloadFlow(
+        flow,
+        JSON.stringify(flow, null, 2),
+        flow.name?.trim() || "flow",
       );
-
-      const link = document.createElement("a");
-      link.href = url;
-      link.setAttribute("download", filename);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-
-      URL.revokeObjectURL(url);
       return {};
     }
+
+    const url = URL.createObjectURL(blob);
+
+    const disposition = response.headers?.["content-disposition"];
+    const filename = parseContentDispositionFilename(
+      typeof disposition === "string" ? disposition : null,
+      "flows.zip",
+    );
+
+    const link = document.createElement("a");
+    link.href = url;
+    link.setAttribute("download", filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+
+    URL.revokeObjectURL(url);
+    return {};
   };
 
   const queryResult = mutate(

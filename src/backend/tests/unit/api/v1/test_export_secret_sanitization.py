@@ -22,6 +22,7 @@ Covered export boundaries:
 import io
 import json
 import zipfile
+from uuid import UUID
 
 import pytest
 from fastapi import status
@@ -312,6 +313,34 @@ async def test_flows_download_zip_keeps_global_variable_bindings(client: AsyncCl
         assert names
         for name in names:
             _assert_bindings_kept(json.loads(zip_file.read(name)))
+
+
+@pytest.mark.usefixtures("active_user")
+async def test_flows_download_zip_strips_literal_secrets_in_every_flow(
+    client: AsyncClient, logged_in_headers, active_user
+):
+    """LE-3734: the multi-flow ZIP scrubs each flow, keeps the stored copy, and survives a null graph."""
+    flow_ids = [await _create_flow(active_user, name=f"le3734-secret-flow-{index}") for index in range(3)]
+    flow_ids.append(await _create_flow(active_user, data={}, name="le3734-empty-flow"))
+    async with session_scope() as session:
+        null_flow = Flow(name="le3734-null-flow", data=None, user_id=active_user.id)
+        session.add(null_flow)
+        await session.commit()
+        flow_ids.append(str(null_flow.id))
+
+    response = await client.post("api/v1/flows/download/", json=flow_ids, headers=logged_in_headers)
+    assert response.status_code == status.HTTP_200_OK
+
+    with zipfile.ZipFile(io.BytesIO(response.content), "r") as zip_file:
+        exported = {flow["name"]: flow for flow in (json.loads(zip_file.read(n)) for n in zip_file.namelist())}
+    assert len(exported) == len(flow_ids)
+    for index in range(3):
+        _assert_scrubbed(exported[f"le3734-secret-flow-{index}"])
+    assert exported["le3734-null-flow"]["data"] is None
+
+    async with session_scope() as session:
+        stored_flow = await session.get(Flow, UUID(flow_ids[0]))
+        assert stored_flow.data["nodes"][0]["data"]["node"]["template"]["api_key"]["value"] == _SECRET_API_KEY
 
 
 @pytest.mark.usefixtures("active_user")
