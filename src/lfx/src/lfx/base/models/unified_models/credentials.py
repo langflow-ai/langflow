@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
 
 MODEL_STATUS_KEY_SEPARATOR = "::"
-MODEL_STATUS_TYPES = ("llm", "embeddings", "decision")
+MODEL_STATUS_TYPES = ("llm", "embeddings", "decision", "voice")
 
 
 def model_status_key(provider: str, model_name: str, model_type: str | None = None) -> str:
@@ -53,7 +53,7 @@ def parse_model_status_key(entry: str) -> tuple[str | None, str, str | None]:
 
     The split is deliberately bounded so deployment names containing ``::``
     survive intact. Legacy provider-qualified entries have no type; only the
-    canonical ``llm``, ``embeddings`` and ``decision`` second segments identify typed keys.
+    canonical ``llm``, ``embeddings``, ``decision`` and ``voice`` second segments identify typed keys.
     """
     parts = entry.split(MODEL_STATUS_KEY_SEPARATOR, 2)
     match parts:
@@ -663,6 +663,11 @@ def validate_model_provider_key(
 
     if model_name:
         policy.require_model(provider, model_name, model_type=model_type)
+    if model_type == "voice":
+        from lfx.base.models.voice_provider import validate_voice_model_key
+
+        validate_voice_model_key(decision_provider, variables, model_name)
+        return
     # The check below is a chat call, so it only runs a chat model. A model named for another kind,
     # such as an embedding model, was authorized for its own kind above; the key is then checked with
     # the first chat model policy allows, never with that name as a chat model.
@@ -757,7 +762,7 @@ def validate_model_provider_key(
             if base_url:
                 from lfx.utils.util import transform_localhost_url
 
-                transformed_base_url = transform_localhost_url(base_url)
+                transformed_base_url = transform_localhost_url(base_url) or base_url
                 ensure_credential_endpoint_allowed(
                     api_key,
                     transformed_base_url,

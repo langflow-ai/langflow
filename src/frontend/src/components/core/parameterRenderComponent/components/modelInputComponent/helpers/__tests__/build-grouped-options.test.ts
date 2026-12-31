@@ -294,4 +294,71 @@ describe("buildGroupedOptions", () => {
     expect(grouped.OpenAI).toHaveLength(1);
     expect(grouped.OpenAI[0].metadata?.not_enabled_locally).toBeUndefined();
   });
+
+  describe("a saved model the catalog flags deprecated", () => {
+    // The catalog passed here has its deprecated rows removed, and the
+    // enabled-models map always reports a deprecated model switched off.
+    const deprecatedCase = {
+      ...base,
+      options: [
+        opt("gpt-4o-mini", "OpenAI", { model_type: "llm" }),
+        opt("gpt-3.5-turbo", "OpenAI", {
+          model_type: "llm",
+          not_enabled_locally: true,
+        }),
+      ],
+      enabledModels: {
+        OpenAI: { "gpt-4o-mini": true, "gpt-3.5-turbo": false },
+      },
+      savedValue: opt("gpt-3.5-turbo", "OpenAI", { model_type: "llm" }),
+      savedModelIsDeprecated: true,
+      providerStatusIsReliable: true,
+    };
+    const openai = (is_configured: boolean): ModelProviderWithStatus[] => [
+      {
+        provider: "OpenAI",
+        is_enabled: true,
+        is_configured,
+        models: [
+          { model_name: "gpt-4o-mini", metadata: { model_type: "llm" } },
+        ],
+      },
+    ];
+
+    it("stays listed and is marked deprecated, not as a model to configure", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        providers: openai(true),
+      });
+
+      expect(grouped.OpenAI.map((o) => o.name)).toEqual([
+        "gpt-4o-mini",
+        "gpt-3.5-turbo",
+      ]);
+      const saved = grouped.OpenAI[1];
+      expect(saved.metadata?.deprecated).toBe(true);
+      expect(saved.metadata?.not_enabled_locally).toBeUndefined();
+    });
+
+    it("is not listed once its provider is disconnected", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        providers: openai(false),
+      });
+
+      expect(grouped).toEqual({});
+    });
+
+    it("is never listed on a decision field", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        modelType: "decision",
+        providers: openai(true),
+      });
+
+      expect(grouped.OpenAI ?? []).not.toContainEqual(
+        expect.objectContaining({ name: "gpt-3.5-turbo" }),
+      );
+    });
+  });
 });

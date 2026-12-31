@@ -8,7 +8,7 @@ import socket
 import struct
 from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, overload
 
 from docstring_parser import parse
 
@@ -114,6 +114,14 @@ def get_container_host() -> str | None:
         pass
 
     return None
+
+
+@overload
+def transform_localhost_url(url: str) -> str: ...
+
+
+@overload
+def transform_localhost_url(url: None) -> None: ...
 
 
 def transform_localhost_url(url: str | None) -> str | None:

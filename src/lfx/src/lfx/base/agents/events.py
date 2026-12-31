@@ -1,17 +1,22 @@
 # Add helper functions for each event type
 from collections.abc import AsyncIterator, Awaitable, Callable
 from time import perf_counter
-from typing import Any, Protocol
+from typing import Any, Protocol, cast
 
 from langchain_core.agents import AgentFinish
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessageChunk, ToolMessage
 
 from lfx.events.event_manager import emit_token
 from lfx.schema.content_types import TextContent, ToolContent
 from lfx.schema.log import OnTokenFunctionType, SendMessageFunctionType
 from lfx.schema.message import Message
+from lfx.schema.properties import ContextEvent
 
 GetPendingInterrupt = Callable[[], Awaitable[dict[str, Any] | None]]
+
+# What a caller without detailed errors sees in place of a tool's own error. The OpenAI
+# Responses API sends the same sentence for a failed tool call.
+SAFE_TOOL_ERROR_MESSAGE = "Tool execution failed."
 
 
 class ExceptionWithMessageError(Exception):
@@ -267,6 +272,8 @@ async def handle_on_tool_start(
     tool_blocks_map: dict[str, ToolContent],
     send_message_callback: SendMessageFunctionType,
     start_time: float,
+    *,
+    expose_error_details: bool | None = None,  # noqa: ARG001 - a starting tool has no error yet
 ) -> tuple[Message, float]:
     """Bind the run_id to the ToolContent the model already emitted.
 
@@ -349,6 +356,8 @@ async def handle_on_tool_end(
     tool_blocks_map: dict[str, ToolContent],
     send_message_callback: SendMessageFunctionType,
     start_time: float,
+    *,
+    expose_error_details: bool | None = None,
 ) -> tuple[Message, float]:
     run_id = event.get("run_id", "")
     tool_name = event.get("name", "")
@@ -366,7 +375,7 @@ async def handle_on_tool_end(
         # parallel calls with the same arguments.
         tool_content.duration = duration
         tool_content.header = {"title": f"Executed **{tool_content.name}**", "icon": "Hammer"}
-        tool_content.output = event["data"].get("output")
+        tool_content.output = _client_tool_output(event["data"].get("output"), expose_details=expose_error_details)
         agent_message = await send_message_callback(message=agent_message, skip_db_update=True)
         return agent_message, perf_counter()
     return agent_message, start_time
@@ -388,12 +397,52 @@ def _coerce_tool_error(error: Any) -> Any:
     return error
 
 
+def _client_tool_error(error: Any, *, expose_details: bool | None) -> Any:
+    """The ``ToolContent.error`` payload this run's caller may see.
+
+    Same policy as ``Component.send_error``. The flow's owner (True) and a runtime that never
+    set a policy (None) see the tool's own message. Any other caller (False) only learns that
+    the tool failed. The redaction is in the block itself, so the stored message, Chat Output's
+    copy and the vertex results carry it too. Tracing still records the tool's own error.
+    """
+    if expose_details is False:
+        return SAFE_TOOL_ERROR_MESSAGE
+    return _coerce_tool_error(error)
+
+
+def hide_tool_errors(value: Any) -> Any:
+    """Return ``value`` with each failed tool's own error replaced by the neutral sentence.
+
+    A tool that handles its own error, as Langflow's component tools do, ends with a
+    ``ToolMessage`` whose status is ``"error"`` and whose content is the error text. The Agent's
+    retry middleware reports a tool that kept raising the same way. Walks dicts, lists and
+    tuples, and returns copies, so the agent's own state, which the model still reads, is
+    untouched. Every other value passes through unchanged.
+    """
+    if isinstance(value, ToolMessage):
+        return value.model_copy(update={"content": SAFE_TOOL_ERROR_MESSAGE}) if value.status == "error" else value
+    if isinstance(value, dict):
+        return {key: hide_tool_errors(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [hide_tool_errors(item) for item in value]
+    if type(value) is tuple:
+        return tuple(hide_tool_errors(item) for item in value)
+    return value
+
+
+def _client_tool_output(output: Any, *, expose_details: bool | None) -> Any:
+    """The ``ToolContent.output`` this run's caller may see, by the same policy as a raised error."""
+    return hide_tool_errors(output) if expose_details is False else output
+
+
 async def handle_on_tool_error(
     event: dict[str, Any],
     agent_message: Message,
     tool_blocks_map: dict[str, ToolContent],
     send_message_callback: SendMessageFunctionType,
     start_time: float,
+    *,
+    expose_error_details: bool | None = None,
 ) -> tuple[Message, float]:
     run_id = event.get("run_id", "")
     tool_name = event.get("name", "")
@@ -401,7 +450,9 @@ async def handle_on_tool_error(
     tool_content = tool_blocks_map.get(tool_key)
 
     if tool_content and isinstance(tool_content, ToolContent):
-        tool_content.error = _coerce_tool_error(event["data"].get("error", "Unknown error"))
+        tool_content.error = _client_tool_error(
+            event["data"].get("error", "Unknown error"), expose_details=expose_error_details
+        )
         tool_content.duration = _calculate_duration(start_time)
         tool_content.header = {"title": f"Error using **{tool_content.name}**", "icon": "Hammer"}
         agent_message = await send_message_callback(message=agent_message, skip_db_update=True)
@@ -464,6 +515,8 @@ class ToolEventHandler(Protocol):
         tool_blocks_map: dict[str, ToolContent],
         send_message_callback: SendMessageFunctionType,
         start_time: float,
+        *,
+        expose_error_details: bool | None = None,
     ) -> tuple[Message, float]: ...
 
 
@@ -484,6 +537,46 @@ class ChainEventHandler(Protocol):
 EventHandler = ToolEventHandler | ChainEventHandler
 
 # Define separate mappings of event types to their respective handler functions
+# Custom event of the Agent's in-run compaction (see InRunCompactionMiddleware).
+COMPACTION_EVENT = "agent_context_compaction"
+
+
+def upsert_context_event(message: Message, event: ContextEvent) -> None:
+    """Add `event` to the message's `properties.context_events`, or replace the one with the same id.
+
+    Context events live in properties, not in content_blocks: properties survive the storage round trip,
+    and the v1 projection of content_blocks drops leaves that are not tool calls.
+    """
+    properties = message.properties
+    current = properties.get("context_events") if isinstance(properties, dict) else properties.context_events
+    events = [e for e in (current or []) if (e["id"] if isinstance(e, dict) else e.id) != event.id]
+    events.append(event)
+    if isinstance(properties, dict):
+        properties["context_events"] = [e if isinstance(e, dict) else e.model_dump() for e in events]
+    else:
+        properties.context_events = [e if isinstance(e, ContextEvent) else ContextEvent(**e) for e in events]
+
+
+async def handle_on_custom_event(
+    event: dict[str, Any],
+    agent_message: Message,
+    send_message_callback: SendMessageFunctionType,
+    send_token_callback: OnTokenFunctionType | None,  # noqa: ARG001
+    start_time: float,
+    *,
+    had_streaming: bool = False,  # noqa: ARG001
+    message_id: str | None = None,  # noqa: ARG001
+) -> tuple[Message, float]:
+    """Show a compaction of the run's context in the chat message while the run streams."""
+    data = event.get("data")
+    if event.get("name") != COMPACTION_EVENT or not isinstance(data, dict) or not data.get("id"):
+        return agent_message, start_time
+    fields = {k: data[k] for k in ("state", "tokens_before", "tokens_after", "duration") if data.get(k) is not None}
+    upsert_context_event(agent_message, ContextEvent(id=data["id"], kind="compaction", **fields))
+    agent_message = await send_message_callback(message=agent_message, skip_db_update=True)
+    return agent_message, start_time
+
+
 CHAIN_EVENT_HANDLERS: dict[str, ChainEventHandler] = {
     "on_chain_start": handle_on_chain_start,
     "on_chain_end": handle_on_chain_end,
@@ -494,6 +587,7 @@ CHAIN_EVENT_HANDLERS: dict[str, ChainEventHandler] = {
     # interleaved text + tool_use the model emitted and appends them
     # to content_blocks in producer order.
     "on_chat_model_end": handle_on_chat_model_end,
+    "on_custom_event": handle_on_custom_event,
 }
 
 TOOL_EVENT_HANDLERS: dict[str, ToolEventHandler] = {
@@ -509,8 +603,15 @@ async def process_agent_events(
     send_message_callback: SendMessageFunctionType,
     send_token_callback: OnTokenFunctionType | None = None,
     get_pending_interrupt: GetPendingInterrupt | None = None,
+    *,
+    expose_error_details: bool | None = None,
 ) -> Message:
-    """Process agent events and return the final output."""
+    """Process agent events and return the final output.
+
+    ``expose_error_details`` is the caller's error policy, ``Graph.expose_error_details``.
+    When it is False, a failed tool step carries a neutral sentence instead of the tool's own
+    error in every publication and in the returned message.
+    """
     tool_blocks_map: dict[str, ToolContent] = {}
 
     async def publish(message: Message, **kwargs: Any) -> Message:
@@ -525,6 +626,9 @@ async def process_agent_events(
             if index < len(blocks) and isinstance(blocks[index], ToolContent):
                 tool_blocks_map[key] = blocks[index]
         return published
+
+    # The handlers pass only ``message`` and ``skip_db_update``, which ``publish`` forwards.
+    publish_message = cast("SendMessageFunctionType", publish)
 
     if isinstance(agent_message.properties, dict):
         agent_message.properties.update({"icon": "Bot", "state": "partial"})
@@ -549,12 +653,17 @@ async def process_agent_events(
                 # Use skip_db_update=True during streaming to avoid DB round-trips
                 if event["event"] == "on_tool_start":
                     agent_message, tool_start_times[tool_key] = await tool_handler(
-                        event, agent_message, tool_blocks_map, publish, start_time
+                        event, agent_message, tool_blocks_map, publish_message, start_time
                     )
                 else:
                     tool_start_time = tool_start_times.pop(tool_key, start_time)
                     agent_message, _ = await tool_handler(
-                        event, agent_message, tool_blocks_map, publish, tool_start_time
+                        event,
+                        agent_message,
+                        tool_blocks_map,
+                        publish_message,
+                        tool_start_time,
+                        expose_error_details=expose_error_details,
                     )
                     # Start timing the next model round after terminal handling and result publication.
                     # A fresh clock also avoids rewinding to tool_start_time when no ToolContent was bound.
@@ -568,7 +677,7 @@ async def process_agent_events(
                     agent_message, start_time = await chain_handler(
                         event,
                         agent_message,
-                        publish,
+                        publish_message,
                         send_token_callback,
                         start_time,
                         had_streaming=had_streaming,
@@ -576,7 +685,7 @@ async def process_agent_events(
                     )
                 else:
                     agent_message, start_time = await chain_handler(
-                        event, agent_message, publish, None, start_time, had_streaming=had_streaming
+                        event, agent_message, publish_message, None, start_time, had_streaming=had_streaming
                     )
 
         # A tool-approval interrupt ends the loop without completing: suspend, don't finalize.

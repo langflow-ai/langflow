@@ -32,6 +32,7 @@ export type SidebarSection =
   | "versions"
   | "traces"
   | "memories"
+  | "events"
   | "agent";
 
 // Helper function to get cookie value

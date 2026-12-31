@@ -1,6 +1,7 @@
 """Schedule configuration is checked at every public write boundary."""
 
 from datetime import datetime, timezone
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -77,13 +78,16 @@ async def test_enable_preserves_active_cursor_and_resets_paused_cursor(client, l
         trigger.state = state
         trigger.next_fire_at = due
         session.add(trigger)
-    response = await client.post(f"api/v1/triggers/{created['id']}/enable", headers=logged_in_headers)
+    with patch("langflow.services.triggers.service.datetime", wraps=datetime) as clock:
+        clock.now.return_value = datetime(2026, 9, 14, 8, tzinfo=timezone.utc)
+        response = await client.post(f"api/v1/triggers/{created['id']}/enable", headers=logged_in_headers)
     assert response.status_code == 200, response.text
     assert response.json()["state"] == "active"
     if state == "active":
         assert datetime.fromisoformat(response.json()["next_fire_at"]).replace(tzinfo=timezone.utc) == due
     else:
-        assert response.json()["next_fire_at"] is None
+        rearmed = datetime.fromisoformat(response.json()["next_fire_at"]).replace(tzinfo=timezone.utc)
+        assert rearmed == datetime(2026, 9, 15, 7, tzinfo=timezone.utc)
 
 
 async def test_api_schedule_fix_rearms_a_trigger_the_system_disabled(client, logged_in_headers, flow):

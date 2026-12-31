@@ -579,6 +579,17 @@ async def create_flow_response(
     )
 
 
+async def _gather_vertex_tasks(tasks: list[asyncio.Task[None]]) -> None:
+    """Propagate a pause only once all branches have stopped using the run slot."""
+    try:
+        await asyncio.gather(*tasks)
+    except GraphPausedException:
+        # gather propagates the first exception while siblings keep running.
+        # Drain them at every fork before the runner can publish SUSPENDED.
+        await asyncio.gather(*tasks, return_exceptions=True)
+        raise
+
+
 async def _generate_flow_events(
     *,
     flow_id: uuid.UUID,
@@ -1081,7 +1092,7 @@ async def _generate_flow_events(
                     )
                 )
                 tasks.append(task)
-            await asyncio.gather(*tasks)
+            await _gather_vertex_tasks(tasks)
 
     try:
         ids, vertices_to_run, graph = await build_graph_and_get_order()
@@ -1117,9 +1128,12 @@ async def _generate_flow_events(
             _build_job_svc = get_job_service()
             # Background path already created the job; re-creating it = UNIQUE violation.
             if await _build_job_svc.get_job_by_job_id(_build_run_id) is None:
+                # Pending Human Input and resume checks use the saved flow and job owner.
+                # Anonymous playground jobs stay under the visitor's virtual ID.
+                job_flow_id = source_flow_id if source_flow_id and execution_principal.kind == "actor" else flow_id
                 await _build_job_svc.create_job(
                     job_id=_build_run_id,
-                    flow_id=flow_id,
+                    flow_id=job_flow_id,
                     user_id=current_user.id,
                     job_type=JobType.WORKFLOW,
                     # Live from insert, then kept alive by execute_with_status, so an orphan
@@ -1153,7 +1167,7 @@ async def _generate_flow_events(
             task = asyncio.create_task(build_vertices(vertex_id, graph, event_manager, vertex_timedeltas))
             tasks.append(task)
         try:
-            await asyncio.gather(*tasks)
+            await _gather_vertex_tasks(tasks)
             if fail_on_component_error and build_error is not None:
                 vertex_id, error = build_error
                 raise error

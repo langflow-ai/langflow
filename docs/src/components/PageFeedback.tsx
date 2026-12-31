@@ -45,11 +45,12 @@ export function PageFeedback(): JSX.Element {
 
   const submitFeedback = (value: Feedback) => {
     setFeedback(value);
-    // Dedicated event (instead of the generic data-attribute "UI Interaction")
-    // so feedback can be queried directly by the `helpful` boolean.
+    // The IBM tracking plan only accepts its own event names, so feedback is a
+    // "UI Interaction" told apart by `name`, with the answer in `label`.
     identifyUser();
-    trackEvent("Docs Feedback", {
-      helpful: value === "good",
+    trackEvent("UI Interaction", {
+      name: "Docs Feedback",
+      label: value,
       action: "clicked",
       channel: "docs",
       elementId: `page-feedback-${value}`,

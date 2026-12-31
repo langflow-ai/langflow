@@ -17,6 +17,9 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 
 pytestmark = pytest.mark.no_blockbuster
 
+# Deadlock guard for real disk-backed SQLite commits under loaded CI runners (not a latency bound).
+_WAIT_TIMEOUT_S = 10
+
 
 class _EventStore:
     def __init__(self, engine):
@@ -108,7 +111,7 @@ async def test_append_waits_for_commit_before_returning(event_store):
     job_id = uuid4()
     tasks = [asyncio.create_task(service.append_event(job_id, "event", {})) for _ in range(2)]
     try:
-        await asyncio.wait_for(event_store.commit_started.wait(), timeout=2)
+        await asyncio.wait_for(event_store.commit_started.wait(), timeout=_WAIT_TIMEOUT_S)
         await asyncio.sleep(0)
         assert all(not task.done() for task in tasks), "append returned before the event was committed"
         assert await event_store.events() == []
@@ -167,7 +170,7 @@ async def test_cancelled_window_owner_hands_off_to_waiter(event_store, monkeypat
         leader.cancel()
         with pytest.raises(asyncio.CancelledError):
             await leader
-        assert await asyncio.wait_for(follower, timeout=2) == 1
+        assert await asyncio.wait_for(follower, timeout=_WAIT_TIMEOUT_S) == 1
         assert [row.event_type for row in await event_store.events()] == ["survivor"]
     finally:
         await _finish_tasks([leader, follower])
@@ -184,7 +187,7 @@ async def test_cancelled_waiter_is_not_written(event_store, monkeypatch):
         follower.cancel()
         with pytest.raises(asyncio.CancelledError):
             await follower
-        assert await asyncio.wait_for(leader, timeout=2) == 1
+        assert await asyncio.wait_for(leader, timeout=_WAIT_TIMEOUT_S) == 1
         assert [row.event_type for row in await event_store.events()] == ["survivor"]
     finally:
         await _finish_tasks([leader, follower])
@@ -197,11 +200,11 @@ async def test_cancelled_flush_owner_does_not_strand_waiter(event_store):
     await asyncio.sleep(0)
     follower = asyncio.create_task(service.append_event(uuid4(), "survivor", {}))
     try:
-        await asyncio.wait_for(event_store.checkout_started.wait(), timeout=2)
+        await asyncio.wait_for(event_store.checkout_started.wait(), timeout=_WAIT_TIMEOUT_S)
         leader.cancel()
         await asyncio.sleep(0)
         event_store.allow_checkout.set()
-        assert await asyncio.wait_for(follower, timeout=2) == 1
+        assert await asyncio.wait_for(follower, timeout=_WAIT_TIMEOUT_S) == 1
         with pytest.raises(asyncio.CancelledError):
             await leader
         assert any(row.event_type == "survivor" for row in await event_store.events())
@@ -216,7 +219,7 @@ async def test_cancelled_callers_join_the_active_flush(event_store):
     service = JobService()
     tasks = [asyncio.create_task(service.append_event(uuid4(), "event", {})) for _ in range(2)]
     try:
-        await asyncio.wait_for(event_store.checkout_started.wait(), timeout=2)
+        await asyncio.wait_for(event_store.checkout_started.wait(), timeout=_WAIT_TIMEOUT_S)
         for task in tasks:
             task.cancel()
         await asyncio.sleep(0)
@@ -225,7 +228,7 @@ async def test_cancelled_callers_join_the_active_flush(event_store):
         await asyncio.sleep(0)
         assert not tasks[0].done(), "flush owner exited while its database work was still active"
         event_store.allow_checkout.set()
-        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=2)
+        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=_WAIT_TIMEOUT_S)
         assert all(isinstance(result, asyncio.CancelledError) for result in results)
         assert event_store.active_sessions == 0
     finally:
@@ -239,11 +242,11 @@ async def test_appends_arriving_during_commit_are_flushed(event_store):
     leader = asyncio.create_task(service.append_event(uuid4(), "first", {}))
     follower = None
     try:
-        await asyncio.wait_for(event_store.commit_started.wait(), timeout=2)
+        await asyncio.wait_for(event_store.commit_started.wait(), timeout=_WAIT_TIMEOUT_S)
         follower = asyncio.create_task(service.append_event(uuid4(), "second", {}))
         await asyncio.sleep(0)
         event_store.allow_commit.set()
-        assert await asyncio.wait_for(asyncio.gather(leader, follower), timeout=2) == [1, 1]
+        assert await asyncio.wait_for(asyncio.gather(leader, follower), timeout=_WAIT_TIMEOUT_S) == [1, 1]
         assert {row.event_type for row in await event_store.events()} == {"first", "second"}
     finally:
         event_store.allow_commit.set()
@@ -255,7 +258,7 @@ async def test_database_cancellation_settles_every_appender(event_store):
     service = JobService()
     tasks = [asyncio.create_task(service.append_event(uuid4(), "event", {})) for _ in range(2)]
     try:
-        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=2)
+        results = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=_WAIT_TIMEOUT_S)
         assert all(isinstance(result, asyncio.CancelledError) for result in results)
         assert await event_store.events() == []
         assert event_store.active_sessions == 0

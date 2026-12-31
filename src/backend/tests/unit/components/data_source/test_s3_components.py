@@ -4,6 +4,7 @@ This test class focuses on components that are compatible with S3 storage.
 """
 
 from contextlib import contextmanager
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -183,34 +184,36 @@ class TestS3CompatibleComponents:
     @pytest.mark.asyncio
     async def test_csv_agent_s3_file_handling(self, s3_settings):
         """Test CSVAgentComponent with S3 files."""
-        with patch("lfx.services.deps.get_settings_service", return_value=s3_settings):
+        with patch("lfx.components.langchain_utilities.csv_agent.get_settings_service", return_value=s3_settings):
             component = CSVAgentComponent()
             component.set_attributes({"llm": MagicMock(), "path": "user_123/data.csv", "verbose": False})
 
             # Mock storage utils
             with patch(
-                "lfx.base.data.storage_utils.read_file_bytes", new_callable=AsyncMock, return_value=b"name,age\nJohn,30"
+                "lfx.components.langchain_utilities.csv_agent.read_file_bytes",
+                new_callable=AsyncMock,
+                return_value=b"name,age\nJohn,30",
             ):
-                local_path = component._get_local_path()
-
-                # Should handle S3 path correctly
-                assert local_path is not None
+                with component._get_local_path() as local_path:
+                    assert Path(local_path).is_file()
+                assert not Path(local_path).exists()
 
     @pytest.mark.asyncio
     async def test_json_agent_s3_file_handling(self, s3_settings):
         """Test JsonAgentComponent with S3 files."""
-        with patch("lfx.services.deps.get_settings_service", return_value=s3_settings):
+        with patch("lfx.components.langchain_utilities.json_agent.get_settings_service", return_value=s3_settings):
             component = JsonAgentComponent()
             component.set_attributes({"llm": MagicMock(), "path": "user_123/data.json", "verbose": False})
 
             # Mock storage utils
             with patch(
-                "lfx.base.data.storage_utils.read_file_bytes", new_callable=AsyncMock, return_value=b'{"key": "value"}'
+                "lfx.components.langchain_utilities.json_agent.read_file_bytes",
+                new_callable=AsyncMock,
+                return_value=b'{"key": "value"}',
             ):
-                local_path = component._get_local_path()
-
-                # Should handle S3 path correctly
-                assert local_path is not None
+                with component._get_local_path() as local_path:
+                    assert Path(local_path).is_file()
+                assert not Path(local_path).exists()
 
     @pytest.mark.asyncio
     async def test_components_work_in_local_mode(self, local_settings):

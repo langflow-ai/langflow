@@ -2,7 +2,7 @@ import asyncio
 import json
 from contextlib import asynccontextmanager
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import ANY, AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 import pytest
@@ -20,11 +20,13 @@ from langflow.api.v1.mcp_projects import (
     project_sse_transports,
 )
 from langflow.api.v2.mcp import is_mcp_servers_locked
+from langflow.services.auth.mcp_encryption import decrypt_mcp_config
 from langflow.services.auth.utils import create_user_longterm_token, get_password_hash
 from langflow.services.database.models.api_key.model import ApiKey
 from langflow.services.database.models.api_key.policy import ApiKeyIssuanceDeniedError
 from langflow.services.database.models.flow import Flow
 from langflow.services.database.models.folder import Folder
+from langflow.services.database.models.mcp_server.model import MCPServer
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service
 from lfx.base.mcp.constants import MAX_MCP_SERVER_NAME_LENGTH
@@ -767,6 +769,96 @@ async def test_user_can_update_own_flow_mcp_settings(
         assert updated_flow.action_name == "updated_user_action"
         assert updated_flow.action_description == "Updated user action description"
         assert updated_flow.mcp_enabled is False
+
+
+async def _registered_server_args(user_id) -> list[list[str]]:
+    async with session_scope() as session:
+        rows = (await session.exec(select(MCPServer).where(MCPServer.user_id == user_id))).all()
+        return [decrypt_mcp_config(row.config)["args"] for row in rows]
+
+
+async def test_restricted_user_can_update_project_tools_and_auth(
+    client: AsyncClient, user_test_project, test_flow_for_update, active_user, logged_in_headers, monkeypatch
+):
+    """A user who may not register stdio servers can still save tools and auth, without a server."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        project.auth_settings = {"auth_type": "none"}
+        session.add(project)
+
+    async def stored_auth_type() -> str:
+        async with session_scope() as session:
+            project = await session.get(Folder, user_test_project.id)
+            return project.auth_settings["auth_type"]
+
+    tool = {
+        "id": str(test_flow_for_update.id),
+        "action_name": "edited_action",
+        "action_description": "Edited description",
+        "mcp_enabled": True,
+    }
+    mcp_url = f"/api/v1/mcp/project/{user_test_project.id}"
+
+    # Same auth, as an older client resends it with every tool edit.
+    response = await client.patch(
+        mcp_url, json={"settings": [tool], "auth_settings": {"auth_type": "none"}}, headers=logged_in_headers
+    )
+    assert response.status_code == 200, response.text
+    async with session_scope() as session:
+        flow = await session.get(Flow, test_flow_for_update.id)
+        assert flow.action_name == "edited_action"
+
+    response = await client.patch(
+        mcp_url, json={"settings": [], "auth_settings": {"auth_type": "apikey"}}, headers=logged_in_headers
+    )
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "apikey"
+
+    # A tool edit without auth settings keeps the stored auth.
+    response = await client.patch(mcp_url, json={"settings": [tool]}, headers=logged_in_headers)
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "apikey"
+
+    response = await client.patch(
+        f"/api/v1/projects/{user_test_project.id}",
+        json={"auth_settings": {"auth_type": "none"}},
+        headers=logged_in_headers,
+    )
+    assert response.status_code == 200, response.text
+    assert await stored_auth_type() == "none"
+    assert await _registered_server_args(active_user.id) == []
+
+
+async def test_saving_project_auth_again_repairs_the_registered_server(
+    client: AsyncClient, user_test_project, active_user, logged_in_headers, monkeypatch
+):
+    """A save must register a missing server and repair one whose last registration failed."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", False)
+
+    async def save(auth_type: str) -> list[str]:
+        response = await client.patch(
+            f"/api/v1/mcp/project/{user_test_project.id}",
+            json={"settings": [], "auth_settings": {"auth_type": auth_type}},
+            headers=logged_in_headers,
+        )
+        assert response.status_code == 200, response.text
+        (args,) = await _registered_server_args(active_user.id)
+        return args
+
+    # The project starts with unset auth and no registered server.
+    assert "x-api-key" not in await save("none")
+
+    with patch.object(projects_mcp_helpers, "update_server", new=AsyncMock(side_effect=RuntimeError("transient"))):
+        assert "x-api-key" not in await save("apikey")
+    assert "x-api-key" in await save("apikey")
 
 
 async def test_update_project_auth_settings_encryption(
@@ -1611,6 +1703,48 @@ async def test_patch_project_mcp_settings_syncs_server_config_for_apikey(
         await client.delete(f"/api/v2/mcp/servers/{server_name}", headers=api_headers)
 
 
+async def test_init_mcp_servers_restores_apikey_auth_for_a_restricted_owner(user_test_project, monkeypatch):
+    """An owner who may not register stdio servers must not keep an open project after a restart."""
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=True, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
+    # This file mocks the settings that startup reads; the restriction needs the real ones.
+    monkeypatch.setattr("langflow.api.v1.mcp_projects.get_settings_service", get_settings_service)
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        project.auth_settings = {"auth_type": "none"}
+        session.add(project)
+
+    await init_mcp_servers()
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project.auth_settings["auth_type"] == "apikey"
+    assert await _registered_server_args(user_test_project.user_id) == []
+
+
+async def test_init_mcp_servers_keeps_a_restricted_owners_oauth_settings(user_test_project, monkeypatch):
+    """One start with MCP Composer off must not erase them: they can't be restored."""
+    from langflow.services.auth.mcp_encryption import encrypt_auth_settings
+
+    _set_startup_mcp_settings(
+        monkeypatch, auto_login=False, mcp_composer_enabled=False, add_projects_to_mcp_servers=True
+    )
+    monkeypatch.setattr(get_settings_service().settings, "custom_component_admin_only", True)
+    monkeypatch.setattr("langflow.api.v1.mcp_projects.get_settings_service", get_settings_service)
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        project.auth_settings = encrypt_auth_settings({"auth_type": "oauth", "oauth_client_id": "client"})
+        session.add(project)
+
+    await init_mcp_servers()
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert (project.auth_settings["auth_type"], project.auth_settings["oauth_client_id"]) == ("oauth", "client")
+
+
 @pytest.mark.usefixtures("administrator_user")
 async def test_init_mcp_servers_rolls_back_auth_update_when_reconciliation_fails(
     user_test_project,
@@ -1653,16 +1787,19 @@ async def test_init_mcp_servers_rolls_back_auth_update_when_reconciliation_fails
         assert project.auth_settings is None
 
 
-async def test_init_mcp_servers_logs_denial_reason_not_missing_greenlet(
+async def test_init_mcp_servers_skips_registration_when_api_key_is_denied(
     user_test_project,
     monkeypatch,
 ):
-    """A denied API key issuance must be logged as itself, not as MissingGreenlet.
+    """A refused API key skips the project's server registration without logging an error.
+
+    A deployer account cannot hold an API key, so every Serving Plane start used to log
+    one traceback per project. The denial is a policy decision: the project keeps its
+    stored auth, its in-process MCP server still starts, and the skip names the reason.
 
     The savepoint rollback triggered by the denial expires the project's
-    attributes; logging project.id afterward used to lazy-load outside the
-    async greenlet context and raise MissingGreenlet, clobbering the original
-    denial in the log.
+    attributes; reading project.id afterward would lazy-load outside the
+    async greenlet context and raise MissingGreenlet.
     """
     project_sse_transports.clear()
     project_mcp_servers.clear()
@@ -1680,22 +1817,31 @@ async def test_init_mcp_servers_logs_denial_reason_not_missing_greenlet(
         session.add(project)
 
     with (
-        patch("langflow.api.v1.mcp_projects.get_project_sse"),
-        patch("langflow.api.v1.mcp_projects.get_project_mcp_server"),
+        patch("langflow.api.v1.mcp_projects.get_project_sse") as mock_get_sse,
+        patch("langflow.api.v1.mcp_projects.get_project_mcp_server") as mock_get_server,
         patch("langflow.api.v1.mcp_projects.auto_configure_starter_projects_mcp", new=AsyncMock()),
         patch(
             "langflow.api.v1.projects_mcp_helpers.create_api_key",
-            new=AsyncMock(side_effect=ApiKeyIssuanceDeniedError("account requires SSO")),
+            new=AsyncMock(side_effect=ApiKeyIssuanceDeniedError("A deployer cannot hold an API key.")),
         ),
         patch("langflow.api.v1.mcp_projects.logger.aexception", new=AsyncMock()) as mock_log_exception,
+        patch("langflow.api.v1.mcp_projects.logger.adebug", new=AsyncMock()) as mock_log_debug,
     ):
         await init_mcp_servers()
 
-    mock_log_exception.assert_awaited_once()
-    logged_message = mock_log_exception.await_args.args[0]
-    assert str(user_test_project.id) in logged_message
-    assert "account requires SSO" in logged_message
-    assert "MissingGreenlet" not in logged_message
+    mock_log_exception.assert_not_awaited()
+    skips = [call.args for call in mock_log_debug.await_args_list if call.args[0].startswith("Skipped MCP server")]
+    assert skips == [
+        ("Skipped MCP server registration for project %s: %s", user_test_project.id, ANY),
+    ]
+    assert str(skips[0][2]) == "A deployer cannot hold an API key."
+    mock_get_sse.assert_any_call(user_test_project.id)
+    mock_get_server.assert_any_call(user_test_project.id)
+
+    async with session_scope() as session:
+        project = await session.get(Folder, user_test_project.id)
+        assert project is not None
+        assert project.auth_settings is None
 
 
 async def test_list_project_tools_with_mcp_enabled_filter(

@@ -94,13 +94,27 @@ if os.environ.get("PROBE_FLOW"):
     import asyncio
 
     from lfx.components.input_output import ChatInput, ChatOutput
+    from lfx.custom import Component
     from lfx.graph import Graph
+    from lfx.io import MessageInput, Output
+    from lfx.schema.message import Message
+
+    class LoggingComponent(Component):
+        display_name = "Logging"
+        inputs = [MessageInput(name="input_value", display_name="Input")]
+        outputs = [Output(name="message", display_name="Message", method="passthrough")]
+
+        def passthrough(self) -> Message:
+            assert self.input_value.text == "SENTINELFLOWINPUTQQQ"
+            logger.info("Probe component received the flow input")
+            return self.input_value
 
     def _run_flow():
         chat_input = ChatInput(_id="chat-input")
         chat_input.set(input_value="SENTINELFLOWINPUTQQQ")
+        middle = LoggingComponent().set(input_value=chat_input.message_response)
         chat_output = ChatOutput(_id="chat-output")
-        chat_output.set(input_value=chat_input.message_response)
+        chat_output.set(input_value=middle.passthrough)
         graph = Graph(chat_input, chat_output, flow_id="11111111-1111-1111-1111-111111111111")
 
         async def drive():
@@ -256,14 +270,13 @@ def test_a_real_flow_run_puts_nothing_of_its_input_on_the_wire():
     Bodies on, deliberately: with them withheld the assertion would hold no matter what any call
     site did, which is the trap the agent case above documents.
 
-    Scope, so the green is not read as broader than it is. The run contributes seventeen records
-    on top of the probe's own three, and this says none of them carry the input at the default
-    INFO floor. It says nothing about DEBUG, where flow payloads are logged on purpose and the
-    severity gate rather than the body policy is what keeps them local.
+    A successful flow can run without logging anything at INFO. The component emits a
+    known message after receiving the input so the test can verify export from inside
+    the run. DEBUG logs can include flow payloads and are outside this check.
     """
     records = run_probe(PROBE_FLOW="1", LANGFLOW_OTEL_LOG_BODIES="all")
 
-    assert len(records) > 3, f"the flow run contributed nothing beyond the probe's own lines: {records}"
+    assert any(r["body"] == "Probe component received the flow input" for r in application_records(records))
     assert FLOW_INPUT not in json.dumps(records)
 
 

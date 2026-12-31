@@ -113,6 +113,18 @@ const applyToggleToEnabledModels = (
       ...data.enabled_models_by_type,
       [provider]: nextTypedProvider,
     },
+    // The server records the same switch. Without it here, a decision field on
+    // the canvas would read the model as never switched on and clear it.
+    disabled_models_by_type: {
+      ...data.disabled_models_by_type,
+      [provider]: {
+        ...data.disabled_models_by_type?.[provider],
+        [modelType]: {
+          ...data.disabled_models_by_type?.[provider]?.[modelType],
+          [modelName]: !enabled,
+        },
+      },
+    },
   };
 };
 
@@ -191,7 +203,13 @@ export const useModelToggleQueue = ({
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const { mutate: updateEnabledModels, mutateAsync: updateEnabledModelsAsync } =
-    useUpdateEnabledModels({ retry: 0 });
+    useUpdateEnabledModels({
+      retry: 0,
+      // Here and not per call: those callbacks are dropped when the modal closes first.
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
+      },
+    });
   const { refreshAllModelInputs } = useRefreshModelInputs();
   const providerScope = {
     flowId,
