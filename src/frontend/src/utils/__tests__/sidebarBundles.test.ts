@@ -199,3 +199,11 @@ it("classifies Atomic Mail as a sidebar bundle", () => {
     icon: "Mail",
   });
 });
+
+it("classifies Primitive Systems as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Primitive Systems",
+    name: "primitive",
+    icon: "Cpu",
+  });
+});

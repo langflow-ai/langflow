@@ -1,0 +1,35 @@
+---
+title: Primitive Systems
+slug: /bundles-primitive
+---
+
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+Use two flows when a calculation can outlive a chat. Submit an approved job once in the first flow. Give the agent a way to check that run from a later conversation in the second flow.
+
+Install the `primitive` extra and use an existing [Primitive Systems development job](https://github.com/primitivesystemsdev/examples/tree/main/python#connect-a-development-project).
+Store server keys in [global variables](/configuration-global-variables). Give the submission flow read and run access. Use a separate read-only key for the agent.
+
+## Primitive Submit Job
+
+1. Enter the **Primitive API Key**, **Project ID**, **Job Name**, and **Reviewed Version ID**.
+2. Store a unique **Request Key** with each approved input revision in your application. For example, `inventory/week-10` can identify this **Input JSON** for the `inventory` job.
+
+   ```json
+   {"seed":41,"stock":300,"trials":100000}
+   ```
+
+3. Check the credit budget, enable **Allow Submission**, and run the flow once. Disable **Allow Submission** after that run. Keep the request, including its JSON wrapper, within 256 KiB and exclude sensitive data.
+4. Save the **Receipt** JSON in your application against the authorized owner and input revision. It contains `project_id`, `job`, `version_id`, and `run_id`.
+
+The component checks the active version before submitting. A concurrent deployment can still spend credit on a different version. If the response is lost, check Runs before retrying with the same key and unchanged input. The component makes no automatic retries and exposes no agent tool.
+
+## Primitive Run Status
+
+1. In a separate flow, configure the **Primitive API Key** and **Project ID**. Check the caller's access before loading the stored JSON into **Saved Receipt**. Connecting the submission flow directly can run it again.
+2. Enable [Tool Mode](/agents-tools) and connect the component to the agent. The only tool argument is **Include Output**. The agent cannot choose the project or run ID.
+3. Read `status`, `pending`, and `has_inline_output`. Each invocation checks the saved run once. If `pending` is true, check the same receipt later. A failed, timed out, or cancelled job needs review.
+
+**Allow Inline Output** defaults to off. Enable it only if the result can be shared with the agent. The component returns `output` when both switches are on, the run succeeded, and a non-null inline value is available. Treat results as untrusted data. File downloads and business validation belong in your application.

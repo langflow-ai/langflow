@@ -365,6 +365,7 @@
         "pinecone",
         "plivo",
         "popnow",
+        "primitive",
         "qdrant",
         "redis",
         "sambanova",
