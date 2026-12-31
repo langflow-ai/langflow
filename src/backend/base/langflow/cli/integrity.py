@@ -21,16 +21,17 @@ from typing import TYPE_CHECKING, Any, Literal
 import sqlalchemy as sa
 from cryptography.exceptions import InvalidTag
 from cryptography.fernet import InvalidToken
-from sqlmodel import func, select
+from sqlmodel import col, func, select
 
 from langflow.services.database.revision import classify_revisions, script_directory
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
+    from langflow.services.secrets.rotation import AuditReport, Finding
     from langflow.services.settings.service import SettingsService
 
 Status = Literal["ok", "warn", "fail"]
@@ -200,7 +201,6 @@ async def check_credentials(session: AsyncSession, settings_service: SettingsSer
     from langflow.services.auth.keyring import KeyringError, check_secret_fallbacks, secret_keys
     from langflow.services.auth.utils import get_fernet_for_decryption
     from langflow.services.deps import get_settings_service
-    from langflow.services.secrets.crypto import decrypt_sso_secret_with_keys, decrypt_with_keys
 
     settings_service = settings_service or get_settings_service()
     keys = secret_keys(settings_service)
@@ -214,27 +214,29 @@ async def check_credentials(session: AsyncSession, settings_service: SettingsSer
     except ValueError as exc:
         # The app raises the same on every encrypt and decrypt, so nothing opens with this key.
         return CheckResult("credentials", "fail", f"the configured secret key is not usable: {str(exc).rstrip('.')}")
-    counted = 0
-    under_fallback = 0
-    problems = []
-    for column, row, value in await _encrypted_values(session):
-        counted += 1
-        try:
-            if column == "sso_config.client_secret_encrypted":
-                _, opened_by = decrypt_sso_secret_with_keys(value, keys)
-            else:
-                _, opened_by = decrypt_with_keys(value, keys)
-        except (InvalidToken, InvalidTag, ValueError, TypeError):
-            problems.append(f"{column} row {row}")
-        else:
-            under_fallback += opened_by > 0
-    result = _result(
-        "credentials",
-        problems,
-        f"{counted} encrypted values, all open with the configured secret key",
-        f"{len(problems)} of {counted} encrypted values do not open with the configured secret key",
+    try:
+        report = await _credential_audit(session, keys)
+    except Exception:  # noqa: BLE001 - database and plugin errors can contain secrets
+        return CheckResult("credentials", "fail", "cannot audit stored secrets. Check the schema and installed plugins")
+
+    if report.failures:
+        examples = [await _credential_problem(session, failure, keys) for failure in report.failures[:_EXAMPLES]]
+        failed = len(report.failures)
+        if failed > _EXAMPLES:
+            examples.append(f"... and {failed - _EXAMPLES} more")
+        # The audit reports one failure per row, even for a row with multiple encrypted fields.
+        verb = "has" if failed == 1 else "have"
+        return CheckResult(
+            "credentials",
+            "fail",
+            f"{failed} of the checked rows {verb} values that do not open with the configured secret key",
+            examples,
+        )
+
+    result = CheckResult(
+        "credentials", "ok", f"{report.encrypted} encrypted values, all open with the configured secret key"
     )
-    if result.status == "ok" and under_fallback:
+    if under_fallback := report.under_fallback:
         opens, needs = ("opens", "needs") if under_fallback == 1 else ("open", "need")
         result.problems.append(
             f"{under_fallback} of them {opens} only with a fallback key and {needs} re-encrypting "
@@ -243,109 +245,107 @@ async def check_credentials(session: AsyncSession, settings_service: SettingsSer
     return result
 
 
+async def _credential_audit(session: AsyncSession, keys: tuple[str, ...]) -> AuditReport:
+    """Use the same inventory for source integrity, target key checks and the migration page."""
+    from langflow.services.secrets.rotation import audit, load_participants
+
+    participants = load_participants()
+    return await (await session.connection()).run_sync(audit, keys[0], fallbacks=keys[1:], participants=participants)
+
+
 async def count_values_under_fallback(session: AsyncSession, settings_service: SettingsService | None = None) -> int:
     """How many stored values only a fallback key opens, read by the rotation audit over every secret location."""
     from langflow.services.auth.keyring import secret_keys
     from langflow.services.deps import get_settings_service
-    from langflow.services.secrets.rotation import audit, load_participants
 
-    keys = secret_keys(settings_service or get_settings_service())
-
-    def scan(connection: sa.Connection) -> int:
-        # A fallback may already have been removed. A zero count alone cannot prove the copy is readable.
-        report = audit(connection, keys[0], fallbacks=keys[1:], participants=load_participants())
-        if report.failures:
-            msg = "Some stored secrets could not be read with the configured keys."
-            raise ValueError(msg)
-        return report.under_fallback
-
-    return await (await session.connection()).run_sync(scan)
+    report = await _credential_audit(session, secret_keys(settings_service or get_settings_service()))
+    # A fallback may already have been removed. A zero count alone cannot prove the copy is readable.
+    if report.failures:
+        msg = "Some stored secrets could not be read with the configured keys."
+        raise ValueError(msg)
+    return report.under_fallback
 
 
-def _row(row_id: Any, name: str | None, owner: str | None) -> str:
-    """A row as an operator can find it: its id, then the name and the owner's username it has."""
-    known = ", ".join(filter(None, (name, owner and f"owner {owner}")))
-    return f"{row_id} ({known})" if known else str(row_id)
+async def _credential_problem(session: AsyncSession, failure: Finding, keys: tuple[str, ...]) -> str:
+    """Add the name and owner to the few example rows shown to the operator, never the secret."""
+    from uuid import UUID
 
-
-async def _encrypted_values(session: AsyncSession) -> list[tuple[str, str, str]]:
-    """Every encrypted value as (column, row, ciphertext). Plaintext the app still reads is not counted."""
-    from langflow.services.auth.mcp_encryption import (
-        MCP_SECRET_CONFIG_MAPS,
-        SENSITIVE_FIELDS,
-        _argv_secret_positions,
-    )
     from langflow.services.database.models.api_key.model import ApiKey
     from langflow.services.database.models.auth.sso import SSOConfig
-    from langflow.services.database.models.connection.model import Connection, ConnectionSecret
+    from langflow.services.database.models.connection.model import Connection
     from langflow.services.database.models.deployment_provider_account.model import DeploymentProviderAccount
     from langflow.services.database.models.folder.model import Folder
     from langflow.services.database.models.mcp_server.model import MCPServer
     from langflow.services.database.models.trigger.model import Trigger
     from langflow.services.database.models.user.model import User
     from langflow.services.database.models.variable.model import Variable
+
+    column = f"{failure.table}.{failure.column}"
+    # Plugin rows can have arbitrary primary keys and no Langflow owner.
+    try:
+        row_id = UUID(failure.row_id)
+    except ValueError:
+        return f"{column} row {failure.row_id}"
+
+    owned: dict[str, Any] = {
+        "variable": Variable,
+        "apikey": ApiKey,
+        "deployment_provider_account": DeploymentProviderAccount,
+        "trigger": Trigger,
+        "folder": Folder,
+        "mcp_server": MCPServer,
+    }
+    if model := owned.get(failure.table):
+        query = (
+            select(model.name, User.username)
+            .join(User, col(User.id) == model.user_id, isouter=True)
+            .where(model.id == row_id)
+        )
+    elif failure.table in {"connection_secret", "connection_oauth"}:
+        query = (
+            select(Connection.name, User.username)
+            .join(User, col(User.id) == Connection.owner_id, isouter=True)
+            .where(Connection.id == row_id)
+        )
+    elif failure.table == "user":
+        query = select(User.username, sa.null()).where(User.id == row_id)
+    elif failure.table == "sso_config":
+        query = select(SSOConfig.display_name, sa.null()).where(SSOConfig.id == row_id)
+    else:
+        return f"{column} row {row_id}"
+
+    if failure.table == "mcp_server":
+        config = (await session.exec(select(MCPServer.config).where(MCPServer.id == row_id))).first()
+        column += _unreadable_mcp_field(config, keys)
+
+    name, owner = (await session.exec(query)).first() or (None, None)
+    known = ", ".join(filter(None, (name, owner and f"owner {owner}")))
+    return f"{column} row {row_id}" + (f" ({known})" if known else "")
+
+
+def _unreadable_mcp_field(config: Any, keys: tuple[str, ...]) -> str:
+    """Identify the affected MCP map without exposing any of its user-supplied keys."""
+    from langflow.services.auth.mcp_encryption import MCP_SECRET_CONFIG_MAPS, _argv_secret_positions
+    from langflow.services.secrets.crypto import decrypt_with_keys
     from langflow.services.secrets.formats import ciphertext_prefix
-    from langflow.services.variable.constants import CREDENTIAL_TYPE
 
-    values: list[tuple[str, str, str]] = []
-
-    def add(column: str, rows: Iterable[tuple[Any, Any, Any, Any]], *, always_encrypted: bool = False) -> None:
-        # A value with either format's prefix is ciphertext, so a damaged one is counted, not taken for plaintext.
-        values.extend(
-            (column, _row(row_id, name, owner), value)
-            for row_id, name, owner, value in rows
-            if isinstance(value, str) and (always_encrypted or ciphertext_prefix(value) is not None)
-        )
-
-    def owned(model: Any, column: Any) -> Any:
-        # Still one query per table: the owner comes from a join, which keeps a row whose owner is gone.
-        return select(model.id, model.name, User.username, column).join(User, User.id == model.user_id, isouter=True)
-
-    # Generic variables are stored as typed, so only credentials are encrypted.
-    add("variable.value", await session.exec(owned(Variable, Variable.value).where(Variable.type == CREDENTIAL_TYPE)))
-    add("apikey.api_key", await session.exec(owned(ApiKey, ApiKey.api_key)))
-    add("user.store_api_key", await session.exec(select(User.id, User.username, sa.null(), User.store_api_key)))
-    add(
-        "deployment_provider_account.api_key",
-        await session.exec(owned(DeploymentProviderAccount, DeploymentProviderAccount.api_key)),
-    )
-    # Nothing writes this payload in plaintext and its reader raises on one it cannot decode,
-    # so every value is checked, including a token that lost its prefix.
-    add(
-        "connection_secret.encrypted_payload",
-        await session.exec(
-            select(ConnectionSecret.connection_id, Connection.name, User.username, ConnectionSecret.encrypted_payload)
-            .select_from(ConnectionSecret)
-            .join(Connection, Connection.id == ConnectionSecret.connection_id, isouter=True)
-            .join(User, User.id == Connection.owner_id, isouter=True)
-        ),
-        always_encrypted=True,
-    )
-    add("trigger.signing_secret_encrypted", await session.exec(owned(Trigger, Trigger.signing_secret_encrypted)))
-
-    for folder_id, name, owner, settings in await session.exec(owned(Folder, Folder.auth_settings)):
-        if isinstance(settings, dict):
-            add("folder.auth_settings", ((folder_id, name, owner, settings.get(key)) for key in SENSITIVE_FIELDS))
-
-    for server_id, name, owner, config in await session.exec(owned(MCPServer, MCPServer.config)):
-        if not isinstance(config, dict):
+    if not isinstance(config, dict):
+        return ""
+    for section in (*MCP_SECRET_CONFIG_MAPS, "args"):
+        values = config.get(section)
+        if section == "args":
+            candidates = [values[i] for i in _argv_secret_positions(values)]
+        elif isinstance(values, dict):
+            candidates = values.values()
+        else:
             continue
-        for map_name in MCP_SECRET_CONFIG_MAPS:
-            secrets = config.get(map_name)
-            if isinstance(secrets, dict):
-                add(f"mcp_server.config.{map_name}", ((server_id, name, owner, value) for value in secrets.values()))
-        args = config.get("args")
-        add("mcp_server.config.args", ((server_id, name, owner, args[i]) for i in _argv_secret_positions(args)))
-
-    # SSO secrets are an AES-GCM envelope, not a Fernet token, so they are taken as stored.
-    values.extend(
-        ("sso_config.client_secret_encrypted", _row(row_id, name, None), value)
-        for row_id, name, value in await session.exec(
-            select(SSOConfig.id, SSOConfig.display_name, SSOConfig.client_secret_encrypted)
-        )
-        if value
-    )
-    return values
+        for value in candidates:
+            if isinstance(value, str) and ciphertext_prefix(value) is not None:
+                try:
+                    decrypt_with_keys(value, keys)
+                except (InvalidToken, InvalidTag, ValueError, TypeError):
+                    return f".{section}"
+    return ""
 
 
 # ---- files ---------------------------------------------------------------------

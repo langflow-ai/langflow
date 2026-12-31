@@ -480,6 +480,114 @@ class TestTargetKey:
         assert check.status == "fail"
         assert any(p.startswith("variable.value row ") for p in check.problems)
 
+    async def test_preflight_checks_pending_secrets_before_and_after_reencryption(self, safe_superuser, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+
+        from langflow.services.database.models.connection.model import Connection
+        from langflow.services.database.models.connection.oauth import ConnectionOAuth
+        from langflow.services.database.models.jobs.model import Job
+        from langflow.services.database.models.trigger.model import TriggerCleanup
+        from langflow.services.secrets.crypto import encrypt_with_key
+
+        old = Fernet.generate_key().decode()
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(old))
+        before = _check(await run_preflight(target_secret_key=_current_key()), "target key")
+        owner = safe_superuser.id
+        expires = datetime.now(timezone.utc) + timedelta(hours=1)
+        connection = Connection(owner_id=owner, provider_key="github", name="gh", display_name="GitHub")
+        await _add(connection)
+        cleanup = TriggerCleanup(
+            id=uuid.uuid4(),
+            trigger_id=uuid.uuid4(),
+            user_id=owner,
+            provider="gitlab",
+            kind="webhook",
+            provider_subscription_id="test",
+            encrypted_credential=encrypt_with_key("cleanup", old),
+            credential_expires_at=expires,
+        )
+        oauth = ConnectionOAuth(
+            connection_id=connection.id,
+            user_id=owner,
+            registration_id="test",
+            config_digest="test",
+            encrypted_verifier=encrypt_with_key("verifier", old),
+            expires_at=expires,
+        )
+        job = Job(
+            job_id=uuid.uuid4(),
+            flow_id=uuid.uuid4(),
+            user_id=owner,
+            job_metadata={
+                "request_overrides_format": "fernet-json-v1",
+                "request_overrides": encrypt_with_key("{}", old),
+            },
+        )
+        await _add(cleanup, oauth, job)
+
+        report = await run_preflight(target_secret_key=_current_key())
+
+        target = _check(report, "target key")
+        assert not report.ok
+        assert target.status == "fail"
+        assert {p.split()[0] for p in target.problems} == {
+            "trigger_cleanup.encrypted_credential",
+            "connection_oauth.encrypted_verifier",
+            "job.job_metadata",
+        }
+        source = _check(report, "source: credentials")
+        assert source.status == "ok"
+        assert "3 of them open only with a fallback key" in source.problems[0]
+
+        async with session_scope() as session:
+            (await session.get(TriggerCleanup, cleanup.id)).encrypted_credential = encrypt_api_key("cleanup")
+            (await session.get(ConnectionOAuth, connection.id)).encrypted_verifier = encrypt_api_key("verifier")
+            (await session.get(Job, job.job_id)).job_metadata = {
+                "request_overrides_format": "fernet-json-v1",
+                "request_overrides": encrypt_api_key("{}"),
+            }
+        after = _check(await run_preflight(target_secret_key=_current_key()), "target key")
+        assert after.status == "ok", after.problems
+        assert int(after.summary.split()[0]) == int(before.summary.split()[0]) + 3
+
+    async def test_target_key_check_includes_plugin_locations(self, safe_superuser, monkeypatch):
+        from langflow.services.secrets.crypto import encrypt_with_key
+        from langflow.services.secrets.rotation import SecretLocation
+
+        class Participant:
+            def locations(self, _conn):
+                # Use a field outside the built-in inventory to stand in for a plugin's storage.
+                return [SecretLocation("flow", "id", "description", allow_plaintext=True)]
+
+        old = Fernet.generate_key().decode()
+        monkeypatch.setattr(get_settings_service().auth_settings, "SECRET_KEY_FALLBACKS", SecretStr(old))
+        monkeypatch.setattr("langflow.services.secrets.rotation.load_participants", lambda: (Participant(),))
+        flow = Flow(name="plugin", user_id=safe_superuser.id, description=encrypt_with_key("private", old))
+        await _add(flow)
+
+        report = await run_preflight(target_secret_key=_current_key())
+
+        target = _check(report, "target key")
+        assert target.status == "fail"
+        assert target.problems == [f"flow.description row {flow.id}"]
+        assert _check(report, "source: credentials").status == "ok"
+
+    @pytest.mark.usefixtures("safe_superuser")
+    async def test_unavailable_plugin_fails_the_check_without_exposing_its_error(self, monkeypatch):
+        class Participant:
+            def locations(self, _conn):
+                msg = "private plugin error"
+                raise RuntimeError(msg)
+
+        monkeypatch.setattr("langflow.services.secrets.rotation.load_participants", lambda: (Participant(),))
+        report = await run_preflight(target_secret_key=_current_key())
+
+        for name in ("target key", "source: credentials"):
+            check = _check(report, name)
+            assert check.status == "fail"
+            assert "plugins" in check.summary
+        assert "private plugin error" not in str(report)
+
     async def test_no_target_key_is_a_warning(self, safe_superuser):  # noqa: ARG002
         assert _check(await run_preflight(), "target key").status == "warn"
 

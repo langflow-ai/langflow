@@ -323,6 +323,9 @@ def _scan(
             statement = statement.where(table.c.type == "Credential")
         for row_id, stored in conn.execute(statement):
             if stored is None or stored == "":
+                # A connection secret row always holds a payload. An empty one cannot be read by its owner.
+                if location.table == "connection_secret" and location.column == "encrypted_payload":
+                    report.failures.append(Finding(location.table, str(row_id), location.column, "unreadable_secret"))
                 continue
             safe = {"table": location.table, "row_id": str(row_id), "column": location.column}
             try:
