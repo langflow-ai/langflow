@@ -1,6 +1,12 @@
 import { render, screen } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
 import type { NodeDataType } from "@/types/flow";
+import {
+  mappedEdge,
+  sourceNode,
+  TARGET_ID,
+  targetNode,
+} from "@/utils/__tests__/field-mapping-fixtures";
 import { axe } from "@/utils/a11y-test";
 import NodeInputField from "..";
 
@@ -68,7 +74,7 @@ jest.mock("@/components/core/parameterRenderComponent", () => ({
   ),
 }));
 
-const mockFlowStoreState = {
+const mockFlowStoreState: Record<string, unknown> = {
   currentFlow: { id: "flow-1", name: "My Flow", locked: false },
   edges: [],
   handleDragging: undefined,
@@ -166,5 +172,34 @@ describe("NodeInputField", () => {
     );
 
     expect(screen.getAllByText("*")[0]).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("shows which upstream field a mapped input receives", async () => {
+    const target = targetNode();
+    Object.assign(mockFlowStoreState, {
+      edges: [mappedEdge("to_number")],
+      nodes: [sourceNode(), target],
+      flowPool: {},
+    });
+    try {
+      const { container } = render(
+        <ReactFlowProvider>
+          <NodeInputField
+            {...baseProps}
+            id={{ ...baseProps.id, fieldName: "to_number", id: TARGET_ID }}
+            data={target.data}
+            name="to_number"
+            title="To number"
+          />
+        </ReactFlowProvider>,
+      );
+
+      expect(
+        screen.getByTestId("field-mapping-chip-to_number"),
+      ).toHaveTextContent("payload.data.from");
+      expect(await axe(container)).toHaveNoViolations();
+    } finally {
+      Object.assign(mockFlowStoreState, { edges: [], nodes: [] });
+    }
   });
 });

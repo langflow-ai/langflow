@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import useHandleNodeClass from "@/CustomNodes/hooks/use-handle-node-class";
 import { classNameFromType } from "@/CustomNodes/utils/class-name-from-type";
+import MappedFieldChip from "@/components/core/fieldMapping/MappedFieldChip";
+import { findMappedEdge } from "@/components/core/fieldMapping/resolve-field-mapping";
 import { ActionPickerAddButton } from "@/components/core/parameterRenderComponent/components/actionPickerComponent/AddButton";
 import { ActionPickerAddingContext } from "@/components/core/parameterRenderComponent/components/actionPickerComponent/addingContext";
 import type { NodeInfoType } from "@/components/core/parameterRenderComponent/types";
@@ -69,6 +71,13 @@ export default function NodeInputField({
     parameterId: name,
   });
   const setFilterEdge = useFlowStore((state) => state.setFilterEdge);
+  // Only a field that receives one mapped field renders the path chip.
+  const hasFieldMapping = useFlowStore(
+    useCallback(
+      (state) => findMappedEdge(state.edges, data.id, name) !== undefined,
+      [data.id, name],
+    ),
+  );
   const { handleNodeClass, applyNodeClassFromRefresh } = useHandleNodeClass(
     data.id,
   );
@@ -216,6 +225,10 @@ export default function NodeInputField({
             />
           )}
         </div>
+
+        {hasFieldMapping && (
+          <MappedFieldChip nodeId={data.id} fieldName={name} />
+        )}
 
         {data.node?.template[name] !== undefined && (
           <ActionPickerAddingContext.Provider value={addingContextValue}>
