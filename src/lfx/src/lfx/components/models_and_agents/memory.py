@@ -1,3 +1,4 @@
+from copy import copy
 from typing import Any, cast
 from uuid import UUID
 
@@ -22,6 +23,23 @@ from lfx.utils.constants import MESSAGE_SENDER_AI, MESSAGE_SENDER_NAME_AI, MESSA
 # their oldest messages when no ``n_messages`` is set. See ``aget_messages``
 # usage sites below for how this interacts with ordering.
 MAX_CHAT_HISTORY_FETCH_LIMIT = 10_000
+
+
+def _scoped_external_memory(memory: Any, session_id: str | UUID | None, context_id: str | UUID | None) -> Any:
+    """Return a per-call view of an external memory scoped to one session.
+
+    External memories (e.g. ``RedisChatMessageHistory``) carry the target
+    ``session_id`` as mutable instance state. Mutating a shared instance and
+    then awaiting ``aget_messages``/``aadd_messages`` lets a concurrent
+    component overwrite the session before the awaited call reads it, so
+    readers can return another session's messages (issue #17505). A shallow
+    copy shares the underlying client/store but keeps ``session_id`` and
+    ``context_id`` private to this call.
+    """
+    scoped = copy(memory)
+    scoped.session_id = session_id
+    scoped.context_id = context_id
+    return scoped
 
 
 def _coerce_flow_id_to_uuid(flow_id: str | UUID | None) -> UUID | None:
@@ -300,12 +318,11 @@ class MemoryComponent(Component):
         stored_messages: list[Message] = []
 
         if self.memory:
-            self.memory.context_id = message.context_id
-            self.memory.session_id = message.session_id
+            memory = _scoped_external_memory(self.memory, message.session_id, message.context_id)
             lc_message = message.to_lc_message()
-            await self.memory.aadd_messages([lc_message])
+            await memory.aadd_messages([lc_message])
 
-            stored_messages = await self.memory.aget_messages() or []
+            stored_messages = await memory.aget_messages() or []
 
             stored_messages = [Message.from_lc_message(m) for m in stored_messages] if stored_messages else []
 
@@ -364,11 +381,11 @@ class MemoryComponent(Component):
         if n_messages == 0:
             stored = []
         elif self.memory:
-            # override session_id
-            self.memory.session_id = session_id
-            self.memory.context_id = context_id
+            # Scope a per-call copy to this session; mutating the shared
+            # instance races with concurrent readers (issue #17505).
+            memory = _scoped_external_memory(self.memory, session_id, context_id)
 
-            stored = await self.memory.aget_messages()
+            stored = await memory.aget_messages()
             # langchain memories are supposed to return messages in ascending order
 
             if n_messages:
