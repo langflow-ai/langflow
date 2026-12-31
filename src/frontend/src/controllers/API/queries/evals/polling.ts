@@ -1,3 +1,4 @@
+import { isClientError } from "../../services/request-processor";
 import { type RunStatus, TERMINAL_RUN_STATUSES } from "./types";
 
 export const RUN_POLL_MS = 5000;
@@ -16,6 +17,7 @@ const RUN_STATUSES: ReadonlySet<string> = new Set<RunStatus>([
 export interface PollQueryState {
   status: "pending" | "error" | "success";
   data: unknown;
+  error?: unknown;
 }
 
 function isRunStatus(value: unknown): value is RunStatus {
@@ -34,9 +36,14 @@ function isActive(value: unknown): boolean {
   return status !== undefined && !TERMINAL_RUN_STATUSES.has(status);
 }
 
-/** Poll a run until it ends; never poll a run that cannot be loaded (deleted, no access). */
+/** Deleted, or no access: the server says the same when asked again. A 429 only asks to come back later. */
+function isRefused(error: unknown): boolean {
+  return isClientError(error) && error.response?.status !== 429;
+}
+
+/** Poll a run until it ends or the server refuses to show it. After any other error it can still be going. */
 export function runRefetchInterval(state: PollQueryState): number | false {
-  if (state.status === "error") return false;
+  if (state.status === "error" && isRefused(state.error)) return false;
   const status = readStatus(state.data);
   return status && TERMINAL_RUN_STATUSES.has(status) ? false : RUN_POLL_MS;
 }
@@ -87,12 +94,17 @@ function comparisonContinues(newest: unknown, now: number): boolean {
   return Number.isFinite(finished) && now - finished < NEXT_VARIANT_GRACE_MS;
 }
 
-/** Poll the runs list slowly, and only while one of its runs is still going or a comparison moves on. */
+/**
+ * Poll the runs list slowly, and only while one of its runs is still going or a comparison moves on.
+ * After a failed request, ask until the server answers: the runs can have moved on since the last answer.
+ */
 export function runsListRefetchInterval(
   state: PollQueryState,
   now: number = Date.now(),
 ): number | false {
-  if (state.status === "error") return false;
+  if (state.status === "error") {
+    return isRefused(state.error) ? false : RUNS_LIST_POLL_MS;
+  }
   const data = state.data;
   if (typeof data !== "object" || data === null || !("items" in data)) {
     return false;

@@ -10,7 +10,7 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import axios from "axios";
+import axios, { type AxiosError } from "axios";
 import type {
   MutationFunctionType,
   QueryFunctionType,
@@ -22,7 +22,7 @@ const MAX_RETRY_DELAY_MS = 30000;
 
 // 4xx responses are intentional client-side rejections (auth, validation,
 // deployment guards, etc.) and won't change on retry.
-function isClientError(error: unknown): boolean {
+export function isClientError(error: unknown): error is AxiosError {
   if (!axios.isAxiosError(error)) return false;
   const status = error.response?.status;
   return typeof status === "number" && status >= 400 && status < 500;

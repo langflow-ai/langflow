@@ -98,6 +98,7 @@ export const useGetEvaluationRuns: useQueryFunctionType<
       refetchInterval: poll
         ? (query) => runsListRefetchInterval(query.state)
         : false,
+      meta: { pollsAfterFailure: true },
       ...options,
     },
   );
@@ -116,6 +117,7 @@ export const useGetEvaluationRun: useQueryFunctionType<
     {
       enabled: Boolean(runId),
       refetchInterval: (query) => runRefetchInterval(query.state),
+      meta: { pollsAfterFailure: true },
       ...options,
     },
   );
