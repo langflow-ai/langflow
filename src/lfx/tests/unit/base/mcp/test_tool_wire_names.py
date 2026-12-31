@@ -190,3 +190,18 @@ async def test_flattened_paths_only_use_parents_that_accept_the_child():
         {"line[0].label": "first", "line[0].sku": "A", "line[1].sku": "B"},
         {"line[0]": {"label": "first"}, "line": [{"sku": "A"}, {"sku": "B"}]},
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_flattened_paths_do_not_descend_into_scalar_fields(reverse):
+    text = {"type": "string"}
+    row = {"type": "object", "properties": {"sku": {"type": "object"}, "tags": {"type": "array", "items": text}}}
+    marker = {"type": "object", "properties": {"sku": text, "tags": text}}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+    arguments = {"line[0].sku": "SKU", "line[0].sku.id": "A", "line[0].tags": "Tags", "line[0].tags[0]": "sale"}
+
+    await _assert_order_arguments(
+        schema,
+        dict(reversed(arguments.items())) if reverse else arguments,
+        {"line[0]": {"sku": "SKU", "tags": "Tags"}, "line": [{"sku": {"id": "A"}, "tags": ["sale"]}]},
+    )

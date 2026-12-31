@@ -256,16 +256,18 @@ def _unwrapped_type(annotation: Any) -> Any:
 
 
 def _accepts_children(annotation: Any, path: list[tuple[str, int | None]]) -> bool:
-    """Only a closed object can silently discard a child. Leave value validation to Pydantic."""
+    """Check that each path segment fits its container. Leave leaf values to Pydantic."""
     for name, index in path:
         annotation = _unwrapped_type(annotation)
         if not isinstance(annotation, type) or not issubclass(annotation, BaseModel):
-            return True
+            return annotation is Any or (get_origin(annotation) or annotation) is dict
         fields = _argument_fields(annotation)
         if name not in fields:
             return annotation.model_config.get("extra") == "allow"
         annotation = _unwrapped_type(fields[name])
-        if index is not None and get_origin(annotation) is list:
+        if index is not None:
+            if get_origin(annotation) is not list:
+                return annotation is Any
             annotation = get_args(annotation)[0]
     return True
 
