@@ -149,7 +149,8 @@ async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key
     )
 
 
-async def test_flattened_paths_use_the_longest_declared_container():
+@pytest.mark.parametrize("container", ["object", ["object", "null"]])
+async def test_flattened_paths_use_the_longest_declared_container(container):
     schema = {
         "type": "object",
         "additionalProperties": False,
@@ -157,7 +158,7 @@ async def test_flattened_paths_use_the_longest_declared_container():
             "customer.options": {"type": "object"},
             "customer.options.page": {"type": "object", "properties": {"limit": {"type": "integer"}}},
             "_customer.tag_ids": {"type": "array", "items": {"type": "string"}},
-            "line[0]": {"type": "object"},
+            "line[0]": {"type": container},
         },
     }
     await _assert_order_arguments(
@@ -177,3 +178,15 @@ async def test_indexed_path_skips_scalar_or_already_supplied_parents(field_type,
         },
     }
     await _assert_order_arguments(schema, {**explicit, "line[0].sku": "A01"}, {**explicit, "line": [{"sku": "A01"}]})
+
+
+async def test_flattened_paths_only_use_parents_that_accept_the_child():
+    row = {"type": "object", "properties": {"sku": {"type": "string"}}, "required": ["sku"]}
+    marker = {"type": "object", "properties": {"label": {"type": "string"}}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+
+    await _assert_order_arguments(
+        schema,
+        {"line[0].label": "first", "line[0].sku": "A", "line[1].sku": "B"},
+        {"line[0]": {"label": "first"}, "line": [{"sku": "A"}, {"sku": "B"}]},
+    )

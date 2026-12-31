@@ -1,8 +1,9 @@
 import contextlib
 import os
 import re
-from collections.abc import Callable, Mapping, Sequence
-from typing import Any
+from collections.abc import Callable, Sequence
+from types import UnionType
+from typing import Any, Union, get_args, get_origin
 
 from langchain_classic.agents import (
     create_json_chat_agent,
@@ -15,7 +16,7 @@ from langchain_core.language_models import BaseLanguageModel
 from langchain_core.messages import BaseMessage, SystemMessage
 from langchain_core.prompts import BasePromptTemplate, ChatPromptTemplate
 from langchain_core.tools import BaseTool
-from pydantic import BaseModel
+from pydantic import AliasChoices, BaseModel
 
 from lfx.log.logger import logger
 from lfx.schema.data import Data
@@ -236,47 +237,91 @@ _PATH_SEPARATOR = re.compile(r"\.|\[\d+\]")
 _ARRAY_ITEM = re.compile(r"^(.+)\[(\d+)\]$")
 
 
-def _argument_path(key: str, parents: list[tuple[str, type]]) -> list[tuple[str, int | None]]:
-    """Split a flattened argument, keeping a declared parent as a single path segment."""
-    path: list[tuple[str, int | None]] = []
-    for name, kind in parents:
-        if not key.startswith(name):
-            continue
-        suffix, dot, rest = key[len(name) :].partition(".")
-        if kind is dict and not suffix and dot:
-            path.append((name, None))
-        elif kind is list and (index := re.fullmatch(r"\[(\d+)\]", suffix)):
-            path.append((name, int(index[1])))
-            if not dot:
-                return path
-        else:
-            continue
-        key = rest
-        break
+def _argument_fields(schema: type[BaseModel], supplied: dict[str, Any] | None = None) -> dict[str, Any]:
+    fields = {}
+    for name, field in schema.model_fields.items():
+        names = {name}
+        if isinstance(field.validation_alias, AliasChoices):
+            names.update(alias for alias in field.validation_alias.choices if isinstance(alias, str))
+        # Keep directly supplied arguments intact, including when a different alias is used.
+        supplied_directly = supplied is not None and not names.isdisjoint(supplied)
+        fields.update(dict.fromkeys(names, None if supplied_directly else field.annotation))
+    return fields
 
+
+def _unwrapped_type(annotation: Any) -> Any:
+    if get_origin(annotation) in (UnionType, Union):
+        return next((arg for arg in get_args(annotation) if arg is not type(None)), None)
+    return annotation
+
+
+def _accepts_children(annotation: Any, path: list[tuple[str, int | None]]) -> bool:
+    """Only a closed object can silently discard a child. Leave value validation to Pydantic."""
+    for name, index in path:
+        annotation = _unwrapped_type(annotation)
+        if not isinstance(annotation, type) or not issubclass(annotation, BaseModel):
+            return True
+        fields = _argument_fields(annotation)
+        if name not in fields:
+            return annotation.model_config.get("extra") == "allow"
+        annotation = _unwrapped_type(fields[name])
+        if index is not None and get_origin(annotation) is list:
+            annotation = get_args(annotation)[0]
+    return True
+
+
+def _split_argument(key: str) -> list[tuple[str, int | None]]:
+    path = []
     for part in key.split("."):
         match = _ARRAY_ITEM.match(part)
         path.append((match[1], int(match[2])) if match else (part, None))
     return path
 
 
-def maybe_unflatten_dict(
-    flat: dict[str, Any], *, field_types: Mapping[str, type | None] | None = None
-) -> dict[str, Any]:
+def _argument_path(key: str, fields: dict[str, Any]) -> list[tuple[str, int | None]]:
+    """Use the longest declared parent that can keep the supplied child."""
+    fallback = None
+    for separator in reversed(list(_PATH_SEPARATOR.finditer(key))):
+        name = key[: separator.start()]
+        # An ordinary root with no competing literal parent needs no schema walk.
+        if fallback is None and not _PATH_SEPARATOR.search(name):
+            break
+        annotation = _unwrapped_type(fields.get(name))
+        if annotation is None:
+            continue
+        rest = key[separator.end() :]
+        if separator[0] == ".":
+            is_model = isinstance(annotation, type) and issubclass(annotation, BaseModel)
+            if (get_origin(annotation) or annotation) is not dict and not is_model:
+                continue
+            index = None
+            children = _split_argument(rest)
+        else:
+            if get_origin(annotation) is not list or (rest and not rest.startswith(".")):
+                continue
+            index = int(separator[0][1:-1])
+            annotation = get_args(annotation)[0]
+            children = _split_argument(rest[1:]) if rest else []
+        path = [(name, index), *children]
+        if _accepts_children(annotation, children):
+            return path
+        if fallback is None:
+            fallback = path
+    return fallback or _split_argument(key)
+
+
+def maybe_unflatten_dict(flat: dict[str, Any], *, schema: type[BaseModel] | None = None) -> dict[str, Any]:
     """Expand dotted and indexed paths while respecting declared top-level fields."""
     if not any(_PATH_SEPARATOR.search(key) for key in flat):
         return flat
 
-    field_types = field_types or {}
-    # Prefer "customer.options" over "customer" when expanding "customer.options.limit".
-    parents = [(name, kind) for name, kind in field_types.items() if kind in (dict, list)]
-    parents.sort(key=lambda item: len(item[0]), reverse=True)
+    field_types = _argument_fields(schema, flat) if schema else {}
     nested: dict[str, Any] = {}
     for key, val in flat.items():
         if key in field_types:
             nested[key] = val
             continue
-        parts = _argument_path(key, parents)
+        parts = _argument_path(key, field_types) if field_types else _split_argument(key)
         cur = nested
         for i, (part, idx) in enumerate(parts):
             if idx is not None:

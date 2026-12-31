@@ -477,23 +477,6 @@ def _is_pydantic_model_type(annotation: Any) -> bool:
     return isinstance(ann, type) and issubclass(ann, BaseModel)
 
 
-def _argument_field_types(schema: type[BaseModel], arguments: dict[str, Any]) -> dict[str, type | None]:
-    """Identify path-like field names and the containers still available for expansion."""
-    field_types: dict[str, type | None] = {}
-    for name, field in schema.model_fields.items():
-        if "." not in name and "[" not in name:
-            continue
-        names = {name}
-        if isinstance(field.validation_alias, AliasChoices):
-            names.update(alias for alias in field.validation_alias.choices if isinstance(alias, str))
-        # A directly supplied "line[0]" must stay separate from "line[0].sku" on the "line" array.
-        expected = None
-        if not any(alias in arguments for alias in names):
-            expected = dict if _is_pydantic_model_type(field.annotation) else _resolve_expected_type(field.annotation)
-        field_types.update(dict.fromkeys(names, expected))
-    return field_types
-
-
 def _unwrap_langflow_json_value(value: Any) -> Any:
     """Return the payload dict from Langflow JSON/Data values wired into MCP object parameters."""
     if isinstance(value, Data):
@@ -3327,7 +3310,7 @@ async def update_tools(
                     schema = cast("type[BaseModel]", self.args_schema)
                     arguments = _convert_camel_case_to_snake_case(input_dict, schema)
 
-                    unflattened = maybe_unflatten_dict(arguments, field_types=_argument_field_types(schema, arguments))
+                    unflattened = maybe_unflatten_dict(arguments, schema=schema)
                     return _normalize_arguments_for_mcp(unflattened, schema, self.name)
 
             if not MCPStructuredTool.__pydantic_complete__:
