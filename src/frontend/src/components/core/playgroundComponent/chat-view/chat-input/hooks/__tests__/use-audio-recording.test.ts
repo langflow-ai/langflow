@@ -140,6 +140,29 @@ describe("useAudioRecording", () => {
     expect(result.current.state).toBe("idle");
   });
 
+  it("frees the microphone and keeps the words when the chat closes", () => {
+    const made: MockSpeechRecognition[] = [];
+    (window as Window & { SpeechRecognition?: unknown }).SpeechRecognition =
+      class extends MockSpeechRecognition {
+        constructor() {
+          super();
+          made.push(this);
+        }
+      };
+    const { result, unmount } = renderHook(() =>
+      useAudioRecording({
+        onTranscriptionComplete: mockOnTranscriptionComplete,
+        onError: mockOnError,
+      }),
+    );
+    act(() => result.current.startRecording());
+    const spoken = Object.assign([{ transcript: "hello" }], { isFinal: true });
+    act(() => made[0].onresult?.({ resultIndex: 0, results: [spoken] }));
+    unmount();
+    expect(made[0].stop).toHaveBeenCalledTimes(1);
+    expect(mockOnTranscriptionComplete).toHaveBeenCalledWith("hello");
+  });
+
   it("cancels recording and resets state", () => {
     (window as Window & { SpeechRecognition?: unknown }).SpeechRecognition =
       MockSpeechRecognition;

@@ -60,6 +60,8 @@ export interface ConfigResponse extends BaseConfig {
   custom_component_admin_only: boolean;
   a2a_enabled: boolean;
   agentic_experience: boolean;
+  // Absent from servers older than the voice assistant.
+  voice_controll?: boolean;
   assistant_max_message_length: number;
   local_vector_store_available: boolean;
   /** Backend a new KB/MB lands on when none is named: postgres | opensearch | sqlite. */
@@ -153,6 +155,9 @@ export const useGetConfig: useQueryFunctionType<
     (state) => state.setCustomComponentAdminOnly,
   );
   const setA2aEnabled = useUtilityStore((state) => state.setA2aEnabled);
+  const setVoiceControlEnabled = useUtilityStore(
+    (state) => state.setVoiceControlEnabled,
+  );
   const setAgenticExperienceEnabled = useUtilityStore(
     (state) => state.setAgenticExperienceEnabled,
   );
@@ -236,6 +241,7 @@ export const useGetConfig: useQueryFunctionType<
         setCustomComponentAdminOnly(data.custom_component_admin_only ?? false);
         setA2aEnabled(data.a2a_enabled ?? false);
         setAgenticExperienceEnabled(data.agentic_experience ?? true);
+        setVoiceControlEnabled(data.voice_controll ?? false);
         setAssistantMaxMessageLength(
           data.assistant_max_message_length ??
             DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,

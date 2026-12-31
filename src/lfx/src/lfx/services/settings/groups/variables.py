@@ -45,6 +45,14 @@ class VariablesSettings(BaseModel):
     with it, which is why it is capped at all.
     """
 
+    # Voice assistant
+    voice_controll: bool = False
+    """Whether the voice assistant, which controls the Langflow UI by voice, is available.
+
+    Set with ``LANGFLOW_VOICE_CONTROLL``. While it is off, the voice models are left out of Model
+    Providers and every ``/api/v1/voice-control`` route answers 404. While it is on, a user sees the
+    assistant once they turn a voice model on in Model Providers."""
+
     variables_to_get_from_environment: list[str] = VARIABLES_TO_GET_FROM_ENVIRONMENT
     """List of environment variables to get from the environment and store in the database."""
 

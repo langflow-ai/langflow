@@ -618,6 +618,121 @@ def testflow_needs_auto_globals_detects_eligible_empty_field():
     explicit_field = {"type": "str", "value": "", "load_from_db": True, "display_name": "Key"}
     explicit = {"nodes": [{"data": {"node": {"template": {"k": explicit_field}}}}]}
     assert flow_needs_auto_globals(explicit) is False
+    # code and protected tweak fields -> not eligible even when typed as str
+    code_field = {"type": "str", "show": True, "value": "", "display_name": "Code"}
+    assert flow_needs_auto_globals({"nodes": [{"data": {"node": {"template": {"code": code_field}}}}]}) is False
+    protected_node = {
+        "nodes": [
+            {
+                "data": {
+                    "type": "PythonREPLComponent",
+                    "node": {"template": {"python_code": code_field}},
+                }
+            }
+        ]
+    }
+    assert flow_needs_auto_globals(protected_node) is False
+    # grouped proxy targeting a protected child -> not eligible; safe child -> eligible; no nested flow -> eligible
+    protected_proxy_group = {
+        "nodes": [
+            {
+                "id": "group-1",
+                "data": {
+                    "type": "Group",
+                    "node": {
+                        "template": {
+                            "database_url_SQLComponent-1": {
+                                **code_field,
+                                "proxy": {"id": "sql-1", "field": "database_url"},
+                            }
+                        },
+                        "flow": {
+                            "data": {
+                                "nodes": [
+                                    {
+                                        "id": "sql-1",
+                                        "data": {
+                                            "type": "SQLComponent",
+                                            "node": {"template": {"database_url": code_field}},
+                                        },
+                                    }
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ]
+    }
+    assert flow_needs_auto_globals(protected_proxy_group) is False
+    safe_proxy_group = {
+        "nodes": [
+            {
+                "id": "group-1",
+                "data": {
+                    "type": "Group",
+                    "node": {
+                        "template": {
+                            "sender_ChatInput-1": {
+                                **code_field,
+                                "proxy": {"id": "chat-1", "field": "sender_name"},
+                            }
+                        },
+                        "flow": {
+                            "data": {
+                                "nodes": [
+                                    {
+                                        "id": "chat-1",
+                                        "data": {
+                                            "type": "ChatInput",
+                                            "node": {"template": {"sender_name": code_field}},
+                                        },
+                                    }
+                                ]
+                            }
+                        },
+                    },
+                },
+            }
+        ]
+    }
+    assert flow_needs_auto_globals(safe_proxy_group) is True
+    flattened_proxy_node = {
+        "nodes": [
+            {
+                "id": "chat-1",
+                "data": {
+                    "type": "ChatInput",
+                    "node": {
+                        "template": {
+                            "sender_name": {
+                                **code_field,
+                                "proxy": {"id": "inner-1", "field": "sender_name"},
+                            }
+                        }
+                    },
+                },
+            }
+        ]
+    }
+    assert flow_needs_auto_globals(flattened_proxy_node) is True
+    cyclic_proxy_node = {
+        "id": "cyc-1",
+        "data": {
+            "type": "Group",
+            "node": {
+                "template": {
+                    "loop": {
+                        **code_field,
+                        "proxy": {"id": "cyc-1", "field": "loop"},
+                    }
+                },
+                "flow": {"data": {"nodes": []}},
+            },
+        },
+    }
+    cyclic_proxy_node["data"]["node"]["flow"]["data"]["nodes"].append(cyclic_proxy_node)
+    assert flow_needs_auto_globals({"nodes": [cyclic_proxy_node]}) is False
     assert flow_needs_auto_globals(None) is False
 
 

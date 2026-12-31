@@ -173,7 +173,7 @@ class ModelStatusUpdate(BaseModel):
     provider: str
     model_id: str
     enabled: bool
-    model_type: Literal["llm", "embeddings", "decision"] | None = None
+    model_type: Literal["llm", "embeddings", "decision", "voice"] | None = None
 
     @field_validator("model_id", "provider")
     @classmethod
@@ -193,7 +193,7 @@ class ValidateProviderRequest(BaseModel):
 
     provider: str
     variables: dict[str, str]  # {variable_key: value}
-    model_type: Literal["llm", "embeddings", "decision"] | None = None
+    model_type: Literal["llm", "embeddings", "decision", "voice"] | None = None
     model_name: str | None = None
 
     @field_validator("provider")
@@ -374,7 +374,7 @@ async def list_models(
 
     # Get default model if model_type is specified
     default_provider = None
-    if model_type and model_type != "decision":
+    if model_type and model_type not in {"decision", "voice"}:
         try:
             default_model_result = await get_default_model(
                 session=session,
@@ -946,7 +946,8 @@ def _update_model_sets(
             status_key = legacy_key
 
         # A chat default must not erase an explicit custom decision with the same name.
-        fallback_default = False if update.model_type == "decision" else is_default_model.get(legacy_key, False)
+        needs_explicit_choice = update.model_type in {"decision", "voice"}
+        fallback_default = False if needs_explicit_choice else is_default_model.get(legacy_key, False)
         model_is_default = is_default_model.get(status_key, fallback_default)
 
         if update.enabled:
@@ -1314,8 +1315,9 @@ async def update_enabled_models(
             except HTTPException:
                 raise
             except ValueError as e:
-                # Validation failed - return 400 with error message. Decision messages name the provider.
-                detail = str(e) if update.model_type == "decision" else f"Validation failed for {update.provider}: {e}"
+                # Validation failed - return 400 with error message. Decision and voice messages name the provider.
+                names_provider = update.model_type in {"decision", "voice"}
+                detail = str(e) if names_provider else f"Validation failed for {update.provider}: {e}"
                 raise HTTPException(status_code=400, detail=detail) from e
             except Exception as e:
                 logger.exception("Unexpected error validating provider %s", update.provider)

@@ -171,6 +171,77 @@ The `run_assistant` tool sends one instruction to Langflow Assistant, and Langfl
 
 For more information, see [Call Langflow Assistant with `lfx-mcp`](/langflow-assistant#connect-an-external-client-with-mcp).
 
+## Install the Langflow plugin
+
+Instead of adding the server by hand, you can install the Langflow plugin for your agent.
+The plugin adds `lfx-mcp`, pinned to a tested `lfx` version, and a `langflow` skill that teaches the agent how to build, undo, debug, and check flows.
+The plugin works with Langflow 1.14 and later. Against a 1.14 server, `get_open_flows` and `open_page` are not available; every other tool works.
+You can also choose the tool groups the plugin loads, as described in [Manage your workspace from the agent](#manage-your-workspace-from-the-agent).
+The plugins live in the [langflow-agent-plugins](https://github.com/langflow-ai/langflow-agent-plugins) repository.
+
+If you already added a `langflow` server by hand, for example from **Settings** > **Langflow MCP Client**, remove it before you install the plugin, so that the agent uses one Langflow server.
+
+The first start downloads `lfx` and its dependencies, about 700 MB, which can take longer than an agent waits for an MCP server.
+Download it once before you install the plugin:
+
+```bash
+uvx --from lfx==1.15.0 python -c "import lfx"
+```
+
+<Tabs>
+<TabItem value="claude" label="Claude Code" default>
+
+```bash
+claude plugin marketplace add langflow-ai/langflow-agent-plugins
+claude plugin install langflow@langflow
+```
+
+Then, in a Claude Code session, run `/plugin configure langflow@langflow` and enter the server URL, the API key, and optionally the tool groups.
+Claude Code stores the key in its credential store.
+
+</TabItem>
+<TabItem value="codex" label="Codex">
+
+Set `LANGFLOW_SERVER_URL` and `LANGFLOW_API_KEY` in the environment that starts Codex, and then run:
+
+```bash
+codex plugin marketplace add langflow-ai/langflow-agent-plugins
+codex plugin add langflow@langflow
+```
+
+Codex passes only the variables the plugin lists to the server: these two, `LANGFLOW_MCP_TOOLSETS`, and `DO_NOT_TRACK`.
+Codex also saves the variables exported in your shell to a file in `~/.codex/shell_snapshots/`. To keep the key out of that file, add `exclude = ["LANGFLOW_API_KEY"]` under `[shell_environment_policy]` in `~/.codex/config.toml`; the server still receives the key.
+Codex asks you before every Langflow tool call.
+To run the tools without asking, add `default_tools_approval_mode = "approve"` under `[plugins."langflow@langflow".mcp_servers.langflow]` in `~/.codex/config.toml`. Codex still asks you every time before the tools that delete or overwrite your work, and before `create_api_key`.
+
+</TabItem>
+<TabItem value="gemini" label="Gemini CLI">
+
+```bash
+gemini extensions install https://github.com/langflow-ai/langflow-agent-plugins --ref main
+```
+
+`--ref main` installs the same plugin version as the other agents. Without it, Gemini CLI installs the newest stable GitHub release, which can be older.
+
+Gemini CLI asks for the server URL, the API key, and the tool groups during the install, and stores the key in the system keychain.
+Answer `default` for the tool groups to load the default groups.
+
+</TabItem>
+<TabItem value="bob" label="Bob">
+
+Bob 2.3.0 or later loads plugins from `~/.bob/plugins/`.
+Clone the repository, copy `bob/mcp.json` and the `skills` folder to `~/.bob/plugins/langflow/`, and set `LANGFLOW_SERVER_URL` and `LANGFLOW_API_KEY` as user environment variables.
+On macOS, quit Bob and start it from a terminal where both variables are set, so Bob receives them.
+Bob's `mcp.json` doesn't set the tool groups, so the server loads the default groups.
+To load other groups, add `LANGFLOW_MCP_TOOLSETS` to the `env` block of `~/.bob/plugins/langflow/mcp.json`, for example `"LANGFLOW_MCP_TOOLSETS": "all"`.
+For the full steps, see the repository's README.
+
+</TabItem>
+</Tabs>
+
+To check the connection with the default groups, ask the agent to list your Langflow flows.
+If you load only groups that leave out `list_flows`, such as `data`, ask for something those groups serve instead, such as your files, which the agent lists with `list_files`.
+
 ## Manage your workspace from the agent
 
 Besides building flows, `lfx-mcp` can work on what surrounds a flow: projects, saved versions, run traces, files, knowledge bases, schedules, evaluations, and API keys.
@@ -188,7 +259,8 @@ The tools come in groups, and only `builder` and `core` load by default, so the 
 To choose the groups, set `LANGFLOW_MCP_TOOLSETS` in the server's environment to `default`, `all`, or a comma-separated list such as `default,data,evals`.
 For an agent that should only look, use `read`: it serves the tools of every group that change nothing, such as listing and reading flows, files and versions, run traces, and the security scan, but no tool that builds, runs, saves or deletes. Listed with groups, such as `read,builder`, it adds the reading tools of the other groups to them.
 On the local server, an unknown group name stops the server with a message that lists the valid names.
-`login` is served with any groups, so a server without an API key can still sign in.
+Without `LANGFLOW_API_KEY`, `login` is served with any groups, so the server can still sign in.
+When the key is set, the local server doesn't serve `login`, because the key already signs in.
 For example, in Claude Code:
 
 ```bash

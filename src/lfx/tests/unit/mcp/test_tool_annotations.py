@@ -62,6 +62,23 @@ async def test_tools_that_delete_or_replace_content_are_destructive(tools) -> No
         assert by_name[name].annotations.readOnlyHint is False, name
 
 
+async def test_tools_that_remove_or_overwrite_work_ask_the_person_first(tools) -> None:
+    # A short request such as "delete flow X" never loads a skill, so the rule lives where the model reads it.
+    by_name = {tool.name: tool for tool in tools}
+
+    for name in (
+        "delete_flow",
+        "remove_component",
+        "disconnect_components",
+        "update_flow_from_spec",
+        "restore_flow_version",
+        "batch",
+    ):
+        description = (by_name[name].description or "").lower()
+        assert "ask the person to confirm" in description, name
+        assert "even when they asked for" in description, name
+
+
 async def test_tools_that_run_a_flow_or_call_a_provider_are_open_world(tools) -> None:
     by_name = {tool.name: tool for tool in tools}
 

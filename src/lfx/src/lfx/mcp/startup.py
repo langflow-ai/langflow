@@ -50,14 +50,21 @@ def remove_tools(server: FastMCP, names: set[str]) -> None:
 
 
 def hidden_tools(
-    raw_toolsets: str | None, fetch_config: Callable[[], dict[str, Any] | None] = fetch_server_config
+    raw_toolsets: str | None,
+    fetch_config: Callable[[], dict[str, Any] | None] = fetch_server_config,
+    *,
+    api_key: str | None = None,
 ) -> set[str]:
     """Tools to remove: those outside the selected toolsets, and eval tools when evals are off.
 
-    Raises ``ToolsetError`` for an unknown toolset name. The server is only asked for
-    its config when an eval tool would otherwise be served.
+    ``login`` is removed too when an API key signs in. Raises ``ToolsetError`` for an
+    unknown toolset name. The server is only asked for its config when an eval tool
+    would otherwise be served.
     """
     hidden = tools_outside(parse_toolsets(raw_toolsets))
+    if api_key and api_key.strip():
+        # The key already signs in; a served login would let the agent swap it for guessed credentials.
+        hidden.add("login")
     if not set(EVAL_TOOLS) <= hidden:
         hidden |= disabled_feature_tools(fetch_config())
     return hidden
