@@ -167,6 +167,8 @@ export interface FlowAction {
   field: string;
   old_value: unknown;
   new_value: unknown;
+  prompt_inputs?: unknown;
+  use_double_brackets?: boolean;
   patch: { op: string; path: string; value: unknown }[];
   status: "pending" | "applied" | "dismissed";
 }

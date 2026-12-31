@@ -1,6 +1,11 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FlowEditCarousel } from "../assistant-flow-edit-card";
 
+const mockRefresh = jest.fn();
+jest.mock("@xyflow/react", () => ({
+  useUpdateNodeInternals: () => mockRefresh,
+}));
+
 jest.mock("@/stores/flowStore", () => {
   const state = {
     nodes: [],
@@ -38,6 +43,65 @@ function makeAction(description: string) {
     status: "pending" as const,
   };
 }
+
+describe("prompt edits", () => {
+  const action = {
+    ...makeAction("Change template"),
+    component_id: "prompt",
+    component_type: "Prompt Template",
+    field: "template",
+    old_value: "{keep}",
+    new_value: "{{keep}} {{added}}",
+    prompt_inputs: { keep: { name: "keep" }, added: { name: "added" } },
+    use_double_brackets: true,
+    patch: [
+      {
+        op: "replace",
+        path: "/data/nodes/0/data/node/template/template/value",
+        value: "{{keep}} {{added}}",
+      },
+    ],
+  };
+
+  it.each(["Accept", "Dismiss"])("%s handles the whole prompt", (button) => {
+    const onUpdateAction = jest.fn();
+    const node = {
+      id: "prompt",
+      data: {
+        type: "Prompt Template",
+        node: {
+          custom_fields: { template: ["keep"] },
+          template: {
+            template: { value: "{keep}" },
+            keep: { value: "saved" },
+            use_double_brackets: { value: false },
+          },
+        },
+      },
+    };
+    Object.assign(flowStoreState, { nodes: [node] });
+    flowStoreState.setNodes.mockClear();
+    render(
+      <FlowEditCarousel actions={[action]} onUpdateAction={onUpdateAction} />,
+    );
+    expect(flowStoreState.setNodes).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: button }));
+    if (button === "Dismiss") {
+      expect(flowStoreState.setNodes).not.toHaveBeenCalled();
+      expect(onUpdateAction).toHaveBeenCalledWith("a1", "dismissed");
+      return;
+    }
+    const [updated] = flowStoreState.setNodes.mock.calls[0][0]([node]);
+    expect(updated.data.node.template).toMatchObject({
+      template: { value: action.new_value },
+      use_double_brackets: { value: true },
+      keep: { value: "saved" },
+      added: { name: "added" },
+    });
+    expect(mockRefresh).toHaveBeenCalledWith("prompt");
+    expect(onUpdateAction).toHaveBeenCalledWith("a1", "applied");
+  });
+});
 
 function renderCard(description: string) {
   render(

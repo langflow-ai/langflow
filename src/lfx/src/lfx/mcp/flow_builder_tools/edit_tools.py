@@ -14,7 +14,7 @@ import uuid
 import jsonpatch
 
 from lfx.custom import Component
-from lfx.graph.flow_builder.component import validate_router_mode_update
+from lfx.graph.flow_builder.component import configure_component, prepare_prompt_inputs, validate_router_mode_update
 from lfx.io import MessageTextInput, Output
 from lfx.schema import Data
 from lfx.services.model_provider_policy import ModelProviderPolicyError
@@ -29,7 +29,15 @@ from ._state import (
 )
 
 
-def emit_field_edit_proposal(flow: dict, component_id: str, field_name: str, new_value: object) -> bool:
+def emit_field_edit_proposal(
+    flow: dict,
+    component_id: str,
+    field_name: str,
+    new_value: object,
+    *,
+    prompt_inputs: dict | None = None,
+    use_double_brackets: bool | None = None,
+) -> bool:
     """Emit a reviewable ``edit_field`` event for one field — the configure→propose bridge.
 
     Produces the SAME ``edit_field`` payload shape as ``ProposeFieldEdit`` (id,
@@ -58,6 +66,11 @@ def emit_field_edit_proposal(flow: dict, component_id: str, field_name: str, new
     path = f"/data/nodes/{node_idx}/data/node/template/{field_name}/value"
     patch_ops = [{"op": "replace", "path": path, "value": new_value}]
     component_type = node.get("data", {}).get("type", "?")
+    extra = {}
+    if prompt_inputs is not None:
+        extra["prompt_inputs"] = prompt_inputs
+        if use_double_brackets is not None:
+            extra["use_double_brackets"] = use_double_brackets
     _emit(
         "edit_field",
         id=str(uuid.uuid4())[:8],
@@ -68,6 +81,7 @@ def emit_field_edit_proposal(flow: dict, component_id: str, field_name: str, new
         new_value=new_value,
         description=f'Set {field_name} to "{_readable_preview(new_value)}" on {component_type}',
         patch=patch_ops,
+        **extra,
     )
     return True
 
@@ -141,6 +155,8 @@ class ProposeFieldEdit(Component):
             _require_allowed_model_providers(
                 _model_providers_in_params(flow, self.component_id, {self.field_name: self.new_value})
             )
+            params = {self.field_name: self.new_value}
+            prompt_inputs = prepare_prompt_inputs(flow, node, params)
             if node["data"].get("type") == "SmartRouter":
                 validate_router_mode_update(template, {self.field_name: self.new_value})
         except (ModelProviderPolicyError, ValueError) as exc:
@@ -189,13 +205,17 @@ class ProposeFieldEdit(Component):
             new_value=self.new_value,
             description=f'Set {self.field_name} to "{_readable_preview(self.new_value)}" on {component_type}',
             patch=patch_ops,
+            **({"prompt_inputs": prompt_inputs} if prompt_inputs is not None else {}),
         )
 
         preview = _readable_preview(self.new_value)
         # Headless callers have no review UI; apply live and narrate as done so the
         # assistant never claims a pending-approval step that cannot happen (#13641).
         if should_apply_edits_live():
-            template[self.field_name]["value"] = self.new_value
+            if prompt_inputs is not None:
+                configure_component(flow, self.component_id, params)
+            else:
+                template[self.field_name]["value"] = self.new_value
             return Data(data={"text": f'Set {self.field_name} = "{preview}" on {component_type}'})
 
         text = f'Proposed: set {self.field_name} = "{preview}" on {component_type} (pending user approval)'
