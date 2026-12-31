@@ -11,6 +11,7 @@ import type { ChatMessageType } from "@/types/chat";
 import { cn } from "@/utils/utils";
 import { BotMessage } from "./components/bot-message";
 import ChatMessage from "./components/chat-message";
+import { RunErrorNotice } from "./components/run-error-notice";
 import { useChatHistory } from "./hooks/use-chat-history";
 
 interface MessagesProps {
@@ -285,6 +286,7 @@ export const Messages = ({
     >
       <StickToBottom.Content className="flex flex-col min-h-full ">
         {messagesContent}
+        <RunErrorNotice />
       </StickToBottom.Content>
       <ResponseCompleteStatus
         completedCount={responseCue.completedCount}

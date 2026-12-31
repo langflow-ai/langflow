@@ -350,6 +350,54 @@ describe("runFlowAGUI end-to-end", () => {
     }
   });
 
+  it("maps a coded refusal to readable text instead of the HTTP status and raw JSON", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: false,
+      status: 400,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () =>
+        JSON.stringify({
+          detail: {
+            error: "Human-in-the-Loop requires background mode",
+            code: "HITL_REQUIRES_BACKGROUND",
+            message: "Run it with mode='background'.",
+            flow_id: "flow-1",
+          },
+        }),
+    } as Response);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+      const readable =
+        "This flow waits for a human decision, and this run can't pause for one. Check the flow's Human Input components and tools that need approval.";
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        error: [readable],
+        success: false,
+      });
+      expect(useAlertStore.getState().errorData.list).toEqual([readable]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("shows the HTTP status, not the page body, when a proxy answers with HTML", async () => {
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: false,
+      status: 502,
+      headers: new Headers({ "content-type": "text/html" }),
+      text: async () => "<html><body>Bad Gateway</body></html>",
+    } as Response);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+      expect(useAlertStore.getState().errorData.list).toEqual([
+        "The run was refused (HTTP 502).",
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("marks still-running nodes as ERROR when a run-level RUN_ERROR arrives", async () => {
     const events = [
       {

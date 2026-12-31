@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { StickToBottom } from "use-stick-to-bottom";
 import LangflowLogo from "@/assets/LangflowLogo.svg?react";
 import { SafariScrollFix } from "@/components/common/safari-scroll-fix";
+import { RunErrorNotice } from "@/components/core/playgroundComponent/chat-view/chat-messages/components/run-error-notice";
 import { TextEffectPerChar } from "@/components/ui/textAnimation";
 import CustomChatInput from "@/customization/components/custom-chat-input";
 import useCustomUseFileHandler from "@/customization/hooks/use-custom-use-file-handler";
@@ -229,6 +230,9 @@ export default function ChatView({
                 </div>
               </div>
             ))}
+        </div>
+        <div className="place-self-center w-5/6 max-w-[768px]">
+          <RunErrorNotice />
         </div>
         <div
           className={
