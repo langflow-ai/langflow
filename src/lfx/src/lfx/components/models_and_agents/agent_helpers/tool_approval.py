@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 HUMAN_INPUT_REQUIRED = "human_input_required"
 KIND_TOOL_APPROVAL = "tool_approval"
 DECISION_LABELS = {"approve": "Approve", "edit": "Edit", "reject": "Reject", "respond": "Respond"}
+UNREVIEWED_CALL_MESSAGE = (
+    "This tool call was not run: the approval request did not show it to the reviewer. "
+    "Call the tool again on its own if it is still needed, so it can be reviewed."
+)
 
 
 class ToolApprovalMixin:
@@ -181,12 +185,15 @@ class ToolApprovalMixin:
     def _build_resume_decisions(
         self, decision: dict[str, Any], action_requests: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """One Decision per interrupted tool call (count must match), all from the human pick."""
-        count = max(len(action_requests), 1)
-        return [
-            self._to_langgraph_decision(decision, action_requests[i] if i < len(action_requests) else {})
-            for i in range(count)
-        ]
+        """One Decision per interrupted tool call (count must match); the human pick covers only the first.
+
+        The card shows only ``action_requests[0]`` (see ``_map_interrupt_to_request``), so the
+        other calls the middleware held in the same pause were never reviewed: they are
+        rejected, and the model has to request them again to get their own card.
+        """
+        shown = self._to_langgraph_decision(decision, action_requests[0] if action_requests else {})
+        unreviewed = {"type": "reject", "message": UNREVIEWED_CALL_MESSAGE}
+        return [shown, *(dict(unreviewed) for _ in action_requests[1:])]
 
     def _suspend_for_tool_approval(self, request: dict[str, Any], agent_message: Message) -> Message:
         """Request a graph pause carrying the tool-approval request, mirroring HumanInput.
