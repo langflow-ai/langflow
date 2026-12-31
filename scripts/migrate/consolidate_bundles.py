@@ -97,7 +97,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "mistral": ["langchain-mistralai~=1.1.1"],
     # "ollama" graduated to the standalone lfx-ollama bundle so it is
     # available in every default Langflow install.
-    "perplexity": ["langchain-perplexity>=1.0.0,<2.0.0"],
+    "perplexity": ["langchain-openai>=1.1.6"],
     "sambanova": ["langchain-sambanova~=1.0.0"],
     # --- tranche 2: tools / memory / data ---
     "apify": ["apify-client>=1.8.1"],
