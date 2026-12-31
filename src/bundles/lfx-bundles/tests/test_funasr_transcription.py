@@ -47,6 +47,8 @@ def test_audio_transcription_starter_matches_component() -> None:
         if item["data"]["type"] == "ext:funasr:FunASRTranscriptionComponent@official"
     ]
     assert node["field_order"] == FunASRTranscriptionComponent()._get_field_order()
+    source = projects.parent / "funasr_transcription.py"
+    assert node["template"]["code"]["value"] == source.read_text(encoding="utf-8")
     assert not node["template"]["api_key"]["value"]
     assert not node["template"]["audio_file"]["value"]
 
@@ -238,6 +240,9 @@ def test_rejects_invalid_base_url(
     ("response_factory", "expected"),
     [
         (lambda: _response(503, {"detail": "model unavailable"}), "503"),
+        (lambda: _response(200, {"text": None}), "missing a text transcript"),
+        (lambda: _response(200, {"text": 0}), "missing a text transcript"),
+        (lambda: _response(200, {"text": "", "error": "provider failed"}), "missing a text transcript"),
         (lambda: _response(200, {"unexpected": "shape"}), "missing a text transcript"),
     ],
 )
@@ -261,3 +266,28 @@ def test_surfaces_provider_response_errors(
     result = _component(audio_file).transcribe()
 
     assert expected in result.data["error"]
+
+
+@pytest.mark.parametrize("text", ["", "  \n "])
+def test_preserves_empty_transcript(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    text: str,
+) -> None:
+    audio_file = tmp_path / "silence.wav"
+    audio_file.write_bytes(b"audio")
+    monkeypatch.setattr("lfx_bundles.funasr.funasr_transcription.enforce_local_file_access", _allow_path)
+    monkeypatch.setattr(
+        "lfx_bundles.funasr.funasr_transcription.ssrf_safe_httpx_post",
+        lambda _url, **_kwargs: _response(200, {"text": text}),
+    )
+    component = _component(audio_file)
+    result = component.transcribe()
+
+    assert result.data == {
+        "text": "",
+        "model": "sensevoice",
+        "language": None,
+        "endpoint": "http://127.0.0.1:8000/v1/audio/transcriptions",
+    }
+    assert component.status == "FunASR returned an empty transcript."
