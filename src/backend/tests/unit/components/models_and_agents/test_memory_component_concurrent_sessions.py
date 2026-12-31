@@ -64,3 +64,21 @@ async def test_concurrent_retrieve_keeps_sessions_isolated():
     assert [row.text for row in billing_rows] == ["BILLING-CODE: INVOICE-77"]
     # The shared instance itself is never re-scoped by a reader.
     assert memory.session_id == ""
+
+def _writer(memory: _SharedExternalMemory, session_id: str, text: str) -> MemoryComponent:
+    component = MemoryComponent()
+    component.set(mode="Store", memory=memory, session_id=session_id, message=text)
+    return component
+
+
+async def test_concurrent_store_keeps_sessions_isolated():
+    memory = _SharedExternalMemory()
+    memory.store = {}
+    planner = _writer(memory, "planner-session", "PLANNER-CODE: MAPLE-18")
+    billing = _writer(memory, "billing-session", "BILLING-CODE: INVOICE-77")
+
+    await asyncio.gather(planner.store_message(), billing.store_message())
+
+    assert [row.content for row in memory.store["planner-session"]] == ["PLANNER-CODE: MAPLE-18"]
+    assert [row.content for row in memory.store["billing-session"]] == ["BILLING-CODE: INVOICE-77"]
+    assert memory.session_id == ""

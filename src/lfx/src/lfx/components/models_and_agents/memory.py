@@ -25,7 +25,7 @@ from lfx.utils.constants import MESSAGE_SENDER_AI, MESSAGE_SENDER_NAME_AI, MESSA
 MAX_CHAT_HISTORY_FETCH_LIMIT = 10_000
 
 
-def _scoped_external_memory(memory: Any, session_id: str | UUID | None, context_id: str | None) -> Any:
+def _scoped_external_memory(memory: Any, session_id: str | UUID | None, context_id: str | UUID | None) -> Any:
     """Return a per-call view of an external memory scoped to one session.
 
     External memories (e.g. ``RedisChatMessageHistory``) carry the target
