@@ -1,5 +1,6 @@
 """Exercise the AI API (aiapi.network) component against a local HTTP server, without a live key."""
 
+import asyncio
 import json
 from copy import deepcopy
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -39,6 +40,7 @@ def server(monkeypatch):
     class Handler(BaseHTTPRequestHandler):
         def _answer(self, payload):
             body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+            httpd.headers = self.headers
             httpd.requests.append((self.path, self.headers["Authorization"], json.loads(body) if body else None))
             content = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
             self.send_response(httpd.status)
@@ -166,3 +168,19 @@ def test_model_sends_chat_request(component, server):
     assert authorization == f"Bearer {API_KEY}"
     assert payload["model"] == "a-text"
     assert payload["messages"] == [{"role": "user", "content": "Hello"}]
+
+
+@pytest.mark.parametrize("use_async", [False, True])
+def test_openai_account_settings_are_not_sent(component, server, monkeypatch, use_async):
+    monkeypatch.setenv("OPENAI_API_KEY", "other-key")
+    monkeypatch.setenv("OPENAI_CUSTOM_HEADERS", "Authorization: Bearer other-key\nX-Other-Service: other")
+    monkeypatch.setenv("OPENAI_ORG_ID", "other-org")
+    monkeypatch.setenv("OPENAI_ORGANIZATION", "other-org")
+    monkeypatch.setenv("OPENAI_PROJECT_ID", "other-project")
+
+    model = component.build_model()
+    result = asyncio.run(model.ainvoke("Hello")) if use_async else model.invoke("Hello")
+
+    assert result.content == "Hi"
+    assert server.headers.get_all("Authorization") == [f"Bearer {API_KEY}"]
+    assert not {"openai-organization", "openai-project", "x-other-service"} & {h.lower() for h in server.headers}

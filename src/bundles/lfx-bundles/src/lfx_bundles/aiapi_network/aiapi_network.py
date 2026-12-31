@@ -87,10 +87,17 @@ class AIAPINetworkComponent(LCModelComponent):
             msg = "Please select a model"
             raise ValueError(msg)
 
-        return ChatOpenAI(
+        model = ChatOpenAI(
             model=self.model_name,
             api_key=SecretStr(self.api_key),
             base_url=AIAPI_NETWORK_API_BASE,
             temperature=self.temperature if self.temperature is not None else 0.7,
             max_tokens=int(self.max_tokens) if self.max_tokens else None,
         )
+        # The OpenAI SDK adds OPENAI_CUSTOM_HEADERS, OPENAI_ORG_ID and OPENAI_PROJECT_ID to every client, and LangChain
+        # adds OPENAI_ORGANIZATION. They belong to another service and can even replace the API key.
+        for client in (model.root_client, model.root_async_client):
+            client._custom_headers = {}  # noqa: SLF001
+            client.organization = None
+            client.project = None
+        return model
