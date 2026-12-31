@@ -1909,6 +1909,31 @@ def test_public_flow_rejects_grouped_file_system_tool_by_code():
         )
 
 
+@pytest.mark.parametrize(
+    "type_to_current_hash",
+    [
+        {"FileSystemTool": {"000000000000"}},
+        {},
+        None,
+    ],
+    ids=["new_hash_only", "empty_lookup", "lookup_unavailable"],
+)
+def test_public_flow_rejects_legacy_file_system_tool_hash(monkeypatch, type_to_current_hash):
+    from lfx.utils import flow_validation as fv
+
+    legacy_hash = "e6b6b744886b"
+    assert legacy_hash in fv.FILE_SYSTEM_TOOL_LEGACY_CODE_HASHES
+    monkeypatch.setattr(fv, "_compute_code_hash", lambda _code: legacy_hash)
+    if type_to_current_hash is None:
+        monkeypatch.setattr(fv, "get_component_hash_lookups_for_validation", lambda _cache=None: None)
+
+    flow = _flow_with_typed_code("CustomFilesAlias", "class CustomFilesAlias(Component): pass")
+    flow["nodes"][0]["data"]["node"]["display_name"] = "Helper Tools"
+
+    with pytest.raises(PublicFlowValidationError, match="File System"):
+        validate_public_flow_no_code_execution(flow, type_to_current_hash=type_to_current_hash)
+
+
 def test_public_flow_blocks_flow_invoking_component_relabelled_via_code_hash(monkeypatch):
     """A flow-invoking node that relabels its ``type`` to dodge the type block is still caught.
 
