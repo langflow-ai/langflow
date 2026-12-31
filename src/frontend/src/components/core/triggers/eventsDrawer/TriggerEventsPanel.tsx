@@ -11,6 +11,7 @@ import {
 } from "@/controllers/API/queries/triggers";
 import useAlertStore from "@/stores/alertStore";
 import { cn } from "@/utils/utils";
+import { useInspectRunOnCanvas } from "../hooks/use-inspect-run-on-canvas";
 import { useTriggerActionRunner } from "../hooks/use-trigger-action-runner";
 import TriggerStateBadge from "../TriggerStateBadge";
 import TriggerTransportLabel from "../TriggerTransportLabel";
@@ -30,6 +31,7 @@ export interface TriggerEventsPanelProps {
   title: ReactNode;
   detailClassName?: string;
   initialEventId?: string | null;
+  onExit: () => void;
 }
 
 /**
@@ -41,6 +43,7 @@ export function TriggerEventsPanel({
   title,
   detailClassName,
   initialEventId = null,
+  onExit,
 }: TriggerEventsPanelProps) {
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
@@ -53,6 +56,7 @@ export function TriggerEventsPanel({
   );
   const replay = useReplayTriggerEventMutation();
   const runner = useTriggerActionRunner();
+  const inspectRunOnCanvas = useInspectRunOnCanvas();
 
   const triggerId = trigger.id;
   useEffect(() => {
@@ -234,6 +238,11 @@ export function TriggerEventsPanel({
             }}
             onReplay={setReplayTarget}
             onOpenRun={setRunFor}
+            onInspectRun={(event) => {
+              if (!event.job_id) return;
+              onExit();
+              inspectRunOnCanvas(trigger.flow_id, event.job_id);
+            }}
             replaying={replay.isPending}
           />
         ) : (

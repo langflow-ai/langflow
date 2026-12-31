@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { AssistantPanel } from "@/components/core/assistantPanel";
 import { FlowPageSlidingContainerContent } from "@/components/core/playgroundComponent/sliding-container/components/flow-page-sliding-container";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar";
@@ -45,6 +45,7 @@ import MemoriesMainContent from "./components/MemoriesMainContent";
 import Page from "./components/PageComponent";
 import { FlowInsightsContent } from "./components/TraceComponent/FlowInsightsContent";
 import TriggerEventsMainContent from "./components/TriggerEventsMainContent";
+import { useFlowLeaveBlocker } from "./hooks/use-flow-leave-blocker";
 import useLoadFlowForRoute from "./hooks/use-load-flow-for-route";
 import { useRunInspectionSync } from "./hooks/use-run-inspection-sync";
 import { saveBeforeLeaving } from "./save-before-leaving";
@@ -135,7 +136,7 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
     (currentFlow?.data?.nodes?.length ?? 0) > 0;
 
   const isBuilding = useFlowStore((state) => state.isBuilding);
-  const blocker = useBlocker(changesNotSaved || isBuilding);
+  const blocker = useFlowLeaveBlocker(changesNotSaved || isBuilding);
 
   const setOnFlowPage = useFlowStore((state) => state.setOnFlowPage);
   const navigate = useCustomNavigate();
