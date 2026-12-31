@@ -93,6 +93,16 @@ Manual installation reintroduces DiskCache and its unpatched
 [CVE-2025-69872](https://github.com/advisories/GHSA-w8v5-vhqr-4h9v). This opt-in is
 outside Langflow's managed dependency set and requires your own security assessment.
 
+## Protoface
+
+Install `pip install "lfx-bundles[protoface]"` in the same environment as Langflow,
+then restart Langflow. Add **Protoface** from **Bundles** in the flow editor,
+enter an API key, and select DeepSeek V4.1 Flash or another available model.
+The model refresh button reads the current Protoface catalog. The component
+supports chat responses, streaming, and a **Language Model** output for connected
+Agent components. See the [component guide](../../../docs/docs/Components/bundles-protoface.mdx)
+and [Protoface API setup](https://docs.protoface.com/guides/llm-inference).
+
 ## Adding a provider
 
 Providers are moved here by `scripts/migrate/consolidate_bundles.py`, which also

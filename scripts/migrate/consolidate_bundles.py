@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"atomicmail", "figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"atomicmail", "figranium", "keenable", "mrscraper", "olostep", "protoface", "socialscrape"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -66,6 +66,7 @@ _LC_COMMUNITY = "langchain-community>=0.4.1,<1.0.0"
 # an lfx core dep (only transitive in today's env), so providers importing it
 # declare it explicitly.
 PROVIDER_DEPS: dict[str, list[str]] = {
+    "protoface": ["langchain-openai>=1.1.6"],
     # --- tranche 1: search/tools ---
     "tavily": [],  # talks to the Tavily API via httpx (an lfx core dep)
     "plivo": [],  # talks to the Plivo REST API via httpx (an lfx core dep)
@@ -214,11 +215,12 @@ _OPTIONAL_DEPS_HEADER = (
 # the per-provider extras above: cuga -> cuga, codeagents -> smolagents.
 TORCH_EXTRAS = frozenset({"cuga", "codeagents"})
 
-# Deprecated aliases for providers that graduated to standalone bundles. They
-# remain installable for compatibility but are intentionally excluded from the
-# generated aggregate extras because Langflow already installs them directly.
+# Deprecated aliases for providers that graduated to standalone bundles, and
+# retired providers. They remain installable for compatibility but are
+# intentionally excluded from the generated aggregate extras.
 COMPATIBILITY_EXTRAS = {
     "azure": ["lfx-azure>=0.1.0,<1.0.0"],
+    "chroma": [],
     "google": ["lfx-google>=0.4.1,<1.0.0"],
     "ollama": ["lfx-ollama>=0.1.0,<1.0.0"],
 }
