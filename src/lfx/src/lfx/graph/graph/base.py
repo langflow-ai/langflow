@@ -939,6 +939,17 @@ class Graph:
         if reason == "human_input_required" and not self.checkpointing_enabled:
             msg = "This run cannot pause for Human Input. Use a run mode that supports human decisions."
             raise ValueError(msg)
+        if reason == "human_input_required" and self.pause_info and self.pause_info.get("reason") == reason:
+            # A parallel producer can pause while the first card is still pending.
+            # Keep that card and let the other producer ask again on resume.
+            request_id = (data or {}).get("request_id")
+            if request_id:
+                if request_id == self.pause_info["data"].get("request_id"):
+                    return
+                deferred = self.pause_info.setdefault("deferred_request_ids", [])
+                if request_id not in deferred:
+                    deferred.append(request_id)
+                return
         self.pause_requested = True
         self.pause_info = {"reason": reason, "data": data or {}}
 
