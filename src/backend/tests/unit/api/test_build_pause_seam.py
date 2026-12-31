@@ -159,3 +159,44 @@ async def test_build_path_cancel_decision_propagates_cancelled_error(
     events = _drain_events(queue)
     error_events = [e for e in events if e.get("event") == "error"]
     assert not error_events
+
+
+async def test_human_input_checkpoint_waits_for_parallel_work(
+    client, json_memory_chatbot_no_llm, logged_in_headers, active_user, monkeypatch
+):
+    import langflow.api.build as build_module
+    from lfx.graph.graph.base import Graph
+
+    flow_id = await create_flow(client, json_memory_chatbot_no_llm, logged_in_headers)
+    store = InMemoryCheckpointStore()
+    _wrap_graph_config(monkeypatch, store=store, probe=None)
+    order = []
+    original_next = Graph.get_next_runnable_vertices
+    original_save = store.save
+
+    async def pause_after_build(self, *args, **kwargs):
+        successors = await original_next(self, *args, **kwargs)
+        self.request_pause(reason="human_input_required")
+        return successors
+
+    async def gather_with_sibling(tasks):
+        # Finish the parallel work only after the branch requesting the pause has stopped.
+        async def sibling():
+            await asyncio.gather(*tasks, return_exceptions=True)
+            order.append("parallel work finished")
+
+        await _gather_vertex_tasks([*tasks, asyncio.create_task(sibling())])
+
+    async def record_save(checkpoint):
+        order.append("checkpoint saved")
+        await original_save(checkpoint)
+
+    monkeypatch.setattr(Graph, "get_next_runnable_vertices", pause_after_build)
+    monkeypatch.setattr(build_module, "_gather_vertex_tasks", gather_with_sibling)
+    monkeypatch.setattr(store, "save", record_save)
+    queue, error = await _drive_build(flow_id, active_user)
+
+    assert error is None
+    assert order.count("checkpoint saved") == 1
+    assert order[-2:] == ["parallel work finished", "checkpoint saved"]
+    assert any(event.get("event") == "human_input_required" for event in _drain_events(queue))
