@@ -12,10 +12,11 @@ The feature lands in steps:
    path chip, and an edge label. See
    [Mapping a field on the canvas](#mapping-a-field-on-the-canvas).
 3. Canvas support for text, number, and true or false fields that have no
-   handle.
+   handle. See
+   [Mapping into a field without a handle](#mapping-into-a-field-without-a-handle).
 4. More sample sources for the picker.
 
-Steps 1 and 2 are described below.
+Steps 1 to 3 are described below.
 
 ## Stored format
 
@@ -281,6 +282,46 @@ reads it that way.
 On a locked flow or a read-only shared flow, the chip and label stay visible
 but can't be selected, and the context menu offers only **Delete**.
 
+### Mapping into a field without a handle
+
+Text, whole number, number, and true or false fields, such as a `StrInput`,
+`IntInput`, `FloatInput`, or `BoolInput`, have no handle, so nothing can be
+dragged onto them. Each one shown on the component that can take a mapped
+value has a **Map a field** button, a braces icon, next to its label. The
+button doesn't appear on a locked flow or a read-only shared flow, or on a
+field that can't take a mapped value, such as a secret or a dropdown.
+
+Select the button to open the field picker. The picker first asks for the
+**Output to read from**. It lists each JSON or Table output on the canvas that
+could feed the field, as **Component · Output**:
+
+- Only outputs that show a handle are listed. On a component whose outputs
+  share one handle, that is the selected output.
+- A component that takes its input from this one isn't listed, because the
+  connection would close a loop. A loop through a Loop component is allowed,
+  as it is when you drag a connection.
+- When no output qualifies, the picker says so and offers only **Close**.
+
+Changing the output keeps the typed path and updates the latest output and the
+preview. **Map field** adds the mapped edge, which can be undone.
+
+While a mapped edge targets the field, the field shows a handle so the canvas
+can draw the edge. Its value can't be edited, as for any connected field, and
+the path chip replaces the **Map a field** button. The handle goes away with
+the edge. Removing the connection, undo, or deleting the source component
+restores the plain field and its saved value.
+
+The handle has the same ID the field would have if it always showed one:
+
+```json
+{ "fieldName": "chunk_size", "id": "SplitText-abc12", "inputTypes": null, "type": "int" }
+```
+
+`inputTypes` is `null` or `[]`, as the field's template declares it. The
+engine reads both as no input types, and `cleanEdges` builds the same ID when
+the flow loads, so the edge survives saving, reopening, exporting, and
+importing.
+
 ### Copying and comparing flows
 
 Copying and pasting components keeps the mapping of each copied edge. Grouping
@@ -334,8 +375,6 @@ connection as having invalid handles.
 - One path per edge. Paths can't use wildcards or collect values from every
   item of a list.
 - Mappings into dropdowns are not supported.
-- The canvas maps only into inputs that have a handle. Text, number, and true
-  or false fields without a handle come in step 3.
 - The picker's sample is the source's latest canvas output. A trigger that
   hasn't run on the canvas offers no sample, so you type the path.
 - The Python API (`component.set(...)`) can't create a mapping.

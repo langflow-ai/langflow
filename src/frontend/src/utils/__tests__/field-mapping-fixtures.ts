@@ -33,6 +33,8 @@ export const TARGET_FIELDS = {
     input_types: ["Message"],
   }),
   retries: field({ type: "int", display_name: "Retries", value: 0 }),
+  /** A plain text field: no handle of its own, and empty input types. */
+  recipient: field({ type: "str", display_name: "Recipient", input_types: [] }),
   urgent: field({ type: "bool", display_name: "Urgent", value: false }),
   api_key: field({
     type: "str",

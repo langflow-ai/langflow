@@ -3,18 +3,21 @@ import userEvent from "@testing-library/user-event";
 import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
-import type { EdgeType } from "@/types/flow";
+import type { AllNodeType, EdgeType } from "@/types/flow";
 import type { FlowPoolType } from "@/types/zustand/flow";
 import {
   connectionTo,
   flowPoolWith,
   mappedEdge,
   SAMPLE_EVENT,
+  SOURCE_HANDLE,
   sourceNode,
+  TARGET_ID,
   type TargetFieldName,
   targetNode,
 } from "@/utils/__tests__/field-mapping-fixtures";
 import { axe } from "@/utils/a11y-test";
+import { scapedJSONStringfy } from "@/utils/reactflowUtils";
 import FieldMappingDialog from "../FieldMappingDialog";
 
 jest.mock("@/customization/utils/analytics", () => ({
@@ -29,12 +32,14 @@ const takeSnapshot = jest.fn();
 function setCanvas({
   edges = [],
   flowPool = {},
+  nodes = [sourceNode(), targetNode()],
 }: {
   edges?: EdgeType[];
   flowPool?: FlowPoolType;
+  nodes?: AllNodeType[];
 } = {}) {
   useFlowStore.setState({
-    nodes: [sourceNode(), targetNode()],
+    nodes,
     edges,
     flowPool,
     onConnect,
@@ -51,6 +56,14 @@ function openCreate(field: TargetFieldName = "to_number") {
       .openFieldMapping({ mode: "create", connection }),
   );
   return connection;
+}
+
+function openField(fieldName: TargetFieldName = "recipient") {
+  act(() =>
+    useFieldMappingStore
+      .getState()
+      .openFieldMapping({ mode: "field", nodeId: TARGET_ID, fieldName }),
+  );
 }
 
 function openEdit(edgeId = "edge-1") {
@@ -425,6 +438,122 @@ describe("FieldMappingDialog", () => {
       expect(screen.queryByTestId("field-mapping-dialog")).toBeNull();
       expect(useFieldMappingStore.getState().request).toBeNull();
     });
+  });
+});
+
+describe("mapping into a field without a handle", () => {
+  /** A second JSON source, so the picker offers a choice. */
+  const otherSource = (): AllNodeType => {
+    const node = sourceNode();
+    return {
+      ...node,
+      id: "Webhook-2",
+      data: {
+        ...node.data,
+        id: "Webhook-2",
+        node: { ...node.data.node!, display_name: "Second webhook" },
+      },
+    } as AllNodeType;
+  };
+
+  it("adds the mapped edge from the chosen output", async () => {
+    const user = userEvent.setup();
+    setCanvas({ flowPool: flowPoolWith(SAMPLE_EVENT) });
+    render(<FieldMappingDialog />);
+    openField("recipient");
+
+    expect(
+      screen.getByRole("dialog", { name: "Map a field" }),
+    ).toHaveAccessibleDescription(
+      "Choose one field of the Data output of Webhook to pass to Recipient on Send SMS.",
+    );
+    expect(
+      screen.getByRole("radiogroup", { name: "Output to read from" }),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText("Webhook · Data")).toBeChecked();
+
+    await user.click(
+      screen.getByRole("button", { name: "Select payload.data.from" }),
+    );
+    expect(
+      screen.getByTestId("field-mapping-preview-result"),
+    ).toHaveTextContent("Passed to Recipient as text");
+    await user.click(saveButton());
+
+    expect(takeSnapshot).toHaveBeenCalledTimes(1);
+    expect(onConnect).toHaveBeenCalledWith(
+      {
+        source: "Webhook-abc",
+        sourceHandle: scapedJSONStringfy(SOURCE_HANDLE),
+        target: TARGET_ID,
+        targetHandle: scapedJSONStringfy({
+          inputTypes: [],
+          type: "str",
+          id: TARGET_ID,
+          fieldName: "recipient",
+        }),
+      },
+      { version: 1, path: ["payload", "data", "from"], onMissing: "error" },
+    );
+    expect(useFieldMappingStore.getState().request).toBeNull();
+  });
+
+  it("keeps the typed path when another output is chosen", async () => {
+    const user = userEvent.setup();
+    setCanvas({ nodes: [sourceNode(), otherSource(), targetNode()] });
+    render(<FieldMappingDialog />);
+    openField("retries");
+
+    await user.type(pathInput(), "payload.count");
+    await user.click(screen.getByLabelText("Second webhook · Data"));
+
+    expect(pathInput()).toHaveValue("payload.count");
+    expect(screen.getByRole("dialog")).toHaveAccessibleDescription(
+      "Choose one field of the Data output of Second webhook to pass to Retries on Send SMS.",
+    );
+
+    await user.click(saveButton());
+
+    expect(onConnect).toHaveBeenCalledWith(
+      expect.objectContaining({ source: "Webhook-2", target: TARGET_ID }),
+      { version: 1, path: ["payload", "count"], onMissing: "error" },
+    );
+  });
+
+  it("explains when no output on the canvas can feed the field", async () => {
+    const user = userEvent.setup();
+    setCanvas({ nodes: [targetNode()] });
+    render(<FieldMappingDialog />);
+    openField("urgent");
+
+    expect(screen.getByTestId("field-mapping-no-source")).toHaveTextContent(
+      "No component on the canvas can pass a field to Urgent on Send SMS.",
+    );
+    expect(screen.queryByTestId("field-mapping-save")).toBeNull();
+
+    await user.click(screen.getByTestId("field-mapping-cancel"));
+
+    expect(onConnect).not.toHaveBeenCalled();
+    expect(useFieldMappingStore.getState().request).toBeNull();
+  });
+
+  it("closes when the field can't take a mapped value", () => {
+    setCanvas();
+    render(<FieldMappingDialog />);
+    openField("api_key");
+
+    expect(screen.queryByTestId("field-mapping-dialog")).toBeNull();
+    expect(useFieldMappingStore.getState().request).toBeNull();
+  });
+
+  it("has no axe violations", async () => {
+    setCanvas({ nodes: [sourceNode(), otherSource(), targetNode()] });
+    render(<FieldMappingDialog />);
+    openField("recipient");
+
+    expect(
+      await axe(screen.getByTestId("field-mapping-dialog")),
+    ).toHaveNoViolations();
   });
 });
 

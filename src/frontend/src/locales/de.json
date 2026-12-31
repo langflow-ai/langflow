@@ -4382,5 +4382,11 @@
   "fieldMapping.chip.description": "Erhält {{path}} aus der Ausgabe {{output}} von {{source}}.",
   "fieldMapping.chip.editLabel": "{{description}} Feldzuordnung bearbeiten.",
   "fieldMapping.chip.warningMissing": "Die letzte Ausgabe enthält dieses Feld nicht.",
-  "fieldMapping.chip.warningIncompatible": "Der Wert in der letzten Ausgabe kann für dieses Feld nicht umgewandelt werden."
+  "fieldMapping.chip.warningIncompatible": "Der Wert in der letzten Ausgabe kann für dieses Feld nicht umgewandelt werden.",
+  "fieldMapping.action.close": "Schließen",
+  "fieldMapping.source.label": "Ausgabe, aus der gelesen wird",
+  "fieldMapping.source.option": "{{source}} · {{output}}",
+  "fieldMapping.source.none": "Keine Komponente auf der Arbeitsfläche kann ein Feld an {{field}} in {{target}} übergeben. Fügen Sie eine Komponente mit einer JSON- oder Tabellenausgabe hinzu, zum Beispiel einen Trigger, die ihre Eingabe nicht von {{target}} erhält.",
+  "fieldMapping.mapFieldAction.label": "Feld in {{field}} zuordnen",
+  "fieldMapping.mapFieldAction.tooltip": "Übergibt ein Feld der JSON- oder Tabellenausgabe einer anderen Komponente an dieses Feld."
 }
