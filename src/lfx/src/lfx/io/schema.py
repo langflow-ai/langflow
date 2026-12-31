@@ -99,11 +99,18 @@ _SCHEMA_INPUT_TYPES_BY_CLS: dict[type[InputTypes], list[str]] = {
 }
 
 
+def _annotation_has_literal(annotation: Any) -> bool:
+    """Return True if a ``Literal`` appears anywhere in the annotation (e.g. ``list[Literal[...]] | None``)."""
+    if get_origin(annotation) is Literal:
+        return True
+    return any(_annotation_has_literal(arg) for arg in get_args(annotation))
+
+
 def _resolve_input_type(annotation: Any, *, required: bool) -> tuple[type[InputTypes], bool, list[Any] | None]:
     """Resolve a Pydantic annotation into a Langflow input type."""
     ann = annotation
 
-    if isinstance(ann, UnionType):
+    if isinstance(ann, UnionType) or get_origin(ann) is Union:
         non_none_types = [t for t in get_args(ann) if t is not type(None)]
         if len(non_none_types) == 1:
             ann = non_none_types[0]
@@ -119,12 +126,24 @@ def _resolve_input_type(annotation: Any, *, required: bool) -> tuple[type[InputT
     if get_origin(ann) is list:
         is_list = True
         ann = get_args(ann)[0]
+        # Unwrap nullable items (e.g. list[Literal[...] | None]) before the Literal check below.
+        if isinstance(ann, UnionType) or get_origin(ann) is Union:
+            non_none_items = [t for t in get_args(ann) if t is not type(None)]
+            if len(non_none_items) == 1:
+                ann = non_none_items[0]
 
     options: list[Any] | None = None
     if get_origin(ann) is Literal:
-        options = list(get_args(ann))
-        if options:
-            ann = type(options[0])
+        literal_args = [a for a in get_args(ann) if a is not None and a is not type(None)]
+        if not is_list and literal_args and all(isinstance(a, str) for a in literal_args):
+            options = list(literal_args)
+            ann = str
+        elif literal_args and len({type(a) for a in literal_args}) == 1:
+            # DropdownInput.options only accepts list[str]; map homogeneous non-string
+            # enums back to their primitive input type so form generation does not abort.
+            ann = type(literal_args[0])
+        else:
+            return MessageTextInput, is_list, options
 
     if get_origin(ann) is Union:
         non_none = [t for t in get_args(ann) if t is not type(None)]
@@ -300,13 +319,14 @@ def schema_to_langflow_inputs(schema: type[BaseModel]) -> list[InputTypes]:
     for field_name, model_field in schema.model_fields.items():
         required = model_field.is_required()
         lf_cls, is_list, options = _resolve_input_type(model_field.annotation, required=required)
-        input_kwargs = {
+        input_kwargs: dict[str, Any] = {
             "display_name": model_field.title or field_name.replace("_", " ").title(),
             "name": field_name,
             "info": model_field.description or "",
             "required": required,
-            "is_list": is_list,
         }
+        if lf_cls is not DropdownInput:
+            input_kwargs["is_list"] = is_list
 
         default = _get_langflow_input_default(model_field, lf_cls)
         if default is not PydanticUndefined:
@@ -314,6 +334,10 @@ def schema_to_langflow_inputs(schema: type[BaseModel]) -> list[InputTypes]:
 
         if options is not None:
             input_kwargs["options"] = options
+        if _annotation_has_literal(model_field.annotation):
+            # Enums come from arbitrary external schemas: preserve MessageTextInput's privacy
+            # default instead of inheriting the Dropdown/Int/Bool widget's telemetry opt-in.
+            input_kwargs["track_in_telemetry"] = False
 
         handle_input_types = _SCHEMA_INPUT_TYPES_BY_CLS.get(lf_cls)
         if handle_input_types is not None:
