@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-from lfx.graph.checkpoint.schema import deserialize_value
+from lfx.graph.checkpoint.schema import RUNTIME_CONTEXT_KEYS, deserialize_value
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.log.logger import logger
 
@@ -198,6 +198,14 @@ def restore_graph_from_checkpoint(
         snapshot_history_limit=snapshot_history_limit,
     )
     graph.source_flow_id = checkpoint.source_flow_id
+    for key, wire in checkpoint.graph_context.items():
+        if key in RUNTIME_CONTEXT_KEYS:
+            continue
+        try:
+            graph.context[key] = deserialize_value(wire)
+        except Exception:  # noqa: BLE001
+            # A model from a previous installation may no longer validate.
+            logger.warning("checkpoint: skipping an unrestorable graph context entry")
     # Retain only provenance for the restored identity; the runner still checks
     # explicit identities and host principals before enabling shared storage.
     graph._headless_filesystem_user_id = (  # noqa: SLF001

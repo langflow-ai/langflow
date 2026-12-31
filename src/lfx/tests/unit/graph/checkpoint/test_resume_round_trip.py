@@ -183,3 +183,31 @@ async def test_resume_still_leaves_out_the_blank_message_of_an_output_the_router
     await resumed.process(fallback_to_env_vars=False)
 
     assert resumed.get_vertex("collector").results["out"].text == "approve"
+
+
+async def test_context_survives_checkpoint_roundtrip():
+    from lfx.graph.checkpoint.resume import resume_graph_with_decision
+    from lfx.schema.data import Data
+
+    store = InMemoryCheckpointStore()
+    graph = _graph(store)
+    graph.context["order"] = Data(data={"total": 250})
+    graph.context["request_variables"] = {"test": "transient-value"}
+    graph.context["no_env_fallback"] = True
+    graph.context["temporary"] = {"handle": object()}
+    graph.context["cycle"] = cycle = []
+    cycle.append(cycle)
+    with pytest.raises(GraphPausedException):
+        await graph.process(fallback_to_env_vars=False)
+    saved = await store.load_by_run_id("job-1")
+    assert "transient-value" not in saved.model_dump_json()
+    checkpoint = GraphCheckpoint.model_validate_json(saved.model_dump_json())
+    assert set(checkpoint.graph_context) == {"order"}
+    checkpoint.graph_context["obsolete"] = {"__lfx_ser__": "unknown"}
+    checkpoint.graph_context["request_variables"] = {"__lfx_ser__": "raw", "value": {"test": "ignored"}}
+    resumed = resume_graph_with_decision(checkpoint, store, "pauser:job-1", {"action_id": "approve", "values": {}})
+    assert resumed.context.get("order") == graph.context["order"]
+    assert "obsolete" not in resumed.context
+    assert "request_variables" not in resumed.context
+    legacy = GraphCheckpoint.model_validate(saved.model_dump(exclude={"graph_context"}))
+    assert not Graph.resume_from_checkpoint(legacy, checkpoint_store=store).context

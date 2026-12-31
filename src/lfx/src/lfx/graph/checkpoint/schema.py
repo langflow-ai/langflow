@@ -15,6 +15,9 @@ from pydantic import BaseModel, Field
 
 from lfx.log.logger import logger
 
+# Request variables may contain credentials; the host owns the environment policy.
+RUNTIME_CONTEXT_KEYS = frozenset({"request_variables", "no_env_fallback"})
+
 _WIRE_KIND = "__lfx_ser__"
 
 
@@ -57,6 +60,7 @@ class GraphCheckpoint(BaseModel):
     conditional_exclusion_outputs: dict[str, set[str]] = Field(default_factory=dict)
     activated_vertices: list[str] = Field(default_factory=list)
     vertex_results: dict[str, VertexCheckpointData] = Field(default_factory=dict)
+    graph_context: dict[str, dict[str, Any]] = Field(default_factory=dict)
     pause_context: dict[str, Any] | None = None
     human_input_decisions: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
