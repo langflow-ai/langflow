@@ -39,6 +39,7 @@ from langflow.api.v1.chat import build_flow_and_stream
 from langflow.api.v1.flows_helpers import _read_flow
 from langflow.memory import aadd_messagetables
 from langflow.schema.properties import Properties
+from langflow.services.auth.context import current_auth_is_api_key
 from langflow.services.auth.utils import get_current_user_for_websocket
 from langflow.services.authorization import FlowAction, VoiceAction, ensure_flow_permission, ensure_voice_permission
 from langflow.services.authorization.fetch import deny_to_404
@@ -292,6 +293,7 @@ async def add_message_to_db(message, session, flow_id, session_id, sender, sende
         properties=Properties().model_dump(),
         content_blocks=[],
         category="message",
+        session_metadata={"source": "api" if current_auth_is_api_key() else "playground"},
     )
 
     await message_queues[queue_key].put(message_obj)

@@ -80,6 +80,7 @@ async def test_voice_invocations_use_new_credential_contexts(voice_key):
     assert first is not second
     assert before.api_key_id == first.api_key_id == second.api_key_id
     assert started.await_count == 2
+    assert all(call.kwargs["session_source"] == "api" for call in started.await_args_list)
 
 
 async def test_voice_keeps_key_identity_after_policy_removal(voice_key):

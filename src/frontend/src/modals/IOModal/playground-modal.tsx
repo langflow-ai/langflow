@@ -100,7 +100,9 @@ export default function IOModal({
 
   useEffect(() => {
     if (sessionsFromDb && !sessionsLoading) {
-      const sessions = [...sessionsFromDb];
+      const sessions = sessionsFromDb.map((session) =>
+        typeof session === "string" ? session : session.id,
+      );
       // Always include the currentFlowId as the default session if it's not already present
       if (!sessions.includes(currentFlowId)) {
         sessions.unshift(currentFlowId);

@@ -639,12 +639,16 @@ class TestNestedRunConfigIsolation:
         async def fake_run_flow(**kwargs):
             seen["config_during_run"] = var_child_runnable_config.get()
             seen["session_id"] = kwargs.get("session_id")
+            seen["session_metadata"] = kwargs.get("session_metadata")
             return []
 
         monkeypatch.setattr(helpers, "run_flow", fake_run_flow)
 
         component = A2AAgentComponent(mode="Internal", input_value="hi")
-        component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="caller-1"))
+        session_metadata = {"source": "api", "tenant": "runtime"}
+        component._vertex = SimpleNamespace(
+            graph=SimpleNamespace(session_id="caller-1", session_metadata=session_metadata)
+        )
         component._user_id = "user-1"
 
         sentinel = {"configurable": {"thread_id": "caller-hitl-thread"}}
@@ -653,6 +657,7 @@ class TestNestedRunConfigIsolation:
             await component._run_target_isolated(graph=object(), flow_id="target-flow")
             assert seen["config_during_run"] is None  # caller's HITL thread never leaks in
             assert seen["session_id"] == "caller-1:a2a:target-flow"
+            assert seen["session_metadata"] == session_metadata
             assert var_child_runnable_config.get() == sentinel  # restored for the caller loop
         finally:
             var_child_runnable_config.reset(token)

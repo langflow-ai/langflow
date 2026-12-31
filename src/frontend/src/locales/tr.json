@@ -148,6 +148,7 @@
   "chat.inputTokens": "Girdi token'ları:",
   "chat.outputTokens": "Çıktı token'ları:",
   "chat.sessions": "Oturumlar",
+  "chat.showApiSessions": "API üzerinden açılan oturumları göster",
   "chat.newChat": "Yeni sohbet",
   "chat.noSessionsYet": "Henüz oturum yok.",
   "chat.selectAll": "Tümünü seç",

@@ -256,7 +256,8 @@ def _capture_request_factory(captured: list[dict]):
     return _factory
 
 
-async def test_submit_persists_request_for_faithful_requeue(real_services_job_service):
+@pytest.mark.parametrize("session_source", [None, "api", "playground"])
+async def test_submit_persists_request_for_faithful_requeue(real_services_job_service, session_source):
     """``submit`` persists only replay-safe request fields on job_metadata.request.
 
     The startup sweep needs the original non-secret inputs, but caller tweaks may
@@ -283,6 +284,8 @@ async def test_submit_persists_request_for_faithful_requeue(real_services_job_se
         "session_id": "thread-restart",
         "tweaks": {"ChatInput-x": {"foo": "bar"}},
     }
+    if session_source is not None:
+        request["session_source"] = session_source
     job_id = await svc.submit(flow_id=flow_id, request=request, user=_StubUser(uuid4()))
     await svc.stop()
 
@@ -296,8 +299,17 @@ async def test_submit_persists_request_for_faithful_requeue(real_services_job_se
         "input_value": original_input,
         "session_id": "thread-restart",
     }
+    assert job.job_metadata.get("session_source") == session_source
+    assert "session_source" not in persisted
     assert job.job_metadata.get("request_overrides_format") == "fernet-json-v1"
     assert isinstance(job.job_metadata.get("request_overrides"), str)
+    # The merge-base worker reconstructs only the nested request and the
+    # decrypted overrides, then validates against the strict public schema.
+    from lfx.schema.workflow import WorkflowRunRequest
+
+    old_worker_request = {**persisted, **svc._decrypt_request_overrides(job, job.job_metadata)}
+    assert WorkflowRunRequest.model_validate(old_worker_request).input_value == original_input
+
     hydrated = svc._reconstruct_request(job)
     assert hydrated == request
     # Redaction must not mutate the live request passed to the in-memory run.

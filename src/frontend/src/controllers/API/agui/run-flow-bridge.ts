@@ -310,6 +310,9 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
   const agent = createWorkflowAgent({
     body,
     url: usePublicEndpoint ? WORKFLOWS_PUBLIC_ENDPOINT : undefined,
+    headers: usePublicEndpoint
+      ? undefined
+      : { "X-Langflow-Playground": "true" },
   });
   // Replace the agent's internal AbortController with one tied to the
   // caller's signal so an upstream stop also aborts the SSE fetch. Without
@@ -753,7 +756,9 @@ export async function consumeBackgroundEvents(
  */
 export async function runFlowHITL(opts: RunFlowOptions): Promise<void> {
   const body = buildBackgroundRunRequest(opts);
-  const { data } = await api.post(WORKFLOWS_ENDPOINT, body);
+  const { data } = await api.post(WORKFLOWS_ENDPOINT, body, {
+    headers: { "X-Langflow-Playground": "true" },
+  });
   const jobId: string | undefined = data?.job_id;
   if (!jobId) {
     useFlowStore.getState().setBuildInfo({

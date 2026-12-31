@@ -49,6 +49,8 @@ export function FlowPageSlidingContainerContent({
     activeSessionId,
     sessions,
     sessionsPagination,
+    showApiSessions,
+    setShowApiSessions,
     createSession,
     deleteSession,
     bulkDeleteSessions,
@@ -256,6 +258,8 @@ export function FlowPageSlidingContainerContent({
             logsModalTriggerRef={logsModalTriggerRef}
             onRenameSession={renameSession}
             onClearChat={clearDefaultSession}
+            showApiSessions={showApiSessions}
+            onShowApiSessionsChange={setShowApiSessions}
           />
           <div className="flex-1 flex flex-col min-h-0 overflow-hidden playground-messages-wrapper">
             <StickToBottom

@@ -71,6 +71,7 @@ from langflow.api.utils.owner_equivalence import caller_may_act_as_owner
 from langflow.api.v2.workflow_execution import (
     _execute_streaming_workflow,
     _resolve_execution_timeout,
+    _session_source_for_protocol,
     _stream_event_frames,
     _with_transport_keepalive,
     execute_sync_workflow_with_timeout,
@@ -641,7 +642,13 @@ def _parse_persisted_workflow_request(request: dict) -> ParsedWorkflowRun:
     if "execution_family" in request and request["execution_family"] not in TRIGGER_FAMILIES:
         msg = "Invalid background trigger execution family"
         raise ValueError(msg)
-    internal = {"persist_messages", "end_user_id", "component_substitution_warning", "execution_family"}
+    internal = {
+        "persist_messages",
+        "end_user_id",
+        "component_substitution_warning",
+        "execution_family",
+        "session_source",
+    }
     persist_messages = request.get("persist_messages", True)
     end_user_id = request.get("end_user_id")
     request_fields = {k: v for k, v in request.items() if k not in internal}
@@ -653,6 +660,16 @@ def _parse_persisted_workflow_request(request: dict) -> ParsedWorkflowRun:
         end_user_id=end_user_id,
         component_substitution_warning=request.get("component_substitution_warning"),
     )
+
+
+def _persisted_session_source(request: dict) -> str | None:
+    """Restore the selected source; legacy jobs did not record one."""
+    source = request.get("session_source")
+    if source in ("api", "playground"):
+        return source
+    if request.get("execution_family") in TRIGGER_FAMILIES:
+        return "api"
+    return None
 
 
 def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
@@ -728,6 +745,7 @@ def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
                 # This factory is the runner the v2 background route actually reaches, so the label
                 # belongs here; without it a background run is indistinguishable from a live stream.
                 protocol="v2.background",
+                session_source=_persisted_session_source(request),
                 # A resume runs on a worker with no caller present: it keeps the
                 # STARTING job's owner as its principal and must be non-interactive,
                 # so an owner connection needs the per-connection opt-in to resolve.
@@ -794,6 +812,7 @@ async def execute_workflow_background(
             "flow_id": str(flow.id),
             "mode": "background",
             "stream_protocol": stream_protocol,
+            "session_source": _session_source_for_protocol("v2.background"),
             "input_value": parsed.input_value,
             "session_id": parsed.session_id,
             "tweaks": parsed.tweaks,

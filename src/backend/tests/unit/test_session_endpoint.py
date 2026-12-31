@@ -3,25 +3,73 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 from langflow.memory import aadd_messagetables
+from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.message.model import MessageTable
 from langflow.services.deps import session_scope
 
 
 @pytest.fixture
-async def messages_with_flow_ids(session):  # noqa: ARG001
+async def messages_with_flow_ids(session, active_user):  # noqa: ARG001
     """Create messages with different session_ids and flow_ids for testing sessions endpoint."""
     async with session_scope() as _session:
         flow_id_1 = uuid4()
         flow_id_2 = uuid4()
+        _session.add_all(
+            [
+                Flow(id=flow_id_1, name="Session endpoint flow 1", user_id=active_user.id, data={}),
+                Flow(id=flow_id_2, name="Session endpoint flow 2", user_id=active_user.id, data={}),
+            ]
+        )
+        await _session.flush()
 
         # Create MessageTable objects directly since MessageCreate doesn't have flow_id field
         messagetables = [
             MessageTable(
-                text="Message 1", sender="User", sender_name="User", session_id="session_A", flow_id=flow_id_1
+                text="Message 1",
+                sender="User",
+                sender_name="User",
+                session_id="session_A",
+                flow_id=flow_id_1,
+                session_metadata={"source": "api"},
             ),
-            MessageTable(text="Message 2", sender="AI", sender_name="AI", session_id="session_A", flow_id=flow_id_1),
             MessageTable(
-                text="Message 3", sender="User", sender_name="User", session_id="session_B", flow_id=flow_id_1
+                text="Message 2",
+                sender="AI",
+                sender_name="AI",
+                session_id="session_A",
+                flow_id=flow_id_1,
+                session_metadata={"source": "api"},
+            ),
+            MessageTable(
+                text="Message 3",
+                sender="User",
+                sender_name="User",
+                session_id="session_B",
+                flow_id=flow_id_1,
+                session_metadata={"source": "playground"},
+            ),
+            MessageTable(
+                text="Message 3 legacy",
+                sender="User",
+                sender_name="User",
+                session_id="session_F",
+                flow_id=flow_id_1,
+            ),
+            MessageTable(
+                text="Message 3 mixed Playground",
+                sender="User",
+                sender_name="User",
+                session_id="session_G",
+                flow_id=flow_id_1,
+                session_metadata={"source": "playground"},
+            ),
+            MessageTable(
+                text="Message 3 mixed API",
+                sender="AI",
+                sender_name="AI",
+                session_id="session_G",
+                flow_id=flow_id_1,
+                session_metadata={"source": "api"},
             ),
             MessageTable(
                 text="Message 4", sender="User", sender_name="User", session_id="session_C", flow_id=flow_id_2
@@ -41,9 +89,9 @@ async def messages_with_flow_ids(session):  # noqa: ARG001
             "messages": created_messages,
             "flow_id_1": flow_id_1,
             "flow_id_2": flow_id_2,
-            "expected_sessions_flow_1": {"session_A", "session_B"},
+            "expected_sessions_flow_1": {"session_A", "session_B", "session_F", "session_G"},
             "expected_sessions_flow_2": {"session_C", "session_D"},
-            "expected_all_sessions": {"session_A", "session_B", "session_C", "session_D", "session_E"},
+            "expected_all_sessions": {"session_A", "session_B", "session_C", "session_D", "session_F", "session_G"},
         }
 
 
@@ -129,6 +177,33 @@ async def test_get_sessions_empty_database(client: AsyncClient, logged_in_header
     sessions = response.json()
     assert isinstance(sessions, list)
     assert len(sessions) == 0
+
+
+@pytest.mark.api_key_required
+async def test_get_sessions_includes_source_metadata_only_when_requested(
+    client: AsyncClient, logged_in_headers, messages_with_flow_ids
+):
+    """API, Playground, and legacy sessions remain distinguishable without changing the default response."""
+    response = await client.get(
+        "api/v1/monitor/messages/sessions",
+        params={"flow_id": str(messages_with_flow_ids["flow_id_1"]), "include_source": True},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    sessions = {item["id"]: item["source"] for item in response.json()}
+    assert sessions["session_A"] == "api"
+    assert sessions["session_B"] == "playground"
+    assert sessions["session_F"] is None
+    assert sessions["session_G"] == "api"
+
+    legacy_response = await client.get(
+        "api/v1/monitor/messages/sessions",
+        params={"flow_id": str(messages_with_flow_ids["flow_id_1"])},
+        headers=logged_in_headers,
+    )
+    assert legacy_response.status_code == 200
+    assert all(isinstance(session_id, str) for session_id in legacy_response.json())
 
 
 @pytest.mark.api_key_required

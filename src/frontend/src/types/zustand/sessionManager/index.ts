@@ -1,6 +1,9 @@
+export type SessionSource = "api" | "playground";
+
 export interface SessionInfo {
   id: string;
   isLocal: boolean;
+  source?: SessionSource;
 }
 
 export type SessionManagerStoreType = {
@@ -8,6 +11,7 @@ export type SessionManagerStoreType = {
   flowId: string | undefined;
   activeSessionId: string | undefined;
   sessions: SessionInfo[];
+  showApiSessions: boolean;
 
   // Actions (pure state transitions — no side effects)
   initialize: (flowId: string) => void;
@@ -15,7 +19,8 @@ export type SessionManagerStoreType = {
   addSession: (session: SessionInfo) => void;
   removeSession: (sessionId: string) => void;
   renameSession: (oldId: string, newId: string) => void;
-  syncFromServer: (serverSessionIds: string[]) => void;
+  syncFromServer: (serverSessions: SessionInfo[] | string[]) => void;
+  setShowApiSessions: (show: boolean) => void;
   getOrderedSessionIds: () => string[];
   reset: () => void;
 };

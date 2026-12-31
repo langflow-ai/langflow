@@ -639,6 +639,7 @@ class RunFlowBaseComponent(Component):
                 # loaded child graph carries the fail-closed ``unknown()``, which
                 # would deny every connection inside a Run Flow node.
                 execution_principal=getattr(self.graph, "execution_principal", None),
+                session_metadata=getattr(self.graph, "session_metadata", None),
                 request_variables=request_variables,
             )
 

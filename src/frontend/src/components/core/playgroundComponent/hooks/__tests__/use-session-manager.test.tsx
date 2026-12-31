@@ -51,7 +51,10 @@ jest.mock("../../chat-view/utils/message-utils", () => ({
  * Serves `sessions` from the paged sessions endpoint and answers the
  * one-message existence check with a message for every id in `taken`.
  */
-function serve(sessions: string[], taken: string[] = []) {
+function serve(
+  sessions: Array<string | { id: string; source?: "api" | "playground" }>,
+  taken: string[] = [],
+) {
   mockGet.mockImplementation(
     async (
       url: string,
@@ -152,6 +155,18 @@ describe("useSessionManager.sessions", () => {
 });
 
 describe("useSessionManager.createSession", () => {
+  it("allocates around hidden API sessions instead of reopening their conversation", async () => {
+    serve([{ id: "New Session 0", source: "api" }]);
+
+    const { result } = await renderManager();
+
+    expect(result.current.sessions).toEqual([FLOW_ID]);
+    await act(() => result.current.createSession());
+
+    expect(activeSessionId()).toBe("New Session 1");
+    expect(result.current.sessions).toContain("New Session 1");
+  });
+
   it.each(["available", "taken", "error"] as const)(
     "discards an unmounted playground's %s lookup after reopening the same flow",
     async (outcome) => {
@@ -439,5 +454,21 @@ describe("useSessionManager.bulkDeleteSessions", () => {
 
     await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
     expect(mockDelete.mock.calls[0][1].data).toEqual(["loaded", "kept-open"]);
+  });
+
+  it("does not bulk-delete an inactive API session while API sessions are hidden", async () => {
+    serve([
+      { id: "api-session", source: "api" },
+      { id: "playground-session", source: "playground" },
+    ]);
+    mockDelete.mockResolvedValue({ data: null });
+    const { result } = await renderManager();
+
+    await act(async () => {
+      result.current.bulkDeleteSessions(["api-session", "playground-session"]);
+    });
+
+    await waitFor(() => expect(mockDelete).toHaveBeenCalledTimes(1));
+    expect(mockDelete.mock.calls[0][1].data).toEqual(["playground-session"]);
   });
 });

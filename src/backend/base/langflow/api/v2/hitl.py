@@ -133,7 +133,14 @@ async def is_decision_allowed(job_id: UUID, decision: dict) -> bool:
     return decision.get("action_id") in allowed
 
 
-async def persist_human_input_card(data: dict, flow_id: uuid.UUID, session_id: str, job_id) -> None:
+async def persist_human_input_card(
+    data: dict,
+    flow_id: uuid.UUID,
+    session_id: str,
+    job_id,
+    *,
+    session_metadata: dict | None = None,
+) -> None:
     """Persist the pause as a chat message so the interactive card survives reload.
 
     The card carries request_id + job_id, so a reloaded session can resume the run.
@@ -158,12 +165,13 @@ async def persist_human_input_card(data: dict, flow_id: uuid.UUID, session_id: s
     )
     block = ContentBlock(title="Human input required", contents=[content])
     message = Message(
-        text="",
+        data={"text": ""},
         sender="Machine",
         sender_name="AI",
         session_id=session_id,
         flow_id=flow_id,
         content_blocks=[block],
+        session_metadata=dict(session_metadata) if session_metadata else None,
     )
     # Stamp the serving-plane owner so this card is retrievable through the per-user monitor pull
     # (GET /monitor/messages?end_user_id=...). The card is built by hand and bypasses

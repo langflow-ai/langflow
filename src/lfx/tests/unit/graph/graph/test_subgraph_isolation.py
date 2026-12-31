@@ -12,6 +12,30 @@ from lfx.graph import Graph
 class TestSubgraphIsolation:
     """Tests to verify subgraph state isolation."""
 
+    def test_session_metadata_is_runtime_only(self):
+        """Session provenance starts empty and is not accepted from flow JSON."""
+        parent_graph = Graph()
+        assert parent_graph.session_metadata is None
+
+        restored_graph = Graph.from_payload(
+            {"nodes": [], "edges": [], "session_metadata": {"source": "api"}},
+            instantiate_components=False,
+        )
+        assert restored_graph.session_metadata is None
+
+    @pytest.mark.asyncio
+    async def test_create_subgraph_copies_session_metadata_without_sharing_it(self):
+        """Child graphs inherit the source while keeping metadata mutable independently."""
+        parent_graph = Graph()
+        parent_graph.session_metadata = {"source": "api", "nested": {"value": 1}}
+
+        async with parent_graph.create_subgraph(set()) as subgraph:
+            assert subgraph.session_metadata == parent_graph.session_metadata
+            assert subgraph.session_metadata is not parent_graph.session_metadata
+            subgraph.session_metadata["nested"]["value"] = 2
+
+        assert parent_graph.session_metadata["nested"]["value"] == 1
+
     @pytest.mark.asyncio
     async def test_create_subgraph_provides_fresh_state(self):
         """Test that calling create_subgraph multiple times gives fresh unbuilt state each time."""

@@ -31,6 +31,8 @@ export function ChatHeader({
   logsModalTriggerRef,
   onRenameSession,
   onClearChat,
+  showApiSessions = false,
+  onShowApiSessionsChange,
 }: ChatHeaderProps & { sessions: string[] }) {
   // State to coordinate menu open/close
   const { t } = useTranslation();
@@ -131,6 +133,8 @@ export function ChatHeader({
               onNewChat={onNewChat}
               onSessionSelect={onSessionSelect}
               currentSessionId={currentSessionId}
+              showApiSessions={showApiSessions}
+              onShowApiSessionsChange={onShowApiSessionsChange}
               open={sessionsDropdownOpen}
               onOpenChange={(open) => {
                 setSessionsDropdownOpen(open);
@@ -152,6 +156,22 @@ export function ChatHeader({
       )}
       {isFullscreen && (
         <div className="flex items-center gap-2 flex-1 min-w-0">
+          <AnimatedConditional isOpen={isSessionDropdownVisible}>
+            <ChatSessionsDropdown
+              sessions={sessions}
+              sessionsPagination={sessionsPagination}
+              onNewChat={onNewChat}
+              onSessionSelect={onSessionSelect}
+              currentSessionId={currentSessionId}
+              showApiSessions={showApiSessions}
+              onShowApiSessionsChange={onShowApiSessionsChange}
+              open={sessionsDropdownOpen}
+              onOpenChange={(open) => {
+                setSessionsDropdownOpen(open);
+                if (open) setMoreMenuOpen(false);
+              }}
+            />
+          </AnimatedConditional>
           <ChatHeaderTitle
             key={currentSessionId ?? "header-title-full"}
             sessionTitle={sessionTitle}

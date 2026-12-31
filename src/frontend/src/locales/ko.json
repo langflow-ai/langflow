@@ -148,6 +148,7 @@
   "chat.inputTokens": "입력 Token:",
   "chat.outputTokens": "출력 Token:",
   "chat.sessions": "세션",
+  "chat.showApiSessions": "API로 열린 세션 표시",
   "chat.newChat": "새 채팅",
   "chat.noSessionsYet": "세션이 없습니다.",
   "chat.selectAll": "전체 선택",

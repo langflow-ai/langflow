@@ -114,6 +114,36 @@ describe("ChatSidebar — Select All row alignment", () => {
     // included in the bulk delete payload.
     expect(ids).not.toContain("flow-1");
   });
+
+  it("drops hidden sessions from selection and the pending bulk-delete count", () => {
+    const onBulkDeleteSessions = jest.fn();
+    const { rerender } = renderSidebar({
+      sessions: ["flow-1", "api-session", "playground-session"],
+      onBulkDeleteSessions,
+    });
+    checkAll();
+
+    rerender(
+      <QueryClientProvider client={new QueryClient()}>
+        <ChatSidebar
+          {...baseProps}
+          sessions={["flow-1", "playground-session"]}
+          onBulkDeleteSessions={onBulkDeleteSessions}
+        />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByTestId("bulk-delete-button")).toHaveAttribute(
+      "aria-label",
+      "Delete 1 session",
+    );
+    fireEvent.click(screen.getByTestId("bulk-delete-button"));
+
+    expect(onBulkDeleteSessions).toHaveBeenCalledTimes(1);
+    expect(onBulkDeleteSessions.mock.calls[0][0]).toEqual([
+      "playground-session",
+    ]);
+  });
 });
 
 describe("ChatSidebar — older sessions", () => {

@@ -213,4 +213,43 @@ describe("useSessionManagerStore", () => {
       "session-2",
     ]);
   });
+
+  it("hides API sessions while retaining Playground and legacy sessions", () => {
+    act(() => {
+      useSessionManagerStore.getState().initialize(FLOW_ID);
+      useSessionManagerStore.getState().syncFromServer([
+        { id: "api-session", isLocal: false, source: "api" },
+        { id: "playground-session", isLocal: false },
+        { id: "legacy-session", isLocal: false },
+      ]);
+    });
+
+    expect(useSessionManagerStore.getState().getOrderedSessionIds()).toEqual([
+      FLOW_ID,
+      "playground-session",
+      "legacy-session",
+    ]);
+
+    act(() => useSessionManagerStore.getState().setShowApiSessions(true));
+    expect(useSessionManagerStore.getState().getOrderedSessionIds()).toEqual([
+      FLOW_ID,
+      "api-session",
+      "playground-session",
+      "legacy-session",
+    ]);
+  });
+
+  it("keeps the active API session visible when API sessions are hidden", () => {
+    act(() => {
+      useSessionManagerStore.getState().initialize(FLOW_ID);
+      useSessionManagerStore
+        .getState()
+        .syncFromServer([{ id: "api-session", isLocal: false, source: "api" }]);
+      useSessionManagerStore.getState().setActiveSessionId("api-session");
+    });
+
+    expect(useSessionManagerStore.getState().getOrderedSessionIds()).toContain(
+      "api-session",
+    );
+  });
 });

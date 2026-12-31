@@ -402,6 +402,7 @@
   "chat.selectAllLoaded": "全选已加载",
   "chat.showMoreSessions": "显示更多会话",
   "chat.sessions": "会话",
+  "chat.showApiSessions": "显示通过 API 打开的会话",
   "chat.sessionsDeletedSuccess_one": "{{count}} 会话已成功删除",
   "chat.sessionsDeletedSuccess_other": "{{count}} 会话已成功删除",
   "chat.speechRecognitionError": "语音识别错误： {{error}}",

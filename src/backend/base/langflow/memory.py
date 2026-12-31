@@ -310,6 +310,14 @@ async def aupdate_messages(messages: Message | list[Message]) -> list[Message]:
                         raise ValueError(msg)
                     updates.pop("flow_id", None)
                     updates.pop("user_id", None)
+                # The source describes the persisted row's creation, not the current execution.
+                requested_metadata = updates.get("session_metadata")
+                if isinstance(requested_metadata, dict):
+                    existing_metadata = msg.session_metadata or {}
+                    if existing_metadata.get("source") is not None:
+                        requested_metadata["source"] = existing_metadata["source"]
+                    else:
+                        requested_metadata.pop("source", None)
                 msg = msg.sqlmodel_update(updates)
                 # Convert flow_id to UUID if it's a string preventing error when saving to database
                 if msg.flow_id and isinstance(msg.flow_id, str):
@@ -521,7 +529,7 @@ async def astore_message(
     # memory. The flag is bound per component execution in get_instance_results
     # from graph.persist_messages, so this is a no-op for every normal run (the
     # default is True) and returns the message unpersisted for an anonymous one.
-    from lfx.memory.flow_context import has_current_flow_scope, should_persist_messages
+    from lfx.memory.flow_context import get_current_session_metadata, has_current_flow_scope, should_persist_messages
 
     if not should_persist_messages():
         return [message]
@@ -557,6 +565,11 @@ async def astore_message(
                     raise
     if flow_id and not isinstance(flow_id, UUID):
         flow_id = UUID(flow_id)
+    # Legacy saved Message History / Store Message nodes bypass Component._store_message.
+    # Stamp newly inserted rows (including copies), never the existing row's source.
+    runtime_metadata = get_current_session_metadata()
+    if runtime_metadata is not None:
+        message.session_metadata = {**(message.session_metadata or {}), **runtime_metadata}
     return await aadd_messages([message], flow_id=flow_id, run_id=run_id, user_id=user_id)
 
 

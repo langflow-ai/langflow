@@ -212,6 +212,45 @@ class TestRunFlow:
         assert mock_graph.user_id == user_id
 
     @pytest.mark.asyncio
+    async def test_run_flow_sets_runtime_session_metadata(self):
+        """Child runs receive server-controlled session provenance."""
+        mock_graph = MagicMock(spec=Graph)
+        mock_graph.vertices = []
+        mock_graph.arun = AsyncMock(return_value=[])
+        session_metadata = {"source": "api", "tenant": "runtime"}
+
+        await run_flow(
+            user_id=str(uuid4()),
+            graph=mock_graph,
+            session_metadata=session_metadata,
+        )
+
+        assert mock_graph.session_metadata == session_metadata
+        assert mock_graph.session_metadata is not session_metadata
+
+        await run_flow(user_id=str(uuid4()), graph=mock_graph)
+
+        assert mock_graph.session_metadata is None
+
+    @pytest.mark.asyncio
+    async def test_legacy_run_flow_inherits_ambient_session_metadata(self):
+        from lfx.memory.flow_context import reset_current_session_metadata, set_current_session_metadata
+
+        graph = MagicMock(spec=Graph)
+        graph.vertices = []
+        graph.arun = AsyncMock(return_value=[])
+        token = set_current_session_metadata({"source": "api"})
+        try:
+            await run_flow(user_id=str(uuid4()), graph=graph)
+            assert graph.session_metadata == {"source": "api"}
+            await run_flow(user_id=str(uuid4()), graph=graph, session_metadata={"source": "playground"})
+            assert graph.session_metadata == {"source": "playground"}
+        finally:
+            reset_current_session_metadata(token)
+        await run_flow(user_id=str(uuid4()), graph=graph)
+        assert graph.session_metadata is None
+
+    @pytest.mark.asyncio
     async def test_run_flow_calls_graph_arun_with_inputs(self):
         """Test that run_flow calls graph.arun with correct inputs."""
         user_id = str(uuid4())

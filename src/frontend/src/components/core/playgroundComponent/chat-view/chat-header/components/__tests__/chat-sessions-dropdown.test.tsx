@@ -93,4 +93,30 @@ describe("ChatSessionsDropdown", () => {
 
     expect(screen.getByRole("menuitem", { name: "session-b" })).toHaveFocus();
   });
+
+  it("toggles API session visibility without closing the menu", async () => {
+    const user = userEvent.setup();
+    const onShowApiSessionsChange = jest.fn();
+    render(
+      <ChatSessionsDropdown
+        sessions={["flow-1", "session-a"]}
+        sessionsPagination={{
+          hasNextPage: false,
+          isFetchingNextPage: false,
+          fetchNextPage: jest.fn(),
+        }}
+        onShowApiSessionsChange={onShowApiSessionsChange}
+      />,
+    );
+
+    await user.click(screen.getByTestId("session-selector-trigger"));
+    await user.click(
+      screen.getByRole("menuitemcheckbox", {
+        name: "Show sessions opened via API",
+      }),
+    );
+
+    expect(onShowApiSessionsChange).toHaveBeenCalledWith(true);
+    expect(screen.getByRole("menuitem", { name: "session-a" })).toBeVisible();
+  });
 });

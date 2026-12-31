@@ -402,6 +402,7 @@
   "chat.selectAllLoaded": "Tout sélectionner (chargées)",
   "chat.showMoreSessions": "Afficher plus de sessions",
   "chat.sessions": "Sessions",
+  "chat.showApiSessions": "Afficher les sessions ouvertes via l’API",
   "chat.sessionsDeletedSuccess_one": "{{count}} La session a été supprimée avec succès",
   "chat.sessionsDeletedSuccess_other": "{{count}} Les sessions ont été supprimées avec succès",
   "chat.speechRecognitionError": "Erreur de reconnaissance vocale : {{error}}",

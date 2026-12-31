@@ -443,12 +443,16 @@ async def run_flow(
     graph: Graph | None = None,
     execution_principal: ExecutionPrincipal | None = None,
     request_variables: Mapping[str, str] | None = None,
+    session_metadata: dict | None = None,
 ) -> list[RunOutputs]:
     """Run a target flow as a sub-flow or flow-as-tool.
 
     ``execution_principal`` is the calling graph's identity. A sub-flow runs inside
     its parent's execution, so it inherits that principal verbatim rather than
     minting one: the child is not a new entry point and has no family of its own.
+
+    ``session_metadata`` is trusted runtime metadata from the calling graph. It is
+    copied onto the authorized child graph without mutating the caller's metadata.
 
     ``request_variables`` are the calling run's. The target reads them only when the
     caller owns it; see ``_forward_request_variables``.
@@ -483,6 +487,11 @@ async def run_flow(
         graph.user_id = str(user_id)
         if execution_principal is not None:
             graph.execution_principal = execution_principal
+        from lfx.memory.flow_context import get_current_session_metadata
+
+        graph.session_metadata = (
+            dict(session_metadata) if session_metadata is not None else get_current_session_metadata()
+        )
         _forward_request_variables(graph, target_flow, user_id=user_id, request_variables=request_variables)
 
         if inputs is None:

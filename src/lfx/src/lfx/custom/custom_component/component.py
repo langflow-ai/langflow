@@ -2515,19 +2515,32 @@ class Component(CustomComponent):
         run_id: str | None = None
         user_id: str | None = None
         session_metadata = dict(message.session_metadata or {})
-        if hasattr(self, "graph"):
+        graph = getattr(self, "graph", None)
+        graph_session_metadata = getattr(graph, "session_metadata", None)
+        if isinstance(graph_session_metadata, dict):
+            # Runtime provenance is server-controlled and takes precedence
+            # over component-provided values for the same key.
+            session_metadata.update(graph_session_metadata)
+            if "source" not in graph_session_metadata:
+                session_metadata.pop("source", None)
+        else:
+            # ``source`` is server-controlled. Do not persist a value that
+            # arrived on a client-created Message when this execution has
+            # not supplied trusted runtime metadata.
+            session_metadata.pop("source", None)
+        if graph is not None:
             from lfx.memory.flow_context import resolve_message_owner_id
 
             # Convert UUID to str if needed
-            flow_id = str(self.graph.flow_id) if self.graph.flow_id else None
-            graph_run_id = str(self.graph.run_id) if self.graph.run_id else None
+            flow_id = str(graph.flow_id) if graph.flow_id else None
+            graph_run_id = str(graph.run_id) if graph.run_id else None
             run_id = graph_run_id
             # Stamp the message owner so chat-history retrieval can be scoped to it,
             # closing cross-user disclosure via session_id collision. On the serving
             # plane this is the end user (graph.end_user_id); otherwise the executing
             # user. The read path (_safe_graph_user_id) resolves identically so the
             # stored owner and the retrieval predicate always agree.
-            owner_id = resolve_message_owner_id(self.graph)
+            owner_id = resolve_message_owner_id(graph)
             user_id = str(owner_id) if owner_id is not None else None
             if self.tracing_service:
                 langfuse_tracer = self.tracing_service.get_tracer("langfuse")
@@ -2536,8 +2549,9 @@ class Component(CustomComponent):
                     session_metadata["langfuse_trace_id"] = langfuse_trace_id
                 if graph_run_id:
                     session_metadata["graph_run_id"] = graph_run_id
-        if session_metadata:
-            message.session_metadata = session_metadata
+        # Assign even when sanitization removed the only metadata key, so an
+        # untrusted source cannot survive on the original Message instance.
+        message.session_metadata = session_metadata or None
         if run_id and not getattr(message, "run_id", None):
             message.run_id = run_id
         stored_messages = await astore_message(message, flow_id=flow_id, run_id=run_id, user_id=user_id)
@@ -2593,6 +2607,17 @@ class Component(CustomComponent):
 
     async def _update_stored_message(self, message: Message) -> Message:
         """Update the stored message."""
+        graph = getattr(getattr(self, "_vertex", None), "graph", None) or getattr(self, "graph", None)
+        graph_session_metadata = getattr(graph, "session_metadata", None)
+        session_metadata = dict(message.session_metadata or {})
+        if isinstance(graph_session_metadata, dict):
+            session_metadata.update(graph_session_metadata)
+            if "source" not in graph_session_metadata:
+                session_metadata.pop("source", None)
+        else:
+            session_metadata.pop("source", None)
+        message.session_metadata = session_metadata or None
+
         if hasattr(self, "_vertex") and self._vertex is not None and hasattr(self._vertex, "graph"):
             flow_id = (
                 UUID(self._vertex.graph.flow_id)

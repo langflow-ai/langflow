@@ -1453,6 +1453,7 @@ async def test_build_public_tmp_strips_persisted_owner_secrets_before_dispatch(
     from langflow.services.authorization.public_access import PUBLIC_ANONYMOUS_ACTOR_ID
 
     assert captured["current_user"].id == PUBLIC_ANONYMOUS_ACTOR_ID
+    assert captured["session_source"] == "playground"
 
 
 @pytest.mark.benchmark

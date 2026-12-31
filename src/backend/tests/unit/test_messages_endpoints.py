@@ -258,6 +258,25 @@ async def test_update_message(client: AsyncClient, logged_in_headers, created_me
     assert updated_message.text == "Updated content"
 
 
+async def test_update_message_cannot_overwrite_server_session_source(
+    client: AsyncClient, logged_in_headers, created_message
+):
+    async with session_scope() as session:
+        db_message = await session.get(MessageTable, created_message.id)
+        assert db_message is not None
+        db_message.session_metadata = {"source": "api", "tenant": "original"}
+        session.add(db_message)
+
+    response = await client.put(
+        f"api/v1/monitor/messages/{created_message.id}",
+        json={"session_metadata": {"source": "playground", "tenant": "edited"}},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["session_metadata"] == {"source": "api", "tenant": "edited"}
+
+
 async def test_update_message_syncs_langfuse_feedback(
     client: AsyncClient, logged_in_headers, created_message, monkeypatch
 ):

@@ -6,6 +6,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from fastapi_pagination import Page, Params
 from fastapi_pagination.ext.sqlmodel import apaginate
 from lfx.utils.file_path_security import LocalFileAccessError, enforce_local_file_access, enforce_storage_key_scope
+from sqlalchemy import case
 from sqlalchemy.orm.exc import StaleDataError
 from sqlmodel import col, delete, func, select
 
@@ -51,6 +52,19 @@ router = APIRouter(prefix="/monitor", tags=["Monitor"])
 MESSAGE_UPDATE_FAILED = "Could not update the message."
 
 
+def _preserve_server_session_source(db_message: MessageTable, message_dict: dict) -> None:
+    """Keep the persisted session source outside client-controlled message edits."""
+    requested_metadata = message_dict.get("session_metadata")
+    if not isinstance(requested_metadata, dict):
+        return
+
+    existing_metadata = db_message.session_metadata
+    if isinstance(existing_metadata, dict) and existing_metadata.get("source") is not None:
+        requested_metadata["source"] = existing_metadata["source"]
+    else:
+        requested_metadata.pop("source", None)
+
+
 def _validate_message_attachment_scopes(files: list[str] | None, scope_ids: tuple[object, ...]) -> None:
     """Keep edited attachments inside the authenticated user's message storage namespaces."""
     scopes = tuple(scope for scope in scope_ids if scope is not None)
@@ -88,6 +102,11 @@ def _validate_message_attachment_scopes(files: list[str] | None, scope_ids: tupl
 # authz routers (_LIST_DEFAULT_LIMIT / _LIST_MAX_LIMIT).
 _MESSAGES_DEFAULT_LIMIT = 100
 _MESSAGES_MAX_LIMIT = 200
+
+
+def _session_source_column():
+    source = col(MessageTable.session_metadata)["source"].as_string()
+    return func.max(case((source == "api", 2), (source == "playground", 1), else_=0)).label("source")
 
 
 def _paged_session_ids_stmt(stmt, *, limit: int | None, offset: int | None):
@@ -276,7 +295,15 @@ async def get_message_sessions(
     flow_id: Annotated[UUID | None, Query()] = None,
     limit: Annotated[int | None, Query(ge=0)] = None,
     offset: Annotated[int | None, Query(ge=0)] = None,
-) -> list[str]:
+    include_source: Annotated[bool, Query()] = False,  # noqa: FBT002
+) -> list[str] | list[dict[str, str | None]]:
+    """List message sessions, optionally including server-recorded source metadata."""
+
+    def format_sessions(session_rows):
+        if not include_source:
+            return list(session_rows)
+        return [{"id": row[0], "source": {2: "api", 1: "playground"}.get(row[1])} for row in session_rows]
+
     try:
         # When a flow_id is provided, gate on flow READ permission so a viewer
         # without flow access cannot enumerate sessions. The bulk path
@@ -286,17 +313,25 @@ async def get_message_sessions(
             flow = await _ensure_flow_action_or_404(session, flow_id=flow_id, user=current_user, action=FlowAction.READ)
             if flow is None:
                 return []
-            stmt = select(MessageTable.session_id).where(MessageTable.flow_id == flow_id)
+            if include_source:
+                stmt = select(MessageTable.session_id, _session_source_column())
+            else:
+                stmt = select(MessageTable.session_id)
+            stmt = stmt.where(col(MessageTable.flow_id) == flow_id)
             stmt = stmt.where(~col(MessageTable.session_id).startswith("agentic_"))
             session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
-            return list(session_ids)
+            return format_sessions(session_ids)
 
-        stmt = select(MessageTable.session_id).join(Flow, MessageTable.flow_id == Flow.id)
+        if include_source:
+            stmt = select(MessageTable.session_id, _session_source_column())
+        else:
+            stmt = select(MessageTable.session_id)
+        stmt = stmt.join(Flow, col(MessageTable.flow_id) == col(Flow.id))
         stmt = stmt.where(~col(MessageTable.session_id).startswith("agentic_"))
-        stmt = stmt.where(Flow.user_id == current_user.id, persisted_flow_history_filter())
+        stmt = stmt.where(col(Flow.user_id) == current_user.id, persisted_flow_history_filter())
 
         session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
-        return list(session_ids)
+        return format_sessions(session_ids)
     except HTTPException:
         raise
     except Exception as e:
@@ -452,6 +487,7 @@ async def update_message(
         if "text" in message_dict and message_dict["text"] != db_message.text:
             # Keep edit flag consistent for UI/audit consumers when content changes.
             message_dict["edit"] = True
+        _preserve_server_session_source(db_message, message_dict)
         db_message.sqlmodel_update(message_dict)
         session.add(db_message)
         await session.flush()
@@ -666,7 +702,8 @@ async def get_shared_message_sessions(
     source_flow_id: Annotated[UUID, Query(description="The original public flow ID")],
     limit: Annotated[int | None, Query(ge=0)] = None,
     offset: Annotated[int | None, Query(ge=0)] = None,
-) -> list[str]:
+    include_source: Annotated[bool, Query()] = False,  # noqa: FBT002
+) -> list[str] | list[dict[str, str | None]]:
     """Get session IDs for a shared/public flow, scoped to the authenticated user.
 
     Uses a deterministic virtual flow_id derived from the user's ID and the
@@ -675,10 +712,16 @@ async def get_shared_message_sessions(
     """
     try:
         virtual_flow_id = _compute_shared_message_flow_id(current_user.id, source_flow_id)
-        stmt = select(MessageTable.session_id).where(MessageTable.flow_id == virtual_flow_id)
+        if include_source:
+            stmt = select(MessageTable.session_id, _session_source_column())
+        else:
+            stmt = select(MessageTable.session_id)
+        stmt = stmt.where(col(MessageTable.flow_id) == virtual_flow_id)
 
         session_ids = await session.exec(_paged_session_ids_stmt(stmt, limit=limit, offset=offset))
-        return list(session_ids)
+        if not include_source:
+            return list(session_ids)
+        return [{"id": row[0], "source": {2: "api", 1: "playground"}.get(row[1])} for row in session_ids]
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e)) from e
 
@@ -781,6 +824,7 @@ async def update_shared_message(
         message_dict = message.model_dump(exclude_unset=True, exclude_none=True)
         if "text" in message_dict and message_dict["text"] != db_message.text:
             message_dict["edit"] = True
+        _preserve_server_session_source(db_message, message_dict)
         db_message.sqlmodel_update(message_dict)
         session.add(db_message)
         await session.flush()
