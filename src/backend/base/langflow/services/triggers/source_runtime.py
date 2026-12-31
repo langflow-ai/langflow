@@ -22,6 +22,8 @@ if TYPE_CHECKING:
 
     from sqlmodel.ext.asyncio.session import AsyncSession
 
+    from langflow.services.database.models.trigger.model import TriggerSubscription
+
 
 def source_failure_detail(exc: BaseException) -> str:
     """Expose operator guidance only for known local reasons; keep provider details private."""
@@ -89,6 +91,53 @@ async def sync_source(trigger_id: UUID) -> int:
         return await commit_source(session, trigger_id=trigger_id, source_round=result)
 
 
+async def _compensate_raced_pause(
+    session: AsyncSession, subscription: TriggerSubscription, *, trigger: Trigger
+) -> None:
+    """Undo what provisioning set up for a trigger that was paused while it ran.
+
+    * A row another trigger holds is a shared receiver the provider answered
+      with. That trigger did not leave, so its row is neither handed on nor
+      retired. The provider only hears that ``trigger`` left.
+    * A row ``trigger`` holds goes through ``release`` like any pause, and is
+      retired with remote cleanup unless another member took it over.
+
+    For a sharing provider, the release runs in a savepoint. If it fails, its
+    writes roll back and the row is retired as before receivers were shared, so
+    the remote side that provisioning just created keeps a cleanup intent
+    instead of being lost with the rolled-back transaction. A provider without
+    ``release`` retires the row as before.
+    """
+    from lfx.log.logger import logger
+
+    from langflow.services.triggers.source_cleanup import enqueue_cleanup
+    from langflow.services.triggers.subscriptions import release_subscription, shares_receivers
+
+    trigger_id = trigger.id
+    shared = shares_receivers(subscription.provider)
+    held_elsewhere = shared and subscription.trigger_id != trigger_id
+    kept = False
+    if shared:
+        try:
+            async with session.begin_nested():
+                if held_elsewhere:
+                    await release_subscription(session, None, trigger=trigger)
+                else:
+                    kept = await release_subscription(session, subscription, trigger=trigger)
+        except Exception as exc:  # noqa: BLE001 - a failed handoff falls back to the cleanup it replaced
+            await logger.awarning(
+                "Trigger %s: release after a pause raced provisioning failed (%s)", trigger_id, type(exc).__name__
+            )
+            await session.refresh(subscription)
+            kept = False
+    if held_elsewhere or kept:
+        return
+    await enqueue_cleanup(session, subscription)
+    subscription.state = "expired"
+    subscription.renew_after = None
+    session.add(subscription)
+
+
 async def ensure_subscription(trigger_id: UUID) -> None:
     """Provision in a fresh transaction with no preceding trigger writes."""
     from langflow.services.triggers.source_subscription import provision_source
@@ -143,15 +192,11 @@ async def ensure_subscription(trigger_id: UUID) -> None:
                 session.info["gmail_mailbox_key"] = key
             subscription = await provision_source(session, row)
             await session.refresh(row)
-            if row.config != expected or row.state not in {"active", "pending"}:
+            if subscription is not None and (row.config != expected or row.state not in {"active", "pending"}):
                 # Preserve compensation even if a pause raced the remote create.
-                from langflow.services.triggers.source_cleanup import enqueue_cleanup
-
-                if subscription is not None:
-                    await enqueue_cleanup(session, subscription)
-                    subscription.state = "expired"
-                    subscription.renew_after = None
-                    session.add(subscription)
+                # A receiver shared with other triggers is handed to one of
+                # them instead, through the same release step a pause takes.
+                await _compensate_raced_pause(session, subscription, trigger=row)
 
     if key:
         from langflow.services.triggers.source_cleanup import with_mailbox_lease

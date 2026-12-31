@@ -127,6 +127,148 @@ using the existing `ListenerAdapter` and `ListenerContext` contracts. Polling
 change-feed collectors can use `poll_mechanism` and the shared polling adapter.
 All listener sources retain per-connection ownership leases.
 
+## Shared receivers
+
+Some providers accept only one callback address per account, while several
+triggers can listen to that account. A provider shares one receiver among
+those triggers with two optional hooks, `shared_ingress` and `release`.
+Providers without them keep the per-trigger behavior described above. The code
+lives in `services/triggers/ingress/shared.py`, the shared branch of
+`api/v1/trigger_ingress.py`, and `services/triggers/subscriptions.py`.
+
+### Deliveries
+
+When a provider supplies `shared_ingress(session, request, public_id)`, every
+delivery to `/api/v1/triggers/ingress/{provider}/{public_id}` goes to that hook
+instead of resolving one trigger by public ID. The route reads the bounded body
+first and passes it in `request`, an `IngressRequest`. The hook must verify the
+delivery before it reads the database, then find the receiver that the public
+ID names. It returns one of the following:
+
+- `SharedDelivery(receiver=..., handshake=...)` for a verification handshake.
+  A GET must return a handshake, and a handshake carries no routes.
+- `SharedDelivery(receiver=..., routes=...)` for an event. The route awaits
+  `routes(session)` after it charges the receiver's rate-limit budget. The
+  callback returns one `SharedRoute` per member trigger, with that member's
+  canonical items and the configuration and connection ID the provider read.
+- `None` when no receiver uses that address.
+
+To refuse a delivery, raise `IngressRejected`. A refusal, an unknown address, a
+malformed `SharedDelivery`, and a hook exception all answer the same `404`.
+Their audit rows spend only the client's probing budget, as on the Slack app
+route. `receiver` is the receiver's stable, nonsecret key. It names the
+per-receiver budget, which uses `trigger_ingress_rate_limit_per_minute` and is
+charged only for deliveries that verified, handshakes included.
+
+The route validates every route before it writes anything. Items must follow
+the canonical item contract and name the same provider. A route can write only
+to a trigger of the same provider that is armed on its kind's push mechanism.
+The route locks each member's row before it checks the member, then appends its
+items through `append_and_advance` with that member's expected configuration.
+A member that was deleted, or whose configuration, connection, or state changed
+after the provider read it, is skipped, and the other members still receive the
+delivery. The connection check also compares a `None` connection ID, so a member
+rebound to another account under the same connection handle is skipped too.
+The route commits once for every member, then audits and acknowledges with
+`response_body`, `response_media_type`, and `response_status`. Those fields
+have the same bounds as `Verified`, and they are checked on a handshake too.
+A storage failure rolls back every member and answers `404`. The core does not
+schedule a retry. A repeat reaches the members only if the sender retries a
+`404`, and the canonical dedupe keys then collapse it for each member. Before
+you adopt the hooks, confirm that your provider's sender retries a failed
+delivery and does not treat `404` as final.
+
+Members do not get their own savepoints. On SQLite, a savepoint opened before
+the transaction's first write starts the transaction itself, and releasing it
+commits. An early member would then be durable even when a later member failed.
+The route appends members in trigger ID order, whatever order the provider
+lists them in, so two deliveries to one receiver lock members in the same order
+and cannot deadlock on each other.
+
+The audit row uses `trigger_ingress:{provider}` as its object. Its details hold
+the receiver, the public ID, the matched, created, and skipped counts, and up
+to 20 matched and skipped trigger IDs.
+
+### Leaving a shared receiver
+
+`release(session, subscription, trigger)` runs before a leaving trigger's
+subscription is retired. Every retirement path calls it: pause, node removal,
+reconnect, flow and user deletion, connection revocation and deletion, the
+sweep of connections that became unusable, and the compensation that runs when
+a pause races provisioning. Revoking or deleting a connection disarms its
+triggers at once for every sharing provider, because a deleted connection
+clears its triggers' binding and the sweep could no longer find them.
+
+Return `True` when another member took the subscription over. Before returning
+`True`, set the row's `trigger_id` to the new holder, and its `connection_id`
+too when the provider uses one. The row then stays live, no cleanup intent is
+queued, and the subscription revoke audit does not count it. If the row still names the leaving trigger, the core logs a warning
+and treats the answer as `False`, because a deletion would otherwise remove the
+live row with no cleanup and strand the remote callback. Return `False` to
+retire the row as before: queue remote cleanup and mark it `expired`. Keep this
+hook limited to database work.
+
+When the leaving trigger holds no live row of its own, `release` runs once with
+`subscription=None`. Use that call to lock the shared receiver row, so
+concurrent leaves are serialized, and to replace a holder that is no longer
+live. To retire the receiver from inside `release`, call
+`retire_subscription(session, row, trigger=None)`. Passing `None` skips the
+release step. A receiver retired that way is counted and audited as a revoke
+for the leaving trigger.
+
+`release` receives the trigger as it is stored when it leaves. A reconcile that
+edits an active trigger applies the new configuration and connection before
+the trigger leaves, so the hook sees the new binding. Locate the receiver from
+the subscription row or from the provider's own settings, not from the
+trigger's configuration. WhatsApp has one receiver per server, so it is not
+affected.
+
+When a pause races provisioning and the provider answered with a receiver that
+another member holds, `release` runs with `subscription=None`, and that row is
+neither handed on nor retired. For a row the paused trigger holds, `release`
+runs in a savepoint. If it raises, the row is retired with remote cleanup, as
+before receivers were shared, so what provisioning created remotely is not
+lost with a rolled-back transaction. When a `release` call in the sweep of
+unusable connections raises, the sweep rolls back and runs again on the next
+renewal pass. Due subscriptions are still renewed.
+
+A trigger can leave without holding the row. The sweep of unusable connections
+therefore also finds active and pending triggers of sharing providers by their
+own connection. Each one leaves through the same step as a pause, so `release`
+runs for it, and it is set to `needs_reconnect`, as the holder is. Providers
+without `release` are not affected.
+
+#### Lock order
+
+Every path takes trigger locks before receiver locks:
+
+1. Where the core changes a leaving trigger, it locks that trigger with
+   `lock_trigger` before `release` runs. A path that makes several triggers
+   leave locks all of them first, in trigger ID order. The deletion of a batch
+   and the sweep of unusable connections both do this.
+2. `release` then locks the shared receiver row, as the first thing it does.
+3. A handoff writes the row's `trigger_id`. Its foreign key check takes a
+   key-share lock on the new holder's trigger row.
+
+`lock_trigger` takes `FOR NO KEY UPDATE` on PostgreSQL. It serializes lifecycle
+changes to one trigger but does not block the key-share lock in step 3. Two
+members that leave one receiver at once therefore queue on the receiver row
+instead of deadlocking: the first hands the receiver on and commits, and the
+second then sees itself as the holder and hands it on again or retires it. A
+`release` hook must not lock another trigger row, because it already holds
+the receiver lock.
+
+Deleting triggers, whether one trigger, a flow's triggers, or a user's
+triggers, first locks every trigger in the batch in trigger ID order, paused
+ones included, so a concurrent enable waits for the delete. It then moves every
+active or pending trigger in the batch to `paused`.
+A `release` hook that hands the receiver only to active or pending members
+therefore never picks a trigger that is about to be deleted. When the whole
+membership leaves, the last `release` retires the receiver. If a live row still
+names a trigger in the batch after every `release` has run, the core retires it
+before the delete, as a pause would. Its remote callback is then reset or
+queued for cleanup instead of being stranded.
+
 ## Connection authentication
 
 An installed provider's `validate_manual_credential(payload, context=...)` must
