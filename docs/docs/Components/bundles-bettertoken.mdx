@@ -1,0 +1,48 @@
+---
+title: BetterToken
+slug: /bundles-bettertoken
+---
+
+import { GraduatedBundleInstall } from '@site/docs/_partial-bundle-graduated-install.mdx';
+
+<GraduatedBundleInstall packageName="bettertoken" />
+
+[Bundles](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the component available in the **BetterToken** bundle.
+
+[BetterToken](https://bettertoken.ai/en/) is a paid multi-model AI API gateway (prepaid usage-based balance with optional monthly plans; no free tier) that provides access to text, image, and video models under one API key via OpenAI-compatible (`https://bettertoken.ai/v1`) and Anthropic-compatible (`https://bettertoken.ai`) endpoints. For full API reference, see the [BetterToken documentation](https://docs.bettertoken.ai/).
+
+## BetterToken text generation
+
+This component generates text using language models routed through BetterToken's OpenAI-compatible endpoint (`https://bettertoken.ai/v1`).
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)) for downstream components such as **Agent** or **Smart Transform**.
+
+### BetterToken parameters
+
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your BetterToken API key for authentication. |
+| model_name | String | Input parameter. Model ID from BetterToken's live `/v1/models` catalog (refreshes automatically when an API key is set). |
+| input_value | String | Input parameter. The input text to send to the model. |
+| system_message | String | Input parameter. A system message that sets assistant behavior. |
+| max_tokens | Integer | Input parameter. Maximum number of tokens to generate. Set to 0 for unlimited tokens. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: `[0.0, 2.0]`. Default: `0.1`. |
+| seed | Integer | Input parameter. Controls reproducibility when supported by the selected model. |
+| model_kwargs | Dict | Input parameter. Additional keyword arguments to pass to the model. |
+| json_mode | Boolean | Input parameter. If True, output JSON regardless of passing a schema. |
+| stream | Boolean | Input parameter. Whether to stream the response. Default: `false`. |
+| model_output | LanguageModel | Output parameter. A `ChatOpenAI` instance configured for `https://bettertoken.ai/v1`. |
+
+## Use BetterToken in a flow
+
+1. Create an account and fund a balance at [BetterToken](https://bettertoken.ai/en/).
+2. Generate an API key in the BetterToken dashboard.
+3. Install the `lfx-bettertoken` bundle and restart Langflow.
+4. Add the **BetterToken** component to your flow, enter your API key in **BetterToken API Key**, and refresh **Model Name** to pick an active model ID.
+5. Connect **Chat Input** and **Chat Output** (or an **Agent** component) and test in the **Playground**.

@@ -92,6 +92,7 @@
       ],
       "forbidden_distributions_add": [
         "lfx-arxiv",
+        "lfx-bettertoken",
         "lfx-confluent",
         "lfx-duckduckgo",
         "lfx-empiriolabs",
@@ -241,6 +242,7 @@
       "extends": "python-default",
       "required_distributions_add": [
         "lfx-arxiv",
+        "lfx-bettertoken",
         "lfx-bundles",
         "lfx-confluent",
         "lfx-duckduckgo",
@@ -255,6 +257,7 @@
       ],
       "forbidden_distributions_remove": [
         "lfx-arxiv",
+        "lfx-bettertoken",
         "lfx-bundles",
         "lfx-confluent",
         "lfx-duckduckgo",
@@ -273,6 +276,7 @@
           "lfx-anthropic",
           "lfx-arxiv",
           "lfx-azure",
+          "lfx-bettertoken",
           "lfx-cohere",
           "lfx-confluence",
           "lfx-confluent",
