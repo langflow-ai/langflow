@@ -23,6 +23,18 @@ class TestPreview:
         assert headers == ["q", "a"]
         assert total == 1
 
+    @pytest.mark.parametrize("blank", ['""', '"\t"', '" \r\n "'])
+    def test_should_skip_quoted_blank_records_before_the_header(self, blank):
+        headers, rows, total = preview(f"{blank}\r\nquestion\tanswer\r\nWhere?\tParis\r\n")
+        assert headers == ["question", "answer"]
+        assert rows == [["Where?", "Paris"]]
+        assert total == 1
+
+    def test_should_keep_a_header_containing_only_an_escaped_quote(self):
+        headers, rows, _ = preview('""""\nParis, France\n')
+        assert headers == ['"']
+        assert rows == [["Paris, France"]]
+
     def test_should_keep_commas_in_a_single_column_file(self):
         headers, rows, total = preview("question\nWhat is 2, 3 and 4?\nName a, b\n")
         assert headers == ["question"]
@@ -34,12 +46,40 @@ class TestPreview:
         assert headers == ["question", "answer"]
         assert rows == [["One, two", "Three; four"]]
 
+    @pytest.mark.parametrize("delimiter", [";", "\t", "|"])
+    def test_should_ignore_delimiters_inside_quoted_headers(self, delimiter):
+        text = f'question{delimiter}"answer, including ""units"", if applicable"\nHeight?{delimiter}10 cm\n'
+        headers, rows, _ = preview(text)
+        assert headers == ["question", 'answer, including "units", if applicable']
+        assert rows == [["Height?", "10 cm"]]
+
+    def test_should_keep_literal_quotes_in_an_unquoted_header(self):
+        headers, rows, _ = preview('question"",answer\nWhat?,4\n')
+        assert headers == ['question""', "answer"]
+        assert rows == [["What?", "4"]]
+
+    def test_should_find_the_separator_after_a_long_quoted_header(self):
+        label = "question," + "x" * 65536
+        headers, rows, _ = preview(f'"{label}",input\nunused,hello\n')
+        assert headers == [label, "input"]
+        assert rows == [["unused", "hello"]]
+
     def test_should_fail_on_an_empty_file(self):
         with pytest.raises(CsvFormatError, match="header"):
             preview("\n \n")
 
 
 class TestPlanImport:
+    def test_should_keep_the_full_value_under_a_quoted_single_column_header(self):
+        text = '"city, country"\r\nParis, France\r\n'
+        plan = plan_import(text, input_column="city, country", expected_column=None, max_rows=10)
+        assert [row.input for row in plan.rows] == ["Paris, France"]
+
+    def test_should_read_a_quoted_multiline_header(self):
+        text = '\n"question,\nwith context";answer\nWhat is 2+2?;4\n'
+        plan = plan_import(text, input_column="question,\nwith context", expected_column="answer", max_rows=10)
+        assert [(row.input, row.expected_output) for row in plan.rows] == [("What is 2+2?", "4")]
+
     def test_should_keep_quoted_multiline_cells(self):
         plan = plan_import('q,a\n"line one\nline two","x, y"\n', input_column="q", expected_column="a", max_rows=10)
         assert plan.rows[0].input == "line one\nline two"
