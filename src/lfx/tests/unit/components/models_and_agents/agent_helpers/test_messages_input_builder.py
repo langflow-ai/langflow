@@ -325,6 +325,17 @@ def test_session_notes_merge_into_the_next_user_message_so_two_user_turns_never_
     assert history[1].text == "earlier question"  # the stored message is not changed
 
 
+def test_merge_session_notes_after_stored_system_rules() -> None:
+    notes = Message(text=render_notes(SessionMemoryState(summary="- project: PRJ-123")), sender=MESSAGE_SENDER_USER)
+    rule = Message.from_lc_message(SystemMessage(content="Answer briefly."))
+
+    messages = build_initial_messages(input_value="What is the project?", chat_history=[notes, rule])
+
+    assert [type(m) for m in messages] == [SystemMessage, HumanMessage]
+    assert messages[0].content == "Answer briefly."
+    assert _content_text(messages[1]) == f"{notes.text}\n\nWhat is the project?"
+
+
 def test_session_notes_before_an_assistant_turn_stay_their_own_user_message():
     notes = Message(text=render_notes(SessionMemoryState(summary="- project: PRJ-123")), sender=MESSAGE_SENDER_USER)
     history = [notes, Message(text="earlier answer", sender=MESSAGE_SENDER_AI)]
