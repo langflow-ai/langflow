@@ -26,9 +26,8 @@ EXECUTION_PRINCIPAL_MODULE = (
 def _load_execution_principal_module():
     """Import the runtime family table without importing the langflow package.
 
-    The CI-scripts job installs only jsonschema/orjson/packaging/pytest/requests,
-    so ``import langflow`` is not available here; the module itself imports one
-    lfx symbol, which is stubbed for the same reason.
+    The CI scripts job doesn't install langflow or lfx, so stub the one lfx
+    symbol that the module imports.
 
     The stub is installed ONLY when lfx is genuinely absent. Guarding on the real
     package rather than on the submodule key keeps this safe if these tests are

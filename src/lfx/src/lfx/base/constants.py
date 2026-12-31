@@ -6,7 +6,7 @@ Constants:
 - FIELD_FORMAT_ATTRIBUTES: A list of attributes used for formatting fields.
 """
 
-import orjson
+import meteorjson
 
 STREAM_INFO_TEXT = "Stream the response from the model. Streaming works only in Chat."
 
@@ -42,6 +42,6 @@ FIELD_FORMAT_ATTRIBUTES = [
     "copy_field",
 ]
 SKIPPED_FIELD_ATTRIBUTES = ["advanced"]
-ORJSON_OPTIONS = orjson.OPT_INDENT_2 | orjson.OPT_SORT_KEYS | orjson.OPT_OMIT_MICROSECONDS
+ORJSON_OPTIONS = meteorjson.OPT_INDENT_2 | meteorjson.OPT_SORT_KEYS | meteorjson.OPT_OMIT_MICROSECONDS
 # Starter refresh keeps these nodes' template values and outputs; SmartRouter outputs are per route.
 SKIPPED_COMPONENTS = {"LanguageModelComponent", "SmartRouter"}

@@ -17,7 +17,7 @@ from uuid import UUID
 import aiofiles
 import anyio
 import httpx
-import orjson
+import meteorjson
 import sqlalchemy as sa
 from emoji import demojize, purely_emoji
 from lfx.base.constants import (
@@ -777,7 +777,7 @@ async def update_project_file(project_path: anyio.Path, project: dict, updated_p
     project["data"] = updated_project_data
     try:
         async with aiofiles.open(str(project_path), "w", encoding="utf-8") as f:
-            await f.write(orjson.dumps(project, option=ORJSON_OPTIONS).decode())
+            await f.write(meteorjson.dumps(project, option=ORJSON_OPTIONS).decode())
         await logger.adebug(f"Updated starter project {project['name']} file")
     except OSError as e:
         # Handle read-only filesystem (common in containerized environments)

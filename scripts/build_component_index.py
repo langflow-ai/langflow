@@ -10,7 +10,7 @@ import hashlib
 import sys
 from pathlib import Path
 
-import orjson
+import meteorjson
 
 
 async def _load_components_for_index() -> dict:
@@ -146,16 +146,7 @@ def build_component_index() -> dict:
 
     # Calculate SHA256 hash for integrity verification
     # IMPORTANT: Hash is computed BEFORE adding the sha256 field itself
-    # Determinism relies on BOTH:
-    # 1. _normalize_for_determinism() - recursively sorts dict keys
-    # 2. orjson.OPT_SORT_KEYS - ensures consistent serialization
-    #
-    # To verify integrity later, you must:
-    # 1. Load the index
-    # 2. Remove the 'sha256' field
-    # 3. Serialize with OPT_SORT_KEYS
-    # 4. Compare SHA256 hashes
-    payload = orjson.dumps(index, option=orjson.OPT_SORT_KEYS)
+    payload = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS)
     index["sha256"] = hashlib.sha256(payload).hexdigest()  # type: ignore[index]
 
     return index
@@ -182,7 +173,7 @@ def main():
 
     # Pretty-print for readable git diffs and resolvable merge conflicts
     print(f"\nWriting formatted index to {output_path}")
-    json_bytes = orjson.dumps(index, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2)
+    json_bytes = meteorjson.dumps(index, option=meteorjson.OPT_SORT_KEYS | meteorjson.OPT_INDENT_2)
     output_path.write_text(json_bytes.decode("utf-8") + "\n", encoding="utf-8")
 
     print("\nIndex successfully written!")

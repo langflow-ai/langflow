@@ -60,9 +60,7 @@ Phase D -- artefacts (when --migration-release is set):
        ``src/lfx/tests/integration/extension/``.
    13. Removes the bundle's category from
        ``src/lfx/src/lfx/_assets/component_index.json`` and
-       recomputes the embedded SHA256 (requires ``uv run`` because
-       the script depends on ``orjson`` -- the same library
-       ``scripts/build_component_index.py`` uses).
+       recomputes the embedded SHA256.
    14. Patches ``docker/build_and_push_backend.Dockerfile`` when present. The
        shared application Dockerfile discovers curated bundles through the
        root package and intentionally keeps its ``base`` target bundle-free.
@@ -1491,10 +1489,10 @@ def _update_component_index(plan: PortPlan, *, apply: bool) -> list[str]:
     if not apply:
         return actions
     try:
-        import orjson
+        import meteorjson
     except ImportError as exc:
         msg = (
-            "orjson is required for --update-index (same dep "
+            "meteorjson is required for --update-index (same dep "
             "scripts/build_component_index.py uses).  Run this script "
             "under ``uv run``."
         )
@@ -1513,9 +1511,9 @@ def _update_component_index(plan: PortPlan, *, apply: bool) -> list[str]:
     idx["metadata"]["num_components"] -= n_components
 
     idx.pop("sha256", None)
-    payload = orjson.dumps(idx, option=orjson.OPT_SORT_KEYS)
+    payload = meteorjson.dumps(idx, option=meteorjson.OPT_SORT_KEYS)
     idx["sha256"] = hashlib.sha256(payload).hexdigest()
-    out = orjson.dumps(idx, option=orjson.OPT_SORT_KEYS | orjson.OPT_INDENT_2)
+    out = meteorjson.dumps(idx, option=meteorjson.OPT_SORT_KEYS | meteorjson.OPT_INDENT_2)
     COMPONENT_INDEX_PATH.write_bytes(out + b"\n")
     actions.append(f"  removed {n_components} component(s) under {plan.bundle!r}; new sha256={idx['sha256']}")
     return actions
