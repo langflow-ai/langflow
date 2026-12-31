@@ -67,6 +67,8 @@ def format_number(value: float) -> str:
         The shortest text that still identifies the value: `15` significant digits for a float, which hides the
         binary rounding noise of expressions such as `0.1 + 0.2` while keeping small results like `5e-09`.
     """
+    if isinstance(value, bool):
+        return "1" if value else "0"
     if isinstance(value, int):
         return str(value)
     return f"{value:.15g}"

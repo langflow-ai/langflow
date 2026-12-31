@@ -17,6 +17,13 @@ def _evaluate_legacy(expression: str) -> dict:
     return CalculatorToolComponent(expression=expression)._evaluate_expression(expression)[0].data
 
 
+@pytest.mark.parametrize("evaluate", [_evaluate, _evaluate_legacy], ids=["component", "legacy"])
+@pytest.mark.parametrize(("expression", "expected"), [("True", "1"), ("False", "0"), ("True + 1", "2")])
+def test_boolean_results_keep_numeric_formatting(evaluate, expression, expected):
+    """Both calculator paths retain the numeric spelling of Boolean literals."""
+    assert evaluate(expression) == {"result": expected}
+
+
 def test_small_results_do_not_collapse_to_zero():
     """A non-zero result must never be reported as 0."""
     assert _evaluate("5 / 1000000000") == {"result": "5e-09"}
