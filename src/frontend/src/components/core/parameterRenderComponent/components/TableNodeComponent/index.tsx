@@ -186,13 +186,18 @@ export default function TableNodeComponent({
 
     // Try TSV (Excel/Sheets)
     if (clipboard.includes("\t")) {
-      const lines = clipboard.trim().split(/\r?\n/);
+      // A tab marks a cell boundary, even when both cells are empty.
+      const lines = clipboard.split(/\r?\n/);
+      const hasCells = (line: string) =>
+        line.includes("\t") || line.trim().length > 0;
+      const first = lines.findIndex(hasCells);
+      const last = lines.findLastIndex(hasCells);
       // More robust header detection - check if first line contains column names
-      const firstLineCells = lines[0].split("\t");
+      const firstLineCells = lines[first].split("\t");
       const hasHeader = firstLineCells.some((cell) =>
         columns.some((col) => col.name === cell.trim()),
       );
-      const dataLines = hasHeader ? lines.slice(1) : lines;
+      const dataLines = lines.slice(hasHeader ? first + 1 : first, last + 1);
 
       return dataLines.map((line) => {
         const cells = line.split("\t");
