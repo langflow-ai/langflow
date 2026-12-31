@@ -106,8 +106,7 @@ class AGUITranslator:
         self.expose_graph_state = expose_graph_state
         # Id of the text message currently open on the wire, or ``None``.
         self._open_message_id: str | None = None
-        # Message ids whose TEXT_MESSAGE_END has been emitted; the protocol
-        # considers them closed, so nothing may reopen them.
+        # Ended or retracted message ids must not reopen on late text.
         self._emitted_text_message_ids: set[str] = set()
         # Messages from parallel components waiting for the wire, in arrival
         # order (dict preserves insertion order). Invariant: non-empty only
@@ -181,19 +180,20 @@ class AGUITranslator:
             return [CustomEvent(name="langflow.warning", value=data)]
         if event_type == "remove_message":
             removed_id = str(data.get("id") or "")
-            # A retracted message (e.g. the agent error path removing its
-            # partial message) must not flush its buffered text later as if
-            # it were real. Tombstone it so late tokens are dropped too.
-            if removed_id in self._buffered_messages:
-                del self._buffered_messages[removed_id]
+            removal = CustomEvent(name="langflow.message.removed", value={"message_id": removed_id})
+            if removed_id == self._open_message_id:
+                return self._close_open_message(removal=removal)
+            if removed_id:
+                # A partial message can be retracted before its first token arrives.
+                self._buffered_messages.pop(removed_id, None)
                 self._emitted_text_message_ids.add(removed_id)
-            return [CustomEvent(name="langflow.message.removed", value={"message_id": removed_id})]
+            return [removal]
         if event_type == "human_input_required":
             # Non-terminal: the run suspends for human input. Must precede the end/error
             # branches so it never closes the open message or emits RUN_FINISHED/RUN_ERROR.
             return [CustomEvent(name="langflow.human_input_required", value=data)]
 
-        # Only terminal events close an open text message. Non-terminal events
+        # Only terminal events drain all messages. Non-terminal events
         # (build_start, end_vertex, log, ...) interleave with tokens of the same
         # streamed message and must stay transparent, or the message would be
         # split into multiple START/END pairs reusing an already-ended id.
@@ -547,7 +547,7 @@ class AGUITranslator:
         """
         return {"op": "add", "path": f"/nodes/{node_id}", "value": {"status": status, "output": output}}
 
-    def _close_open_message(self) -> list[BaseEvent]:
+    def _close_open_message(self, *, removal: CustomEvent | None = None) -> list[BaseEvent]:
         """Emit ``TEXT_MESSAGE_END`` for the open message and free the wire.
 
         The closed id is recorded in ``_emitted_text_message_ids`` so a later
@@ -561,6 +561,8 @@ class AGUITranslator:
         self._emitted_text_message_ids.add(closed_id)
         self._open_message_id = None
         events: list[BaseEvent] = [TextMessageEndEvent(message_id=closed_id)]
+        if removal is not None:
+            events.append(removal)
         events.extend(self._promote_next_buffered())
         return events
 
