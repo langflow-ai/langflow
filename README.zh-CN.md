@@ -45,6 +45,8 @@ Langflow Desktop 是上手 Langflow 最简单的方式。所有依赖均已包�
 
 在新目录中运行：
 ```shell
+uv venv
+source .venv/bin/activate  # Windows: .venv\Scripts\activate
 uv pip install langflow -U
 ```
 
