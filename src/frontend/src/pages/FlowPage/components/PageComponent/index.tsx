@@ -6,7 +6,7 @@ import {
   ReactFlow,
   type SelectionDragHandler,
 } from "@xyflow/react";
-import _, { cloneDeep } from "lodash";
+import _ from "lodash";
 import {
   type KeyboardEvent,
   type MouseEvent,
@@ -55,7 +55,7 @@ import PinnedRunChip from "@/pages/FlowPage/components/InspectionPanel/component
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import { nodeColorsName } from "@/utils/styleUtils";
-import { cn, isSupportedNodeTypes } from "@/utils/utils";
+import { brokenEdgeMessage, cn, isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
 import useFlowStore from "../../../../stores/flowStore";
@@ -72,10 +72,8 @@ import type {
 } from "../../../../types/flow";
 import {
   connectionNeedsFieldMapping,
-  generateFlow,
-  generateNodeFromFlow,
   getNodeId,
-  updateIds,
+  groupSelection,
   validateSelection,
 } from "../../../../utils/reactflowUtils";
 import { edgeTypes, nodeTypes } from "../../consts";
@@ -364,38 +362,28 @@ export default function Page({
 
   const handleGroupNode = useCallback(() => {
     if (effectiveLocked) return;
-    takeSnapshot();
-    const edgesState = useFlowStore.getState().edges;
-    if (validateSelection(lastSelection!, edgesState).length === 0) {
-      const clonedNodes = cloneDeep(useFlowStore.getState().nodes);
-      const clonedEdges = cloneDeep(edgesState);
-      const clonedSelection = cloneDeep(lastSelection);
-      updateIds({ nodes: clonedNodes, edges: clonedEdges }, clonedSelection!);
-      const { newFlow } = generateFlow(
-        clonedSelection!,
-        clonedNodes,
-        clonedEdges,
-        getRandomName(),
-      );
-
-      const newGroupNode = generateNodeFromFlow(newFlow, getNodeId);
-
-      setNodes([
-        ...clonedNodes.filter(
-          (oldNodes) =>
-            !clonedSelection?.nodes.some(
-              (selectionNode) => selectionNode.id === oldNodes.id,
-            ),
-        ),
-        newGroupNode,
-      ]);
-    } else {
+    const { nodes, edges, setNodesAndEdges } = useFlowStore.getState();
+    const errors = validateSelection(lastSelection!, edges);
+    if (errors.length) {
+      setErrorData({ title: t("errors.invalidSelection"), list: errors });
+      return;
+    }
+    const grouped = groupSelection(
+      lastSelection!,
+      nodes,
+      edges,
+      getRandomName(),
+    );
+    if (grouped.brokenEdges.length) {
       setErrorData({
         title: t("errors.invalidSelection"),
-        list: validateSelection(lastSelection!, edgesState),
+        list: grouped.brokenEdges.map(brokenEdgeMessage),
       });
+      return;
     }
-  }, [effectiveLocked, lastSelection, setNodes, setErrorData, takeSnapshot, t]);
+    takeSnapshot();
+    setNodesAndEdges(grouped.nodes, grouped.edges);
+  }, [effectiveLocked, lastSelection, setErrorData, takeSnapshot, t]);
 
   useEffect(() => {
     const handleMouseMove = (event) => {
