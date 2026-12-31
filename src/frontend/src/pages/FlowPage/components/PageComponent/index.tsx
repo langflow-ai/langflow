@@ -1094,26 +1094,6 @@ export default function Page({
             </ReactFlow>
             <FlowBuildingComponent />
             <FieldMappingDialog />
-            {bannerVisible && (
-              <div
-                className={`pointer-events-none absolute inset-0 z-50 ${bannerExiting ? "agent-badge-exit" : "agent-badge-enter"}`}
-              >
-                <CanvasBadge>
-                  <ForwardedIconComponent
-                    name="Loader2"
-                    className="h-4 w-4 animate-spin"
-                  />
-                  <span
-                    key={bannerExiting ? "exit" : bannerText}
-                    className={
-                      bannerExiting ? "text-sm" : "agent-text-enter text-sm"
-                    }
-                  >
-                    {bannerText}
-                  </span>
-                </CanvasBadge>
-              </div>
-            )}
             <div className="sr-only" role="status">
               {agentStatus}
             </div>
