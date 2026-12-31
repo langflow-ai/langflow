@@ -20,7 +20,7 @@ class AIAPINetworkComponent(LCModelComponent):
 
     inputs = [
         *LCModelComponent.get_base_inputs(),
-        SecretStrInput(name="api_key", display_name="API Key", required=True),
+        SecretStrInput(name="api_key", display_name="AI API (aiapi.network) API Key", required=True),
         DropdownInput(
             name="model_name",
             display_name="Model",

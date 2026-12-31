@@ -133,6 +133,13 @@ def test_failed_refresh_keeps_selection(component, build_config, server, status,
     assert result == original
 
 
+def test_key_field_has_its_own_label(component):
+    # Global variables fill empty fields by label, so a shared "API Key" label would take another provider's key.
+    template = component.to_frontend_node()["data"]["node"]["template"]
+
+    assert template["api_key"]["display_name"] == "AI API (aiapi.network) API Key"
+
+
 @pytest.mark.parametrize(
     ("field", "message"), [("api_key", "API key is required"), ("model_name", "Please select a model")]
 )
