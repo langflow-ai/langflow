@@ -392,3 +392,45 @@ async def test_queue_authorization_failure_keeps_owner_in_audit(active_user, mon
     assert event.user_id == (active_user.id if owner_present else None)
     if not owner_present:
         assert event.details["originating_user_id"] == str(active_user.id)
+
+
+@pytest.mark.parametrize("execute_allowed", [True, False])
+async def test_queued_workflow_rechecks_actor_execute_permission(active_user, monkeypatch, execute_allowed):
+    """A share downgraded to READ while queued must not let the job run.
+
+    Session-admitted jobs carry no API-key provenance; the submitting user's
+    current EXECUTE permission is re-enforced when the worker starts the job.
+    """
+    share = {"execute": True}
+
+    async def enforce(*, act, **_kwargs):
+        return act != "execute" or share["execute"]
+
+    authorization = SimpleNamespace(enforce=enforce)
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTHZ_ENABLED", True)
+    monkeypatch.setattr("langflow.services.authorization.guards.get_authorization_service", lambda: authorization)
+    async with session_scope() as session:
+        owner = User(username=f"flow-owner-{uuid4()}", password="unused", is_active=True)  # noqa: S106
+        session.add(owner)
+        await session.flush()
+        flow = Flow(name="Shared queued flow", user_id=owner.id, data={"nodes": [], "edges": []})
+        session.add(flow)
+        await session.flush()
+        flow_id = flow.id
+    service = get_job_service()
+    job_id = uuid4()
+    job = await service.create_job(job_id, flow_id, user_id=active_user.id)
+    assert _PROVENANCE not in (job.job_metadata or {})
+    # The owner downgrades the actor's share while the job is still queued.
+    share["execute"] = execute_allowed
+    callback = AsyncMock(return_value="completed")
+    if execute_allowed:
+        assert await service.execute_with_status(job_id, callback) == "completed"
+        callback.assert_awaited_once()
+    else:
+        with pytest.raises(PermissionError):
+            await service.execute_with_status(job_id, callback)
+        callback.assert_not_awaited()
+        failed = await service.get_job_by_job_id(job_id)
+        assert failed.status == JobStatus.FAILED
+        assert failed.error == {"type": "authorization_denied", "detail": "Job authorization is no longer valid."}
