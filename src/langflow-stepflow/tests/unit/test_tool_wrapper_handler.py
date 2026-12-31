@@ -1,5 +1,7 @@
 """Unit tests for ToolWrapperInputHandler."""
 
+import ast
+
 import pytest
 from langchain_core.tools import StructuredTool
 
@@ -68,6 +70,17 @@ class TestExecuteCalculatorTool:
     def test_division_by_zero(self):
         result = _execute_calculator_tool("1 / 0")
         assert "Calculator error" in result
+
+    def test_does_not_need_ast_num(self, monkeypatch):
+        # ast.Num was removed in Python 3.14. Hide it on older versions too,
+        # where it is still served by the module's __getattr__.
+        def no_deprecated_nodes(name):
+            raise AttributeError(f"module 'ast' has no attribute {name!r}")
+
+        monkeypatch.delattr(ast, "Num", raising=False)
+        monkeypatch.setattr(ast, "__getattr__", no_deprecated_nodes, raising=False)
+        assert _execute_calculator_tool("2 + 3") == "5"
+        assert _execute_calculator_tool("(2.5 + 0.5) * 4") == "12"
 
 
 # ---------------------------------------------------------------------------
