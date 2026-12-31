@@ -127,6 +127,19 @@ def _session_source_for_protocol(protocol: str) -> str:
     return "playground" if _playground_request.get() and not current_auth_is_api_key() else "api"
 
 
+class _SessionSourceFromRequest:
+    """Distinguish request-derived provenance from explicitly unknown provenance."""
+
+
+_SESSION_SOURCE_FROM_REQUEST: Final = _SessionSourceFromRequest()
+
+
+def _resolve_stream_session_source(protocol: str, session_source: str | _SessionSourceFromRequest | None) -> str | None:
+    if isinstance(session_source, _SessionSourceFromRequest):
+        return _session_source_for_protocol(protocol)
+    return session_source
+
+
 class _CeilingFromSettings:
     """Sentinel type for ``_stream_event_frames(execution_timeout=...)``.
 
@@ -310,7 +323,7 @@ async def _stream_event_frames(
     # input, so it is required rather than defaulted. ``protocol`` is telemetry;
     # ``execution_family`` decides whose connections the run may resolve.
     execution_family: str,
-    session_source: str | None = None,
+    session_source: str | _SessionSourceFromRequest | None = _SESSION_SOURCE_FROM_REQUEST,
     emit_output_capture: bool = False,
     expose_error_details: bool = False,
     execution_timeout: float | _CeilingFromSettings | None = _CEILING_FROM_SETTINGS,
@@ -442,7 +455,7 @@ async def _stream_event_frames(
                         tweaks=parsed.tweaks,
                         expose_error_details=expose_error_details,
                         execution_family=execution_family,
-                        session_source=session_source or _session_source_for_protocol(protocol),
+                        session_source=_resolve_stream_session_source(protocol, session_source),
                         redact_build_params=(
                             provider_policy_flow is not None
                             and not caller_owns_flow(provider_policy_flow, current_user)

@@ -540,6 +540,12 @@ class BackgroundExecutionService(Service):
         # override rather than encrypting an envelope for every ordinary run.
         overrides = {key: value for key, value in supplied_overrides.items() if value or key == PINNED_TRIGGER_CANVAS}
         metadata: dict[str, Any] = {"request": self._redact_request(request)}
+        # Older workers strictly parse the nested request as WorkflowRunRequest.
+        # Keep the optional server-side provenance beside it so rollback and
+        # mixed-version workers can still execute queued and suspended jobs.
+        session_source = metadata["request"].pop("session_source", None)
+        if session_source in ("api", "playground"):
+            metadata["session_source"] = session_source
         if overrides:
             from langflow.services.auth.utils import get_fernet
 
@@ -1047,6 +1053,11 @@ class BackgroundExecutionService(Service):
             value = request.pop(key)
             if not isinstance(value, dict) or value:
                 raise RequestOverridesCorruptedError
+        # Restore the internal provenance only for readers that understand it.
+        # Older readers ignore this top-level metadata field entirely.
+        session_source = meta.get("session_source")
+        if session_source in ("api", "playground"):
+            request["session_source"] = session_source
         return {**request, **self._decrypt_request_overrides(job, meta)}
 
     @staticmethod

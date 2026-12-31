@@ -662,6 +662,16 @@ def _parse_persisted_workflow_request(request: dict) -> ParsedWorkflowRun:
     )
 
 
+def _persisted_session_source(request: dict) -> str | None:
+    """Restore the selected source; legacy jobs did not record one."""
+    source = request.get("session_source")
+    if source in ("api", "playground"):
+        return source
+    if request.get("execution_family") in TRIGGER_FAMILIES:
+        return "api"
+    return None
+
+
 def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
     """Bind the v1 build loop (``_stream_event_frames``) as the runner's source.
 
@@ -735,7 +745,7 @@ def _default_frame_source_factory(*, request, flow_id, user, adapter, **_extra):
                 # This factory is the runner the v2 background route actually reaches, so the label
                 # belongs here; without it a background run is indistinguishable from a live stream.
                 protocol="v2.background",
-                session_source="playground" if request.get("session_source") == "playground" else "api",
+                session_source=_persisted_session_source(request),
                 # A resume runs on a worker with no caller present: it keeps the
                 # STARTING job's owner as its principal and must be non-interactive,
                 # so an owner connection needs the per-connection opt-in to resolve.

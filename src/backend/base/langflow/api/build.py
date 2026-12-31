@@ -290,7 +290,7 @@ async def start_flow_build(
     source_flow_owner_id: uuid.UUID | None = None,
     expose_error_details: bool = False,
     execution_family: str = FAMILY_INTERACTIVE_CHAT,
-    session_source: str = "playground",
+    session_source: str | None = "playground",
     redact_build_params: bool = False,
 ) -> str:
     """Start the flow build process by setting up the queue and starting the build task.
@@ -620,7 +620,7 @@ async def _generate_flow_events(
     persist_messages: bool = True,
     end_user_id: str | None = None,
     execution_family: str = FAMILY_INTERACTIVE_CHAT,
-    session_source: str = "playground",
+    session_source: str | None = "playground",
 ) -> None:
     """Generate events for flow building process.
 
@@ -1101,7 +1101,7 @@ async def _generate_flow_events(
     try:
         ids, vertices_to_run, graph = await build_graph_and_get_order()
         graph.expose_error_details = expose_error_details
-        graph.session_metadata = {"source": session_source}
+        graph.session_metadata = {"source": session_source} if session_source is not None else None
         # Serving-plane end-user scoping: an anonymous run is ephemeral, so mark the
         # graph non-persisting (astore_message honors this per component). Defaults
         # True, so the Playground and every other caller are unaffected.

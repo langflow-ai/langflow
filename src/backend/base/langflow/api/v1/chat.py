@@ -374,7 +374,7 @@ async def build_flow(
         flow_name=flow_name,
         event_delivery=event_delivery,
         execution_family=FAMILY_INTERACTIVE_CHAT,
-        session_source="api" if current_auth_is_api_key() else "playground",
+        session_source="api",
     )
 
 

@@ -15,7 +15,10 @@ from lfx.utils.file_path_security import LocalFileAccessError
 
 
 @pytest.mark.parametrize("use_sanitized_data", [False, True])
-async def test_generate_flow_events_sets_source_flow_provenance_for_public_graph(monkeypatch, use_sanitized_data):
+@pytest.mark.parametrize("session_source", ["playground", None])
+async def test_generate_flow_events_sets_source_flow_provenance_for_public_graph(
+    monkeypatch, use_sanitized_data, session_source
+):
     import langflow.api.build as build_module
 
     virtual_flow_id = uuid.uuid4()
@@ -64,11 +67,12 @@ async def test_generate_flow_events_sets_source_flow_provenance_for_public_graph
         flow_name="public-flow",
         track_job_status=False,
         expose_error_details=False,
+        session_source=session_source,
     )
 
     assert graph.source_flow_id == str(source_flow_id)
     assert graph.flow_id == str(virtual_flow_id)
-    assert graph.session_metadata == {"source": "playground"}
+    assert graph.session_metadata == ({"source": session_source} if session_source is not None else None)
     if use_sanitized_data:
         build_from_data.assert_awaited_once()
         assert build_from_data.await_args.kwargs["flow_id"] == str(source_flow_id)

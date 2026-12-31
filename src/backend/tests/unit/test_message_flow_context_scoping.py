@@ -531,9 +531,11 @@ async def test_nested_chat_output_copies_child_message_into_parent_scope(client,
     """Saved Chat Output source overwrites flow_id but keeps the child row's ID."""
     child_flow, parent_flow, owner_id = uuid4(), uuid4(), active_user.id
     session_id = f"nested-output-{frozen}"
+    child_message = Message(text="child reply", sender="Machine", sender_name="AI", session_id=session_id)
+    child_message.session_metadata = {"source": "playground"}
     child = (
         await aadd_messages(
-            Message(text="child reply", sender="Machine", sender_name="AI", session_id=session_id),
+            child_message,
             flow_id=child_flow,
             user_id=owner_id,
         )
@@ -555,6 +557,7 @@ async def test_nested_chat_output_copies_child_message_into_parent_scope(client,
     output = output_class(_id=f"parent_output_{frozen}", _code=code)
     output.set(input_value=child, session_id=session_id)
     graph = Graph(output, output, flow_id=str(parent_flow), user_id=str(owner_id))
+    graph.session_metadata = {"source": "api"}
     async for _ in graph.async_start():
         pass
 
@@ -563,6 +566,8 @@ async def test_nested_chat_output_copies_child_message_into_parent_scope(client,
     assert [(row.id, row.text) for row in child_rows] == [(child.id, "child reply")]
     assert [row.text for row in parent_rows] == ["child reply"]
     assert parent_rows[0].id != child.id
+    assert child_rows[0].session_metadata == {"source": "playground"}
+    assert (parent_rows[0].session_metadata or {}).get("source") == "api"
 
 
 @pytest.mark.parametrize("persist_messages", [True, False])
@@ -705,3 +710,37 @@ async def test_graph_id_operations_cannot_modify_foreign_messages(client, foreig
     foreign_rows = await aget_messages(session_id=session_id, flow_id=foreign_flow, user_id=foreign_owner)
     assert [message.text for message in own_rows] == (["overwritten"] if foreign_dimension == "flow" else [])
     assert [message.text for message in foreign_rows] == ["foreign"]
+
+
+@pytest.mark.parametrize("original_source", ["api", "playground", None])
+async def test_store_existing_message_preserves_recorded_source(client, active_user, original_source):  # noqa: ARG001
+    flow_id, owner_id = uuid4(), active_user.id
+    message = Message(text="original", sender="User", sender_name="User", session_id="source-update")
+    original_metadata = {"custom": "old"}
+    if original_source is not None:
+        original_metadata["source"] = original_source
+    message.session_metadata = original_metadata
+    stored = (await aadd_messages(message, flow_id=flow_id, user_id=owner_id))[0]
+    flow_token = set_current_flow_id(flow_id)
+    owner_token = set_current_message_owner_id(owner_id)
+    executor_token = set_current_message_executor_id(owner_id)
+    metadata_token = set_current_session_metadata({"source": "playground"})
+    try:
+        stored.text = "updated"
+        stored.session_metadata = {"source": "playground", "custom": "new"}
+        updated = (await astore_message(stored, flow_id=flow_id, user_id=owner_id))[0]
+    finally:
+        reset_current_session_metadata(metadata_token)
+        reset_current_flow_id(flow_token)
+        reset_current_message_owner_id(owner_token)
+        reset_current_message_executor_id(executor_token)
+
+    expected = {"custom": "new"}
+    if original_source is not None:
+        expected["source"] = original_source
+    assert updated.id == stored.id
+    assert updated.text == "updated"
+    assert updated.session_metadata == expected
+    rows = await aget_messages(session_id=message.session_id, flow_id=flow_id, user_id=owner_id)
+    assert len(rows) == 1
+    assert rows[0].session_metadata == expected

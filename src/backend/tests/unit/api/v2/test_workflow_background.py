@@ -98,7 +98,9 @@ async def test_background_reaches_terminal_status(client, created_api_key, bg_fl
         await asyncio.sleep(0.1)
     assert final == JobStatus.COMPLETED, f"job did not complete: last={final}"
     assert row is not None
-    assert (row.job_metadata or {}).get("request", {}).get("session_source") == "api"
+    metadata = row.job_metadata or {}
+    assert metadata.get("session_source") == "api"
+    assert "session_source" not in metadata.get("request", {})
 
 
 async def test_background_status_returns_output(client, created_api_key, bg_flow):
