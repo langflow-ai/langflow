@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import TYPE_CHECKING, Any
 
-from lfx.graph.checkpoint.schema import RUNTIME_CONTEXT_KEYS, deserialize_value
+from lfx.graph.checkpoint.schema import RUNTIME_CONTEXT_KEYS, deserialize_value, drop_incomplete_loop_flags
 from lfx.graph.graph.runnable_vertices_manager import RunnableVerticesManager
 from lfx.log.logger import logger
 
@@ -206,6 +206,7 @@ def restore_graph_from_checkpoint(
         except Exception:  # noqa: BLE001
             # A model from a previous installation may no longer validate.
             logger.warning("checkpoint: skipping an unrestorable graph context entry")
+    drop_incomplete_loop_flags(graph.context, graph.vertices)
     # Retain only provenance for the restored identity; the runner still checks
     # explicit identities and host principals before enabling shared storage.
     graph._headless_filesystem_user_id = (  # noqa: SLF001

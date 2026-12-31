@@ -8,6 +8,7 @@ from lfx.graph.checkpoint.schema import (
     RUNTIME_CONTEXT_KEYS,
     GraphCheckpoint,
     VertexCheckpointData,
+    drop_incomplete_loop_flags,
     serialize_value,
     wire_has_opaque_drop,
 )
@@ -56,6 +57,7 @@ def _context_snapshot(graph: Graph) -> dict[str, dict[str, Any]]:
         except RecursionError:
             # A cycle in transient component state must not prevent a pause.
             continue
+    drop_incomplete_loop_flags(snapshot, graph.vertices)
     return snapshot
 
 

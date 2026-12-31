@@ -211,3 +211,33 @@ async def test_context_survives_checkpoint_roundtrip():
     assert "request_variables" not in resumed.context
     legacy = GraphCheckpoint.model_validate(saved.model_dump(exclude={"graph_context"}))
     assert not Graph.resume_from_checkpoint(legacy, checkpoint_store=store).context
+
+
+async def test_loop_completion_requires_restorable_results():
+    from lfx.components.flow_controls.loop import LoopComponent
+    from lfx.graph.checkpoint.builder import build_checkpoint
+    from lfx.schema.data import Data
+
+    store = InMemoryCheckpointStore()
+    graph = _graph(store)
+    with pytest.raises(GraphPausedException):
+        await graph.process(fallback_to_env_vars=False)
+    graph.add_component(LoopComponent(_id="loop"))
+    graph.context.update(loop_initialized=True, loop_data=[object()])
+    graph.context.update(loop_iterated=True, loop_aggregated=[Data(data={"handle": object()})])
+    graph.context["survey_iterated"] = True
+    saved = build_checkpoint(graph)
+    assert "loop_initialized" not in saved.graph_context
+    assert "loop_aggregated" not in saved.graph_context
+    assert "loop_iterated" not in saved.graph_context
+    assert "survey_iterated" in saved.graph_context
+
+    graph.context["loop_aggregated"] = []
+    saved = GraphCheckpoint.model_validate_json(build_checkpoint(graph).model_dump_json())
+    resumed = Graph.resume_from_checkpoint(saved, checkpoint_store=store)
+    assert resumed.context["loop_iterated"] is True
+    assert resumed.context["loop_aggregated"] == []
+
+    saved.graph_context["loop_aggregated"] = {"__lfx_ser__": "unknown"}
+    resumed = Graph.resume_from_checkpoint(saved, checkpoint_store=store)
+    assert "loop_iterated" not in resumed.context
