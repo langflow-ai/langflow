@@ -6,7 +6,7 @@ import os
 import platform
 import traceback
 import uuid
-from datetime import datetime, timezone
+from time import monotonic
 from typing import TYPE_CHECKING
 
 from lfx.log.logger import logger
@@ -76,7 +76,7 @@ class TelemetryService(Service):
             config_dir=settings_service.settings.config_dir,
             deliver=self._deliver_queued,
         )
-        self._start_time = datetime.now(timezone.utc)
+        self._start_time = monotonic()
 
         self.ot = OpenTelemetry(prometheus_enabled=settings_service.settings.prometheus_enabled)
         self.architecture: str | None = None
@@ -117,7 +117,8 @@ class TelemetryService(Service):
         await self._queue_event(payload, "deployment_run")
 
     async def log_package_shutdown(self) -> None:
-        payload = ShutdownPayload(time_running=(datetime.now(timezone.utc) - self._start_time).seconds)
+        elapsed = monotonic() - self._start_time
+        payload = ShutdownPayload(time_running=int(elapsed))
         await self._queue_event(payload, "shutdown")
 
     async def _queue_event(self, payload: BaseModel, path: str | None) -> None:
@@ -231,7 +232,7 @@ class TelemetryService(Service):
         if self.transport.running or not self.transport.enabled:
             return
         try:
-            self._start_time = datetime.now(timezone.utc)
+            self._start_time = monotonic()
             self.transport.start()
             self.log_package_version_task = asyncio.create_task(self.log_package_version())
             if self._get_langflow_desktop():
