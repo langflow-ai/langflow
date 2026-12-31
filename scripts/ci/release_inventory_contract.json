@@ -312,6 +312,7 @@
       },
       "bundle_names": [
         "agentql",
+        "aiapi_network",
         "aiml",
         "altk",
         "apify",

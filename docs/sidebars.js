@@ -562,6 +562,7 @@ module.exports = {
           items: [
             "Components/components-bundles",
             "Components/bundles-agentics",
+            "Components/bundles-aiapi-network",
             "Components/bundles-aiml",
             "Components/bundles-amazon",
             "Components/bundles-anthropic",

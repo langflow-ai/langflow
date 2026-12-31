@@ -1,0 +1,39 @@
+---
+title: AI API (aiapi.network)
+slug: /bundles-aiapi-network
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **AI API (aiapi.network)** bundle.
+
+To configure AI API (aiapi.network) once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://api.aiapi.network/v1`.
+
+For more information, see the [AI API (aiapi.network) documentation](https://docs.aiapi.network/quickstart).
+
+## AI API (aiapi.network) text generation
+
+This component generates text using the AI API (aiapi.network) Chat Completions endpoint, which is OpenAI-compatible and serves models from several labs.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use an AI API (aiapi.network) model as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+
+For more information, see [Language model components](/components-models).
+
+### AI API (aiapi.network) text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your AI API (aiapi.network) key for authentication. Create one on the [API keys page](https://aiapi.network/keys). To reuse the key across flows, store it as a [global variable](/configuration-global-variables), such as `AI_API_KEY`. |
+| model_name | Dropdown | Input parameter. The model to use for chat completion. To load the text models that your key can use, enter an API key, and then refresh the list. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: [0.0, 2.0]. Default: 0.7. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |

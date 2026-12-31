@@ -13,6 +13,10 @@ export const lazyIconsMapping = {
     })),
   Telegram: () =>
     import("@/icons/Telegram").then((mod) => ({ default: mod.TelegramIcon })),
+  AIAPINetwork: () =>
+    import("@/icons/AIAPINetwork").then((mod) => ({
+      default: mod.AIAPINetworkIcon,
+    })),
   AIML: () => import("@/icons/AIML").then((mod) => ({ default: mod.AIMLIcon })),
   Agentics: () =>
     import("@/icons/Agentics").then((mod) => ({
