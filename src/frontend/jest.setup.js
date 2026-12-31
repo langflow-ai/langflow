@@ -41,7 +41,11 @@ jest.mock("react-i18next", () => ({
   useTranslation: () => ({
     t: (key, params) =>
       interpolate(enTranslations[resolveKey(key, params)] ?? key, params),
-    i18n: { changeLanguage: jest.fn(), language: "en" },
+    i18n: {
+      changeLanguage: jest.fn(),
+      language: "en",
+      dir: () => "ltr",
+    },
   }),
   Trans: renderTrans,
   initReactI18next: { type: "3rdParty", init: jest.fn() },

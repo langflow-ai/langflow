@@ -113,4 +113,16 @@ describe("Calendar accessibility", () => {
 
     expect(onSelect).toHaveBeenCalled();
   });
+
+  it("should_pass_the_active_direction_to_the_day_picker", () => {
+    const { container, rerender } = render(
+      <Calendar mode="single" defaultMonth={JUNE_2024} />,
+    );
+
+    // The global i18n mock reports ltr; an explicit prop overrides it.
+    expect(container.querySelector(".rdp-root")).toHaveAttribute("dir", "ltr");
+
+    rerender(<Calendar mode="single" defaultMonth={JUNE_2024} dir="rtl" />);
+    expect(container.querySelector(".rdp-root")).toHaveAttribute("dir", "rtl");
+  });
 });

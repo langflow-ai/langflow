@@ -8,6 +8,7 @@
 import de from "../de.json";
 import en from "../en.json";
 import es from "../es.json";
+import fa from "../fa.json";
 import fr from "../fr.json";
 import ja from "../ja.json";
 import ko from "../ko.json";
@@ -18,6 +19,7 @@ import zhHans from "../zh-Hans.json";
 const LOCALES: Record<string, Record<string, string>> = {
   de,
   es,
+  fa,
   fr,
   ja,
   ko,

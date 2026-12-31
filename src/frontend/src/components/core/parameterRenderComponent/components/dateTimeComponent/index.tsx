@@ -4,6 +4,7 @@ import {
   de,
   enUS,
   es,
+  faIR,
   fr,
   ja,
   ko,
@@ -27,6 +28,7 @@ const calendarLocales: Record<string, DayPickerLocale> = {
   de,
   en: enUS,
   es,
+  fa: faIR,
   fr,
   ja,
   ko,
@@ -119,6 +121,7 @@ export default function DateTimeComponent({
               {selected
                 ? selected.toLocaleDateString(i18n.language, {
                     dateStyle: "medium",
+                    calendar: "gregory",
                   })
                 : t("timeOfDay.pickDate")}
             </span>

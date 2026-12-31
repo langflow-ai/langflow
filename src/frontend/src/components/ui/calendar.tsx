@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { DayPicker } from "react-day-picker";
+import { useTranslation } from "react-i18next";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/utils/utils";
 
@@ -9,12 +10,16 @@ function Calendar({
   className,
   classNames,
   showOutsideDays = true,
+  dir,
   ...props
 }: CalendarProps) {
+  const { i18n } = useTranslation();
+
   return (
     <DayPicker
       showOutsideDays={showOutsideDays}
       className={cn("p-3", className)}
+      dir={dir ?? i18n.dir()}
       classNames={{
         months: "relative flex flex-col gap-4 sm:flex-row",
         month: "w-full space-y-4",

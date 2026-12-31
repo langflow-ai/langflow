@@ -28,6 +28,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 export const DEFAULT_LOCALES = [
   "de",
   "es",
+  "fa",
   "fr",
   "ja",
   "ko",
