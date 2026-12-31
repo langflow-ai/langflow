@@ -1,6 +1,7 @@
 import ipaddress
 import os
 import socket
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 
@@ -254,6 +255,35 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         # Test invalid headers
         assert component._process_headers(None) == {}
         assert component._process_headers([{"invalid": "format"}]) == {}
+
+    @respx.mock
+    @pytest.mark.parametrize(
+        ("connected", "sent"),
+        [
+            (Data(data={"X-Tenant": "acme", "X-Region": "eu"}), {"X-Tenant": "acme", "X-Region": "eu"}),
+            (Data(data={"key": "X-Tenant", "value": "acme"}), {"X-Tenant": "acme"}),
+            (
+                [Data(data={"key": "X-Tenant", "value": "acme"}), Data(data={"X-Region": "eu"})],
+                {"X-Tenant": "acme", "X-Region": "eu"},
+            ),
+            (
+                Data(data={"X-Count": 7, "X-Ok": True, "X-None": None, "X-Day": date(2026, 1, 2), "X-List": ["a", 1]}),
+                {"X-Count": "7", "X-Ok": "true", "X-Day": "2026-01-02", "X-List": '["a", 1]'},
+            ),
+        ],
+        ids=["object", "row", "list", "other types"],
+    )
+    async def test_connected_headers_are_sent(self, component, connected, sent):
+        component.set_attributes({"method": "POST", "headers": connected})
+        route = respx.post("https://example.com/api/test").mock(return_value=Response(200, json={}))
+
+        with patch("socket.getaddrinfo", side_effect=_resolve_public):
+            await component.make_api_request()
+
+        headers = route.calls.last.request.headers
+        assert {name: value for name, value in headers.items() if name.startswith("x-")} == {
+            name.lower(): value for name, value in sent.items()
+        }
 
     async def test_process_body(self, component):
         # Test body processing

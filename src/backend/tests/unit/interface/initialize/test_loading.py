@@ -499,17 +499,18 @@ class MakeData(Component):
     outputs = [Output(name="data", display_name="Data", method="build_data")]
 
     def build_data(self) -> Data:
-        return Data(data={"name": "acme"})
+        return Data(data={"X-Tenant": "acme"})
 """
 
 
 @pytest.mark.asyncio
 @respx.mock
-async def test_saved_flow_sends_data_connected_to_the_api_request_body():
-    """The cells of the body table can hold global variables, and the table also accepts a connection."""
+@pytest.mark.parametrize("field", ["body", "headers"])
+async def test_saved_flow_sends_data_connected_to_an_api_request_table(field):
+    """The cells of these tables can hold global variables, and the tables also accept a connection."""
     source = eval_custom_component_code(MAKE_DATA_CODE)(_id="source", _code=MAKE_DATA_CODE)
     request = APIRequestComponent(_id="request")
-    request.set(url_input="https://example.com/api", method="POST", body=source.build_data)
+    request.set(url_input="https://example.com/api", method="POST", **{field: source.build_data})
     route = respx.post("https://example.com/api").mock(return_value=httpx.Response(200, json={}))
     flow = Graph(source, request).dump(name="flow")["data"]
     graph = Graph.from_payload(flow, flow_id=str(uuid4()), user_id=str(uuid4()))
@@ -522,7 +523,9 @@ async def test_saved_flow_sends_data_connected_to_the_api_request_body():
         async for _ in graph.async_start():
             pass
 
-    assert json.loads(route.calls.last.request.content) == {"name": "acme"}
+    sent_request = route.calls.last.request
+    sent = json.loads(sent_request.content) if field == "body" else sent_request.headers
+    assert sent["X-Tenant"] == "acme"
 
 
 @pytest.mark.asyncio

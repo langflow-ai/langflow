@@ -498,7 +498,15 @@ class APIRequestComponent(Component):
         if isinstance(headers, dict):
             return headers
         if isinstance(headers, list):
-            return {item["key"]: item["value"] for item in headers if self._is_valid_key_value_item(item)}
+            processed = {}
+            for item in headers:
+                row = item.data if isinstance(item, Data) else item
+                if self._is_valid_key_value_item(row):
+                    processed[row["key"]] = row["value"]
+                elif isinstance(item, Data):
+                    # A connected component can send all headers in one object.
+                    processed.update(row)
+            return processed
         return {}
 
     def _prepare_request_headers(self, headers: Any, url: str) -> tuple[dict, set[str]]:
@@ -512,7 +520,9 @@ class APIRequestComponent(Component):
             if is_secret_value(raw):
                 ensure_credential_endpoint_allowed(value, url)
                 bound_names.add(name.lower())
-            prepared[name] = value
+            # Connected data can hold other types, and httpx only takes text.
+            is_json = isinstance(value, bool | dict | list)
+            prepared[name] = json.dumps(value, default=str) if is_json else str(value)
         return prepared, bound_names
 
     async def make_api_request(self) -> Data:
