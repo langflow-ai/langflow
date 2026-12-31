@@ -2,6 +2,7 @@ import ipaddress
 import os
 import socket
 from datetime import date
+from http import HTTPMethod
 from pathlib import Path
 from unittest.mock import patch
 
@@ -284,6 +285,12 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         assert {name: value for name, value in headers.items() if name.startswith("x-")} == {
             name.lower(): value for name, value in sent.items()
         }
+
+    @pytest.mark.parametrize("value", ["text", b"bytes", HTTPMethod.POST])
+    async def test_header_value_that_httpx_takes_is_not_changed(self, component, value):
+        prepared, _ = component._prepare_request_headers([{"key": "X-Value", "value": value}], "https://example.com")
+
+        assert prepared["X-Value"] is value
 
     async def test_process_body(self, component):
         # Test body processing

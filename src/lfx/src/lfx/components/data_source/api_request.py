@@ -520,9 +520,11 @@ class APIRequestComponent(Component):
             if is_secret_value(raw):
                 ensure_credential_endpoint_allowed(value, url)
                 bound_names.add(name.lower())
-            # Connected data can hold other types, and httpx only takes text.
-            is_json = isinstance(value, bool | dict | list)
-            prepared[name] = json.dumps(value, default=str) if is_json else str(value)
+            # Connected data can hold other types, and httpx only takes text and bytes.
+            if not isinstance(value, str | bytes):
+                is_json = isinstance(value, bool | dict | list | tuple)
+                value = json.dumps(value, default=str) if is_json else str(value)
+            prepared[name] = value
         return prepared, bound_names
 
     async def make_api_request(self) -> Data:
