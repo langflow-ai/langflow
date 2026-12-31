@@ -1,0 +1,37 @@
+---
+title: ImagineArt
+slug: /bundles-imagineart
+---
+
+import Icon from "@site/src/components/icon";
+import { GraduatedBundleInstall } from '@site/docs/_partial-bundle-graduated-install.mdx';
+
+<GraduatedBundleInstall packageName="imagineart" />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **ImagineArt** bundle.
+
+## ImagineArt Image Generation
+
+This component generates an image from a text prompt with the [ImagineArt API](https://platform.imagine.art/docs). Generation is asynchronous: the component submits the prompt, polls until the image is ready, and outputs the result.
+
+Create an API key at [platform.imagine.art](https://platform.imagine.art). For details on the underlying API, see the [ImagineArt API documentation](https://platform.imagine.art/docs).
+
+The output is a `Data` object with `image_url`, `image_urls`, `generation_id`, `model`, and `status` fields. The `text` of the output is the image URL.
+
+In [tool mode](/agents-tools), the component exposes a single tool named `imagineart_generate_image` that an [**Agent** component](/agents) can call with a prompt.
+
+### ImagineArt Image Generation parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Prompt (`prompt`) | String | Input parameter. What to create, up to 2,000 characters. |
+| ImagineArt API Key (`imagineart_api_key`) | SecretString | Input parameter. Your ImagineArt API key. |
+| Model (`model_name`) | Dropdown | Input parameter. The ImagineArt image model to use: `imagineart-2.0` (default), `imagineart-1.5-pro`, `imagineart-1.5`, or `z-image-turbo`. |
+| Aspect Ratio (`aspect_ratio`) | Dropdown | Input parameter. The aspect ratio of the generated image. Default: `1:1`. |
+| Timeout (`timeout_seconds`) | Integer | Input parameter. How long to wait for the generation to finish before giving up, in seconds. Default: `600`. Advanced. |
+
+## See also
+
+* [**EmpirioLabs** bundle](/bundles-empiriolabs)
