@@ -1,15 +1,19 @@
 """Language-model adapter used by the ToolGuard Policies extension."""
 
+from ipaddress import ip_address, ip_network
 from typing import TYPE_CHECKING, Any
 
 from langchain_core.callbacks.base import Callbacks
+from langchain_core.exceptions import ContextOverflowError
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import messages_from_dict
+from langchain_core.messages import AIMessage, HumanMessage, messages_from_dict
+from lfx.log.logger import logger
 from lfx.services.tracing.base import callback_invocation_scope
 
 # Extension discovery imports this module even where toolguard is not installed, such as on Python 3.15.
 # PoliciesComponent reports the missing package before it uses this class.
 if TYPE_CHECKING:
+    from langchain_core.messages import BaseMessage
     from toolguard.buildtime.llm import LanguageModelBase
 else:
     try:
@@ -18,6 +22,50 @@ else:
         if exc.name != "toolguard":
             raise
         LanguageModelBase = object
+
+
+_CONTINUE = (
+    "Continue the previous answer starting exactly from the last incomplete sentence. "
+    "Do not repeat anything. Do not add any prefix."
+)
+_PRIVATE_NETWORKS = tuple(ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
+
+
+def _prefill_options(model: BaseChatModel) -> dict[str, Any]:
+    """Public providers can silently ignore prefill flags and start a new answer."""
+    try:
+        from langchain_openai import ChatOpenAI
+    except ImportError:
+        return {}
+
+    if type(model) is not ChatOpenAI:
+        return {}
+    # LangChain can select the Responses API even when use_responses_api is unset.
+    uses_responses = getattr(model, "_use_responses_api", None)
+    if uses_responses is None or uses_responses(model.model_kwargs):
+        return {}
+    # Check the actual async client, including base URLs set via the environment.
+    client = model.root_async_client
+    if client is None or model.async_client is not client.chat.completions:
+        return {}
+    host = client.base_url.host.rstrip(".")
+    if host != "localhost" and not host.endswith((".localhost", ".local", ".internal")):
+        try:
+            address = ip_address(host)
+        except ValueError:
+            return {}
+        if not address.is_loopback and not any(address in network for network in _PRIVATE_NETWORKS):
+            return {}
+    return {"extra_body": {**(model.extra_body or {}), "continue_final_message": True, "add_generation_prompt": False}}
+
+
+def _prefill_rejected(exc: Exception) -> bool:
+    if getattr(exc, "status_code", None) not in (400, 422) or isinstance(exc, ContextOverflowError):
+        return False
+    # Local servers also report overflow as a plain bad request.
+    error = str(exc).lower().replace("_", " ").replace("-", " ")
+    overflow = ("context length", "context window", "context size", "context overflow", "prompt is too long")
+    return not any(term in error for term in overflow)
 
 
 class LangchainModelWrapper(LanguageModelBase):
@@ -41,6 +89,7 @@ class LangchainModelWrapper(LanguageModelBase):
         """
         self.langchain_model = langchain_model
         self.callbacks = callbacks
+        self._prefill_disabled = False
         if hasattr(self.langchain_model, "max_tokens") and getattr(self.langchain_model, "max_tokens", None) is None:
             self.langchain_model.max_tokens = self.DEFAULT_MAX_OUT_TOKENS
 
@@ -124,11 +173,6 @@ class LangchainModelWrapper(LanguageModelBase):
         # Validate inputs
         self._validate_messages(messages)
 
-        # Check recursion depth
-        if _recursion_depth >= self.MAX_CONTINUATIONS:
-            msg = f"Maximum continuation depth ({self.MAX_CONTINUATIONS}) exceeded"
-            raise RuntimeError(msg)
-
         # Convert messages to Langchain format
         converted_messages = [
             {
@@ -144,14 +188,35 @@ class LangchainModelWrapper(LanguageModelBase):
             msg = f"Failed to convert messages to Langchain format: {exc}"
             raise ValueError(msg) from exc
 
+        return await self._generate(lc_messages, _recursion_depth)
+
+    async def _generate(self, history: list["BaseMessage"], depth: int, partial: str = "") -> str:
+        if depth >= self.MAX_CONTINUATIONS:
+            msg = f"Maximum continuation depth ({self.MAX_CONTINUATIONS}) exceeded"
+            raise RuntimeError(msg)
+
+        lc_messages = history
+        kwargs = _prefill_options(self.langchain_model) if partial and not self._prefill_disabled else {}
+        if partial:
+            lc_messages = [*history, AIMessage(content=partial)]
+            if not kwargs:
+                lc_messages.append(HumanMessage(content=_CONTINUE))
+                history = lc_messages
+                partial = ""
+
         # Call the language model
         try:
             with callback_invocation_scope(self.callbacks or []):
                 response = await self.langchain_model.agenerate(
                     messages=[lc_messages],
                     callbacks=self.callbacks,
+                    **kwargs,
                 )
         except Exception as exc:
+            if kwargs and _prefill_rejected(exc):
+                logger.debug("ToolGuard prefill rejected, switching to user continuations")
+                self._prefill_disabled = True
+                return await self._generate(history, depth, partial)
             msg = f"Language model API call failed: {exc}"
             raise RuntimeError(msg) from exc
 
@@ -168,34 +233,16 @@ class LangchainModelWrapper(LanguageModelBase):
 
         chunk = self._extract_content(choice0.text)
 
-        # Check if we need to continue due to max tokens
-        generation_info = getattr(choice0, "generation_info", None)
-        if generation_info and isinstance(generation_info, dict):
-            finish_reason = generation_info.get("finish_reason")
+        info = getattr(choice0, "generation_info", None)
+        if not isinstance(info, dict) or info.get("finish_reason") != "length":
+            return chunk
 
-            if finish_reason == "length":  # max tokens reached
-                resp_msg = {
-                    "role": "assistant",
-                    "content": chunk,
-                }
-                continue_msg = {
-                    "role": "user",
-                    "content": (
-                        "Continue the previous answer starting exactly from the last incomplete sentence. "
-                        "Do not repeat anything. Do not add any prefix."
-                    ),
-                }
-                next_messages = [
-                    *messages,
-                    resp_msg,
-                    continue_msg,
-                ]
+        # Keep the open assistant turn separate from history so repeated cuts replace it.
+        if isinstance(choice0.text, str) and chunk.strip():
+            return chunk + await self._generate(history, depth + 1, partial + chunk)
 
-                # Recursive call with depth tracking
-                continuation = await self.generate(next_messages, _recursion_depth + 1)
-                return chunk + continuation
-
-        return chunk
+        nudged = [*history, AIMessage(content=partial + chunk), HumanMessage(content=_CONTINUE)]
+        return chunk + await self._generate(nudged, depth + 1)
 
 
 # Made with Bob
