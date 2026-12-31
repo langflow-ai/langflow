@@ -348,6 +348,92 @@ class TestCaching:
         assert df_map1 is df_map2
 
 
+class TestPersistentRefresh:
+    """A new input must refresh both views of a file across component instances."""
+
+    def test_text_replacement_refreshes_loaded_dataframe(self, tmp_path):
+        path = str(tmp_path / "inventory.csv")
+        comp = _build_component(
+            file_data=[Message(file_path=path, text="price\n19\n")],
+            persistent_dir=str(tmp_path / "cache"),
+        )
+        previous = ({path: "price\n11\n"}, {path: DataFrame({"price": [11]})})
+        # Exercise the merge and parse path without needing a Parquet engine in LFX CI.
+        with (
+            patch.object(comp, "_load_persistent_maps", return_value=previous),
+            patch.object(comp, "_save_persistent_maps") as save,
+        ):
+            assert comp.retrieve_content_as_dataframe(path)["price"].iloc[0] == 19
+        assert save.call_args.args[1][path]["price"].iloc[0] == 19
+
+    @pytest.fixture
+    def reader_factory(self, tmp_path, monkeypatch):
+        # Parquet persistence is optional in standalone LFX.
+        pytest.importorskip("pyarrow")
+        from uuid import uuid4
+
+        from lfx.graph import Graph
+        from lfx.services.deps import get_settings_service
+
+        monkeypatch.setattr(get_settings_service().settings, "config_dir", str(tmp_path))
+        flow_id = str(uuid4())
+        folder = tmp_path / f"flow-{flow_id}"
+        folder.mkdir()
+        cache_dir = folder / "cache"
+
+        def reader(file_data):
+            component = FileContentRetrieverComponent(_id="reader").set(
+                file_data=file_data, persistent_dir=str(cache_dir)
+            )
+            graph = Graph(flow_id=flow_id)
+            graph.add_component(component, "reader")
+            return component
+
+        return reader, folder
+
+    @pytest.mark.parametrize(
+        ("suffix", "template"),
+        [("csv", "price\n{}\n"), ("tsv", "price\tqty\n{}\t1\n"), ("json", '[{{"price":{}}}]')],
+    )
+    def test_updated_text_refreshes_persisted_dataframe(self, reader_factory, suffix, template):
+        reader, folder = reader_factory
+        path = folder / f"inventory.{suffix}"
+        path_str = str(path)
+        for price in (11, 19):
+            path.write_text(template.format(price), encoding="utf-8")
+            message = Message(file_path=path_str, text=path.read_text(encoding="utf-8"))
+            component = reader([message])
+            assert component.retrieve_content(path_str).text == message.text
+            assert component.retrieve_content_as_dataframe(path_str)["price"].iloc[0] == price
+        assert reader([]).retrieve_content_as_dataframe(path_str)["price"].iloc[0] == 19
+
+    def test_same_input_explicit_dataframe_is_not_reparsed(self, reader_factory):
+        reader, folder = reader_factory
+        path = str(folder / "inventory.csv")
+        current = DataFrame({"price": [19]})
+        current.attrs["source_file_path"] = path
+        summary = Message(file_path=path, text="inventory summary")
+        component = reader([summary, current])
+        assert component.retrieve_content(path).text == summary.text
+        assert component.retrieve_content_as_dataframe(path)["price"].iloc[0] == 19
+        assert reader([]).retrieve_content_as_dataframe(path)["price"].iloc[0] == 19
+
+    def test_unparseable_replacement_does_not_return_old_dataframe(self, reader_factory):
+        reader, folder = reader_factory
+        path = str(folder / "inventory.csv")
+        assert (
+            reader([Message(file_path=path, text="price\n11\n")]).retrieve_content_as_dataframe(path)["price"].iloc[0]
+            == 11
+        )
+        invalid = Message(file_path=path, text='price,qty\n"unfinished')
+        component = reader([invalid])
+        assert component.retrieve_content(path).text == invalid.text
+        with pytest.raises(ValueError, match="not found"):
+            component.retrieve_content_as_dataframe(path)
+        with pytest.raises(ValueError, match="not found"):
+            reader([]).retrieve_content_as_dataframe(path)
+
+
 # ---------------------------------------------------------------------------
 # Tests for persistent_dir local-file-access enforcement (security)
 # ---------------------------------------------------------------------------

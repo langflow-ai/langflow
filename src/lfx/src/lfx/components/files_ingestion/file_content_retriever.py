@@ -450,6 +450,10 @@ class FileContentRetrieverComponent(Component):
         # Merge new input data — new input overwrites persisted entries for the same path
         # so that updated files are never served stale from the cache.
         new_text, new_df = self._build_maps_from_input()
+        # An existing DataFrame may have been parsed from older text. Drop it
+        # before parsing the current input, unless this run supplies a DataFrame.
+        for path in new_text.keys() - new_df.keys():
+            dataframe_map.pop(path, None)
         text_map.update(new_text)
         dataframe_map.update(new_df)
 
