@@ -33,6 +33,10 @@ _RUN_FLOW_RE = re.compile(
     r"[^.\n]{0,40}\b(flow|fluxo)\b",
     re.IGNORECASE,
 )
+_DIAGNOSTIC_QUESTION_RE = re.compile(
+    r"^\s*(?:why|how|what|when|where|which|explain|describe)\b",
+    re.IGNORECASE,
+)
 
 
 def _looks_like_run_request(text: str) -> bool:
@@ -41,8 +45,12 @@ def _looks_like_run_request(text: str) -> bool:
     Matches the user message only — when a framed ``[Session context …]``
     block is present we test the part after ``User message:`` so a prior
     turn that mentioned running can't false-positive the current one.
+    Diagnostic questions (e.g. "Why does my flow fail when I run the flow?")
+    are excluded so they remain on the read-only ``question`` route.
     """
     message = text.rsplit("User message:", 1)[-1] if "User message:" in text else text
+    if _DIAGNOSTIC_QUESTION_RE.match(message):
+        return False
     return bool(_RUN_FLOW_RE.search(message))
 
 
