@@ -9,10 +9,11 @@ This allows agents like OpenDsStar to use the DataFrame natively with
 import pandas as pd
 import pytest
 from langchain_core.messages import ToolMessage
-from lfx.base.tools.component_tool import ComponentToolkit
+from lfx.base.tools.component_tool import ComponentStructuredTool, ComponentToolkit
 from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import MessageTextInput
 from lfx.io import Output
+from lfx.schema.content_types import ContentBlock, ReasoningContent, TextContent, ToolContent
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
 
@@ -62,6 +63,69 @@ class AsyncTextComponent(Component):
 
     async def get_text(self) -> Message:
         return Message(text=f"async query was: {self.query}")
+
+
+class NestedAgentComponent(Component):
+    display_name = "Nested Agent"
+    description = "Returns an answer with tool activity."
+    inputs = [MessageTextInput(name="query", display_name="Query", tool_mode=True)]
+    outputs = [
+        Output(display_name="Sync", name="sync_result", method="answer"),
+        Output(display_name="Async", name="async_result", method="async_answer"),
+    ]
+
+    def answer(self) -> Message:
+        return Message(
+            content_blocks=[
+                ReasoningContent(text="private reasoning", contents=[ToolContent(name="private")]),
+                TextContent(text=self.query),
+                ToolContent(name="lookup", id="first", duration=0, tool_input={"key": "private"}, output="private"),
+                ContentBlock(
+                    title="Agent Steps",
+                    contents=[ToolContent(name="lookup", id="second", duration=12, error="private")],
+                ),
+                ToolContent(name="finish"),
+            ],
+        )
+
+    async def async_answer(self) -> Message:
+        return self.answer()
+
+
+@pytest.mark.parametrize(("method", "use_async"), [("answer", False), ("answer", True), ("async_answer", True)])
+async def test_nested_tool_calls_are_artifact_only(method, use_async):
+    tools = ComponentToolkit(component=NestedAgentComponent()).get_tools()
+    tool = next(t for t in tools if t.name == method)
+    call = {"name": method, "args": {"query": "final answer"}, "id": "outer", "type": "tool_call"}
+
+    result = await tool.ainvoke(call) if use_async else tool.invoke(call)
+
+    assert isinstance(result, ToolMessage)
+    assert result.content == "final answer"
+    assert result.tool_call_id == "outer"
+    assert result.artifact == {
+        "tool_calls": [
+            {"name": "lookup", "id": "first", "duration": 0},
+            {"name": "lookup", "id": "second", "duration": 12},
+            {"name": "finish", "id": None, "duration": None},
+        ]
+    }
+    assert await tool.ainvoke({"query": "no call id"}) == "no call id"
+    assert isinstance(tool, ComponentStructuredTool)
+    if tool.coroutine:
+        assert await tool.coroutine("direct") == "direct"
+    else:
+        assert tool.func is not None
+        assert tool.func("direct") == "direct"
+
+
+def test_plain_message_has_no_tool_artifact():
+    tools = ComponentToolkit(component=DataFrameProducerComponent()).get_tools()
+    tool = next(t for t in tools if t.name == "get_text")
+    result = tool.invoke({"name": tool.name, "args": {"query": "hello"}, "id": "plain", "type": "tool_call"})
+
+    assert result.content == "query was: hello"
+    assert result.artifact is None
 
 
 def test_tool_returns_dataframe_not_list():
@@ -181,6 +245,8 @@ def test_tool_handles_positional_args():
     text_tool = next(t for t in tools if t.name == "get_text")
 
     # Invoke with positional arg (as OpenDsStar's generated code does)
+    assert isinstance(text_tool, ComponentStructuredTool)
+    assert text_tool.func is not None
     result = text_tool.func("my_query")
 
     assert isinstance(result, str)
@@ -197,6 +263,8 @@ async def test_tool_handles_positional_args_async():
     text_tool = next(t for t in tools if t.name == "get_text")
 
     # Invoke the async coroutine with a positional arg
+    assert isinstance(text_tool, ComponentStructuredTool)
+    assert text_tool.coroutine is not None
     result = await text_tool.coroutine("my_async_query")
 
     assert isinstance(result, str)
