@@ -5,6 +5,8 @@
   <img src="./docs/static/img/langflow-logo-color-black-solid.svg" alt="Langflow logo">
 </picture>
 
+<p align="center">English | <a href="README.zh-CN.md">简体中文</a></p>
+
 [![Release Notes](https://img.shields.io/github/release/langflow-ai/langflow?style=flat-square)](https://github.com/langflow-ai/langflow/releases)
 [![PyPI - License](https://img.shields.io/badge/license-MIT-orange)](https://opensource.org/licenses/MIT)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/langflow?style=flat-square)](https://pypistats.org/packages/langflow)
