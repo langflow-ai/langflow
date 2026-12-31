@@ -1,0 +1,114 @@
+---
+title: Control Langflow with your voice
+slug: /voice-assistant
+---
+
+The voice assistant works Langflow while you speak.
+It opens pages, builds and edits flows, runs them, and answers questions about what is on the screen.
+It listens while it speaks and while it works, so you can interrupt it or add to a request at any time.
+
+The voice assistant is off by default.
+
+## Prerequisites
+
+* `LANGFLOW_VOICE_CONTROLL` must be `true` on the Langflow server. For more information, see [Supported environment variables](../Develop/environment-variables.mdx#supported-variables).
+* An OpenAI API key with access to `gpt-live-1.2` or later, the voice model. The conversation always runs on OpenAI.
+* A model that decides which actions to take. By default this is OpenAI's `gpt-6.1-terra`. You can [choose a model from another provider](#choose-the-action-model).
+* A browser with a microphone. Browsers allow the microphone only on `https://` addresses and on `localhost`.
+* To start the assistant by voice, a browser with speech recognition, such as Chrome. In a browser without it, such as Firefox, click the orb instead.
+
+## Turn on the voice assistant
+
+1. Start Langflow with `LANGFLOW_VOICE_CONTROLL=true`.
+2. In Langflow, go to **Settings** > **Model Providers**, and then select **OpenAI**.
+3. Enter your API key if you haven't yet.
+4. Under **Voice Models**, turn on the model with the **voice assistant** tag.
+
+    ![The Voice Models section with gpt-live-1.2 turned on](/img/voice-assistant-model.png)
+
+The orb appears in the lower-right corner of every page.
+While no voice model is on, there is no orb.
+
+## Talk to the assistant
+
+1. Say "Hey assistant", or click the orb.
+
+    The first time, your browser asks for the microphone.
+    You can say your request in the same sentence, for example "Hey assistant, open the settings".
+    The phrase works whatever language your browser uses. To say the request in the same sentence, speak the browser's language. For another language, say the phrase, wait for the orb to light up, and then speak.
+
+2. When the orb opens and lights up, speak.
+
+    For example:
+
+    * "Create a flow with a chat input connected to an agent."
+    * "Change the agent's instructions to answer in Spanish."
+    * "Run it."
+    * "Undo that."
+    * "Open my global variables."
+
+3. When you finish, stop talking. After five seconds of silence, the assistant goes back to sleep. It stays awake while it works or waits for your confirmation, but after two minutes with no activity it goes to sleep anyway. A flow that is still running keeps running.
+
+![The orb asleep, under the pointer, connecting, and listening](/img/voice-assistant-states.png)
+
+To end a conversation immediately, click the orb.
+To stop only the current work, say "stop" or press <kbd>Esc</kbd> twice.
+To start or end a conversation from the keyboard, press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd>, or <kbd>Cmd</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> on macOS.
+
+## Choose the action model
+
+Two models work together. The voice model holds the conversation. The action model decides which actions to take in Langflow.
+To change the action model:
+
+1. Hold the pointer over the sleeping orb. The name of the action model in use appears above it.
+2. Click the name, and then select another model. The next conversation uses it.
+
+The menu lists the recommended OpenAI models, and the language models that you turned on in **Settings** > **Model Providers** and that can call tools, such as the models of IBM Bob or Anthropic.
+OpenAI's recommended models run next to the voice model and usually answer fastest.
+
+### When a provider retires a model
+
+When OpenAI announces the shutdown date of one of its action models, the menu shows the date next to the model.
+After that date, the next conversation uses a newer model from the same family, and you don't need to update Langflow.
+New voice models appear in **Settings** > **Model Providers** when your API key has access to them.
+
+## Confirm destructive actions
+
+Before the assistant deletes a flow, or presses a button that deletes or publishes something, it shows what is about to happen and waits.
+Answer by voice, or click **Confirm** or **Cancel**.
+
+![A confirmation that names the flow to delete](/img/voice-assistant-confirm.png)
+
+You can undo edits to the open flow with "undo", or with the usual keyboard shortcut.
+
+## Hide the assistant
+
+Hold the pointer over the sleeping orb, and then click the **X**.
+The assistant stays hidden, also after you reload the page.
+To bring it back, click **Show the voice assistant** in the header.
+
+To turn it off completely, turn off the voice model in **Settings** > **Model Providers**.
+
+## Cost
+
+OpenAI bills your API key for each minute the assistant is awake, and the provider of the action model bills its tokens.
+A sleeping assistant has no session with OpenAI and costs nothing.
+Conversation around an awake microphone keeps the assistant awake.
+The assistant also goes to sleep after two minutes in a tab you can't see.
+
+## Privacy
+
+* While the assistant is awake, the microphone's audio goes to OpenAI. OpenAI also receives the names of the controls on the screen, the values in text fields, and the parts of a flow that the assistant reads. Password fields, fields that hold keys or tokens, and text that looks like a key are hidden from it. If the action model is from another provider, that provider receives this text and the transcript of the conversation instead, and OpenAI receives the audio and the outcome of each request.
+* While the assistant sleeps, your browser listens for "Hey assistant". The browser can send this audio to its own speech service, for example Google's in Chrome. To avoid this, hide the assistant with the **X**, or block the microphone for the site and turn off the voice model.
+* Your API key stays on the Langflow server.
+
+## Limitations
+
+* The assistant uses your account, so it can do only what you can do.
+* It doesn't type passwords, keys, or tokens.
+* The assistant and the playground's voice mode and dictation don't listen at the same time. While you use either of those, the assistant pauses.
+
+## See also
+
+* [Build flows and components with Langflow Assistant](./langflow-assistant.mdx)
+* [Use voice mode](../Develop/concepts-voice-mode.mdx)

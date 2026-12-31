@@ -12,6 +12,7 @@ from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from langflow.api.global_variable_fields import is_global_variable_eligible_field
 from langflow.api.v1.global_variable_defaults import (
     apply_global_variable_defaults,
     apply_unavailable_fields_to_graph,
@@ -22,16 +23,21 @@ from langflow.api.v1.global_variable_defaults import (
 def _make_node(
     node_id: str,
     fields: dict[str, dict[str, Any]],
+    *,
+    component_type: str | None = None,
 ) -> dict[str, Any]:
     """Build a minimal graph node with the given template fields."""
+    data: dict[str, Any] = {
+        "node": {
+            "template": {**fields, "_type": "Component"},
+            "display_name": node_id,
+        }
+    }
+    if component_type is not None:
+        data["type"] = component_type
     return {
         "id": node_id,
-        "data": {
-            "node": {
-                "template": {**fields, "_type": "Component"},
-                "display_name": node_id,
-            }
-        },
+        "data": data,
     }
 
 
@@ -294,6 +300,232 @@ class TestApplyUnavailableFieldsToGraph:
         result = apply_unavailable_fields_to_graph(graph_data, {"OpenAI API Key": "OPENAI_API_KEY"})
         # Sanity: real field was still bound.
         assert result["nodes"][0]["data"]["node"]["template"]["api_key"]["load_from_db"] is True
+
+    def test_skips_code_field_even_when_typed_as_str(self) -> None:
+        payload = "class Evil: pass"
+        graph_data = {
+            "nodes": [
+                _make_node(
+                    "n1",
+                    {
+                        "code": _make_field(display_name="Code Label", value="", field_type="str", show=True),
+                        "api_key": _make_field(display_name="API Key Label", value="", field_type="str", show=True),
+                    },
+                )
+            ],
+            "edges": [],
+        }
+        result = apply_unavailable_fields_to_graph(
+            graph_data,
+            {"Code Label": payload, "API Key Label": "SAFE_VAR"},
+        )
+        template = result["nodes"][0]["data"]["node"]["template"]
+        assert template["code"]["value"] == ""
+        assert template["code"]["load_from_db"] is False
+        assert template["api_key"]["value"] == "SAFE_VAR"
+        assert template["api_key"]["load_from_db"] is True
+
+    @pytest.mark.parametrize(
+        ("component_type", "field_name"),
+        [
+            ("PythonREPLComponent", "python_code"),
+            ("PythonFunctionComponent", "function_code"),
+            ("SQLComponent", "database_url"),
+            ("SQLComponent", "query"),
+            ("BingSearchAPI", "bing_search_url"),
+        ],
+    )
+    def test_skips_protected_tweak_fields(self, component_type: str, field_name: str) -> None:
+        graph_data = {
+            "nodes": [
+                _make_node(
+                    "n1",
+                    {
+                        field_name: _make_field(display_name="Protected", value="", field_type="str", show=True),
+                        "note": _make_field(display_name="Normal", value="", field_type="str", show=True),
+                    },
+                    component_type=component_type,
+                )
+            ],
+            "edges": [],
+        }
+        result = apply_unavailable_fields_to_graph(
+            graph_data,
+            {"Protected": "ATTACKER_VAR", "Normal": "SAFE_VAR"},
+        )
+        template = result["nodes"][0]["data"]["node"]["template"]
+        assert template[field_name]["value"] == ""
+        assert template[field_name]["load_from_db"] is False
+        assert template["note"]["value"] == "SAFE_VAR"
+        assert template["note"]["load_from_db"] is True
+
+    def test_eligibility_helper_rejects_code_and_protected_fields(self) -> None:
+        field = _make_field(display_name="Label", value="", field_type="str", show=True)
+        assert is_global_variable_eligible_field(field) is True
+        assert is_global_variable_eligible_field(field, field_name="api_key") is True
+        assert is_global_variable_eligible_field(field, field_name="code") is False
+        assert is_global_variable_eligible_field(field, field_name="_type") is False
+        assert (
+            is_global_variable_eligible_field(field, field_name="python_code", component_type="PythonREPLComponent")
+            is False
+        )
+        assert is_global_variable_eligible_field(field, field_name="query", component_type="SQLComponent") is False
+        assert is_global_variable_eligible_field(field, field_name="query", component_type="ChatInput") is True
+
+    @pytest.mark.parametrize(
+        ("child_type", "child_field", "outer_key"),
+        [
+            ("SQLComponent", "database_url", "database_url_SQLComponent-1"),
+            ("PythonREPLComponent", "python_code", "python_code_PythonREPLComponent-1"),
+            ("ChatInput", "code", "code_ChatInput-1"),
+        ],
+    )
+    def test_skips_grouped_proxy_targeting_protected_child_field(
+        self,
+        child_type: str,
+        child_field: str,
+        outer_key: str,
+    ) -> None:
+        child = _make_node(
+            "child-1",
+            {child_field: _make_field(display_name="Child", value="", field_type="str", show=True)},
+            component_type=child_type,
+        )
+        group = {
+            "id": "group-1",
+            "data": {
+                "type": "Group",
+                "node": {
+                    "template": {
+                        outer_key: _make_field(
+                            display_name="Exposed Protected",
+                            value="",
+                            field_type="str",
+                            show=True,
+                            proxy={"id": "child-1", "field": child_field},
+                        ),
+                        "safe_ChatInput-1": _make_field(
+                            display_name="Exposed Safe",
+                            value="",
+                            field_type="str",
+                            show=True,
+                            proxy={"id": "child-2", "field": "sender_name"},
+                        ),
+                    },
+                    "flow": {
+                        "data": {
+                            "nodes": [
+                                child,
+                                _make_node(
+                                    "child-2",
+                                    {
+                                        "sender_name": _make_field(
+                                            display_name="Sender", value="", field_type="str", show=True
+                                        )
+                                    },
+                                    component_type="ChatInput",
+                                ),
+                            ],
+                            "edges": [],
+                        }
+                    },
+                },
+            },
+        }
+        result = apply_unavailable_fields_to_graph(
+            {"nodes": [group], "edges": []},
+            {"Exposed Protected": "ATTACKER_VAR", "Exposed Safe": "SAFE_VAR"},
+        )
+        template = result["nodes"][0]["data"]["node"]["template"]
+        assert template[outer_key]["value"] == ""
+        assert template[outer_key]["load_from_db"] is False
+        assert template["safe_ChatInput-1"]["value"] == "SAFE_VAR"
+        assert template["safe_ChatInput-1"]["load_from_db"] is True
+
+    def test_binds_ordinary_proxy_without_nested_flow_and_skips_nested_or_cyclic_proxy(self) -> None:
+        flattened = _make_node(
+            "child-1",
+            {
+                "sender_name": _make_field(
+                    display_name="Sender",
+                    value="",
+                    field_type="str",
+                    show=True,
+                    proxy={"id": "inner-1", "field": "sender_name"},
+                )
+            },
+            component_type="ChatInput",
+        )
+        nested_protected_child = _make_node(
+            "leaf-1",
+            {"python_code": _make_field(display_name="Python", value="", field_type="str", show=True)},
+            component_type="PythonREPLComponent",
+        )
+        inner_group = {
+            "id": "inner-group",
+            "data": {
+                "type": "Group",
+                "node": {
+                    "template": {
+                        "renamed_leaf": _make_field(
+                            display_name="Leaf",
+                            value="",
+                            field_type="str",
+                            show=True,
+                            proxy={"id": "leaf-1", "field": "python_code"},
+                        )
+                    },
+                    "flow": {"data": {"nodes": [nested_protected_child], "edges": []}},
+                },
+            },
+        }
+        cyclic_node = {
+            "id": "cyc-1",
+            "data": {
+                "type": "Group",
+                "node": {
+                    "template": {
+                        "loop": _make_field(
+                            display_name="Loop",
+                            value="",
+                            field_type="str",
+                            show=True,
+                            proxy={"id": "cyc-1", "field": "loop"},
+                        )
+                    },
+                    "flow": {"data": {"nodes": [], "edges": []}},
+                },
+            },
+        }
+        cyclic_node["data"]["node"]["flow"]["data"]["nodes"].append(cyclic_node)
+        outer_group = {
+            "id": "outer-group",
+            "data": {
+                "type": "Group",
+                "node": {
+                    "template": {
+                        "outer_nested": _make_field(
+                            display_name="Nested",
+                            value="",
+                            field_type="str",
+                            show=True,
+                            proxy={"id": "inner-group", "field": "renamed_leaf"},
+                        )
+                    },
+                    "flow": {"data": {"nodes": [inner_group], "edges": []}},
+                },
+            },
+        }
+        result = apply_unavailable_fields_to_graph(
+            {"nodes": [flattened, outer_group, cyclic_node], "edges": []},
+            {"Sender": "SAFE_VAR", "Nested": "EVIL_NESTED", "Loop": "EVIL_LOOP"},
+        )
+        assert result["nodes"][0]["data"]["node"]["template"]["sender_name"]["value"] == "SAFE_VAR"
+        assert result["nodes"][0]["data"]["node"]["template"]["sender_name"]["load_from_db"] is True
+        assert result["nodes"][1]["data"]["node"]["template"]["outer_nested"]["value"] == ""
+        assert result["nodes"][1]["data"]["node"]["template"]["outer_nested"]["load_from_db"] is False
+        assert result["nodes"][2]["data"]["node"]["template"]["loop"]["value"] == ""
+        assert result["nodes"][2]["data"]["node"]["template"]["loop"]["load_from_db"] is False
 
     def test_malformed_graph_is_tolerated(self) -> None:
         # Missing "nodes" / non-dict node entries shouldn't crash.

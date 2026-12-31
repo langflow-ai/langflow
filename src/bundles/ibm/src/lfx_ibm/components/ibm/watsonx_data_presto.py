@@ -11,7 +11,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.io import BoolInput, DropdownInput, IntInput, MultilineInput, Output, SecretStrInput, StrInput
 from lfx.schema.dataframe import DataFrame
 from lfx.utils.file_path_security import component_file_access_scopes
-from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
+from lfx.utils.ssrf_protection import SSRFProtectionError, validate_connector_url_for_ssrf
 from lfx_ibm.components.ibm.db2_security import (
     create_safe_error_message,
     validate_and_prepare_ssl_certificate,
@@ -30,6 +30,34 @@ DEFAULT_PORT = 443
 DEFAULT_MAX_ROWS = 10_000
 MAX_ROWS_CAP = 1_000_000
 DEFAULT_REQUEST_TIMEOUT = 60.0
+
+
+def _build_guarded_presto_transport(*, verify: str | bool) -> tuple[Any, Any]:
+    """Build an SSRF-guarded ``requests.Session`` and redirect handler that refuses redirects."""
+    import requests
+    from prestodb.redirect import RedirectHandler
+
+    class _SSRFGuardedPrestoSession(requests.Session):
+        def send(self, request: requests.PreparedRequest, **kwargs: Any) -> requests.Response:
+            raw_url = request.url
+            url = raw_url.decode("utf-8", errors="surrogateescape") if isinstance(raw_url, bytes) else (raw_url or "")
+            validate_connector_url_for_ssrf(url)
+            kwargs["allow_redirects"] = False
+            response = super().send(request, **kwargs)
+            if response.is_redirect:
+                response.close()
+                msg = "Presto redirects are blocked by SSRF protection."
+                raise SSRFProtectionError(msg)
+            return response
+
+    class _RejectPrestoRedirectHandler(RedirectHandler):
+        def handle(self, url: str | None) -> str:  # noqa: ARG002
+            msg = "Presto redirects are blocked by SSRF protection."
+            raise SSRFProtectionError(msg)
+
+    session = _SSRFGuardedPrestoSession()
+    session.verify = verify
+    return session, _RejectPrestoRedirectHandler()
 
 
 def _unique_columns(columns: list[str]) -> list[str]:
@@ -260,9 +288,15 @@ class WatsonxDataPrestoComponent(Component):
             raise ImportError(msg) from exc
 
         password = kwargs.pop("_password")
-        connection = dbapi.connect(auth=BasicAuthentication(kwargs["user"], password), **kwargs)
-        # prestodb builds its own requests.Session; TLS verification / CA bundle is set on it.
-        connection._http_session.verify = verify  # noqa: SLF001 - documented prestodb pattern
+        session, redirect_handler = _build_guarded_presto_transport(verify=verify)
+        connection = dbapi.connect(
+            auth=BasicAuthentication(kwargs["user"], password),
+            redirect_handler=redirect_handler,
+            **kwargs,
+        )
+        # prestodb builds its own requests.Session inside Connection.__init__; swap it before
+        # cursor() creates PrestoRequest so POST, nextUri polls, and cancels share the guard.
+        connection._http_session = session  # noqa: SLF001 - prestodb creates its session inside __init__
         try:
             cursor = connection.cursor()
             cursor.execute(query)
@@ -270,6 +304,7 @@ class WatsonxDataPrestoComponent(Component):
             columns = _unique_columns([d[0] for d in (cursor.description or [])])
         finally:
             connection.close()
+            session.close()
         return [dict(zip(columns, row, strict=False)) for row in rows]
 
     async def run_query(self) -> DataFrame:

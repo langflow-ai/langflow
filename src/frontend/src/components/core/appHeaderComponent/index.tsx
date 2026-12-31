@@ -4,6 +4,7 @@ import AlertDropdown from "@/alerts/alertDropDown";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ModelProviderCount from "@/components/common/modelProviderCountComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
+import { VoiceHeaderButton } from "@/components/core/voiceControl/VoiceHeaderButton";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import CustomAccountMenu from "@/customization/components/custom-AccountMenu";
@@ -82,47 +83,50 @@ export default function AppHeader(): JSX.Element {
         data-testid="header_right_section_wrapper"
       >
         {false && <ModelProviderCount />}
-        <CustomLangflowCounts />
-        <AlertDropdown
-          notificationRef={notificationContentRef}
-          onClose={() => setActiveState(null)}
-        >
-          <ShadTooltip
-            content={t("header.notifications")}
-            side="bottom"
-            ariaDescribedBy={undefined}
+        <div className="flex items-center gap-1">
+          <CustomLangflowCounts />
+          <VoiceHeaderButton />
+          <AlertDropdown
+            notificationRef={notificationContentRef}
+            onClose={() => setActiveState(null)}
           >
-            <AlertDropdown onClose={() => setActiveState(null)}>
-              <Button
-                ref={notificationRef}
-                unstyled
-                aria-label={t("header.notifications")}
-                onClick={() =>
-                  setActiveState((prev) =>
-                    prev === "notifications" ? null : "notifications",
-                  )
-                }
-                data-testid="notification_button"
-              >
-                <div className="hit-area-hover group relative items-center rounded-md px-2 py-2 text-muted-foreground">
-                  <span className={getNotificationBadge()} />
-                  <ForwardedIconComponent
-                    name="Bell"
-                    className={`side-bar-button-size h-4 w-4 ${
-                      activeState === "notifications"
-                        ? "text-primary"
-                        : "text-muted-foreground group-hover:text-primary"
-                    }`}
-                    strokeWidth={2}
-                  />
-                  <span className="hidden whitespace-nowrap">
-                    {t("header.notificationsLabel")}
-                  </span>
-                </div>
-              </Button>
-            </AlertDropdown>
-          </ShadTooltip>
-        </AlertDropdown>
+            <ShadTooltip
+              content={t("header.notifications")}
+              side="bottom"
+              ariaDescribedBy={undefined}
+            >
+              <AlertDropdown onClose={() => setActiveState(null)}>
+                <Button
+                  ref={notificationRef}
+                  unstyled
+                  aria-label={t("header.notifications")}
+                  onClick={() =>
+                    setActiveState((prev) =>
+                      prev === "notifications" ? null : "notifications",
+                    )
+                  }
+                  data-testid="notification_button"
+                >
+                  <div className="hit-area-hover group relative items-center rounded-md px-2 py-2 text-muted-foreground">
+                    <span className={getNotificationBadge()} />
+                    <ForwardedIconComponent
+                      name="Bell"
+                      className={`side-bar-button-size h-4 w-4 ${
+                        activeState === "notifications"
+                          ? "text-primary"
+                          : "text-muted-foreground group-hover:text-primary"
+                      }`}
+                      strokeWidth={2}
+                    />
+                    <span className="hidden whitespace-nowrap">
+                      {t("header.notificationsLabel")}
+                    </span>
+                  </div>
+                </Button>
+              </AlertDropdown>
+            </ShadTooltip>
+          </AlertDropdown>
+        </div>
         <Separator
           orientation="vertical"
           className="my-auto h-7 dark:border-border"
