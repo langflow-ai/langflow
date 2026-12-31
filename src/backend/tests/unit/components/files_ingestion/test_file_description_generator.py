@@ -10,7 +10,7 @@ Tests focus on critical logic and edge cases using mocks to avoid LLM and Doclin
 import json
 from io import StringIO
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import pandas as pd
 import pytest
@@ -26,7 +26,8 @@ def _mock_popen(stdout: str = "", stderr: str = "", returncode: int = 0):
 
     Returns a (patcher, mock_proc) where patcher is used as a context manager.
     """
-    mock_proc = Mock()
+    mock_proc = MagicMock()
+    mock_proc.__enter__.return_value = mock_proc
     mock_proc.stdin = Mock()
     mock_proc.stdout = StringIO(stdout)
     mock_proc.stderr = StringIO(stderr)
@@ -50,6 +51,14 @@ def _wrap_output(results: list, *, failed: list | None = None) -> dict:
 
 
 class TestFileDescriptionGeneratorComponent(ComponentTestBaseWithoutClient):
+    @pytest.fixture(autouse=True)
+    def _unrestricted_paths(self, monkeypatch):
+        """These worker tests use synthetic paths outside the upload directory."""
+        monkeypatch.setattr("lfx.utils.file_path_security.is_local_file_access_restricted", lambda: False)
+        monkeypatch.setattr(
+            "lfx.components.files_ingestion.file_description_generator.is_local_file_access_restricted", lambda: False
+        )
+
     @pytest.fixture
     def component_class(self):
         """Return the component class to test."""
@@ -378,7 +387,8 @@ class TestFileDescriptionGeneratorComponent(ComponentTestBaseWithoutClient):
             mock_serialize.return_value = {"__class_path__": "test.MockLLM"}
 
             # Create a Popen mock that never finishes (poll always returns None)
-            mock_proc = Mock()
+            mock_proc = MagicMock()
+            mock_proc.__enter__.return_value = mock_proc
             mock_proc.stdin = Mock()
             mock_proc.stdout = StringIO("")
             mock_proc.stderr = StringIO("")

@@ -95,12 +95,31 @@ test(
     const config = triggerConfig(page, flowId);
 
     await pickOption(page, "schedule_type", "Once");
-    await page.getByTestId("datetime_str_run_at_date").fill("2030-01-15");
+    // The 15th of next month, picked from the calendar.
+    const day = new Date();
+    day.setDate(1);
+    day.setMonth(day.getMonth() + 1);
+    day.setDate(15);
+    const month = day.toLocaleDateString("en-US", { month: "long" });
+    const runOn = [
+      day.getFullYear(),
+      String(day.getMonth() + 1).padStart(2, "0"),
+      "15",
+    ].join("-");
+    const date = page.getByTestId("datetime_str_run_at_date");
+    await date.click();
+    await page.getByRole("button", { name: "Go to the Next Month" }).click();
+    await page
+      .getByRole("button", {
+        name: new RegExp(`${month} 15th, ${day.getFullYear()}`),
+      })
+      .click();
+    await expect(date).toHaveAttribute("data-value", runOn);
     await typeTime(page, "datetime_str_run_at_time", "9:45 PM");
     await page.runA11yScan("schedule-trigger-picker-once");
     await expect
       .poll(config, { timeout: 30_000 })
-      .toMatchObject({ run_at: "2030-01-15T21:45" });
+      .toMatchObject({ run_at: `${runOn}T21:45` });
 
     await pickOption(page, "schedule_type", "At regular intervals");
     const minutes = page.getByTestId("int_int_interval_minutes");

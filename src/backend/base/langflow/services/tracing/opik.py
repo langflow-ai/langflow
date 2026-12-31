@@ -158,7 +158,29 @@ class OpikTracer(BaseTracer):
 
             span.init_end_time().update(**content)
 
-            self._client.span(**span.__dict__)
+            # Opik.span() has no **kwargs, so passing span.__dict__ breaks whenever SpanData gains a
+            # field that span() does not accept (opik 2.x added ``source`` and ``environment``).
+            self._client.span(
+                trace_id=span.trace_id,
+                id=span.id,
+                parent_span_id=span.parent_span_id,
+                name=span.name,
+                type=span.type,
+                start_time=span.start_time,
+                end_time=span.end_time,
+                metadata=span.metadata,
+                input=span.input,
+                output=span.output,
+                tags=span.tags,
+                usage=span.usage,
+                feedback_scores=span.feedback_scores,
+                project_name=span.project_name,
+                model=span.model,
+                provider=span.provider,
+                error_info=span.error_info,
+                total_cost=span.total_cost,
+                attachments=span.attachments,
+            )
         else:
             logger.warning("No corresponding span found")
 

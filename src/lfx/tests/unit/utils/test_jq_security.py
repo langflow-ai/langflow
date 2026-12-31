@@ -32,6 +32,11 @@ class TestRejectedPrograms:
     @pytest.mark.parametrize(
         "program",
         [
+            'import "example" as demo; .',
+            'include "example"; .',
+            "modulemeta",
+            "# comment \\\n.",
+            "# comment \\\r\n.",
             # The PoC payloads: full environment disclosure.
             "$ENV",
             "env",
@@ -93,6 +98,10 @@ class TestAllowedPrograms:
             # Field access on keys that happen to share a name with a builtin.
             ".env",
             ".environment",
+            ".import",
+            '.["include"]',
+            '"modulemeta"',
+            "{include: .name}",
             ".input",
             ".inputs",
             ".data.env.value",

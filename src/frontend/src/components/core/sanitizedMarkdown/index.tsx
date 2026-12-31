@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import Markdown from "react-markdown";
-import rehypeMathjax from "rehype-mathjax/browser";
 import rehypeRaw from "rehype-raw";
 import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
 import CodeTabsComponent from "@/components/core/codeTabsComponent";
+import {
+  rehypeKatexPlugin,
+  useChatRemarkPlugins,
+} from "@/utils/markdownMathPlugins";
 import { preprocessChatMessage } from "@/utils/markdownUtils";
 import { markdownSanitizeSchema } from "@/utils/sanitizeSchema";
 import { cn } from "@/utils/utils";
@@ -17,8 +19,9 @@ type SanitizedMarkdownProps = {
 };
 
 /**
- * Shared component for rendering sanitized markdown content
- * Uses rehype-sanitize to prevent XSS attacks while allowing safe HTML/markdown
+ * Render chat Markdown after sanitizing raw HTML, then typeset explicit math
+ * with untrusted KaTeX commands disabled. Preserve single-dollar currency and
+ * show a warning when sanitization removes all visible message content.
  */
 export const SanitizedMarkdown = ({
   chatMessage,
@@ -26,6 +29,7 @@ export const SanitizedMarkdown = ({
   emptyMessage,
   className,
 }: SanitizedMarkdownProps) => {
+  const chatRemarkPlugins = useChatRemarkPlugins();
   const markdownRef = useRef<HTMLDivElement>(null);
   const [showWarning, setShowWarning] = useState(false);
 
@@ -64,11 +68,11 @@ export const SanitizedMarkdown = ({
       )}
       {!showWarning && (
         <Markdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={chatRemarkPlugins}
           rehypePlugins={[
-            rehypeMathjax,
             rehypeRaw,
             [rehypeSanitize, markdownSanitizeSchema],
+            rehypeKatexPlugin,
           ]}
           className={cn(
             "markdown prose flex w-full max-w-full flex-col items-baseline text-sm font-normal word-break-break-word dark:prose-invert",

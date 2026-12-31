@@ -82,3 +82,36 @@ describe("CursorInput ref forwarding", () => {
     expect(onChange).toHaveBeenNthCalledWith(2, "ab");
   });
 });
+
+describe("CursorInput autocorrect", () => {
+  it("should_take_the_value_as_typed_when_autocorrect_is_disabled", () => {
+    render(
+      <CursorInput
+        value="mcp-server-time"
+        onChange={() => {}}
+        dataTestId="cursor-input"
+        disableAutocorrect
+      />,
+    );
+
+    const input = screen.getByTestId("cursor-input");
+    expect(input).toHaveAttribute("autocorrect", "off");
+    expect(input).toHaveAttribute("autocapitalize", "off");
+    expect(input).toHaveAttribute("spellcheck", "false");
+  });
+
+  it("should_keep_the_browser_defaults_when_autocorrect_is_not_disabled", () => {
+    render(
+      <CursorInput
+        value="hello"
+        onChange={() => {}}
+        dataTestId="cursor-input"
+      />,
+    );
+
+    const input = screen.getByTestId("cursor-input");
+    expect(input).not.toHaveAttribute("autocorrect");
+    expect(input).not.toHaveAttribute("autocapitalize");
+    expect(input).not.toHaveAttribute("spellcheck");
+  });
+});

@@ -3,9 +3,9 @@ import type { KnowledgeBaseInfo } from "@/controllers/API/queries/knowledge-base
 /**
  * Display labels for the backends actually exposed in the UI.
  *
- * Stubbed backends (mongodb / astra) are intentionally absent; if a legacy
- * KB row carries one of those values the helper falls back to the raw
- * identifier so it's still visible.
+ * The stubbed astra backend is intentionally absent; if a legacy KB row
+ * carries that value the helper falls back to the raw identifier so it's
+ * still visible.
  *
  * Note: the DB always stores ``backend_type = "chroma"`` for both local
  * and cloud Chroma. Pass ``backendConfig`` so the label can distinguish
@@ -16,6 +16,7 @@ const BACKEND_LABELS: Record<string, string> = {
   chroma: "Chroma Local (migration required)",
   opensearch: "OpenSearch",
   postgres: "Postgres pgvector",
+  mongodb: "MongoDB Atlas",
 };
 
 export const getKnowledgeBaseBackendLabel = (

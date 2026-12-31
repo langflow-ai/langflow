@@ -20,7 +20,7 @@ def segment_requests(monkeypatch):
 
     # Keep the shared AsyncClient class intact for MCP's import-time annotations.
     monkeypatch.setattr(
-        "lfx.services.telemetry.service.httpx",
+        "lfx.services.telemetry.transport.httpx",
         SimpleNamespace(AsyncClient=lambda **kwargs: real_client(transport=httpx.MockTransport(capture), **kwargs)),
     )
     return requests
@@ -46,9 +46,9 @@ async def test_lifespan_resolves_edition_from_fresh_settings(tmp_path, monkeypat
 
     async with server._telemetry_lifespan(server.mcp):
         assert get_settings_service().settings.edition == expected
-        assert server._telemetry.edition == expected
-        assert server._telemetry.do_not_track is opt_out
-        assert server._telemetry._running is not opt_out
+        assert server._telemetry.transport.edition == expected
+        assert server._telemetry.transport.do_not_track is opt_out
+        assert server._telemetry.transport.running is not opt_out
 
     assert server._telemetry is None
 
@@ -75,9 +75,9 @@ async def test_lifespan_uses_segment_settings(tmp_path, monkeypatch, environment
         monkeypatch.setenv("LANGFLOW_SEGMENT_WRITE_KEY", expected_key)
 
     async with server._telemetry_lifespan(server.mcp):
-        assert server._telemetry.base_url == expected_url
-        assert server._telemetry.write_key == expected_key
-        assert server._telemetry._running
+        assert server._telemetry.transport.base_url == expected_url
+        assert server._telemetry.transport.write_key == expected_key
+        assert server._telemetry.transport.running
 
     assert server._telemetry is None
 
@@ -97,9 +97,9 @@ async def test_lifespan_respects_both_opt_out_sources(tmp_path, monkeypatch, con
         monkeypatch.setenv("DO_NOT_TRACK", "true")
 
     async with server._telemetry_lifespan(server.mcp):
-        assert server._telemetry.do_not_track
-        assert not server._telemetry._running
-        assert server._telemetry.anonymous_id == ""
+        assert server._telemetry.transport.do_not_track
+        assert not server._telemetry.transport.running
+        assert server._telemetry.transport.anonymous_id == ""
         assert not (tmp_path / "telemetry_id").exists()
 
     assert server._telemetry is None
@@ -134,6 +134,6 @@ async def test_lifespan_delivers_process_events(tmp_path, monkeypatch, segment_r
     if not opt_out:
         assert segment_requests[-1]["properties"]["timeRunning"] >= 0
     assert server._telemetry is None
-    assert not service._running
-    assert service._client is None
-    assert service._queue.empty()
+    assert not service.transport.running
+    assert service.transport.client is None
+    assert service.transport.queue.empty()

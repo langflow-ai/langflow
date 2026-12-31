@@ -100,7 +100,7 @@ body:
       label: "Python Version"
       description: |
 
-        **Langflow supports Python 3.11 through 3.14. On Python 3.15, only the LFX and bundle packages install, and that support is experimental.**
+        **Langflow supports Python 3.11 through 3.14 for stable production use. Python 3.15 is available as an experimental preview across `langflow`, `langflow-base`, `lfx`, and provider bundles (Linux x64, macOS ARM64, and Windows x64, with optional-dependency limitations such as `cleanlab-tlm`, `markitdown`, local RapidOCR/`onnxruntime`, and Windows `faiss-cpu`/native C build tools).**
       options:
         - "3.15"
         - "3.14"

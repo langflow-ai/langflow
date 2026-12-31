@@ -173,7 +173,7 @@ class ModelStatusUpdate(BaseModel):
     provider: str
     model_id: str
     enabled: bool
-    model_type: Literal["llm", "embeddings", "decision"] | None = None
+    model_type: Literal["llm", "embeddings", "decision", "voice"] | None = None
 
     @field_validator("model_id", "provider")
     @classmethod
@@ -193,7 +193,7 @@ class ValidateProviderRequest(BaseModel):
 
     provider: str
     variables: dict[str, str]  # {variable_key: value}
-    model_type: Literal["llm", "embeddings", "decision"] | None = None
+    model_type: Literal["llm", "embeddings", "decision", "voice"] | None = None
     model_name: str | None = None
 
     @field_validator("provider")
@@ -374,7 +374,7 @@ async def list_models(
 
     # Get default model if model_type is specified
     default_provider = None
-    if model_type and model_type != "decision":
+    if model_type and model_type not in {"decision", "voice"}:
         try:
             default_model_result = await get_default_model(
                 session=session,
@@ -946,7 +946,8 @@ def _update_model_sets(
             status_key = legacy_key
 
         # A chat default must not erase an explicit custom decision with the same name.
-        fallback_default = False if update.model_type == "decision" else is_default_model.get(legacy_key, False)
+        needs_explicit_choice = update.model_type in {"decision", "voice"}
+        fallback_default = False if needs_explicit_choice else is_default_model.get(legacy_key, False)
         model_is_default = is_default_model.get(status_key, fallback_default)
 
         if update.enabled:
@@ -1031,6 +1032,19 @@ async def _save_model_list_variable(
         ) from e
 
 
+def _only_named_models(
+    status: dict[str, dict[str, dict[str, bool]]], model_names: list[str]
+) -> dict[str, dict[str, dict[str, bool]]]:
+    """Keep the given models in a provider -> type -> model map, without the entries left empty."""
+    named: dict[str, dict[str, dict[str, bool]]] = {}
+    for provider, models_by_type in status.items():
+        for model_type, models_dict in models_by_type.items():
+            models = {m: v for m, v in models_dict.items() if m in model_names}
+            if models:
+                named.setdefault(provider, {})[model_type] = models
+    return named
+
+
 async def _get_enabled_models_result(
     *,
     session: DbSession,
@@ -1088,6 +1102,9 @@ async def _get_enabled_models_result(
 
     enabled_models: dict[str, dict[str, bool]] = {}
     enabled_models_by_type: dict[str, dict[str, dict[str, bool]]] = {}
+    # Only what the user turned off. A model that was never turned on is off in the maps above
+    # too, but a run refuses only this one.
+    disabled_models_by_type: dict[str, dict[str, dict[str, bool]]] = {}
 
     for provider_dict in all_models_by_provider:
         provider = provider_dict.get("provider")
@@ -1136,10 +1153,13 @@ async def _get_enabled_models_result(
             models_for_type = enabled_models_by_type[provider].setdefault(model_type, {})
             models_for_type[model_name] = models_for_type.get(model_name, False) or is_enabled
             enabled_models[provider][model_name] = enabled_models[provider].get(model_name, False) or is_enabled
+            if explicitly_off:
+                disabled_models_by_type.setdefault(provider, {}).setdefault(model_type, {})[model_name] = True
 
     result = {
         "enabled_models": enabled_models,
         "enabled_models_by_type": enabled_models_by_type,
+        "disabled_models_by_type": disabled_models_by_type,
     }
 
     if model_names:
@@ -1150,19 +1170,10 @@ async def _get_enabled_models_result(
             if filtered_models:
                 filtered_enabled[provider] = filtered_models
 
-        filtered_enabled_by_type: dict[str, dict[str, dict[str, bool]]] = {}
-        for provider, models_by_type in enabled_models_by_type.items():
-            filtered_models_by_type: dict[str, dict[str, bool]] = {}
-            for model_type, models_dict in models_by_type.items():
-                filtered_models = {m: v for m, v in models_dict.items() if m in model_names}
-                if filtered_models:
-                    filtered_models_by_type[model_type] = filtered_models
-            if filtered_models_by_type:
-                filtered_enabled_by_type[provider] = filtered_models_by_type
-
         return {
             "enabled_models": filtered_enabled,
-            "enabled_models_by_type": filtered_enabled_by_type,
+            "enabled_models_by_type": _only_named_models(enabled_models_by_type, model_names),
+            "disabled_models_by_type": _only_named_models(disabled_models_by_type, model_names),
         }
 
     return result
@@ -1304,8 +1315,9 @@ async def update_enabled_models(
             except HTTPException:
                 raise
             except ValueError as e:
-                # Validation failed - return 400 with error message. Decision messages name the provider.
-                detail = str(e) if update.model_type == "decision" else f"Validation failed for {update.provider}: {e}"
+                # Validation failed - return 400 with error message. Decision and voice messages name the provider.
+                names_provider = update.model_type in {"decision", "voice"}
+                detail = str(e) if names_provider else f"Validation failed for {update.provider}: {e}"
                 raise HTTPException(status_code=400, detail=detail) from e
             except Exception as e:
                 logger.exception("Unexpected error validating provider %s", update.provider)

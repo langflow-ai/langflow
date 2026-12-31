@@ -55,6 +55,7 @@ def filter_json(json_data):
 
     # Filter nodes
     if "nodes" in filtered_data:
+        filtered_data["nodes"] = [node.copy() for node in filtered_data["nodes"]]
         for node in filtered_data["nodes"]:
             if "position" in node:
                 del node["position"]

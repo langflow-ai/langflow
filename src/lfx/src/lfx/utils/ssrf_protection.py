@@ -64,14 +64,16 @@ def get_blocked_ip_ranges() -> list[ipaddress.IPv4Network | ipaddress.IPv6Networ
         ipaddress.ip_network("240.0.0.0/4"),  # Reserved
         ipaddress.ip_network("255.255.255.255/32"),  # Broadcast
         # IPv6 ranges
-        ipaddress.ip_network("::1/128"),  # Loopback
-        ipaddress.ip_network("::/128"),  # Unspecified address
+        ipaddress.ip_network("::/96"),  # IPv4-compatible, including loopback and unspecified
         ipaddress.ip_network("::ffff:0:0/96"),  # IPv4-mapped IPv6 addresses
+        ipaddress.ip_network("::ffff:0:0:0/96"),  # IPv4-translated addresses
+        ipaddress.ip_network("64:ff9b:1::/48"),  # Local-use IPv4/IPv6 translation
         ipaddress.ip_network("100::/64"),  # Discard prefix
         ipaddress.ip_network("2001::/23"),  # IETF Protocol Assignments
         ipaddress.ip_network("2001:db8::/32"),  # Documentation
         ipaddress.ip_network("fc00::/7"),  # Unique local addresses (ULA)
         ipaddress.ip_network("fe80::/10"),  # Link-local
+        ipaddress.ip_network("fec0::/10"),  # Deprecated site-local
         ipaddress.ip_network("ff00::/8"),  # Multicast
     ]
 
@@ -229,7 +231,7 @@ def is_ip_blocked(ip: str | ipaddress.IPv4Address | ipaddress.IPv6Address) -> bo
         if embedded is not None:
             return is_ip_blocked(embedded)
 
-    return False
+    return not ip_obj.is_global
 
 
 def resolve_hostname(hostname: str) -> list[str]:
@@ -629,12 +631,17 @@ _DATABASE_CONNECTION_TARGET_QUERY_KEYS = frozenset(
     {
         "addr",
         "address",
+        "alt_hosts",
+        "conninfo",
         "data source",
         "dsn",
         "failover_partner",
         "filedsn",
         "host",
         "hostaddr",
+        "http_proxy",
+        "https_proxy",
+        "interface",
         "network address",
         "odbc_connect",
         "port",
@@ -647,10 +654,14 @@ _DATABASE_LOCAL_FILE_QUERY_KEYS = frozenset(
     {
         "allow_local_infile",
         "allow_local_infile_in_path",
+        "ca_cert",
+        "client_cert",
+        "client_cert_key",
         "clientcertificate",
         "clientkey",
         "client_flag",
         "client_flags",
+        "conninfo",
         "default_file",
         "default_group",
         "dsn",
@@ -899,6 +910,14 @@ def validate_database_url_for_ssrf(url: str, *, validate_network_host: bool = Tr
         if target_overrides:
             keys = ", ".join(target_overrides)
             msg = f"Database URL query key(s) {keys} cannot override the validated connection target."
+            raise SSRFProtectionError(msg)
+
+        # The HTTP drivers follow redirects inside the driver, after this host check.
+        if dialect == "clickhousedb" or (dialect == "clickhouse" and driver not in {"native", "asynch"}):
+            msg = (
+                "ClickHouse HTTP drivers cannot enforce the validated connection target. "
+                "Use a native ClickHouse driver when connector SSRF protection is enabled."
+            )
             raise SSRFProtectionError(msg)
 
     if is_odbc and (ssrf_on or file_restricted):

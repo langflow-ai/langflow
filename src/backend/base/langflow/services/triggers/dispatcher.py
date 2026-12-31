@@ -40,7 +40,6 @@ from sqlmodel import and_, col, func, or_, select, update
 from langflow.api.utils.migration_pause import async_writing, writes_paused
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerSubscription
 from langflow.services.database.models.trigger.schemas import (
-    IN_FLIGHT_EVENT_STATES,
     TriggerEventState,
     TriggerState,
 )
@@ -58,7 +57,7 @@ from langflow.services.triggers.constants import (
 from langflow.services.triggers.correlation import derive_session_id
 from langflow.services.triggers.error_codes import CodedTriggerError, TriggerErrorCode
 from langflow.services.triggers.errors import BindingUnsupportedError
-from langflow.services.triggers.ledger import purge_events
+from langflow.services.triggers.ledger import holds_concurrency_slot, purge_events
 from langflow.services.triggers.principal import connection_preflight, family_for, provider_availability_denial
 from langflow.services.triggers.providers.registry import collecting_kinds, push_mechanisms, source_kinds
 from langflow.services.triggers.source_delivery import SOURCE_HINT_FIELD
@@ -117,7 +116,7 @@ async def _due_trigger_ids(session: AsyncSession, *, limit: int, source_hints: b
     """
     in_flight = (
         select(TriggerEvent.trigger_id, func.count().label("count"))
-        .where(col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)))
+        .where(holds_concurrency_slot())
         .group_by(col(TriggerEvent.trigger_id))
         .subquery()
     )
@@ -237,10 +236,7 @@ async def claim_batch(
             await session.exec(
                 select(func.count())
                 .select_from(TriggerEvent)
-                .where(
-                    TriggerEvent.trigger_id == trigger_id,
-                    col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)),
-                )
+                .where(TriggerEvent.trigger_id == trigger_id, holds_concurrency_slot())
             )
         ).one()
         headroom = min(trigger.concurrency_limit - in_flight, remaining)
@@ -497,6 +493,39 @@ async def _record_dispatched(
         trigger.last_error = None
     session.add_all([event, trigger])
     await session.flush()
+    await _fill_open_capture(session, trigger=trigger, event=event)
+
+
+async def _fill_open_capture(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> None:
+    """Record ``event`` as the sample of a builder's open listening window, if it is the first.
+
+    Every dispatched event passes here, including one recovered after a crash,
+    so the sample and the run it started commit in one transaction. The capture
+    is a convenience for the builder: a failed claim is logged and must never
+    undo the dispatch accounting around it, so the claim's write runs in a
+    savepoint.
+
+    The lookup before it is one indexed read. Like the fence and the dispatch
+    accounting after the submit, it runs without a savepoint, and with no window
+    open it is the only statement this adds. That is the common case, so it
+    skips the savepoint's two extra round trips. If the read fails on
+    PostgreSQL, the transaction fails as it would for any of those statements,
+    and the lease sweep attaches the submitted job later.
+    """
+    from langflow.services.triggers.capture import fill_window, is_real_delivery, open_capture
+
+    if not is_real_delivery(event):
+        return
+    try:
+        window = await open_capture(session, trigger.id)
+        if window is None:
+            return
+        async with session.begin_nested():
+            await fill_window(session, window, trigger=trigger, event=event)
+    except Exception as exc:  # noqa: BLE001 - the run is already submitted and must stay accounted for
+        await logger.awarning(
+            "Trigger %s could not record event %s as a sample: %s", trigger.id, event.id, type(exc).__name__
+        )
 
 
 async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> bool:
@@ -1034,6 +1063,8 @@ class TriggerDispatcher:
                 return 0
 
         async def maintain():
+            # First and cheap, so a slow source scan never delays a capture's end.
+            await self._end_stale_captures()
             await self._maybe_renew_subscriptions(run_renewal_pass)
             await run_once(owner=self._source_owner, source_hints=True)
             scanned = await reconcile_push_sources()
@@ -1056,6 +1087,15 @@ class TriggerDispatcher:
                 await asyncio.wait_for(
                     self._stopping.wait(), timeout=get_settings_service().settings.trigger_dispatcher_poll_interval_s
                 )
+
+    async def _end_stale_captures(self) -> None:
+        """End the listening windows that timed out or whose trigger stopped receiving events."""
+        from langflow.services.triggers.capture import end_stale_captures
+
+        try:
+            await end_stale_captures()
+        except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
+            await logger.aerror("Ending stale trigger captures failed: %s", type(exc).__name__)
 
     async def _maybe_renew_subscriptions(self, run_renewal_pass: Callable[..., Awaitable[int]]) -> None:
         """Keep provider subscriptions alive, on their own slower cadence.

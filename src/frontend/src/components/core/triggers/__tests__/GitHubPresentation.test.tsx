@@ -37,6 +37,14 @@ it("labels GitHub webhooks as GitHub and Push with the GitHub icon", () => {
   expect(screen.getByTestId("icon-Github")).toBeInTheDocument();
 });
 
+// The node badge is icon only: its state is the button's name. The table badge shows it as text.
+const expectStateLabel = (surface: string, label: string) =>
+  surface === "node"
+    ? expect(screen.getByTestId("trigger-node-badge")).toHaveAccessibleName(
+        `Trigger state: ${label}. Show details.`,
+      )
+    : expect(screen.getByText(label)).toBeInTheDocument();
+
 it.each(["node", "table"])(
   "shows a static attention badge for blocked configuration in the %s",
   (surface) => {
@@ -53,7 +61,7 @@ it.each(["node", "table"])(
         <TriggerStateBadge state={trigger.state} reason={trigger.reason} />
       ),
     );
-    expect(screen.getByText("Needs attention")).toBeInTheDocument();
+    expectStateLabel(surface, "Needs attention");
     expect(screen.getByTestId("icon-TriangleAlert")).not.toHaveClass(
       "motion-safe:animate-spin",
     );
@@ -67,7 +75,9 @@ it("keeps the spinner for setup that is actually pending", () => {
       trigger={makeTrigger({ state: "pending", reason: "pending" })}
     />,
   );
-  expect(screen.getByText("Pending")).toBeInTheDocument();
+  expect(screen.getByTestId("trigger-node-badge")).toHaveAccessibleName(
+    "Trigger state: Pending. Show details.",
+  );
   expect(screen.getByTestId("icon-LoaderCircle")).toHaveClass(
     "motion-safe:animate-spin",
   );

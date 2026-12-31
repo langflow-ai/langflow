@@ -18,6 +18,8 @@ from lfx.utils.ssrf_httpx import (
 from lfx.utils.ssrf_protection import SSRFProtectionError
 from lfx.utils.util import transform_localhost_url
 
+from lfx_ollama.credentials import validate_ollama_endpoint
+
 HTTP_STATUS_OK = 200
 
 
@@ -88,9 +90,10 @@ class OllamaEmbeddingsComponent(LCModelComponent):
                 "Learn more at https://docs.ollama.com/openai#openai-compatibility"
             )
 
+        transformed_base_url = validate_ollama_endpoint(self.api_key, transformed_base_url, sdk=True)
         sync_client_kwargs, async_client_kwargs = ssrf_protected_httpx_client_kwargs_for_url(transformed_base_url)
 
-        llm_params = {
+        llm_params: dict[str, Any] = {
             "model": self.model_name,
             "base_url": transformed_base_url,
         }
@@ -139,6 +142,7 @@ class OllamaEmbeddingsComponent(LCModelComponent):
             if not base_url.endswith("/"):
                 base_url = base_url + "/"
             base_url = transform_localhost_url(base_url)
+            base_url = validate_ollama_endpoint(self.api_key, base_url)
 
             # Ollama REST API to return models
             tags_url = urljoin(base_url, "api/tags")
@@ -203,6 +207,7 @@ class OllamaEmbeddingsComponent(LCModelComponent):
             url = url.rstrip("/").removesuffix("/v1")
             if not url.endswith("/"):
                 url = url + "/"
+            url = validate_ollama_endpoint(self.api_key, url)
             response = await ssrf_safe_async_get(urljoin(url, "api/tags"), headers=self.headers)
         except SSRFProtectionError as e:
             msg = f"SSRF Protection: {e}"

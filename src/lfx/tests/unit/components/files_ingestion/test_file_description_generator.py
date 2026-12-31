@@ -18,6 +18,14 @@ def _wrap_results(results_list):
 class TestFileDescriptionGeneratorComponent:
     """Test cases for FileDescriptionGeneratorComponent."""
 
+    @pytest.fixture(autouse=True)
+    def _unrestricted_paths(self, monkeypatch):
+        """These worker tests use synthetic paths outside the upload directory."""
+        monkeypatch.setattr("lfx.utils.file_path_security.is_local_file_access_restricted", lambda: False)
+        monkeypatch.setattr(
+            "lfx.components.files_ingestion.file_description_generator.is_local_file_access_restricted", lambda: False
+        )
+
     def setup_method(self):
         """Set up test fixtures."""
         self.component = FileDescriptionGeneratorComponent()
@@ -31,6 +39,7 @@ class TestFileDescriptionGeneratorComponent:
         import io
 
         mock_proc = MagicMock()
+        mock_proc.__enter__.return_value = mock_proc
         mock_proc.stdin = MagicMock()
         mock_proc.stdout = io.StringIO(stdout_data)
         mock_proc.stderr = io.StringIO(stderr_data)
@@ -253,6 +262,26 @@ class TestFileDescriptionGeneratorComponent:
         ):
             self.component.generate_descriptions()
 
+    def test_non_utf8_diagnostic_preserves_the_description(self, monkeypatch):
+        self.component.file_data = [Data(data={"file_path": "notes.txt"})]
+        output = _wrap_results([{"file_path": "notes.txt", "text": "Meeting notes"}])
+        script = f"import sys\nsys.stdin.read()\nsys.stderr.buffer.write(b'Note: \\xff\\n')\nprint({output!r})"
+        real_popen = subprocess.Popen
+
+        def start_worker(args, **kwargs):
+            return real_popen([*args[:3], script], **kwargs)
+
+        monkeypatch.setattr("locale.getencoding", lambda: "utf-8", raising=False)
+        monkeypatch.setattr(subprocess, "Popen", start_worker)
+        with (
+            patch.object(self.component, "_serialize_llm", return_value={}),
+            patch.object(self.component, "log") as log,
+        ):
+            result = self.component.generate_descriptions()
+
+        assert result[0].text == "Meeting notes"
+        log.assert_any_call("Note: \ufffd")
+
     def test_invalid_json_output_raises_error(self):
         """Test that invalid JSON from subprocess raises RuntimeError."""
         file_dataframe = DataFrame([{"file_path": "/path/to/file.csv", "text": "content"}])
@@ -334,3 +363,55 @@ class TestFileDescriptionGeneratorComponent:
         assert result[0].data["text"] == "This file contains hotel ratings data"
         assert result[1].data["file_path"] == "/path/to/file2.csv"
         assert result[1].data["text"] == "This file contains listing information"
+
+
+@pytest.fixture
+def restricted_component(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    settings = SimpleNamespace(restrict_local_file_access=True, config_dir=str(tmp_path), database_url="")
+    monkeypatch.setattr("lfx.utils.file_path_security.get_settings_service", lambda: SimpleNamespace(settings=settings))
+    component = FileDescriptionGeneratorComponent()
+    component._user_id = "alice"
+    component.cache_dir = "./opendsstar_cache"
+    document = tmp_path / "user-alice" / "notes.txt"
+    document.parent.mkdir()
+    document.write_text("notes")
+    component.file_data = [Data(data={"file_path": str(document)})]
+    return component
+
+
+@pytest.mark.parametrize("source", ["data", "column", "attrs", "cache"])
+def test_out_of_scope_paths_stop_before_worker(restricted_component, tmp_path, source):
+    from lfx.utils.file_path_security import LocalFileAccessError
+
+    other = str(tmp_path / "user-bob" / "document")
+    if source == "cache":
+        restricted_component.cache_dir = other
+    elif source == "column":
+        restricted_component.file_data.append(DataFrame([{"file_path": other}]))
+    elif source == "attrs":
+        frame = DataFrame([{"text": "notes"}])
+        frame.attrs["source_file_path"] = other
+        restricted_component.file_data.append(frame)
+    else:
+        restricted_component.file_data.append(Data(data={"file_path": other}))
+
+    with patch("subprocess.Popen") as worker, pytest.raises(LocalFileAccessError):
+        restricted_component.generate_descriptions()
+    worker.assert_not_called()
+
+
+def test_worker_gets_scoped_file_and_cache_paths(restricted_component, tmp_path):
+    directory = (tmp_path / "user-alice").resolve()
+    document = str(directory / "notes.txt")
+    output = _wrap_results([{"file_path": document, "text": "notes"}])
+    proc = TestFileDescriptionGeneratorComponent._make_mock_popen(output)
+    with (
+        patch("subprocess.Popen", return_value=proc),
+        patch.object(restricted_component, "_serialize_llm", return_value={}),
+    ):
+        restricted_component.generate_descriptions()
+    config = json.loads(proc.stdin.write.call_args.args[0])
+    assert config["file_paths"] == [document]
+    assert config["cache_dir"] == str(directory / "opendsstar_cache")

@@ -7,7 +7,6 @@ from urllib.parse import parse_qs, urlencode, urljoin, urlparse, urlunparse
 from uuid import UUID
 
 import httpx
-import requests
 from cachetools import TTLCache
 
 from lfx.base.models.decision_constants import DECISION_CAPABILITIES, LIVE_DECISION_PROVIDERS, is_decision_row
@@ -18,6 +17,7 @@ from lfx.base.models.model_metadata import (
     create_model_metadata,
 )
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
+from lfx.base.models.voice_constants import VOICE_MODEL_TYPE, is_voice_row
 from lfx.base.models.watsonx_constants import (
     IBM_WATSONX_URLS,
 )
@@ -382,10 +382,7 @@ def get_watsonx_llm_models(
             "version": "2024-09-16",
             "filters": "function_text_chat,!lifecycle_withdrawn",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -417,10 +414,7 @@ def get_watsonx_embedding_models(
             "version": "2024-09-16",
             "filters": "function_embedding,!lifecycle_withdrawn:and",
         }
-        # base_url is tenant-controlled: block SSRF to internal/cloud-metadata hosts (the
-        # except below returns default models if blocked). allow_redirects=False per OWASP.
-        validate_connector_url_for_ssrf(endpoint)
-        response = requests.get(endpoint, params=params, timeout=10, allow_redirects=False)
+        response = ssrf_safe_httpx_get(endpoint, params=params, timeout=10, follow_redirects=False)
         response.raise_for_status()
         data = response.json()
         models = [model["model_id"] for model in data.get("resources", [])]
@@ -552,6 +546,8 @@ OPENROUTER_FETCH_TIMEOUT = 10.0
 
 
 OPENAI_COMPATIBLE_FETCH_TIMEOUT = 10.0
+# OpenAI's own endpoint: the one destination a server-provisioned OPENAI_API_KEY may always reach.
+OPENAI_DEFAULT_BASE_URL = "https://api.openai.com/v1"
 
 AZURE_AI_FOUNDRY_FETCH_TIMEOUT = 10.0
 # Shared wall-clock bound for Foundry HTTP (discovery) and SDK (validate/get_llm).
@@ -709,6 +705,15 @@ def fetch_live_openai_compatible_models(user_id: UUID | str | None, model_type: 
     base_url = transform_localhost_url(base_url)
 
     api_key = get_provider_variable_value(user_id, "OPENAI_API_KEY")
+    # OPENAI_BASE_URL is always the user's own stored value, but the key can resolve from
+    # the server environment (directly, or through a variable seeded from it). As in
+    # get_llm and credential validation, a server key may only go to OpenAI's own endpoint
+    # or an operator-allowlisted host, so discovery is skipped rather than sending it elsewhere.
+    try:
+        ensure_credential_endpoint_allowed(api_key, base_url, default_url=OPENAI_DEFAULT_BASE_URL)
+    except ValueError as exc:
+        logger.debug(f"Skipping live OpenAI-compatible model discovery: {exc}")
+        return []
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
 
     try:
@@ -1377,6 +1382,12 @@ def replace_with_live_models(
     """
     if not enabled_providers:
         return provider_models
+    if model_type in (None, VOICE_MODEL_TYPE):
+        from lfx.base.models.voice_account import add_account_voice_models
+
+        add_account_voice_models(provider_models, user_id, enabled_providers)
+    if model_type == VOICE_MODEL_TYPE:
+        return provider_models
 
     for provider in (*LIVE_MODEL_PROVIDERS, *CONDITIONAL_LIVE_MODEL_PROVIDERS, "TypeSafe"):
         if provider not in enabled_providers:
@@ -1418,14 +1429,14 @@ def replace_with_live_models(
         for provider_dict in provider_models:
             if provider_dict.get("provider") == provider:
                 # Replace only the kinds just discovered: chat/embedding discovery does not
-                # establish decision capability, and decision discovery says nothing about chat.
+                # establish decision or voice capability, and decision discovery says nothing about chat.
                 rows = provider_dict.get("models", [])
                 if model_type == "decision":
                     preserved = [row for row in rows if not is_decision_row(row)]
                 elif model_type is None and provider in LIVE_DECISION_PROVIDERS:
                     preserved = []
                 else:
-                    preserved = [row for row in rows if is_decision_row(row)]
+                    preserved = [row for row in rows if is_decision_row(row) or is_voice_row(row)]
                 provider_dict["models"] = [*catalog_models, *preserved]
                 provider_dict["num_models"] = len(provider_dict["models"])
                 if discovery_error:

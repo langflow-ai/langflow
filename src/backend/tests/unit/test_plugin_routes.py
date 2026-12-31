@@ -7,6 +7,7 @@ cannot overwrite or shadow existing Langflow routes.
 from unittest.mock import MagicMock, patch
 
 import pytest
+from asgi_lifespan import LifespanManager
 from fastapi import FastAPI
 from fastapi.routing import APIRouter
 from langflow.plugin_routes import (
@@ -132,20 +133,6 @@ class TestPluginAppWrapper:
         keys_after = _get_route_keys(app)
         assert ("/api/v1/sso/login", "GET") in keys_after
 
-    def test_on_event_delegates_without_conflict_check(self):
-        """on_event is delegated to the real app and does not check route conflicts."""
-        app = FastAPI()
-        reserved = _get_route_keys(app)
-        wrapper = _PluginAppWrapper(app, reserved)
-        called = []
-
-        @wrapper.on_event("startup")
-        def on_startup():
-            called.append(True)
-
-        # Trigger lifespan startup to ensure handler is registered
-        assert hasattr(wrapper._app, "router")
-
     def test_second_plugin_cannot_overwrite_first_plugin_route(self):
         """Reserved set is cumulative; second plugin cannot register same path."""
         app = FastAPI()
@@ -162,6 +149,42 @@ class TestPluginAppWrapper:
 
 class TestLoadPluginRoutes:
     """Tests for load_plugin_routes with mocked entry_points."""
+
+    async def test_on_event_runs_only_for_the_app_that_registered_the_plugin(self, monkeypatch, tmp_path):
+        from langflow.main import create_app
+
+        monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(tmp_path))
+        monkeypatch.setenv("LANGFLOW_DATABASE_URL", f"sqlite:///{tmp_path / 'langflow.db'}")
+        monkeypatch.setenv("LANGFLOW_AUTO_LOGIN", "true")
+        monkeypatch.setenv("LANGFLOW_MCP_SERVER_ENABLED", "false")
+        monkeypatch.setenv("DO_NOT_TRACK", "true")
+        monkeypatch.setattr("lfx.services.manager._service_manager", None)
+
+        registrations = []
+
+        def register(app):
+            events = []
+            registrations.append(events)
+
+            @app.on_event("startup")
+            async def startup():
+                events.append("startup")
+
+            @app.on_event("shutdown")
+            def shutdown():
+                events.append("shutdown")
+
+        plugin = MagicMock(dist=None)
+        plugin.name = "lifecycle"
+        plugin.load.return_value = register
+        with patch("langflow.plugin_routes.entry_points", return_value=[plugin]):
+            app = create_app()
+            create_app()
+
+        assert registrations == [[], []]
+        async with LifespanManager(app, startup_timeout=60, shutdown_timeout=60):
+            assert registrations == [["startup"], []]
+        assert registrations == [["startup", "shutdown"], []]
 
     def test_no_crash_when_no_plugins(self):
         """When there are no entry points, load_plugin_routes does not crash."""
@@ -347,13 +370,18 @@ class TestLoadPluginRoutes:
         # Exactly one rejection: the first plugin's. The second is not a conflict.
         mock_logger.warning.assert_called_once()
 
-    def test_successful_plugins_are_untouched_by_a_neighbours_failure(self):
+    async def test_successful_plugins_are_untouched_by_a_neighbours_failure(self):
         app = FastAPI()
+        events = []
 
         def good(app_like):
             app_like.get("/api/v1/good")(lambda: "good")
+            app_like.on_event("startup")(lambda: events.append("good startup"))
+            app_like.on_event("shutdown")(lambda: events.append("good shutdown"))
 
-        def broken(_app_like):
+        def broken(app_like):
+            app_like.on_event("startup")(lambda: events.append("broken startup"))
+            app_like.on_event("shutdown")(lambda: events.append("broken shutdown"))
             err_msg = "plugin broken"
             raise RuntimeError(err_msg)
 
@@ -371,6 +399,9 @@ class TestLoadPluginRoutes:
             load_plugin_routes(app)
 
         assert ("/api/v1/good", "GET") in _get_route_keys(app)
+        async with LifespanManager(app):
+            assert events == ["good startup"]
+        assert events == ["good startup", "good shutdown"]
 
     def test_plugin_that_raises_is_skipped_app_continues(self):
         """When a plugin raises a non-conflict exception, it is skipped."""

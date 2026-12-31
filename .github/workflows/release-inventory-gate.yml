@@ -179,6 +179,118 @@ jobs:
           path: inventory-reports/*.json
           if-no-files-found: warn
 
+  python-base-inventory-experimental:
+    name: Experimental / Python 3.15 / python-base
+    if: ${{ inputs.base-artifact-name != '' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - name: Check out release contract
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Set up uv and Python 3.15
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: false
+          python-version: "3.15"
+
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+
+      - name: Download SDK wheel
+        if: ${{ inputs.sdk-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.sdk-artifact-name }}
+          path: sdk-dist
+
+      - name: Download LFX wheel
+        if: ${{ inputs.lfx-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.lfx-artifact-name }}
+          path: lfx-dist
+
+      - name: Download base wheel
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.base-artifact-name }}
+          path: base-dist
+
+      - name: Install base release shape from wheels
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          uv venv inventory-env --seed --python 3.15
+
+          LOCAL_WHEELS=()
+          for wheel_dir in sdk-dist lfx-dist base-dist; do
+            if [ ! -d "$wheel_dir" ]; then
+              continue
+            fi
+            WHEELS=("$wheel_dir"/*.whl)
+            if [ ${#WHEELS[@]} -ne 1 ]; then
+              echo "Expected exactly one wheel in $wheel_dir, found ${#WHEELS[@]}"
+              exit 1
+            fi
+            LOCAL_WHEELS+=("${WHEELS[0]}")
+          done
+
+          uv pip install --python inventory-env/bin/python \
+            --prerelease=if-necessary-or-explicit "${LOCAL_WHEELS[@]}"
+          uv pip check --python inventory-env/bin/python
+
+      - name: Validate base distribution and component inventory
+        run: |
+          inventory-env/bin/python scripts/ci/check_release_inventory.py \
+            --contract scripts/ci/release_inventory_contract.json \
+            --profile python-base \
+            --output "inventory-reports/python-base-py3.15-experimental.json"
+
+      - name: Verify base application startup and health
+        timeout-minutes: 5
+        env:
+          LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+        run: |
+          set -euo pipefail
+          inventory-env/bin/langflow run --host 127.0.0.1 --port 7860 --backend-only &
+          server_pid=$!
+          trap 'kill "$server_pid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7860/health_check >/dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "Langflow base exited before becoming healthy"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Langflow base did not become healthy"
+          exit 1
+
+      - name: Summarize experimental base Python 3.15 outcome
+        if: always()
+        run: |
+          echo "### Experimental / Python 3.15 / python-base: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experimental base Python 3.15 inventory report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inventory-python-base-py3.15-experimental
+          path: inventory-reports/*.json
+          if-no-files-found: warn
+
   python-inventory:
     name: Python ${{ matrix.python-version }} / ${{ matrix.profile }}
     if: ${{ inputs.main-artifact-name != '' }}
@@ -313,12 +425,155 @@ jobs:
           path: inventory-reports/*.json
           if-no-files-found: warn
 
+  python-inventory-experimental:
+    name: Experimental / Python 3.15 / ${{ matrix.profile }}
+    if: ${{ inputs.main-artifact-name != '' }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [python-default, python-full]
+    steps:
+      - name: Check out release contract
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.ref }}
+
+      - name: Set up uv and Python 3.15
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: false
+          python-version: "3.15"
+
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+
+      - name: Download SDK wheel
+        if: ${{ inputs.sdk-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.sdk-artifact-name }}
+          path: sdk-dist
+
+      - name: Download LFX wheel
+        if: ${{ inputs.lfx-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.lfx-artifact-name }}
+          path: lfx-dist
+
+      - name: Download base wheel
+        if: ${{ inputs.base-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.base-artifact-name }}
+          path: base-dist
+
+      - name: Download main wheel
+        if: ${{ inputs.main-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.main-artifact-name }}
+          path: main-dist
+
+      - name: Download bundle wheels
+        if: ${{ inputs.bundles-artifact-name != '' }}
+        uses: actions/download-artifact@v8
+        with:
+          name: ${{ inputs.bundles-artifact-name }}
+          path: bundles-dist
+
+      - name: Install release shape from wheels
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          uv venv inventory-env --seed --python 3.15
+
+          MAIN_WHEELS=(main-dist/langflow-*.whl)
+          [ ${#MAIN_WHEELS[@]} -eq 1 ]
+
+          LOCAL_WHEELS=()
+          for wheel_dir in sdk-dist lfx-dist base-dist; do
+            if [ -d "$wheel_dir" ]; then
+              while IFS= read -r wheel; do
+                LOCAL_WHEELS+=("$wheel")
+              done < <(find "$wheel_dir" -maxdepth 1 -name '*.whl' -type f | sort)
+            fi
+          done
+          mkdir -p bundles-dist
+
+          MAIN_TARGET="${MAIN_WHEELS[0]}"
+          if [ "${{ matrix.profile }}" = "python-full" ]; then
+            MAIN_TARGET="langflow[bundles] @ file://${PWD}/${MAIN_WHEELS[0]}"
+          fi
+
+          INSTALL_TARGETS=(
+            "${LOCAL_WHEELS[@]}"
+            "$MAIN_TARGET"
+          )
+
+          uv pip install --python inventory-env/bin/python \
+            --prerelease=if-necessary-or-explicit \
+            --find-links bundles-dist \
+            "${INSTALL_TARGETS[@]}"
+          uv pip check --python inventory-env/bin/python
+
+      - name: Validate distribution and component inventory
+        run: |
+          inventory-env/bin/python scripts/ci/check_release_inventory.py \
+            --contract scripts/ci/release_inventory_contract.json \
+            --profile "${{ matrix.profile }}" \
+            --output "inventory-reports/${{ matrix.profile }}-py3.15-experimental.json"
+
+      - name: Verify application startup and health
+        timeout-minutes: 5
+        env:
+          LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+        run: |
+          set -euo pipefail
+          inventory-env/bin/python -m langflow run --host 127.0.0.1 --port 7860 --backend-only &
+          server_pid=$!
+          trap 'kill "$server_pid" >/dev/null 2>&1 || true' EXIT
+          for _ in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:7860/health_check >/dev/null; then
+              exit 0
+            fi
+            if ! kill -0 "$server_pid" 2>/dev/null; then
+              echo "Langflow exited before becoming healthy"
+              exit 1
+            fi
+            sleep 2
+          done
+          echo "Langflow did not become healthy"
+          exit 1
+
+      - name: Summarize experimental Python 3.15 outcome
+        if: always()
+        run: |
+          echo "### Experimental / Python 3.15 / ${{ matrix.profile }}: ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload experimental Python 3.15 inventory report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: inventory-${{ matrix.profile }}-py3.15-experimental
+          path: inventory-reports/*.json
+          if-no-files-found: warn
+
   python-metadata-exclusion:
-    name: Python 3.15 metadata exclusion / ${{ matrix.distribution }}
+    name: Python candidate range contract / ${{ matrix.distribution }}
     if: ${{ inputs.base-artifact-name != '' || inputs.main-artifact-name != '' }}
     runs-on: ubuntu-latest
     # This required packaging contract runs on supported Python and verifies that
-    # pip rejects 3.15. Independent experimental runtime coverage lives elsewhere.
+    # pip accepts Python 3.15 (--no-deps) and rejects Python 3.16 for >=3.11,<3.16.
     strategy:
       fail-fast: false
       matrix:
@@ -326,7 +581,7 @@ jobs:
     env:
       CANDIDATE_ARTIFACT: ${{ matrix.distribution == 'langflow-base' && inputs.base-artifact-name || matrix.distribution == 'langflow' && inputs.main-artifact-name || '' }}
     steps:
-      - name: Check out metadata exclusion contract
+      - name: Check out metadata range contract
         if: env.CANDIDATE_ARTIFACT != ''
         uses: actions/checkout@v7
         with:
@@ -350,7 +605,7 @@ jobs:
           name: ${{ env.CANDIDATE_ARTIFACT }}
           path: candidate-dist
 
-      - name: Require exact metadata and expected Python 3.15 rejection
+      - name: Require exact >=3.11,<3.16 metadata, Python 3.15 acceptance, and Python 3.16 rejection
         id: exclusion
         if: env.CANDIDATE_ARTIFACT != ''
         env:
@@ -361,18 +616,18 @@ jobs:
             --distribution "$DISTRIBUTION" \
             --output "metadata-reports/$DISTRIBUTION.json"
 
-      - name: Report metadata exclusion outcome
+      - name: Report candidate Python range outcome
         if: always()
         env:
           DISTRIBUTION: ${{ matrix.distribution }}
           EXCLUSION_OUTCOME: ${{ steps.exclusion.outcome }}
         run: |
           {
-            echo "### Python 3.15 metadata exclusion / $DISTRIBUTION"
+            echo "### Python candidate range contract / $DISTRIBUTION"
             echo "Contract step outcome: $EXCLUSION_OUTCOME."
-            echo "Success requires the candidate range >=3.11,<3.15 and pip's exact Python-version rejection."
-            echo "Unexpected acceptance, missing artifacts and unrelated resolver errors fail the contract."
-            echo "An unrequested distribution skips its contract. No Python 3.15 application runtime was tested."
+            echo "Success requires the candidate range >=3.11,<3.16, offline --no-deps Python 3.15 acceptance of the built wheel, and pip's exact Python 3.16 rejection."
+            echo "Wrong artifacts, malformed ranges, and unrelated resolver errors fail the contract."
+            echo "An unrequested distribution skips its contract. Runtime validation runs separately."
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload metadata exclusion evidence

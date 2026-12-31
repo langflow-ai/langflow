@@ -8,10 +8,12 @@ Presto engine.
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+import requests
 from lfx.utils.ssrf_protection import SSRFProtectionError
 from lfx_ibm import WatsonxDataPrestoComponent
 from lfx_ibm.components.ibm.watsonx_data_presto import DEFAULT_API_KEY_USERNAME
@@ -264,3 +266,110 @@ async def test_operator_supplied_ca_path_is_never_deleted(component, tmp_path):
         await component.run_query()
 
     assert local_cert.exists(), "an operator-owned CA file must not be deleted"
+
+
+def _make_response(status_code: int, *, payload: dict | None = None, headers: dict | None = None) -> requests.Response:
+    response = requests.Response()
+    response.status_code = status_code
+    response.headers.update(headers or {})
+    if payload is not None:
+        response._content = json.dumps(payload).encode("utf-8")
+        response.headers.setdefault("Content-Type", "application/json")
+    else:
+        response._content = b""
+    response._content_consumed = True
+    return response
+
+
+@pytest.mark.parametrize(
+    ("next_uri", "allow_loopback"),
+    [
+        ("http://172.21.0.2/secret", True),
+        ("http://127.0.0.1:8080/secret", False),
+    ],
+)
+async def test_run_query_blocks_private_next_uri_before_second_request(
+    component, monkeypatch, next_uri, allow_loopback
+):
+    monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_ALLOW_LOOPBACK", "true" if allow_loopback else "false")
+
+    sent: list[tuple[str, bool]] = []
+
+    def _fake_send(_self, request, **kwargs):
+        sent.append((request.url, kwargs.get("allow_redirects")))
+        return _make_response(
+            200,
+            payload={
+                "id": "q1",
+                "stats": {},
+                "infoUri": f"https://{component.host}/ui/query.html?q1",
+                "nextUri": next_uri,
+            },
+        )
+
+    with (
+        patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
+        patch.object(requests.Session, "send", autospec=True, side_effect=_fake_send),
+        pytest.raises(SSRFProtectionError),
+    ):
+        await component.run_query()
+
+    assert sent == [(f"https://{component.host}:{component.port}/v1/statement", False)]
+
+
+@pytest.mark.parametrize("status_code", [303, 307])
+async def test_run_query_refuses_http_redirects_on_statement_post(component, monkeypatch, status_code):
+    monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+
+    sent: list[tuple[str, bool]] = []
+
+    def _fake_send(_self, request, **kwargs):
+        sent.append((request.url, kwargs.get("allow_redirects")))
+        return _make_response(status_code, headers={"Location": "http://172.21.0.2/secret"})
+
+    with (
+        patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
+        patch.object(requests.Session, "send", autospec=True, side_effect=_fake_send),
+        pytest.raises(SSRFProtectionError, match="redirects are blocked"),
+    ):
+        await component.run_query()
+
+    assert sent == [(f"https://{component.host}:{component.port}/v1/statement", False)]
+
+
+@pytest.mark.parametrize("status_code", [303, 307])
+async def test_run_query_refuses_http_redirects_on_next_uri_get(component, monkeypatch, status_code):
+    monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_CONNECTOR_SSRF_VALIDATION_ENABLED", "true")
+
+    next_uri = f"https://{component.host}:{component.port}/v1/statement/queued/q1"
+    sent: list[tuple[str, bool]] = []
+
+    def _fake_send(_self, request, **kwargs):
+        sent.append((request.url, kwargs.get("allow_redirects")))
+        if len(sent) == 1:
+            return _make_response(
+                200,
+                payload={
+                    "id": "q1",
+                    "stats": {},
+                    "infoUri": f"https://{component.host}/ui/query.html?q1",
+                    "nextUri": next_uri,
+                },
+            )
+        return _make_response(status_code, headers={"Location": "http://172.21.0.2/secret"})
+
+    with (
+        patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
+        patch.object(requests.Session, "send", autospec=True, side_effect=_fake_send),
+        pytest.raises(SSRFProtectionError, match="redirects are blocked"),
+    ):
+        await component.run_query()
+
+    assert sent == [
+        (f"https://{component.host}:{component.port}/v1/statement", False),
+        (next_uri, False),
+    ]

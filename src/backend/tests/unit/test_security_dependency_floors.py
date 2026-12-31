@@ -307,14 +307,30 @@ def test_workspace_security_overrides_enforce_current_python_floors() -> None:
     for name, minimum in (("authlib", "1.8.0"), ("virtualenv", "21.14.2"), ("Werkzeug", "3.1.9")):
         _assert_floor(_requirement(overrides, name), minimum)
 
-    litellm = _requirement(constraints, "litellm")
+    litellm = _requirement_for_python(constraints, "litellm", "3.14")
     _assert_floor(litellm, "1.109.1")
     _assert_specifier(litellm, "!=", "1.104.0rc1")
     _assert_specifier(litellm, "!=", "1.107.0")
     _assert_specifier(litellm, "<", "1.110.0")
+    assert "1.109.5" in litellm.specifier
+
+    litellm_preview = _requirement_for_python(constraints, "litellm", "3.15")
+    assert str(litellm_preview.specifier) == "==1.110.4"
 
     with (REPO_ROOT / "uv.lock").open("rb") as lock_file:
         packages = tomllib.load(lock_file)["package"]
+    for python_version, expected_litellm in (("3.14", "1.109.5"), ("3.15", "1.110.4")):
+        env = {"python_version": python_version, "python_full_version": f"{python_version}.0", "sys_platform": "linux"}
+        resolved_litellm = [
+            package["version"]
+            for package in packages
+            if package["name"] == "litellm"
+            and (
+                not package.get("resolution-markers")
+                or any(Marker(marker).evaluate(env) for marker in package["resolution-markers"])
+            )
+        ]
+        assert resolved_litellm == [expected_litellm]
     for name, minimum in (
         ("oauthlib", "4.0.1"),
         ("pyjwt", "2.15.1"),
@@ -359,11 +375,16 @@ def test_published_packages_enforce_current_python_floors() -> None:
     _assert_floor(urllib3, "2.8.0")
     _assert_specifier(urllib3, "<", "3.0.0")
 
-    litellm = _requirement(base_project["optional-dependencies"]["litellm"], "litellm")
-    _assert_floor(litellm, "1.109.1")
-    _assert_specifier(litellm, "!=", "1.104.0rc1")
-    _assert_specifier(litellm, "!=", "1.107.0")
-    _assert_specifier(litellm, "<", "1.110.0")
+    for base_declarations in (base_project["dependencies"], base_project["optional-dependencies"]["litellm"]):
+        litellm = _requirement_for_python(base_declarations, "litellm", "3.14")
+        _assert_floor(litellm, "1.109.1")
+        _assert_specifier(litellm, "!=", "1.104.0rc1")
+        _assert_specifier(litellm, "!=", "1.107.0")
+        _assert_specifier(litellm, "<", "1.110.0")
+        assert "1.109.5" in litellm.specifier
+
+        litellm_preview = _requirement_for_python(base_declarations, "litellm", "3.15")
+        assert str(litellm_preview.specifier) == "==1.110.4"
 
     bundle_extras = _load_pyproject("src/bundles/lfx-bundles/pyproject.toml")["project"]["optional-dependencies"]
     for cuga_requirements in (base_project["optional-dependencies"]["cuga"], bundle_extras["cuga"]):
@@ -385,10 +406,30 @@ def test_standalone_lfx_bundles_extra_requires_patched_legacy_metadata() -> None
     legacy_bundle = _requirement(extras["bundles"], "lfx-bundles")
     assert "1.3.9" not in legacy_bundle.specifier
     assert "1.3.10" not in legacy_bundle.specifier
-    assert "1.3.12" in legacy_bundle.specifier
-    assert "1.3.12rc1" in legacy_bundle.specifier
+    # 1.4.6 publishes the Python 3.15 Cleanlab marker + lazy SDK load while preserving 1.4.4/1.4.5 fixes.
+    assert "1.4.2" not in legacy_bundle.specifier
+    assert "1.4.3" not in legacy_bundle.specifier
+    assert "1.4.4" not in legacy_bundle.specifier
+    assert "1.4.5" not in legacy_bundle.specifier
+    assert "1.4.6" in legacy_bundle.specifier
 
     toolguard = _requirement(extras["toolguard"], "lfx-toolguard")
     assert "0.3.3" not in toolguard.specifier
-    assert "0.3.5" in toolguard.specifier
-    assert "0.3.5rc1" in toolguard.specifier
+    assert "0.3.5" not in toolguard.specifier
+    assert "0.3.6" not in toolguard.specifier
+    assert "0.4.0" in toolguard.specifier
+    assert "0.4.0rc1" in toolguard.specifier
+
+
+def test_toolguard_publishes_python_315_litellm_release_constraint() -> None:
+    """Keep ToolGuard's supported floor while isolating its experimental 3.15 release."""
+    dependencies = _load_pyproject("src/bundles/toolguard/pyproject.toml")["project"]["dependencies"]
+
+    stable = _requirement_for_python(dependencies, "litellm", "3.14")
+    _assert_floor(stable, "1.109.1")
+    _assert_specifier(stable, "<", "1.110.0")
+    _assert_specifier(stable, "!=", "1.104.0rc1")
+    _assert_specifier(stable, "!=", "1.107.0")
+
+    preview = _requirement_for_python(dependencies, "litellm", "3.15")
+    assert str(preview.specifier) == "==1.110.4"

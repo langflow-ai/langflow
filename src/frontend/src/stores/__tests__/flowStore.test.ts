@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { v5 as uuidv5 } from "uuid";
 import { queryClient } from "@/contexts";
 import { getGlobalVariablesQueryKey } from "@/controllers/API/queries/variables";
@@ -2495,6 +2495,162 @@ describe("useFlowStore", () => {
           threadId: "session-123",
         }),
       );
+    });
+
+    describe("stopBuilding during node updates", () => {
+      const createDeferred = <T = void>() => {
+        let resolve!: (value: T | PromiseLike<T>) => void;
+        let reject!: (reason?: unknown) => void;
+        const promise = new Promise<T>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        });
+        return { promise, resolve, reject };
+      };
+
+      beforeEach(() => {
+        act(() => {
+          useFlowStore.setState({ buildController: new AbortController() });
+        });
+      });
+
+      it("aborts the pending build when stopBuilding is called while waiting for node updates", async () => {
+        registerNodeUpdate("updating-node");
+        try {
+          const buildPromise = useFlowStore.getState().buildFlow({});
+
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+
+          completeNodeUpdate("updating-node");
+          await buildPromise;
+
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+
+      it("keeps an active valid build's controller intact when an overlapping build fails synchronous validation", async () => {
+        const check1 = createDeferred<{ outcome: string }>();
+        const check2 = createDeferred<{ outcome: string }>();
+        const runDeferred = createDeferred<void>();
+        let activeSignal: AbortSignal | undefined;
+
+        mockCheckFlowVersion
+          .mockReturnValueOnce(check1.promise)
+          .mockReturnValueOnce(check2.promise);
+        mockedRunFlow.mockImplementationOnce(
+          async ({ signal }: { signal?: AbortSignal }) => {
+            activeSignal = signal;
+            await runDeferred.promise;
+          },
+        );
+
+        const build1 = useFlowStore.getState().buildFlow({});
+        const build2 = useFlowStore.getState().buildFlow({});
+
+        try {
+          check1.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(mockedRunFlow).toHaveBeenCalledTimes(1);
+          });
+          expect(activeSignal).toBeDefined();
+          expect(activeSignal?.aborted).toBe(false);
+
+          mockValidateNodes.mockReturnValueOnce([
+            { id: "node-1", errors: ["Missing required field"] },
+          ]);
+          check2.resolve({ outcome: "current" });
+
+          await expect(build2).rejects.toThrow("Invalid components");
+          expect(activeSignal?.aborted).toBe(false);
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(activeSignal?.aborted).toBe(true);
+        } finally {
+          runDeferred.resolve();
+          await build1;
+        }
+      });
+
+      it("aborts both builds when stopBuilding is called during overlapping node-update waits", async () => {
+        const check1 = createDeferred<{ outcome: string }>();
+        const check2 = createDeferred<{ outcome: string }>();
+        mockCheckFlowVersion
+          .mockReturnValueOnce(check1.promise)
+          .mockReturnValueOnce(check2.promise);
+
+        registerNodeUpdate("updating-node");
+        try {
+          const build1 = useFlowStore.getState().buildFlow({});
+          const build2 = useFlowStore.getState().buildFlow({});
+
+          check1.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+          const controller1 = useFlowStore.getState().buildController;
+
+          check2.resolve({ outcome: "current" });
+          await waitFor(() => {
+            expect(useFlowStore.getState().buildController).not.toBe(
+              controller1,
+            );
+          });
+
+          act(() => {
+            useFlowStore.getState().stopBuilding();
+          });
+
+          expect(controller1.signal.aborted).toBe(true);
+          expect(useFlowStore.getState().isBuilding).toBe(false);
+
+          completeNodeUpdate("updating-node");
+          await Promise.all([build1, build2]);
+
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
+
+      it("invokes runFlowAGUI once pending node updates resolve when not cancelled", async () => {
+        registerNodeUpdate("updating-node");
+        mockedRunFlow.mockResolvedValueOnce(undefined);
+
+        try {
+          const buildPromise = useFlowStore.getState().buildFlow({});
+
+          await waitFor(() => {
+            expect(useFlowStore.getState().isBuilding).toBe(true);
+          });
+          expect(mockedRunFlow).not.toHaveBeenCalled();
+
+          completeNodeUpdate("updating-node");
+          await buildPromise;
+
+          expect(mockedRunFlow).toHaveBeenCalledTimes(1);
+          expect(mockedRunFlow).toHaveBeenCalledWith(
+            expect.objectContaining({
+              signal: expect.any(AbortSignal),
+            }),
+          );
+        } finally {
+          completeNodeUpdate("updating-node");
+        }
+      });
     });
   });
 

@@ -213,6 +213,56 @@ describe("applySelectedChanges", () => {
     ).toBe("mine");
   });
 
+  it("should keep where I moved a component when I take their edit to it", () => {
+    const base = graph([node("a", "Read File", { path: { value: "" } })]);
+    const mine = graph([
+      {
+        ...node("a", "Read File", { path: { value: "" } }),
+        position: { x: 40, y: -6 },
+      },
+    ]);
+    const theirs = graph([
+      node("a", "Read File", { path: { value: "small.txt" } }),
+    ]);
+    const changes = diffGraphs(base, theirs);
+
+    const result = applySelectedChanges(
+      mine,
+      theirs,
+      changes,
+      new Set(changes.map((c) => c.id)),
+    );
+
+    expect(result.nodes[0].position).toEqual({ x: 40, y: -6 });
+    expect(result.nodes[0].data.node?.template?.path?.value).toBe("small.txt");
+  });
+
+  it("should take their position when they moved the component too", () => {
+    const base = graph([node("a", "Read File", { path: { value: "" } })]);
+    const mine = graph([
+      {
+        ...node("a", "Read File", { path: { value: "" } }),
+        position: { x: 40, y: -6 },
+      },
+    ]);
+    const theirs = graph([
+      {
+        ...node("a", "Read File", { path: { value: "small.txt" } }),
+        position: { x: 300, y: 0 },
+      },
+    ]);
+    const changes = diffGraphs(base, theirs);
+
+    const result = applySelectedChanges(
+      mine,
+      theirs,
+      changes,
+      new Set(changes.map((c) => c.id)),
+    );
+
+    expect(result.nodes[0].position).toEqual({ x: 300, y: 0 });
+  });
+
   it("should apply a removal they made when it is selected", () => {
     const mine = graph([node("a", "Prompt", {}), node("b", "Doomed", {})]);
     const theirs = graph([node("a", "Prompt", {})]);

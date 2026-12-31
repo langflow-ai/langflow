@@ -16,6 +16,8 @@ from lfx.schema.data import Data
 from lfx.utils.file_path_security import enforce_local_file_access
 from lfx.utils.ssrf_protection import validate_git_repository_url
 
+from lfx_bundles.git._clone import git_clone_environment
+
 _IS_WINDOWS = os.name == "nt"
 
 
@@ -125,7 +127,7 @@ class _RepositoryGitLoader(GitLoader):
                     msg = "A different repository is already cloned at this path."
                     raise ValueError(msg)
             else:
-                repo = Repo.clone_from(self.clone_url, self.repo_path)
+                repo = Repo.clone_from(self.clone_url, self.repo_path, env=git_clone_environment(self.clone_url))
             repo.git.checkout(self.branch)
         else:
             repo = Repo(self.repo_path)

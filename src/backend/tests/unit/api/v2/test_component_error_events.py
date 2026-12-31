@@ -77,6 +77,11 @@ def _chat_errors(events: list[dict]) -> list[tuple[str, bool]]:
     return [(error["text"].strip(), bool(error.get("id"))) for error in errors]
 
 
+def _warnings(events: list[dict]) -> list[str]:
+    """Text of each non-fatal error notice."""
+    return [event["value"]["message"].strip() for event in events if event.get("name") == "langflow.warning"]
+
+
 async def test_owner_gets_the_error_card_and_a_failed_run(run_component):
     events = await run_component(RAISES)
 
@@ -104,6 +109,9 @@ async def test_other_callers_do_not_get_the_stored_error(run_component):
     assert events[-1]["type"] == "RUN_ERROR"
     assert events[-1]["message"] == "Workflow execution failed."
     assert _chat_errors(events) == [("Workflow execution failed.", False)]
+    assert _warnings(events) == ["A component reported an error."]
+    # Neither the chat mirror nor the non-fatal notice may carry the raw error.
+    assert "boom" not in json.dumps(events)
     assert "Traceback" not in json.dumps(events)
 
 
@@ -119,3 +127,13 @@ async def test_handled_error_finishes_the_run(run_component):
 
     assert events[-1]["type"] == "RUN_FINISHED"
     assert _chat_errors(events) == [("boom", True)]
+
+
+async def test_handled_error_tells_other_callers_only_that_a_component_reported_one(run_component):
+    """The run still finishes, so the notice must not claim it failed, and must not carry the raw error."""
+    events = await run_component(HANDLED, owner=False)
+
+    assert events[-1]["type"] == "RUN_FINISHED"
+    assert _warnings(events) == ["A component reported an error."]
+    assert "boom" not in json.dumps(events)
+    assert "Traceback" not in json.dumps(events)
