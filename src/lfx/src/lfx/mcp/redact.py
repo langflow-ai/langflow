@@ -22,6 +22,16 @@ def is_sensitive_field(field_name: str) -> bool:
     return _SENSITIVE_PATTERN.search(field_name) is not None
 
 
+def holds_secret(field_name: str, field: object) -> bool:
+    """Whether a component field's value is a secret, by its name or because the UI masks it.
+
+    A masked field bound to a global variable holds only the variable's name.
+    """
+    if is_sensitive_field(field_name):
+        return True
+    return isinstance(field, dict) and field.get("password") is True and not field.get("load_from_db")
+
+
 def redact_template(template: dict) -> dict:
     """Return a copy of the template with sensitive field values masked."""
     redacted = {}

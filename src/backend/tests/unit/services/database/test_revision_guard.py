@@ -213,7 +213,6 @@ async def test_ignored_memory_query_does_not_create_a_missing_literal_database(t
 async def test_driver_uri_override_keeps_unknown_literal_database_unchanged(tmp_path, monkeypatch, url_uri, driver_uri):
     from langflow.services.database.service import _is_sqlite_memory_database
     from lfx.services.settings.base import Settings
-    from sqlalchemy.engine import Engine
 
     monkeypatch.chdir(tmp_path)
     database = Path("file:driver-override?mode=memory" if url_uri else "file:driver-override")
@@ -243,7 +242,6 @@ async def test_driver_uri_override_keeps_unknown_literal_database_unchanged(tmp_
         assert not _is_sqlite_memory_database(url, driver_options)
     finally:
         await service.teardown()
-        event.remove(Engine, "connect", service.on_connection)
 
 
 @pytest.mark.parametrize("database", [":memory:", "file::memory:", "file:shared-memory?mode=memory"])

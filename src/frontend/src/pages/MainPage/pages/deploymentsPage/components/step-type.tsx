@@ -38,6 +38,10 @@ export default function StepType() {
     selectedLlm,
     setSelectedLlm,
     selectedInstance,
+    isFlyProvider,
+    isEditMode,
+    flyRegion,
+    setFlyRegion,
   } = useDeploymentStepper();
 
   const { t } = useTranslation();
@@ -48,7 +52,10 @@ export default function StepType() {
     data: llmData,
     isLoading: llmsLoading,
     error: llmsError,
-  } = useGetDeploymentLlms({ providerId }, { enabled: !!providerId });
+  } = useGetDeploymentLlms(
+    { providerId },
+    { enabled: !!providerId && !isFlyProvider },
+  );
   const PREFERRED_MODEL = "groq/openai/gpt-oss-120b";
   const llmModels = (() => {
     const raw = llmData?.provider_data?.models ?? [];
@@ -87,10 +94,13 @@ export default function StepType() {
   return (
     <div className="flex w-full flex-col gap-6 overflow-y-auto py-3">
       <h2 className="text-lg font-semibold">
-        {t("deployments.deploymentType")}
+        {isFlyProvider
+          ? t("deployments.flyDetailsTitle")
+          : t("deployments.deploymentType")}
       </h2>
 
-      <div className="flex flex-col gap-3">
+      {/* Fly.io serves the flows over an API; there is no agent type to pick. */}
+      <div className={cn("flex flex-col gap-3", isFlyProvider && "hidden")}>
         <span className="text-sm font-medium">
           {t("deployments.chooseType")}{" "}
           <span className="text-destructive" aria-hidden="true">
@@ -173,59 +183,64 @@ export default function StepType() {
         )}
       </div>
 
-      <div className="flex flex-col">
-        <label htmlFor="deployment-model" className="pb-2 text-sm font-medium">
-          {t("deployments.labelModel")}{" "}
-          <span className="text-destructive" aria-hidden="true">
-            *
-          </span>
-        </label>
-        <Select
-          value={selectedLlm}
-          onValueChange={setSelectedLlm}
-          onOpenChange={(open) => open && setShowScrollHint(true)}
-        >
-          <SelectTrigger
-            id="deployment-model"
-            aria-required="true"
-            className="bg-muted focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-foreground"
+      {!isFlyProvider && (
+        <div className="flex flex-col">
+          <label
+            htmlFor="deployment-model"
+            className="pb-2 text-sm font-medium"
           >
-            <SelectValue
-              placeholder={
-                llmsLoading
-                  ? t("deployments.loadingModels")
-                  : t("deployments.selectModel")
-              }
-            />
-          </SelectTrigger>
-          <SelectContent
-            side="bottom"
-            className="relative max-h-60 overflow-y-auto"
-            ref={contentRef}
+            {t("deployments.labelModel")}{" "}
+            <span className="text-destructive" aria-hidden="true">
+              *
+            </span>
+          </label>
+          <Select
+            value={selectedLlm}
+            onValueChange={setSelectedLlm}
+            onOpenChange={(open) => open && setShowScrollHint(true)}
           >
-            {!llmsLoading && llmModels.length === 0 && (
-              <SelectItem value="__empty__" disabled>
-                {t("deployments.noModelsForEnvironment")}
-              </SelectItem>
-            )}
-            {llmModels.map((model) => (
-              <SelectItem key={model.model_name} value={model.model_name}>
-                {model.model_name}
-              </SelectItem>
-            ))}
-            {llmModels.length > 0 && (
-              <div
-                className={cn(
-                  "pointer-events-none sticky -bottom-1 flex justify-center bg-gradient-to-t from-popover from-0% pb-1 pt-2 transition-opacity duration-200",
-                  showScrollHint ? "opacity-100" : "opacity-0",
-                )}
-              >
-                <ChevronDown className="h-4 w-4 animate-bounce text-muted-foreground" />
-              </div>
-            )}
-          </SelectContent>
-        </Select>
-      </div>
+            <SelectTrigger
+              id="deployment-model"
+              aria-required="true"
+              className="bg-muted focus-visible:ring-0 focus-visible:ring-offset-0 focus-visible:border-foreground"
+            >
+              <SelectValue
+                placeholder={
+                  llmsLoading
+                    ? t("deployments.loadingModels")
+                    : t("deployments.selectModel")
+                }
+              />
+            </SelectTrigger>
+            <SelectContent
+              side="bottom"
+              className="relative max-h-60 overflow-y-auto"
+              ref={contentRef}
+            >
+              {!llmsLoading && llmModels.length === 0 && (
+                <SelectItem value="__empty__" disabled>
+                  {t("deployments.noModelsForEnvironment")}
+                </SelectItem>
+              )}
+              {llmModels.map((model) => (
+                <SelectItem key={model.model_name} value={model.model_name}>
+                  {model.model_name}
+                </SelectItem>
+              ))}
+              {llmModels.length > 0 && (
+                <div
+                  className={cn(
+                    "pointer-events-none sticky -bottom-1 flex justify-center bg-gradient-to-t from-popover from-0% pb-1 pt-2 transition-opacity duration-200",
+                    showScrollHint ? "opacity-100" : "opacity-0",
+                  )}
+                >
+                  <ChevronDown className="h-4 w-4 animate-bounce text-muted-foreground" />
+                </div>
+              )}
+            </SelectContent>
+          </Select>
+        </div>
+      )}
 
       <div className="flex flex-col">
         <label
@@ -243,6 +258,49 @@ export default function StepType() {
           onChange={(e) => setDeploymentDescription(e.target.value)}
         />
       </div>
+
+      {isFlyProvider && !isEditMode && (
+        <div className="flex flex-col">
+          <label
+            htmlFor="deployment-fly-region"
+            className="pb-2 text-sm font-medium"
+          >
+            {t("deployments.flyRegionLabel")}
+          </label>
+          <Input
+            id="deployment-fly-region"
+            placeholder="iad"
+            className="bg-muted"
+            value={flyRegion}
+            onChange={(e) => setFlyRegion(e.target.value)}
+            maxLength={8}
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            aria-describedby="deployment-fly-region-hint"
+          />
+          <p
+            id="deployment-fly-region-hint"
+            className="pt-2 text-xs text-muted-foreground"
+          >
+            {t("deployments.flyRegionHint")}{" "}
+            <a
+              href="https://fly.io/docs/reference/regions/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline"
+            >
+              {t("deployments.flyRegionList")}
+            </a>
+          </p>
+        </div>
+      )}
+
+      {isFlyProvider && (
+        <p className="text-xs text-muted-foreground">
+          {t("deployments.flyAvailabilityNote")}
+        </p>
+      )}
     </div>
   );
 }

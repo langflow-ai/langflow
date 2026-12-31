@@ -2,7 +2,10 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { BUILD_PANEL_COLLISION_PADDING_PX } from "@/constants/constants";
-import { getEnabledModelsForType } from "@/controllers/API/helpers/enabled-model-policy";
+import {
+  getEnabledModelsForType,
+  getSwitchedOffModelsForType,
+} from "@/controllers/API/helpers/enabled-model-policy";
 import {
   getAxiosErrorDetail,
   isAccessRefusal,
@@ -242,6 +245,13 @@ export default function ModelInputComponent({
         : undefined,
     [enabledModelsData, modelType],
   );
+  const switchedOffModelsForType = useMemo(
+    () =>
+      enabledModelsData
+        ? getSwitchedOffModelsForType(enabledModelsData, modelType)
+        : undefined,
+    [enabledModelsData, modelType],
+  );
 
   // A provider counts only when it serves this field's kind: a TypeSafe key
   // alone leaves a language field nothing to pick, so it still says Setup Provider.
@@ -341,6 +351,7 @@ export default function ModelInputComponent({
     providers: providersData,
     modelStatusIsReliable,
     enabledModels: enabledModelsForType,
+    switchedOffModels: switchedOffModelsForType,
     modelType,
   });
 

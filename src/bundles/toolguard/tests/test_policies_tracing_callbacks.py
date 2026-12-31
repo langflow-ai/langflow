@@ -1,5 +1,7 @@
 """Policy generation keeps workflow tracing through the ToolGuard model adapter."""
 
+import sys
+
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -8,6 +10,7 @@ from lfx_toolguard.components.models_and_agents import policies_component
 from lfx_toolguard.components.models_and_agents.policies_component import PoliciesComponent
 
 
+@pytest.mark.skipif(sys.version_info >= (3, 15), reason="toolguard does not support Python 3.15")
 @pytest.mark.parametrize("stage", ["specs", "code"])
 async def test_policy_generation_keeps_workflow_callback(monkeypatch, tmp_path, stage):
     class _RecordingCallback(BaseCallbackHandler):

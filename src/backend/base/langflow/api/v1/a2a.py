@@ -137,8 +137,8 @@ async def _enforce_a2a_auth(flow: Flow, request: Request) -> User | None:
     Public agents run as the isolated anonymous principal; protected agents run
     as the authenticated flow owner. Gate by the folder's ``auth_type``:
 
-    - ``"none"`` / missing / no-folder -> public agent (the intended public A2A model).
-    - ``"apikey"`` / ``"oauth"`` -> require a valid langflow API key in ``x-api-key`` whose
+    - Explicit ``"none"`` or a legacy folderless agent allows public access.
+    - Unset project policy, ``"apikey"`` and ``"oauth"`` require a valid Langflow API key in ``x-api-key`` whose
       owner is the flow owner. An oauth folder is fronted by an external OAuth broker (the dance
       happens in front); the langflow transport itself still takes an owner-scoped api key,
       exactly as the MCP transport does (``mcp_projects.verify_project_auth``), since credential

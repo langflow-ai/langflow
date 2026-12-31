@@ -172,6 +172,59 @@ describe("useCreateMemoryModal", () => {
     },
   );
 
+  it.each([true, false])(
+    "creates memory in MongoDB Atlas when it is the server default (local storage: %s)",
+    (localAvailable) => {
+      useUtilityStore.setState({
+        localVectorStoreAvailable: localAvailable,
+        defaultVectorStoreBackend: "mongodb",
+        configuredVectorStoreBackends: ["mongodb"],
+      });
+      const { result } = renderHook(() =>
+        useCreateMemoryModal({ flowId: "flow-1", onClose: jest.fn() }),
+      );
+      expect(result.current.backendType).toBe("mongodb");
+      expect(result.current.backendConfigured).toBe(true);
+      act(() => {
+        result.current.setName("Atlas Memory");
+        result.current.setSelectedEmbeddingModel([
+          result.current.embeddingModelOptions[0],
+        ]);
+      });
+      act(() => result.current.handleSubmit());
+      expect(mockMutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          backend_type: "mongodb",
+          backend_config: {},
+        }),
+      );
+    },
+  );
+
+  it.each(["mongodb", "opensearch", "postgres"])(
+    "stores a memory in SQLite when it is picked over a %s default",
+    (serverDefault) => {
+      useUtilityStore.setState({
+        defaultVectorStoreBackend: serverDefault,
+        configuredVectorStoreBackends: [serverDefault],
+      });
+      const { result } = renderHook(() =>
+        useCreateMemoryModal({ flowId: "flow-1", onClose: jest.fn() }),
+      );
+      act(() => {
+        result.current.handleBackendProviderChange("sqlite", {});
+        result.current.setName("Local Memory");
+        result.current.setSelectedEmbeddingModel([
+          result.current.embeddingModelOptions[0],
+        ]);
+      });
+      act(() => result.current.handleSubmit());
+      expect(mockMutate).toHaveBeenCalledWith(
+        expect.objectContaining({ backend_type: "sqlite" }),
+      );
+    },
+  );
+
   it("scopes provider and global-variable discovery to the current flow", () => {
     renderHook(() =>
       useCreateMemoryModal({ flowId: "flow-1", onClose: jest.fn() }),

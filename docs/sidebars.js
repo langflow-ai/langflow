@@ -103,6 +103,11 @@ module.exports = {
           id: "Flows/langflow-assistant",
           label: "Build flows and components with Langflow Assistant"
         },
+        {
+          type: "doc",
+          id: "Flows/voice-assistant",
+          label: "Control Langflow with your voice"
+        },
       ],
     },
     {
@@ -563,6 +568,7 @@ module.exports = {
             "Components/bundles-apify",
             "Components/bundles-arxiv",
             "Components/bundles-assemblyai",
+            "Components/bundles-atomicmail",
             "Components/bundles-azure",
             "Components/bundles-baidu",
             "Components/bundles-bing",
