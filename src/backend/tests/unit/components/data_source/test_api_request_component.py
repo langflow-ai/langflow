@@ -319,7 +319,7 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
             "text": "plain",
             "code": "NaN",
             "ref": "1e999",
-            "items": "[Infinity]",
+            "items": "[Infinity, 1]",
         }
 
         body = component._process_body([{"key": key, "value": value} for key, value in cells.items()])
@@ -333,7 +333,7 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
             "text": "plain",
             "code": "NaN",
             "ref": "1e999",
-            "items": "[Infinity]",
+            "items": ["Infinity", 1],
         }
         # One request processes its body more than once.
         assert component._process_body(body) == body
@@ -349,16 +349,47 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
 
     @pytest.mark.parametrize(
         ("value", "sent"),
-        [("NaN", "NaN"), ("-Infinity", "-Infinity"), ("1e999", "Infinity"), (f'"{"9" * 5000}"', "9" * 5000)],
-        ids=["nan", "infinity", "overflow", "long digits"],
+        [
+            ("NaN", "NaN"),
+            ("-Infinity", "-Infinity"),
+            ("1e999", "1e999"),
+            ('{"n": 1e999, "ok": true}', {"n": "1e999", "ok": True}),
+            (f'"{"9" * 5000}"', "9" * 5000),
+            (f'"{"[" * 100_000}"', "[" * 100_000),
+        ],
+        ids=["nan", "infinity", "overflow", "nested overflow", "long digits", "deep nesting"],
     )
-    async def test_curl_body_with_an_unusual_number_is_sent_as_text(self, component, value, sent):
-        """JSON can't hold these numbers, and Python doesn't read an integer with more than 4300 digits."""
+    async def test_curl_body_with_unusual_json(self, component, value, sent):
+        """A number that JSON can't hold is sent as its text, and text that can't be parsed stays text."""
         build_config = dotdict({name: {"value": None} for name in ("method", "url_input", "headers", "body")})
 
         rows = component.parse_curl(f"curl https://example.com -d '{{\"a\": {value}}}'", build_config)["body"]["value"]
 
         assert component._process_body(rows) == {"a": sent}
+
+    async def test_connected_object_with_more_fields_than_a_row_is_sent_whole(self, component):
+        component.set_attributes({"body": Data(data={"key": "id", "value": "1234", "extra": True})})
+
+        assert component._process_body(component.body) == {"key": "id", "value": "1234", "extra": True}
+
+    async def test_connected_rows_with_more_fields_are_all_sent(self, component):
+        rows = [{"key": "a", "value": "1", "type": "text"}, {"key": "b", "value": "x", "type": "text"}]
+        component.set_attributes({"body": [Data(data=row) for row in rows]})
+
+        assert component._process_body(component.body) == {"a": 1, "b": "x"}
+
+    @pytest.mark.parametrize(
+        ("body", "sent"),
+        [
+            ('{"n": 1e999, "items": [NaN, 1]}', {"n": "1e999", "items": ["NaN", 1]}),
+            ("NaN", {"data": "NaN"}),
+            ("1e999", {"data": "1e999"}),
+            ("[" * 100_000, {"data": "[" * 100_000}),
+        ],
+        ids=["nested", "nan", "overflow", "deep nesting"],
+    )
+    async def test_text_body_with_unusual_json(self, component, body, sent):
+        assert component._process_body(body) == sent
 
     @respx.mock
     @pytest.mark.parametrize("follow_redirects", [False, True])
