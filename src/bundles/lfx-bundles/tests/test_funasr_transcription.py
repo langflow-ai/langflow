@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -35,6 +36,19 @@ def _response(status_code: int, payload: dict[str, Any]) -> httpx.Response:
 def _allow_path(path: str | Path, *, scope_ids: tuple[str, ...]) -> Path:
     del scope_ids
     return Path(path)
+
+
+def test_audio_transcription_starter_matches_component() -> None:
+    projects = Path(__file__).parents[1] / "src/lfx_bundles/funasr/starter_projects"
+    flow = json.loads((projects / "Audio Transcription.json").read_text(encoding="utf-8"))
+    (node,) = [
+        item["data"]["node"]
+        for item in flow["data"]["nodes"]
+        if item["data"]["type"] == "ext:funasr:FunASRTranscriptionComponent@official"
+    ]
+    assert node["field_order"] == FunASRTranscriptionComponent()._get_field_order()
+    assert not node["template"]["api_key"]["value"]
+    assert not node["template"]["audio_file"]["value"]
 
 
 def test_component_contract() -> None:
