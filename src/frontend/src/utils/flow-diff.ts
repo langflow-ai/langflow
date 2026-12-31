@@ -1,3 +1,4 @@
+import { isEqual, omit } from "lodash";
 import i18n from "@/i18n";
 import type { APITemplateType, InputFieldType } from "@/types/api";
 import type { AllNodeType, EdgeType } from "@/types/flow";
@@ -27,6 +28,8 @@ export type FlowChange = {
   targetId: string;
   /** The template field a field change touched; absent for node, move and edge changes. */
   fieldName?: string;
+  /** The move also carries edits that have no field-value row in the dialog. */
+  hasUnlistedEdits?: boolean;
   badge: ChangeBadge;
   label: string;
   /** The component the change belongs to, which is what the reader chooses. */
@@ -181,8 +184,9 @@ const diffNodeFields = (
 ): void => {
   // Layout is work too. Leaving it out told people who had only rearranged the
   // canvas that they had no changes, right as they were deciding what to keep.
+  let move: FlowChange | undefined;
   if (movedOnCanvas(base, next)) {
-    changes.push({
+    move = {
       id: `node:${next.id}:position`,
       targetKey: `node:${next.id}`,
       targetKind: "node",
@@ -191,7 +195,13 @@ const diffNodeFields = (
       label: changeOwnerName(next),
       owner: changeOwnerName(next),
       sentence: { key: "multiEdit.change.nodeMoved", params: {} },
-    });
+      // Note text, for example, lives in the description outside the template.
+      hasUnlistedEdits: !isEqual(
+        omit(nodeInner(base), "template"),
+        omit(nodeInner(next), "template"),
+      ),
+    };
+    changes.push(move);
   }
 
   const baseTemplate = nodeTemplate(base);
@@ -211,7 +221,12 @@ const diffNodeFields = (
     const nextEntry = nextTemplate[name];
     const before = renderValue(baseEntry?.value);
     const after = renderValue(nextEntry?.value);
-    if (before === after) continue;
+    if (before === after) {
+      // Options can change without changing the displayed value. Compare here
+      // while the baseline is available, without copying field data into the diff.
+      if (move && !isEqual(baseEntry, nextEntry)) move.hasUnlistedEdits = true;
+      continue;
+    }
 
     const secret = isSecretEntry(nextEntry) || isSecretEntry(baseEntry);
     const label = fieldLabel(nextEntry ?? baseEntry, name);
@@ -387,37 +402,38 @@ export const applySelectedChanges = (
   const theirNodes = byId(nodeList(theirGraph));
   const theirEdges = byId(edgeList(theirGraph));
 
-  for (const change of changes) {
-    if (!selectedIds.has(change.id)) continue;
-    // Read the id from the change, never by splitting targetKey: a Langflow edge
+  for (const group of groupChangesByTarget(changes)) {
+    if (!group.changes.some((change) => selectedIds.has(change.id))) continue;
+    // Read the id from the group, never by splitting targetKey: a Langflow edge
     // id embeds serialized handles and contains ":", so parsing truncated it and
     // the lookup missed — the edge was dropped with no error at all.
-    const { targetKind, targetId } = change;
+    const { targetKind, targetId, badge } = group;
 
     if (targetKind === "node") {
       const theirNode = theirNodes.get(targetId);
-      if (change.badge === "removed" && !theirNode) {
+      if (badge === "removed" && !theirNode) {
         nodes.delete(targetId);
       } else if (theirNode) {
-        // Their component replaces mine, but a place they never moved it from is
-        // not theirs to choose: taking their edit must not undo my drag.
+        // A move alone keeps my fields. An edit alone keeps my position.
         const myNode = nodes.get(targetId);
-        const theyMovedIt = changes.some(
-          (other) =>
-            other.targetKey === change.targetKey && isPositionOnly(other),
-        );
-        nodes.set(
-          targetId,
-          myNode && !theyMovedIt
-            ? { ...theirNode, position: myNode.position }
-            : theirNode,
-        );
+        if (
+          myNode &&
+          group.changes.every(
+            (change) => isPositionOnly(change) && !change.hasUnlistedEdits,
+          )
+        ) {
+          nodes.set(targetId, { ...myNode, position: theirNode.position });
+        } else if (myNode && !group.changes.some(isPositionOnly)) {
+          nodes.set(targetId, { ...theirNode, position: myNode.position });
+        } else {
+          nodes.set(targetId, theirNode);
+        }
       }
       continue;
     }
 
     const theirEdge = theirEdges.get(targetId);
-    if (change.badge === "removed" && !theirEdge) {
+    if (badge === "removed" && !theirEdge) {
       edges.delete(targetId);
     } else if (theirEdge) {
       // A link they drew to a node they also added needs that node, and node and

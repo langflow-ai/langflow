@@ -261,6 +261,56 @@ describe("applySelectedChanges", () => {
     );
 
     expect(result.nodes[0].position).toEqual({ x: 300, y: 0 });
+    expect(result.nodes[0].data.node?.template?.path?.value).toBe("small.txt");
+  });
+
+  const acceptMove = (
+    original: AllNodeType,
+    moved: AllNodeType,
+    local = original,
+  ) => {
+    const theirs = graph([moved]);
+    const changes = diffGraphs(graph([original]), theirs);
+    return applySelectedChanges(
+      graph([local]),
+      theirs,
+      changes,
+      new Set(changes.map((c) => c.id)),
+    ).nodes[0];
+  };
+
+  it("should take the new text of a note they also moved", () => {
+    const note = (description: string): AllNodeType => {
+      const item = node("a", "Note");
+      item.data.node.description = description;
+      return { ...item, type: "noteNode" } as AllNodeType;
+    };
+    const moved = note("revised note");
+    moved.position = { x: 10, y: 20 };
+
+    expect(acceptMove(note("old note"), moved)).toEqual(moved);
+  });
+
+  it("should take changed options with a move even when the value reads the same", () => {
+    const moved = node("a", "Prompt", { t: { value: "base" } });
+    moved.position = { x: 10, y: 20 };
+    moved.data.node.template.t.options = ["base", "another choice"];
+
+    expect(acceptMove(base.nodes[0], moved)).toEqual(moved);
+  });
+
+  it("should keep my text when only the position and template metadata changed", () => {
+    const mine = node("a", "Prompt", { t: { value: "mine" } });
+    const moved = node("a", "Prompt", {
+      t: { value: "base" },
+      _frontend_node_flow_id: { value: "flow-2" },
+    });
+    moved.position = { x: 10, y: 20 };
+
+    expect(acceptMove(base.nodes[0], moved, mine)).toEqual({
+      ...mine,
+      position: moved.position,
+    });
   });
 
   it("should apply a removal they made when it is selected", () => {
