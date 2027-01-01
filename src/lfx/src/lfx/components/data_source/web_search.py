@@ -194,6 +194,7 @@ class WebSearchComponent(Component):
     def _safe_get_url(self, url: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
         """Fetch an arbitrary URL, validating it and every redirect target before connecting."""
         url = self.ensure_url(url)
+        cookies = httpx.Cookies()
         for _ in range(DEFAULT_MAX_REDIRECTS + 1):
             try:
                 safe_url, validated_ips = validate_and_resolve_url(url)
@@ -203,7 +204,10 @@ class WebSearchComponent(Component):
 
             # httpx would follow a redirect without validating its target, so follow each one here.
             with self._build_safe_client(safe_url, validated_ips) as client:
+                # Each hop has its own client, so carry over cookies; the jar limits each one to its own site.
+                client.cookies.update(cookies)
                 response = client.get(safe_url, headers=headers, timeout=self.timeout, follow_redirects=False)
+                cookies = client.cookies
             if response.status_code not in REDIRECT_STATUS_CODES or response.next_request is None:
                 return response
             url = str(response.next_request.url)

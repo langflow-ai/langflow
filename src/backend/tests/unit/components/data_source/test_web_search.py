@@ -39,8 +39,14 @@ class _RedirectHandler(BaseHTTPRequestHandler):
         elif self.path == "/to-metadata":
             self.send_response(302)
             self.send_header("Location", METADATA_URL)
+        elif self.path == "/set-cookie":
+            self.send_response(302)
+            self.send_header("Set-Cookie", "session=abc; Path=/")
+            self.send_header("Location", "/members-feed")
+        elif self.path == "/members-feed" and self.headers.get("Cookie") != "session=abc":
+            self.send_response(403)
         else:
-            body = RSS_FEED if self.path == "/feed" else b"<html><body>Moved page text</body></html>"
+            body = RSS_FEED if self.path.endswith("feed") else b"<html><body>Moved page text</body></html>"
             self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -228,6 +234,43 @@ class TestWebSearchComponent(ComponentTestBaseWithoutClient):
 
         assert response.content == RSS_FEED
         assert pins == [("old.example", ["93.184.216.34"]), ("new.example", ["93.184.216.35"])]
+
+    def test_perform_rss_read_keeps_cookies_across_redirects(self, redirect_server):
+        """A feed that needs the cookie set by its redirect is read."""
+        component = WebSearchComponent(search_mode="RSS", query=f"{redirect_server.url}/set-cookie")
+
+        result = component.perform_search()
+
+        assert result["title"].tolist() == ["Moved item"]
+
+    def test_safe_get_url_sends_cookies_only_to_the_host_that_set_them(self, monkeypatch):
+        """Security: a redirect to another host must not carry cookies there or plant one for it."""
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "false")
+        redirects = {
+            "http://first.example/": "http://second.example/",
+            "http://second.example/": "http://first.example/feed",
+        }
+        sent_cookies = []
+
+        def respond(request):
+            sent_cookies.append((request.url.host, request.headers.get("Cookie")))
+            location = redirects.get(str(request.url))
+            if location is None:
+                return httpx.Response(200, content=RSS_FEED)
+            headers = [("Location", location)]
+            if request.url.host == "first.example":
+                headers += [("Set-Cookie", "own=1"), ("Set-Cookie", "planted=1; Domain=second.example")]
+            return httpx.Response(302, headers=headers)
+
+        monkeypatch.setattr(
+            WebSearchComponent,
+            "_build_safe_client",
+            lambda *_args: httpx.Client(transport=httpx.MockTransport(respond)),
+        )
+
+        WebSearchComponent()._safe_get_url("http://first.example/")
+
+        assert sent_cookies == [("first.example", None), ("second.example", None), ("first.example", "own=1")]
 
     def test_sanitize_query(self):
         """Test query sanitization."""
