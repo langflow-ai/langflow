@@ -8,7 +8,6 @@ from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 from langflow.initial_setup.setup import load_starter_projects
 from langflow.memory import aget_messages
-from lfx.components.models_and_agents.agent import AgentComponent
 from lfx.graph import Graph
 from lfx.graph.graph.dag_scheduler import inspect_dag_candidate
 from lfx.schema.message import Message
@@ -89,7 +88,11 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     }
     classification_done = asyncio.Event()
     summary_done = asyncio.Event()
-    original_run_agent = AgentComponent.run_agent
+    agent_components = {
+        node_id: graph.get_vertex(node_id).custom_component
+        for node_id in ("Agent-tsa-a", "Agent-tsa-b", "Agent-tsa-c")
+    }
+    original_run_agents = {node_id: component.run_agent for node_id, component in agent_components.items()}
 
     async def controlled_requirements(component):
         node_id = component._vertex.id
@@ -112,16 +115,18 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
 
     async def tracked_run_agent(component, agent):
         node_id = component._vertex.id
-        result = await original_run_agent(component, agent)
+        result = await original_run_agents[node_id](agent)
         if node_id == "Agent-tsa-c":
             classification_done.set()
         elif node_id == "Agent-tsa-a":
             summary_done.set()
         return result
 
-    monkeypatch.setattr(AgentComponent, "get_agent_requirements", controlled_requirements)
-    monkeypatch.setattr(AgentComponent, "_get_llm", lambda component: models[component._vertex.id])
-    monkeypatch.setattr(AgentComponent, "run_agent", tracked_run_agent)
+    agent_component_types = {type(component) for component in agent_components.values()}
+    for component_type in agent_component_types:
+        monkeypatch.setattr(component_type, "get_agent_requirements", controlled_requirements)
+        monkeypatch.setattr(component_type, "_get_llm", lambda component: models[component._vertex.id])
+        monkeypatch.setattr(component_type, "run_agent", tracked_run_agent)
 
     await graph.process(fallback_to_env_vars=False, dag_max_concurrency=len(graph.vertices))
 
