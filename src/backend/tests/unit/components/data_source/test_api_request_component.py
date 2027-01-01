@@ -1,5 +1,7 @@
 import ipaddress
+import json
 import os
+import shlex
 import socket
 from pathlib import Path
 from unittest.mock import patch
@@ -280,6 +282,139 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         # Test invalid body
         assert component._process_body(None) == {}
         assert component._process_body([{"invalid": "format"}]) == {}
+
+    # Strings that are also valid JSON, next to the types JSON has.
+    TYPED_BODY = {
+        "pin": "1234",
+        "account": "12345678901234567890",
+        "ref": "1e5",
+        "answer": "true",
+        "name": "null",
+        "code": "NaN",
+        "quoted": '"x"',
+        "raw": '{"a": 1}',
+        "text": "plain",
+        "count": 7,
+        "ratio": 1.5,
+        "ok": True,
+        "nothing": None,
+        "nested": {"pin": "0042", "items": ["1", 2]},
+        "list": ["1", 2, None],
+    }
+
+    @pytest.mark.parametrize("wrap", [dict, lambda body: Data(data=body), json.dumps, lambda body: [Data(data=body)]])
+    async def test_process_body_keeps_the_types_of_an_object(self, component, wrap):
+        body = component._process_body(wrap(self.TYPED_BODY))
+
+        assert json.dumps(body) == json.dumps(self.TYPED_BODY)
+
+    async def test_process_body_reads_table_cells_as_json(self, component):
+        """A table cell is text, so JSON in it is the only way to send another type."""
+        cells = {
+            "count": "7",
+            "ok": "true",
+            "nothing": "null",
+            "list": "[1, 2]",
+            "pin": '"1234"',
+            "text": "plain",
+            "code": "NaN",
+            "ref": "1e999",
+            "items": "[Infinity, 1]",
+        }
+
+        body = component._process_body([{"key": key, "value": value} for key, value in cells.items()])
+
+        assert body == {
+            "count": 7,
+            "ok": True,
+            "nothing": None,
+            "list": [1, 2],
+            "pin": "1234",
+            "text": "plain",
+            "code": "NaN",
+            "ref": "1e999",
+            "items": ["Infinity", 1],
+        }
+        # One request processes its body more than once.
+        assert component._process_body(body) == body
+
+    async def test_curl_body_keeps_its_types(self, component):
+        build_config = dotdict({name: {"value": None} for name in ("method", "url_input", "headers", "body")})
+        command = f"curl -X POST https://example.com/api/test -d {shlex.quote(json.dumps(self.TYPED_BODY))}"
+
+        rows = component.parse_curl(command, build_config)["body"]["value"]
+
+        assert json.dumps(component._process_body(rows)) == json.dumps(self.TYPED_BODY)
+        assert next(row["value"] for row in rows if row["key"] == "text") == "plain"
+
+    @pytest.mark.parametrize(
+        ("value", "sent"),
+        [
+            ("NaN", "NaN"),
+            ("-Infinity", "-Infinity"),
+            ("1e999", "1e999"),
+            ('{"n": 1e999, "ok": true}', {"n": "1e999", "ok": True}),
+            (f'"{"9" * 5000}"', "9" * 5000),
+            (f'"{"[" * 100_000}"', "[" * 100_000),
+        ],
+        ids=["nan", "infinity", "overflow", "nested overflow", "long digits", "deep nesting"],
+    )
+    async def test_curl_body_with_unusual_json(self, component, value, sent):
+        """A number that JSON can't hold is sent as its text, and text that can't be parsed stays text."""
+        build_config = dotdict({name: {"value": None} for name in ("method", "url_input", "headers", "body")})
+
+        rows = component.parse_curl(f"curl https://example.com -d '{{\"a\": {value}}}'", build_config)["body"]["value"]
+
+        assert component._process_body(rows) == {"a": sent}
+
+    async def test_connected_object_with_more_fields_than_a_row_is_sent_whole(self, component):
+        component.set_attributes({"body": Data(data={"key": "id", "value": "1234", "extra": True})})
+
+        assert component._process_body(component.body) == {"key": "id", "value": "1234", "extra": True}
+
+    async def test_connected_rows_with_more_fields_are_all_sent(self, component):
+        rows = [{"key": "a", "value": "1", "type": "text"}, {"key": "b", "value": "x", "type": "text"}]
+        component.set_attributes({"body": [Data(data=row) for row in rows]})
+
+        assert component._process_body(component.body) == {"a": 1, "b": "x"}
+
+    @pytest.mark.parametrize(
+        ("body", "sent"),
+        [
+            ('{"n": 1e999, "items": [NaN, 1]}', {"n": "1e999", "items": ["NaN", 1]}),
+            ("NaN", {"data": "NaN"}),
+            ("1e999", {"data": "1e999"}),
+            ("[" * 100_000, {"data": "[" * 100_000}),
+        ],
+        ids=["nested", "nan", "overflow", "deep nesting"],
+    )
+    async def test_text_body_with_unusual_json(self, component, body, sent):
+        assert component._process_body(body) == sent
+
+    @respx.mock
+    @pytest.mark.parametrize("follow_redirects", [False, True])
+    @pytest.mark.parametrize(
+        "body",
+        [
+            Data(data={"pin": "1234", "code": "NaN", "count": 7}),
+            [{"key": "pin", "value": '"1234"'}, {"key": "code", "value": "NaN"}, {"key": "count", "value": "7"}],
+        ],
+    )
+    async def test_request_sends_the_types_of_the_body(self, component, body, follow_redirects):
+        """With SSRF protection on, which has a separate code path for following redirects."""
+        component.set_attributes({"method": "POST", "body": body, "follow_redirects": follow_redirects})
+        first = respx.post("https://example.com/api/test")
+        last = respx.post("https://example.com/moved").mock(return_value=Response(200, json={}))
+        first.mock(return_value=Response(307, headers={"Location": "/moved"}) if follow_redirects else Response(200))
+
+        with (
+            patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "true"}),
+            patch("socket.getaddrinfo", side_effect=_resolve_public),
+        ):
+            await component.make_api_request()
+
+        for route in [first, last] if follow_redirects else [first]:
+            assert json.loads(route.calls.last.request.content) == {"pin": "1234", "code": "NaN", "count": 7}
 
     async def test_add_query_params(self, component):
         # Test query parameter handling

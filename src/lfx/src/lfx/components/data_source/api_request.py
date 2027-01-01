@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import tempfile
 from datetime import datetime, timezone
@@ -73,6 +74,15 @@ REDIRECT_STATUS_CODES = frozenset(
 
 # Default ports per scheme, used to compare redirect origins.
 DEFAULT_SCHEME_PORTS = {"http": 80, "https": 443}
+
+
+def _load_json(text: str) -> Any:
+    """Read JSON, and keep a number that a request can't send, such as NaN or 1e999, as its text."""
+    return json.loads(
+        text,
+        parse_constant=str,
+        parse_float=lambda number: float(number) if math.isfinite(float(number)) else number,
+    )
 
 
 def _literal_row(key: str, value: object) -> dict:
@@ -234,16 +244,20 @@ class APIRequestComponent(Component):
     ]
 
     def _parse_json_value(self, value: Any) -> Any:
-        """Parse a value that might be a JSON string."""
+        """Read a table cell, where JSON text is the way to enter another type than a string."""
         if not isinstance(value, str):
             return value
 
         try:
-            parsed = json.loads(value)
-        except json.JSONDecodeError:
+            return _load_json(value)
+        except (ValueError, RecursionError):
             return value
-        else:
-            return parsed
+
+    def _to_table_cell(self, value: Any) -> str:
+        """Write a value as the text that `_parse_json_value` reads back as the same value."""
+        if isinstance(value, str) and self._parse_json_value(value) == value:
+            return value
+        return json.dumps(value)
 
     def _process_body(self, body: Any) -> dict:
         """Process the body input into a valid dictionary."""
@@ -252,23 +266,19 @@ class APIRequestComponent(Component):
         if hasattr(body, "data"):
             body = body.data
         if isinstance(body, dict):
-            return self._process_dict_body(body)
+            # The values already have their types. A string such as "1234" stays a string.
+            return body
         if isinstance(body, str):
             return self._process_string_body(body)
         if isinstance(body, list):
             return self._process_list_body(body)
         return {}
 
-    def _process_dict_body(self, body: dict) -> dict:
-        """Process dictionary body by parsing JSON values."""
-        return {k: self._parse_json_value(v) for k, v in body.items()}
-
     def _process_string_body(self, body: str) -> dict:
         """Process string body by attempting JSON parse."""
-        try:
-            return self._process_body(json.loads(body))
-        except json.JSONDecodeError:
-            return {"data": body}
+        parsed = self._parse_json_value(body)
+        # Text that isn't JSON comes back unchanged.
+        return {"data": body} if parsed == body else self._process_body(parsed)
 
     def _process_list_body(self, body: list) -> dict:
         """Process list body by converting to key-value dictionary."""
@@ -279,8 +289,11 @@ class APIRequestComponent(Component):
                 current_item = item
                 if hasattr(item, "data"):
                     unwrapped_data = item.data
-                    # If the unwrapped data is a dict but not key-value format, use it directly
-                    if isinstance(unwrapped_data, dict) and not self._is_valid_key_value_item(unwrapped_data):
+                    # A single object with more fields than a table row is the body itself. In a list, it is a row.
+                    is_row = self._is_valid_key_value_item(unwrapped_data) and (
+                        len(body) > 1 or unwrapped_data.keys() == {"key", "value"}
+                    )
+                    if isinstance(unwrapped_data, dict) and not is_row:
                         return unwrapped_data
                     current_item = unwrapped_data
                 if not self._is_valid_key_value_item(current_item):
@@ -319,12 +332,9 @@ class APIRequestComponent(Component):
                 build_config["body"]["value"] = []
             elif parsed.data:
                 try:
-                    json_data = json.loads(parsed.data)
+                    json_data = _load_json(parsed.data)
                     if isinstance(json_data, dict):
-                        body_list = [
-                            _literal_row(k, json.dumps(v) if isinstance(v, dict | list) else str(v))
-                            for k, v in json_data.items()
-                        ]
+                        body_list = [_literal_row(k, self._to_table_cell(v)) for k, v in json_data.items()]
                         build_config["body"]["value"] = body_list
                     else:
                         build_config["body"]["value"] = [_literal_row("data", json.dumps(json_data))]
