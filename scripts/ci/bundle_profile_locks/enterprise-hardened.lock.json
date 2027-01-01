@@ -238,9 +238,9 @@
       "providers": [
         "lfx-toolguard"
       ],
-      "requested": ">=0.4.1,<1.0.0",
-      "requirement": "lfx-toolguard==0.4.1",
-      "resolved_version": "0.4.1"
+      "requested": ">=0.4.2,<1.0.0",
+      "requirement": "lfx-toolguard==0.4.2",
+      "resolved_version": "0.4.2"
     },
     {
       "distribution": "lfx-vllm",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:dc78efd51b50146c",
+  "profile_digest": "sha256:11dca354e6eac425",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",
