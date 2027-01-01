@@ -1,3 +1,5 @@
+import math
+
 import assemblyai as aai
 from lfx.custom.custom_component.component import Component
 from lfx.field_typing.range_spec import RangeSpec
@@ -39,33 +41,65 @@ class AssemblyAITranscriptionJobPoller(Component):
         Output(display_name="Transcription Result", name="transcription_result", method="poll_transcription_job"),
     ]
 
+    def _error_result(self, error: str) -> Data:
+        self.status = error
+        return Data(data={"error": error})
+
     def poll_transcription_job(self) -> Data:
         """Polls the transcription status until completion and returns the Data."""
-        aai.settings.api_key = self.api_key
-        aai.settings.polling_interval = self.polling_interval
+        api_key = self.api_key.strip() if isinstance(self.api_key, str) else ""
+        if not api_key:
+            return self._error_result("AssemblyAI API key is required.")
+
+        if not self.transcript_id or not isinstance(self.transcript_id.data, dict):
+            return self._error_result("A valid Transcript ID data object must be provided.")
+
+        input_data = self.transcript_id.data
 
         # check if it's an error message from the previous step
-        if self.transcript_id.data.get("error"):
-            self.status = self.transcript_id.data["error"]
+        if input_data.get("error"):
+            self.status = input_data["error"]
             return self.transcript_id
 
+        raw_id = input_data.get("transcript_id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            raw_id = input_data.get("id")
+        transcript_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        if not transcript_id:
+            return self._error_result("Transcript ID data must contain a valid 'transcript_id' or 'id'.")
+
+        if self.polling_interval is not None and (
+            isinstance(self.polling_interval, bool)
+            or not isinstance(self.polling_interval, (int, float))
+            or not math.isfinite(self.polling_interval)
+            or self.polling_interval <= 0
+        ):
+            return self._error_result("Polling Interval must be a positive number.")
+
+        aai.settings.api_key = api_key
+        if self.polling_interval is not None:
+            aai.settings.polling_interval = float(self.polling_interval)
+
         try:
-            transcript = aai.Transcript.get_by_id(self.transcript_id.data["transcript_id"])
+            transcript = aai.Transcript.get_by_id(transcript_id)
         except Exception as e:  # noqa: BLE001
             error = f"Getting transcription failed: {e}"
             logger.debug(error, exc_info=True)
-            self.status = error
-            return Data(data={"error": error})
+            return self._error_result(error)
 
         if transcript.status == aai.TranscriptStatus.completed:
-            json_response = transcript.json_response
+            raw_response = transcript.json_response
+            if not isinstance(raw_response, dict):
+                return self._error_result("Transcription completed, but response payload was invalid.")
+            json_response = dict(raw_response)
             text = json_response.pop("text", None)
             utterances = json_response.pop("utterances", None)
-            transcript_id = json_response.pop("id", None)
-            sorted_data = {"text": text, "utterances": utterances, "id": transcript_id}
+            resolved_id = json_response.pop("id", None) or transcript_id
+            sorted_data = {"text": text, "utterances": utterances, "id": resolved_id}
             sorted_data.update(json_response)
             data = Data(data=sorted_data)
             self.status = data
             return data
-        self.status = transcript.error
-        return Data(data={"error": transcript.error})
+
+        error = transcript.error or f"Transcription ended with status: {transcript.status}"
+        return self._error_result(error)
