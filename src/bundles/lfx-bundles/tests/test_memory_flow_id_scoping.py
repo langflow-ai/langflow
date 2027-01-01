@@ -540,3 +540,37 @@ class TestCugaGetMemoryDataIntegration:
 
         assert result == []
         mock_get.assert_not_awaited()
+
+class TestExternalMemoryStoreReturnsLatestMessage:
+    """Store mode should return the message just appended to external history."""
+
+    @pytest.mark.asyncio
+    async def test_store_returns_new_message_when_history_has_older_matching_sender(self):
+        from langchain_core.messages import HumanMessage
+        from lfx.schema.message import Message
+
+        class _ExternalMemory:
+            def __init__(self):
+                self.session_id = None
+                self.context_id = None
+                self.messages = [HumanMessage(content="older user message")]
+
+            async def aadd_messages(self, messages):
+                self.messages.extend(messages)
+
+            async def aget_messages(self):
+                return self.messages
+
+        component = _build_component(flow_id=None)
+        component.set(
+            memory=_ExternalMemory(),
+            mode="Store",
+            message=Message(text="newly stored message", sender="User"),
+            sender="User",
+            sender_name="Tester",
+            session_id="session-1",
+        )
+
+        result = await component.store_message()
+
+        assert result.text == "newly stored message"
