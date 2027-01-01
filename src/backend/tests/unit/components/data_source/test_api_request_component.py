@@ -303,8 +303,8 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         # Body table with each value's type intact.
         curl_cmd = (
             "curl -X POST https://example.com/api/test "
-            "-d '{\"pin\": \"1234\", \"count\": 1234, \"answer\": true, "
-            "\"name\": null, \"code\": \"NaN\", \"label\": \"value\"}'"
+            '-d \'{"pin": "1234", "count": 1234, "answer": true, '
+            '"name": null, "code": "NaN", "label": "value"}\''
         )
         build_config = dotdict(
             {
