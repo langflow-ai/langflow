@@ -1,5 +1,8 @@
+import codecs
+import io
 import json
 import string
+from collections.abc import Iterator
 from typing import Any, cast
 
 from apify_client import ApifyClient
@@ -103,7 +106,7 @@ class ApifyActorsComponent(Component):
         actor_id = self.actor_id
 
         build = self._get_actor_latest_build(actor_id)
-        readme = build.get("readme", "")[:250] + "..."
+        readme = (build.get("readme") or "")[:250] + "..."
         if not (input_schema_str := build.get("inputSchema")):
             msg = "Input schema not found"
             raise ValueError(msg)
@@ -160,6 +163,9 @@ class ApifyActorsComponent(Component):
                 res = parent.run_actor(actor_id, input_dict)
                 return "\n\n".join([ApifyActorsComponent.dict_to_json_str(item) for item in res])
 
+        # Langflow compiles component code with postponed annotations and outside a module,
+        # so Pydantic cannot resolve the name BaseModel by itself.
+        ApifyActorRun.model_rebuild(_types_namespace={"BaseModel": BaseModel})
         return ApifyActorRun
 
     @staticmethod
@@ -184,22 +190,37 @@ class ApifyActorsComponent(Component):
         # when token changes, create a new client
         if self._apify_client is None or self._apify_client.token != self.apify_token:
             self._apify_client = ApifyClient(self.apify_token)
-            if httpx_client := self._apify_client.http_client.httpx_client:
+            # Only apify-client 1.x exposes the httpx client; 2.0 moved to another HTTP library.
+            if httpx_client := getattr(self._apify_client.http_client, "httpx_client", None):
                 httpx_client.headers["user-agent"] += "; Origin/langflow"
         return self._apify_client
+
+    @staticmethod
+    def _to_dict(resource: Any) -> dict | None:
+        """Return an API resource as a dict with the camelCase keys of the Apify API.
+
+        apify-client 1.x and 2.x return dicts, 3.x returns Pydantic models.
+        """
+        if isinstance(resource, BaseModel):
+            return resource.model_dump(by_alias=True)
+        return resource
 
     def _get_actor_latest_build(self, actor_id: str) -> dict:
         """Get the latest build of an Actor from the default build tag."""
         client = self._get_apify_client()
         actor = client.actor(actor_id=actor_id)
-        if not (actor_info := actor.get()):
+        if not (actor_info := self._to_dict(actor.get())):
             msg = f"Actor {actor_id} not found."
             raise ValueError(msg)
 
-        default_build_tag = actor_info.get("defaultRunOptions", {}).get("build")
-        latest_build_id = actor_info.get("taggedBuilds", {}).get(default_build_tag, {}).get("buildId")
+        # Optional fields are None, not missing, in the models of apify-client 3.x
+        default_build_tag = (actor_info.get("defaultRunOptions") or {}).get("build")
+        tagged_build = (actor_info.get("taggedBuilds") or {}).get(default_build_tag) or {}
+        if not (latest_build_id := tagged_build.get("buildId")):
+            msg = f"Actor {actor_id} has no build tagged {default_build_tag}."
+            raise ValueError(msg)
 
-        if (build := client.build(latest_build_id).get()) is None:
+        if (build := self._to_dict(client.build(latest_build_id).get())) is None:
             msg = f"Build {latest_build_id} not found."
             raise ValueError(msg)
 
@@ -231,7 +252,7 @@ class ApifyActorsComponent(Component):
         """Get the dataset id from the run id."""
         client = self._get_apify_client()
         run = client.run(run_id=run_id)
-        if (dataset := run.dataset().get()) is None:
+        if (dataset := self._to_dict(run.dataset().get())) is None:
             msg = "Dataset not found"
             raise ValueError(msg)
         if (did := dataset.get("id")) is None:
@@ -263,7 +284,8 @@ class ApifyActorsComponent(Component):
             fields: List of fields to extract from the dataset. Other fields will be ignored.
         """
         client = self._get_apify_client()
-        if (details := client.actor(actor_id=actor_id).call(run_input=run_input, wait_secs=1)) is None:
+        # call() renamed wait_secs in apify-client 3.x, start() takes the same arguments in every version
+        if (details := self._to_dict(client.actor(actor_id=actor_id).start(run_input=run_input))) is None:
             msg = "Actor run details not found"
             raise ValueError(msg)
         if (run_id := details.get("id")) is None:
@@ -277,7 +299,7 @@ class ApifyActorsComponent(Component):
         # stream logs
         with run_client.log().stream() as response:
             if response:
-                for line in response.iter_lines():
+                for line in self._iter_log_lines(response):
                     self.log(line)
         run_client.wait_for_finish()
 
@@ -288,6 +310,22 @@ class ApifyActorsComponent(Component):
             item if not fields else {k.replace(".", "_"): self.get_nested_value(item, k) for k in fields}
             for item in items
         ]
+
+    @staticmethod
+    def _iter_log_lines(response: Any) -> Iterator[str]:
+        """Yield the lines of a streamed log.
+
+        The response type depends on the apify-client version, iter_bytes() is what all of them share.
+        """
+        decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
+        buffer = ""
+        for chunk in response.iter_bytes():
+            *lines, buffer = (buffer + decoder.decode(chunk)).split("\n")
+            yield from lines
+        *lines, buffer = (buffer + decoder.decode(b"", final=True)).split("\n")
+        yield from lines
+        if buffer:
+            yield buffer
 
     @staticmethod
     def get_nested_value(data: dict[str, Any], key: str) -> Any:

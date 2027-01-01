@@ -19,7 +19,7 @@ TEST_TOKEN = "test-token"  # noqa: S105 - dummy credential for HTTP fixtures
 def test_apify_uses_authenticated_client_for_clean_dataset(fields):
     component = ApifyActorsComponent()
     client = MagicMock()
-    client.actor.return_value.call.return_value = {"id": "run-id"}
+    client.actor.return_value.start.return_value = {"id": "run-id"}
     client.run.return_value.log.return_value.stream.return_value = nullcontext(None)
     items = [{"nested": {"title": "A"}, "url": "https://example.org"}]
     client.dataset.return_value.list_items.return_value.items = items
@@ -28,7 +28,7 @@ def test_apify_uses_authenticated_client_for_clean_dataset(fields):
         patch.object(component, "_get_run_dataset_id", return_value="dataset-id"),
     ):
         result = component.run_actor("actor", {"query": "test"}, fields)
-    client.actor.return_value.call.assert_called_once_with(run_input={"query": "test"}, wait_secs=1)
+    client.actor.return_value.start.assert_called_once_with(run_input={"query": "test"})
     client.run.return_value.wait_for_finish.assert_called_once_with()
     client.dataset.assert_called_once_with("dataset-id")
     client.dataset.return_value.list_items.assert_called_once_with(clean=True)
