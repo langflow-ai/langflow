@@ -197,7 +197,7 @@ class SqliteDurableJobStore:
 
     async def cancel_active_job(self, job_id: str) -> None:
         def op(conn: sqlite3.Connection) -> None:
-            conn.execute(
+            cursor = conn.execute(
                 "UPDATE jobs SET status = ?, owner = NULL, heartbeat_at = NULL, updated_at = ? "
                 "WHERE job_id = ? AND status IN (?, ?, ?)",
                 (
@@ -209,6 +209,8 @@ class SqliteDurableJobStore:
                     JobStatus.SUSPENDED.value,
                 ),
             )
+            if cursor.rowcount:
+                _append_event(conn, job_id, "end", {})
 
         await self._run(op)
 
@@ -360,7 +362,10 @@ class SqliteDurableJobStore:
                 "UPDATE jobs SET status = ?, updated_at = ? WHERE job_id = ? AND status = ?",
                 (JobStatus.CANCELLED.value, _utcnow(), job_id, JobStatus.SUSPENDED.value),
             )
-            return cursor.rowcount == 1
+            if cursor.rowcount == 1:
+                _append_event(conn, job_id, "end", {})
+                return True
+            return False
 
         return await self._run(op)
 
