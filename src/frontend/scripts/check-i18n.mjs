@@ -32,6 +32,7 @@ export const DEFAULT_LOCALES = [
   "ja",
   "ko",
   "pt",
+  "sv",
   "tr",
   "zh-Hans",
 ];
