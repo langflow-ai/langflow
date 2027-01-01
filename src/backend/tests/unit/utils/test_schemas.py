@@ -4,6 +4,7 @@ from uuid import uuid4
 
 import pytest
 from langflow.utils.schemas import ChatOutputResponse, ContainsEnumMeta, DataOutputResponse, File
+from lfx.schema.artifact import ArtifactType
 from pydantic import ValidationError
 
 
@@ -193,7 +194,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message)
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Hello from message", sender="Machine", sender_name="AI")
+        mock_init.assert_called_once_with(
+            message="Hello from message", sender="Machine", sender_name="AI", type=ArtifactType.MESSAGE
+        )
 
     @patch.object(ChatOutputResponse, "__init__")
     def test_from_message_with_custom_sender(self, mock_init):
@@ -205,7 +208,9 @@ class TestChatOutputResponse:
         ChatOutputResponse.from_message(mock_message, sender="Human", sender_name="User")
 
         # Verify __init__ was called with correct parameters
-        mock_init.assert_called_once_with(message="Custom message", sender="Human", sender_name="User")
+        mock_init.assert_called_once_with(
+            message="Custom message", sender="Human", sender_name="User", type=ArtifactType.MESSAGE
+        )
 
     def test_validate_message_ai_sender_newline_formatting(self):
         """Test message validation for AI sender with newline formatting."""
@@ -247,13 +252,9 @@ class TestChatOutputResponse:
     def test_message_validation_with_list_message(self):
         """Test message validation when message is a list."""
         message_list = ["Hello", "World"]
-        response = ChatOutputResponse(
-            message=message_list,
-            sender="Human",  # Use non-AI sender to avoid validation error
-            type="text",
-        )
+        response = ChatOutputResponse(message=message_list, sender="Machine", type="text")
 
-        # List messages should not be processed for newlines when sender is not AI
+        # Multimodal content is a list of parts, so there is no text to reformat.
         assert response.message == message_list
 
 
