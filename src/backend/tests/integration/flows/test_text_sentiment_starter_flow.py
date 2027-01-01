@@ -31,6 +31,7 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     user_id = str(active_user.id)
     graph = Graph.from_payload(deepcopy(project["data"]), flow_id=str(flow_id), user_id=user_id)
     graph.session_id = session_id
+    await asyncio.to_thread(graph.prepare)
     file_component = graph.get_vertex("File-a3YoT").custom_component
 
     async def load_test_message():
