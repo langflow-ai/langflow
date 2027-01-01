@@ -341,7 +341,10 @@ class MemoryComponent(Component):
             msg = "No messages were stored. Please ensure that the session ID and sender are properly set."
             raise ValueError(msg)
 
-        stored_message = stored_messages[0]
+        # External chat histories return messages in chronological order,
+        # so the newly stored message is the last matching entry. The
+        # database-backed query returns newest-first and keeps its first row.
+        stored_message = stored_messages[-1] if self.memory else stored_messages[0]
         self.status = stored_message
         return stored_message
 
