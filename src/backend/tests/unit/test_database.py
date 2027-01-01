@@ -1396,8 +1396,6 @@ async def test_read_only_starter_projects(client: AsyncClient, logged_in_headers
     )
 
 
-
-
 @pytest.mark.usefixtures("client")
 @pytest.mark.parametrize("completion_order", ["classification-first", "summary-first"])
 async def test_text_sentiment_starter_flow_excludes_classifier_history(completion_order, active_user, monkeypatch):
@@ -1408,11 +1406,11 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     from langchain_core.language_models.chat_models import BaseChatModel
     from langchain_core.messages import AIMessage, BaseMessage
     from langchain_core.outputs import ChatGeneration, ChatResult
-    from pydantic import PrivateAttr
     from langflow.memory import aget_messages
     from lfx.components.models_and_agents.agent import AgentComponent
     from lfx.graph import Graph
     from lfx.schema.message import Message
+    from pydantic import PrivateAttr
 
     starter_projects = await load_starter_projects()
     project = next(
