@@ -144,9 +144,11 @@ def _sanitize_dsn(dsn: str) -> str:
     try:
         import sqlalchemy as sa
 
-        return sa.make_url(dsn).render_as_string(hide_password=True)
+        url = sa.make_url(dsn)
+        keys = [k for k in url.query if "password" in k.lower()]
+        return url.difference_update_query(keys).render_as_string(hide_password=True)
     except Exception:  # noqa: BLE001 — display helper must never raise
-        return dsn
+        return "<redacted>"
 
 
 # ---------------------------------------------------------------------------

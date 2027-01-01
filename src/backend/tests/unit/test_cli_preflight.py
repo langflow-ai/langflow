@@ -345,6 +345,18 @@ def test_vector_backend_is_a_required_check():
     assert "pgvector" not in keys
 
 
+def test_sanitize_dsn_redacts_unparseable_dsn():
+    dsn = "postgresql://user:{}@host:notaport/db".format("testpw")
+    assert preflight._sanitize_dsn(dsn) == "<redacted>"
+
+
+def test_sanitize_dsn_redacts_query_password():
+    dsn = "postgresql://user@host/db?password={}&sslmode=require".format("testpw")
+    sanitized = preflight._sanitize_dsn(dsn)
+    assert "testpw" not in sanitized
+    assert "sslmode=require" in sanitized
+
+
 async def test_database_unreachable_fails():
     result = await probe_database(_StubService())
     assert result.status == "fail"
