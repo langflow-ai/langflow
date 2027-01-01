@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 from lfx_llmtr import discovery
+from pydantic import SecretStr
 
 _TEST_KEY = "llmtr-test-secret"  # pragma: allowlist secret
 _BUNDLE_ROOT = Path(__file__).resolve().parents[1] / "src" / "lfx_llmtr"
@@ -188,6 +189,75 @@ def test_wrapper_does_not_inherit_openai_api_key_from_environment(monkeypatch):
     model = LLMTRChatOpenAI(model="llmtr/gemma-4", openai_api_key=_TEST_KEY)
     try:
         assert model.openai_api_key is not None
+    finally:
+        model.http_client.close()
+        asyncio.run(model.http_async_client.aclose())
+
+
+@pytest.mark.parametrize(
+    "key_kwargs",
+    [
+        {"api_key": None, "openai_api_key": _TEST_KEY},
+        {"api_key": _TEST_KEY},
+        {"api_key": SecretStr(_TEST_KEY)},
+        {"openai_api_key": SecretStr(_TEST_KEY)},
+        {"api_key": SecretStr(_TEST_KEY), "openai_api_key": None},
+    ],
+)
+def test_wrapper_passes_single_explicit_api_key_offline(monkeypatch, key_kwargs):
+    from lfx_llmtr.chat import LLMTRChatOpenAI
+
+    monkeypatch.setenv("OPENAI_API_KEY", "host-openai-key")  # pragma: allowlist secret
+    captured_headers: list[dict[str, str]] = []
+
+    def handle_request(request: httpx.Request) -> httpx.Response:
+        captured_headers.append(dict(request.headers))
+        return httpx.Response(
+            200,
+            json={
+                "id": "chatcmpl-test",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "llmtr/gemma-4",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+            },
+            request=request,
+        )
+
+    transport = httpx.MockTransport(handle_request)
+    sync_client = httpx.Client(transport=transport, follow_redirects=False)
+    async_client = httpx.AsyncClient(transport=transport, follow_redirects=False)
+    try:
+        model = LLMTRChatOpenAI(
+            model="llmtr/gemma-4",
+            http_client=sync_client,
+            http_async_client=async_client,
+            **key_kwargs,
+        )
+        model.invoke("hello world")
+    finally:
+        sync_client.close()
+        asyncio.run(async_client.aclose())
+
+    assert captured_headers[0]["authorization"] == f"Bearer {_TEST_KEY}"
+
+
+def test_wrapper_clears_inherited_openai_proxy(monkeypatch):
+    from lfx_llmtr.chat import LLMTRChatOpenAI
+
+    monkeypatch.setenv("OPENAI_PROXY", "http://proxy.example:8080")
+    model = LLMTRChatOpenAI(model="llmtr/gemma-4", openai_api_key=_TEST_KEY)
+    try:
+        assert model.openai_proxy is None
+        assert model.http_client.follow_redirects is False
+        assert model.http_async_client.follow_redirects is False
     finally:
         model.http_client.close()
         asyncio.run(model.http_async_client.aclose())

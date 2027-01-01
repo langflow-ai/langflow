@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from lfx.base.models.model_metadata import create_model_metadata
+from lfx.base.models.model_metadata import ModelMetadata, create_model_metadata
 from lfx.base.models.model_utils import MIN_DEFAULT_MODELS
 from lfx.log.logger import logger
 from lfx.utils.ssrf_httpx import ssrf_safe_httpx_get
@@ -57,7 +57,7 @@ def _parse_model_entries(data: object) -> dict[str, bool]:
     return capabilities
 
 
-def fetch_live_llmtr_models(user_id: UUID | str | None, model_type: str = "llm") -> list[dict]:  # noqa: ARG001
+def fetch_live_llmtr_models(user_id: UUID | str | None, model_type: str = "llm") -> list[ModelMetadata]:  # noqa: ARG001
     """Return LLMTR chat models for the language-model picker.
 
     Only ``model_type == "llm"`` is supported; embeddings and other model types

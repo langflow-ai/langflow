@@ -10,8 +10,8 @@ from langchain_openai import ChatOpenAI
 from lfx_llmtr.constants import LLMTR_BASE_URL
 
 
-def _has_explicit_api_key(kwargs: dict[str, Any]) -> bool:
-    """Return whether an explicit nonempty ``api_key`` or ``openai_api_key`` was supplied."""
+def _explicit_api_key(kwargs: dict[str, Any]) -> str | None:
+    """Return the explicit nonempty ``api_key`` or ``openai_api_key`` value."""
     for field in ("api_key", "openai_api_key"):
         value = kwargs.get(field)
         if value is None:
@@ -19,8 +19,8 @@ def _has_explicit_api_key(kwargs: dict[str, Any]) -> bool:
         if hasattr(value, "get_secret_value"):
             value = value.get_secret_value()
         if isinstance(value, str) and value.strip():
-            return True
-    return False
+            return value
+    return None
 
 
 class LLMTRChatOpenAI(ChatOpenAI):
@@ -35,11 +35,19 @@ class LLMTRChatOpenAI(ChatOpenAI):
     """
 
     def __init__(self, **kwargs: Any) -> None:
-        if not _has_explicit_api_key(kwargs):
+        api_key = _explicit_api_key(kwargs)
+        if api_key is None:
             msg = "LLMTR requires an explicit API key; configure LLMTR_API_KEY."
             raise ValueError(msg)
+        # Pass exactly one explicit key: a None alias would let the OpenAI SDK
+        # fall back to the host OPENAI_API_KEY environment variable.
+        kwargs.pop("api_key", None)
+        kwargs.pop("openai_api_key", None)
+        kwargs["api_key"] = api_key
         kwargs["base_url"] = LLMTR_BASE_URL
         kwargs.pop("openai_api_base", None)
+        # Never inherit OPENAI_PROXY alongside the fixed HTTP clients.
+        kwargs["openai_proxy"] = None
         if "http_client" not in kwargs:
             kwargs["http_client"] = httpx.Client(follow_redirects=False)
         if "http_async_client" not in kwargs:
