@@ -18,6 +18,7 @@ from lfx.inputs.inputs import (
 )
 from lfx.log.logger import logger
 from lfx.schema.dotdict import dotdict
+from lfx.schema.json_schema import get_definition_name
 
 # Maximum number of options to include as enum in tool schemas.
 # Dropdowns with more options will use string type with default value instead,
@@ -215,7 +216,7 @@ def flatten_schema(root_schema: dict[str, Any]) -> dict[str, Any]:
         # Resolve $ref while tracking which refs are currently being expanded
         visited: set[str] = set()
         while "$ref" in schema:
-            ref_name = schema["$ref"].split("/")[-1]
+            ref_name = get_definition_name(schema["$ref"])
             if ref_name in _visiting_refs or ref_name in visited:
                 logger.warning(
                     "Flattening schema: circular/self-referential $ref '%s' detected, skipping field '%s'",
