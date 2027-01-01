@@ -1,14 +1,18 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { TriggerEventRead } from "@/controllers/API/queries/triggers";
 import { axe } from "@/utils/a11y-test";
 import TriggerEventsDrawer from "../eventsDrawer";
-import { makeEvent, makeTrigger } from "./fixtures";
+import { InRouter, makeEvent, makeTrigger } from "./fixtures";
 
 let mockEvents: TriggerEventRead[] = [];
 // What the server returns for each filter; it filters, the drawer does not.
 let mockFiltered: Record<string, TriggerEventRead[]> = {};
 const mockEventsQuery = jest.fn();
+// The single-event route, for an event the drawer opens on that is not loaded.
+const mockEventQuery = jest.fn();
 const mockReplay = jest.fn();
 const mockNavigate = jest.fn();
 const mockFetchNextPage = jest.fn();
@@ -43,6 +47,11 @@ jest.mock("@/controllers/API/queries/triggers", () => ({
       fetchNextPage: mockFetchNextPage,
     };
   },
+  useTriggerEventQuery: (
+    triggerId: string,
+    eventId: string | null,
+    enabled: boolean,
+  ) => mockEventQuery(triggerId, eventId, enabled),
   useTriggerQuery: () => ({ data: undefined }),
   useReplayTriggerEventMutation: () => ({
     mutateAsync: mockReplay,
@@ -65,6 +74,24 @@ jest.mock("@/stores/alertStore", () => ({
     selector({ setErrorData: jest.fn(), setSuccessData: jest.fn() }),
 }));
 
+/** The drawer opened from Settings, outside any flow. */
+const InSettings = ({ children }: { children: ReactNode }) => (
+  <MemoryRouter initialEntries={["/settings/triggers"]}>
+    {children}
+  </MemoryRouter>
+);
+
+/** The drawer opened from the trigger's node on its flow's canvas. */
+const OnFlowCanvas = ({ children }: { children: ReactNode }) => (
+  <MemoryRouter initialEntries={["/flow/flow-1/folder/project-1"]}>
+    <Routes>
+      <Route path="/flow/:id/folder/:folderId" element={children} />
+    </Routes>
+  </MemoryRouter>
+);
+
+const RUN_ID = "11111111-1111-4111-8111-111111111111";
+
 const failed = makeEvent({
   id: "failed",
   state: "failed",
@@ -77,13 +104,18 @@ const test = makeEvent({ id: "test", dedupe_key: "test:1", payload: {} });
 describe("TriggerEventsDrawer", () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockEventQuery.mockReturnValue({ data: undefined, isLoading: false });
     mockEvents = [failed, test];
     mockFiltered = { failed: [failed], tests: [test], replays: [] };
   });
 
-  const open = () =>
+  const open = (wrapper = InSettings, onOpenChange = jest.fn()) =>
     render(
-      <TriggerEventsDrawer trigger={makeTrigger()} onOpenChange={jest.fn()} />,
+      <TriggerEventsDrawer
+        trigger={makeTrigger()}
+        onOpenChange={onOpenChange}
+      />,
+      { wrapper },
     );
 
   it.each(["job_failed", "job_cancelled", "job_timed_out"])(
@@ -335,7 +367,7 @@ describe("TriggerEventsDrawer", () => {
     });
     expect(screen.queryByTestId("trigger-event-failed")).toBeNull();
     expect(screen.getByTestId("trigger-event-test")).toHaveTextContent(
-      "Test event",
+      "Test (synthetic)",
     );
     expect(screen.getByTestId("trigger-events-filter-tests")).toHaveAttribute(
       "aria-pressed",
@@ -371,6 +403,7 @@ describe("TriggerEventsDrawer", () => {
         })}
         onOpenChange={jest.fn()}
       />,
+      { wrapper: InSettings },
     );
     const replay = screen.getByTestId("trigger-event-replay");
 
@@ -432,13 +465,95 @@ describe("TriggerEventsDrawer", () => {
     open();
 
     const plain = screen.getByTestId("trigger-event-plain");
-    expect(plain).toHaveTextContent("Test event");
-    expect(within(plain).queryByText("Test", { exact: true })).toBeNull();
+    expect(plain).toHaveTextContent("Test (synthetic)");
+    expect(
+      within(plain).getAllByText("Test (synthetic)", { exact: true }),
+    ).toHaveLength(1);
     const texted = screen.getByTestId("trigger-event-texted");
     expect(texted).toHaveTextContent("Order shipped");
     expect(
-      within(texted).getByText("Test", { exact: true }),
+      within(texted).getByText("Test (synthetic)", { exact: true }),
     ).toBeInTheDocument();
+  });
+
+  it("opens the event's run pinned on its flow's canvas from Settings", async () => {
+    mockEvents = [makeEvent({ id: "done", job_id: RUN_ID })];
+    const onOpenChange = jest.fn();
+    open(InSettings, onOpenChange);
+    const inspect = screen.getByRole("button", {
+      name: /^inspect on canvas$/i,
+    });
+    expect(await axe(document.body)).toHaveNoViolations();
+
+    await userEvent.click(inspect);
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(mockNavigate).toHaveBeenCalledTimes(1);
+    expect(mockNavigate).toHaveBeenCalledWith(`/flow/flow-1?run=${RUN_ID}`);
+    expect(screen.queryByTestId("trigger-run-dialog")).toBeNull();
+  });
+
+  it("pins the event's run on the open canvas without leaving the flow", async () => {
+    mockEvents = [makeEvent({ id: "done", job_id: RUN_ID })];
+    const onOpenChange = jest.fn();
+    open(OnFlowCanvas, onOpenChange);
+
+    await userEvent.click(screen.getByTestId("trigger-event-inspect-run"));
+
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    // Only the query changes, so the canvas route and its folder stay.
+    expect(mockNavigate).toHaveBeenCalledWith({ search: `?run=${RUN_ID}` });
+  });
+
+  it("keeps Inspect on canvas reachable and says why when the event never started a run", async () => {
+    mockEvents = [makeEvent({ id: "queued", state: "pending", job_id: null })];
+    const onOpenChange = jest.fn();
+    open(InSettings, onOpenChange);
+    const inspect = screen.getByTestId("trigger-event-inspect-run");
+
+    expect(inspect).toHaveAttribute("aria-disabled", "true");
+    expect(inspect).toHaveAccessibleDescription(
+      "No run has started for this event yet.",
+    );
+    await userEvent.click(inspect);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it("waits for a running event's run to end before Inspect on canvas opens it", async () => {
+    mockEvents = [
+      makeEvent({ id: "running", state: "dispatched", job_id: RUN_ID }),
+    ];
+    const onOpenChange = jest.fn();
+    const { rerender } = open(InSettings, onOpenChange);
+    const inspect = screen.getByTestId("trigger-event-inspect-run");
+
+    expect(inspect).toHaveAttribute("aria-disabled", "true");
+    expect(inspect).toHaveAccessibleDescription(
+      "This run is still in progress.",
+    );
+    // Open flow still opens the dialog that says the run is in progress.
+    expect(screen.getByTestId("trigger-event-open-run")).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    await userEvent.click(inspect);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    // The drawer polls its events, so the button turns on when the run ends.
+    mockEvents = [
+      makeEvent({ id: "running", state: "completed", job_id: RUN_ID }),
+    ];
+    rerender(
+      <TriggerEventsDrawer
+        trigger={makeTrigger()}
+        onOpenChange={onOpenChange}
+      />,
+    );
+    const ready = screen.getByTestId("trigger-event-inspect-run");
+    expect(ready).not.toHaveAttribute("aria-disabled");
+    await userEvent.click(ready);
+    expect(mockNavigate).toHaveBeenCalledWith(`/flow/flow-1?run=${RUN_ID}`);
   });
 
   it("shows lineage from a replay back to its original", async () => {
@@ -582,6 +697,117 @@ describe("TriggerEventsDrawer", () => {
     );
     expect(screen.queryByTestId("opened-trace")).not.toBeInTheDocument();
     expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("tags a synthetic test so it is not mistaken for a real event", () => {
+    mockEvents = [test];
+    open();
+
+    expect(screen.getByTestId("trigger-event-test")).toHaveTextContent(
+      "Test (synthetic)",
+    );
+  });
+
+  it("opens on a captured sample and tags it in the list and the detail", async () => {
+    const sample = makeEvent({
+      id: "captured",
+      payload: { text: "Order 42 shipped" },
+    });
+    mockEvents = [failed, sample];
+    render(
+      <TriggerEventsDrawer
+        trigger={makeTrigger({ sample_event_id: "captured" })}
+        initialEventId="captured"
+        onOpenChange={jest.fn()}
+      />,
+      { wrapper: InRouter },
+    );
+
+    const detail = screen.getByTestId("trigger-event-detail");
+    expect(detail).toHaveTextContent("Order 42 shipped");
+    expect(
+      within(detail).getByTestId("trigger-event-sample"),
+    ).toHaveTextContent("Sample");
+    const row = screen.getByTestId("trigger-event-captured");
+    expect(row).toHaveAttribute("aria-current", "true");
+    expect(within(row).getByTestId("trigger-event-sample")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("trigger-event-failed")).queryByTestId(
+        "trigger-event-sample",
+      ),
+    ).toBeNull();
+    // Already on the loaded page, so it is not fetched again.
+    expect(mockEventQuery).toHaveBeenLastCalledWith("trg-1", "captured", false);
+    expect(await axe(document.body)).toHaveNoViolations();
+  });
+
+  it("fetches a sample older than the loaded page instead of showing the newest", () => {
+    const older = makeEvent({
+      id: "older",
+      payload: { text: "From last week" },
+    });
+    mockEventQuery.mockReturnValue({ data: older, isLoading: false });
+    render(
+      <TriggerEventsDrawer
+        trigger={makeTrigger({ sample_event_id: "older" })}
+        initialEventId="older"
+        onOpenChange={jest.fn()}
+      />,
+      { wrapper: InRouter },
+    );
+
+    expect(mockEventQuery).toHaveBeenCalledWith("trg-1", "older", true);
+    expect(screen.getByTestId("trigger-event-detail")).toHaveTextContent(
+      "From last week",
+    );
+  });
+
+  it("waits for that sample rather than flash the newest event", () => {
+    mockEventQuery.mockReturnValue({ data: undefined, isLoading: true });
+    render(
+      <TriggerEventsDrawer
+        trigger={makeTrigger({ sample_event_id: "older" })}
+        initialEventId="older"
+        onOpenChange={jest.fn()}
+      />,
+      { wrapper: InRouter },
+    );
+
+    expect(screen.queryByTestId("trigger-event-detail")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent("Loading events…");
+  });
+
+  it("falls back to the newest event when the sample is gone", () => {
+    mockEventQuery.mockReturnValue({ data: undefined, isLoading: false });
+    render(
+      <TriggerEventsDrawer
+        trigger={makeTrigger({ sample_event_id: "purged" })}
+        initialEventId="purged"
+        onOpenChange={jest.fn()}
+      />,
+      { wrapper: InRouter },
+    );
+
+    expect(screen.getByTestId("trigger-event-failed")).toHaveAttribute(
+      "aria-current",
+      "true",
+    );
+  });
+
+  it("says a sample-only event did not run the flow", () => {
+    mockEvents = [
+      makeEvent({
+        id: "kept",
+        state: "skipped",
+        error: "sample_only",
+        job_id: null,
+      }),
+    ];
+    open();
+
+    expect(screen.getByTestId("trigger-event-detail")).toHaveTextContent(
+      "Saved as a sample. The flow didn't run.",
+    );
   });
 
   it("shows the finished trace once the polled event leaves the running state", async () => {

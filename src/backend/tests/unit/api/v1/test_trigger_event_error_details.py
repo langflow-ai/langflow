@@ -30,9 +30,19 @@ pytestmark = pytest.mark.no_blockbuster
         ),
     ],
 )
-async def test_failed_event_returns_only_known_safe_guidance(client, logged_in_headers, flow, job_error, expected):
+@pytest.mark.parametrize("kind", ["whatsapp.event", "whatsapp.message.failed"])
+async def test_failed_event_returns_only_known_safe_guidance(
+    client, logged_in_headers, flow, job_error, expected, kind
+):
     async with session_scope() as session:
-        trigger = Trigger(flow_id=flow.id, user_id=flow.user_id, name="WhatsApp", kind="whatsapp.event", state="active")
+        trigger = Trigger(
+            flow_id=flow.id,
+            user_id=flow.user_id,
+            name="WhatsApp",
+            kind=kind,
+            provider="whatsapp",
+            state="active",
+        )
         session.add(trigger)
         await session.flush()
         job = Job(job_id=uuid4(), flow_id=flow.id, user_id=flow.user_id, status=JobStatus.FAILED, error=job_error)
@@ -50,13 +60,20 @@ async def test_failed_event_returns_only_known_safe_guidance(client, logged_in_h
     assert "private-provider-token" not in response.text
 
 
-@pytest.mark.parametrize("kind", ["whatsapp.event", "discord.message", "discord.mention"])
+@pytest.mark.parametrize("kind", ["whatsapp.event", "whatsapp.message.failed", "discord.message", "discord.mention"])
 @pytest.mark.parametrize("foreign_field", ["user_id", "flow_id"])
 async def test_event_error_lookup_does_not_cross_job_owners_or_flows(
     client, logged_in_headers, flow, kind, foreign_field
 ):
     async with session_scope() as session:
-        trigger = Trigger(flow_id=flow.id, user_id=flow.user_id, name="Trigger", kind=kind, state="active")
+        trigger = Trigger(
+            flow_id=flow.id,
+            user_id=flow.user_id,
+            name="Trigger",
+            kind=kind,
+            provider=kind.split(".", 1)[0],
+            state="active",
+        )
         session.add(trigger)
         await session.flush()
         job = Job(

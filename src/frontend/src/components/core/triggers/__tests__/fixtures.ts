@@ -1,3 +1,5 @@
+import { createElement, type ReactNode } from "react";
+import { MemoryRouter } from "react-router-dom";
 import type {
   TriggerEventRead,
   TriggerRead,
@@ -54,3 +56,10 @@ export const makeEvent = (
   updated_at: "2026-10-15T10:32:00",
   ...overrides,
 });
+
+/**
+ * A router for a trigger surface rendered on its own. The app always renders
+ * these surfaces inside one, and parts of them read the current location.
+ */
+export const InRouter = ({ children }: { children: ReactNode }) =>
+  createElement(MemoryRouter, null, children);

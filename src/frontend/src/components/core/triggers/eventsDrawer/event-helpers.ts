@@ -12,6 +12,7 @@ const WHATSAPP_STATUS_KEYS = new Map([
   ["delivered", "triggers.events.whatsapp.delivered"],
   ["read", "triggers.events.whatsapp.read"],
   ["failed", "triggers.events.whatsapp.failed"],
+  ["deleted", "triggers.events.whatsapp.deleted"],
 ]);
 
 const whatsappDataOf = (event: Pick<TriggerEventRead, "payload">) => {
@@ -85,8 +86,12 @@ export const eventTitleOf = (
   if (labelKey) return { title: t(labelKey), namesOrigin: false };
   const summary = eventSummaryOf(event);
   if (summary) return { title: summary, namesOrigin: false };
+  const origin = eventOriginOf(event);
   return {
-    title: t(`triggers.events.origin.${eventOriginOf(event)}`),
+    title:
+      origin === "test"
+        ? t("triggers.events.tag.test")
+        : t(`triggers.events.origin.${origin}`),
     namesOrigin: true,
   };
 };
@@ -110,6 +115,18 @@ export const openRunBlockedKeyOf = (
     ? "triggers.events.runNotStarted"
     : "triggers.events.noRunStarted";
 };
+
+/**
+ * Why "Inspect on canvas" is unavailable for ``event``, as a catalog key, or
+ * null when its run can be inspected. Besides the "Open flow" reasons, it
+ * waits for a running event: the run's record is written when the run ends,
+ * and until then the Run data tab would call the run finished but unsaved.
+ */
+export const inspectRunBlockedKeyOf = (
+  event: Pick<TriggerEventRead, "state" | "job_id">,
+): string | null =>
+  openRunBlockedKeyOf(event) ??
+  (isEventRunning(event) ? "triggers.events.runInProgress" : null);
 
 export type TriggerEventFilter = "all" | TriggerEventFilterParam;
 

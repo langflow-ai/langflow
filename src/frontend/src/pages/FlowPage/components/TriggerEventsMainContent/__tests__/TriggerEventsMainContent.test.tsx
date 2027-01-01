@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { makeTrigger } from "@/components/core/triggers/__tests__/fixtures";
+import { SidebarProvider } from "@/components/ui/sidebar";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
 import TriggerEventsMainContent from "../index";
 
@@ -20,7 +21,20 @@ jest.mock("@/controllers/API/queries/triggers", () => ({
 }));
 jest.mock("@/components/core/triggers/eventsDrawer/TriggerEventsPanel", () => ({
   __esModule: true,
-  default: ({ trigger }: { trigger: TriggerRead }) => <div>{trigger.name}</div>,
+  default: ({
+    trigger,
+    onExit,
+  }: {
+    trigger: TriggerRead;
+    onExit: () => void;
+  }) => (
+    <div>
+      {trigger.name}
+      <button type="button" onClick={onExit}>
+        Inspect on canvas
+      </button>
+    </div>
+  ),
 }));
 
 const restored = makeTrigger({
@@ -44,14 +58,14 @@ beforeEach(() => {
 
 it("shows the restored node even when a removed trigger is newer", () => {
   mockQuery.mockReturnValue({ data: [removed, restored] });
-  render(<TriggerEventsMainContent />);
+  render(<TriggerEventsMainContent />, { wrapper: SidebarProvider });
   expect(screen.getByText(restored.name)).toBeInTheDocument();
   expect(screen.queryByText(removed.name)).toBeNull();
 });
 
 it("ignores a stale row for a node that left the canvas before the next poll", () => {
   mockQuery.mockReturnValue({ data: [{ ...removed, reason: null }] });
-  render(<TriggerEventsMainContent />);
+  render(<TriggerEventsMainContent />, { wrapper: SidebarProvider });
   expect(screen.getByTestId("trigger-events-no-triggers")).toBeInTheDocument();
 });
 
@@ -59,7 +73,7 @@ it("shows an API-created trigger when there is no canvas match", () => {
   mockQuery.mockReturnValue({
     data: [removed, makeTrigger({ name: "API schedule", node_id: null })],
   });
-  render(<TriggerEventsMainContent />);
+  render(<TriggerEventsMainContent />, { wrapper: SidebarProvider });
   expect(screen.getByText("API schedule")).toBeInTheDocument();
 });
 
@@ -67,7 +81,7 @@ it("offers a retry when the initial request fails", async () => {
   const user = userEvent.setup();
   const refetch = jest.fn();
   mockQuery.mockReturnValue({ isError: true, refetch });
-  render(<TriggerEventsMainContent />);
+  render(<TriggerEventsMainContent />, { wrapper: SidebarProvider });
   expect(screen.getByRole("alert")).toHaveTextContent(
     "Couldn't load triggers.",
   );
@@ -78,6 +92,21 @@ it("offers a retry when the initial request fails", async () => {
 
 it("keeps showing cached events if a later poll fails", () => {
   mockQuery.mockReturnValue({ data: [restored], isError: true });
-  render(<TriggerEventsMainContent />);
+  render(<TriggerEventsMainContent />, { wrapper: SidebarProvider });
   expect(screen.getByText(restored.name)).toBeInTheDocument();
+});
+
+it("returns to the canvas when the panel opens a run", async () => {
+  const user = userEvent.setup();
+  const onSectionChange = jest.fn();
+  mockQuery.mockReturnValue({ data: [restored] });
+  render(
+    <SidebarProvider activeSection="events" onSectionChange={onSectionChange}>
+      <TriggerEventsMainContent />
+    </SidebarProvider>,
+  );
+
+  await user.click(screen.getByRole("button", { name: "Inspect on canvas" }));
+
+  expect(onSectionChange).toHaveBeenCalledWith("components");
 });
