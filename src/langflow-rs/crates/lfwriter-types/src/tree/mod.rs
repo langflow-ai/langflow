@@ -1,6 +1,5 @@
 //! Trees for staging edits to flow values.
 
-mod delete;
 mod list_node;
 pub mod node;
 pub mod write;

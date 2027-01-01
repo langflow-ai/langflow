@@ -1,6 +1,6 @@
 //! A convenient interface
 //! for representing edits
-//! to JSON objects.
+//! within JSON objects.
 //!
 //! Uses [`super::Node`]
 //! to form a tree that
@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+use super::write::{Write, write};
 use super::{ListNode, Node};
 use crate::maps::hash::HashSet;
 use crate::types::{FlowObject, FlowString, FlowValue};
@@ -150,9 +151,6 @@ pub enum PathError {
 
 impl From<WriteNode> for FlowValue {
     /// Create a [`FlowValue`] from a [`WriteNode`].
-    ///
-    /// Materialize a node without a base. Only edited fields are available.
-    /// Unspecified list items and a standalone deletion become JSON null.
     fn from(value: WriteNode) -> Self {
         value.into_replacement().unwrap_or(Self::Null)
     }
@@ -255,7 +253,12 @@ impl Root {
         value: FlowValue,
     ) -> Result<Option<FlowValue>, PathError> {
         let mut root = WriteNode::WalkObject(std::mem::take(&mut self.node));
-        let result = super::write::write(path, value, &mut root, &FlowValue::Object(base.clone()));
+        let result = write(
+            path,
+            Write::Value(value),
+            &mut root,
+            &FlowValue::Object(base.clone()),
+        );
         // Even a one-key path replaces a child. An empty path is rejected.
         let WriteNode::WalkObject(node) = root else {
             unreachable!("set: write replaced the root object instead of a child")
@@ -291,7 +294,12 @@ impl Root {
         path: &[Key],
     ) -> Result<Option<FlowValue>, PathError> {
         let mut root = WriteNode::WalkObject(std::mem::take(&mut self.node));
-        let result = super::delete::delete(path, &mut root, &FlowValue::Object(base.clone()));
+        let result = write(
+            path,
+            Write::Delete,
+            &mut root,
+            &FlowValue::Object(base.clone()),
+        );
         let WriteNode::WalkObject(node) = root else {
             unreachable!("delete replaced the root object instead of deleting a child")
         };
@@ -800,7 +808,7 @@ mod tests {
             if replace {
                 root.set(&base, &rows, base["rows"].clone()).unwrap();
             }
-            root.delete(&base, &at(3)).unwrap();
+            assert_eq!(root.delete(&base, &at(3)), Ok(Some("d".into())));
             assert_eq!(
                 root.set(&base, &at(6), "gap".into()),
                 Err(PathError::InvalidIndex(1))
@@ -945,6 +953,7 @@ mod tests {
         );
         assert!(root.is_empty());
         root.set(&base, &path[..2], FlowValue::Null).unwrap();
+        assert_eq!(root.delete(&base, &path), Err(PathError::ExpectedObject(2)));
         assert_eq!(root.construct(&base, &path[..2]), Some(FlowValue::Null));
         root.set(&base, &path, true.into()).unwrap();
         let expected = object([("b", object([("c", true.into())]).into())]);
