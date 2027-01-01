@@ -35,8 +35,10 @@ class EdgeList(list[CycleEdge]):
     __slots__ = ("version",)
 
     def __init__(self, edges: Iterable[CycleEdge] = ()) -> None:
-        super().__init__(edges)
-        self.version = object()
+        try:
+            super().__init__(edges)
+        finally:
+            self.version = object()
 
     append = _tracked(list.append)
     clear = _tracked(list.clear)

@@ -135,6 +135,22 @@ def test_partial_extend_is_seen():
     assert_matches_scan(graph, IDS)
 
 
+def test_partial_reinitialization_is_seen():
+    graph = make_graph(("a", "b"), ("b", "c"))
+    assert_matches_scan(graph, IDS)
+
+    def failing_edges():
+        yield make_edge("c", "d")
+        msg = "no more edges"
+        raise RuntimeError(msg)
+
+    with pytest.raises(RuntimeError, match="no more edges"):
+        graph.edges.__init__(failing_edges())
+
+    assert [(edge.source_id, edge.target_id) for edge in graph.edges] == [("c", "d")]
+    assert_matches_scan(graph, IDS)
+
+
 @pytest.mark.parametrize("endpoint", ["source_id", "target_id"])
 def test_changed_endpoint_is_seen(endpoint):
     graph = make_graph(("a", "b"), ("b", "c"))
