@@ -128,9 +128,9 @@
       "providers": [
         "lfx-ibm"
       ],
-      "requested": ">=0.6.0,<1.0.0",
-      "requirement": "lfx-ibm==0.6.0",
-      "resolved_version": "0.6.0"
+      "requested": ">=0.6.1,<1.0.0",
+      "requirement": "lfx-ibm==0.6.1",
+      "resolved_version": "0.6.1"
     },
     {
       "distribution": "lfx-jira",
@@ -258,9 +258,9 @@
       "providers": [
         "lfx-whatsapp"
       ],
-      "requested": ">=0.1.2,<1.0.0",
-      "requirement": "lfx-whatsapp==0.1.2",
-      "resolved_version": "0.1.2"
+      "requested": ">=0.2.0,<1.0.0",
+      "requirement": "lfx-whatsapp==0.2.0",
+      "resolved_version": "0.2.0"
     }
   ],
   "image_families": [
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:998a6632ececeea9",
+  "profile_digest": "sha256:0dde0a9a0c7d950e",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

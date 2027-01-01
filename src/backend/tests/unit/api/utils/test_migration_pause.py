@@ -247,6 +247,8 @@ READS = frozenset(
         "/api/v1/monitor/messages/sessions",
         "/api/v1/monitor/messages/shared",
         "/api/v1/monitor/messages/shared/sessions",
+        "/api/v1/monitor/runs",
+        "/api/v1/monitor/runs/{run_id}/components/{component_id}",
         "/api/v1/monitor/traces",
         "/api/v1/monitor/traces/{trace_id}",
         "/api/v1/monitor/transactions",
@@ -272,7 +274,10 @@ READS = frozenset(
         "/api/v1/triggers/ingress/{provider}/{public_id}",
         "/api/v1/triggers/sessions",
         "/api/v1/triggers/{trigger_id}",
+        # Reports an expired window as timed out without recording it; maintenance does that.
+        "/api/v1/triggers/{trigger_id}/capture",
         "/api/v1/triggers/{trigger_id}/events",
+        "/api/v1/triggers/{trigger_id}/events/{event_id}",
         "/api/v1/triggers/{trigger_id}/ingress",
         # These return stored reports/results; export only emits the allowed
         # authorization audit record and never executes the imported report.
@@ -288,6 +293,8 @@ READS = frozenset(
         "/api/v1/users/{user_id}",
         "/api/v1/variables/",
         "/api/v1/version",
+        "/api/v1/voice-control/models",
+        "/api/v1/voice-control/status",
         "/api/v1/voice/elevenlabs/voice_ids",
         "/api/v1/webhook-events/{flow_id_or_name}",
         "/api/v2/files",

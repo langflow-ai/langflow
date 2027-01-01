@@ -17,6 +17,7 @@ from lfx.base.models.model_metadata import (
     create_model_metadata,
 )
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
+from lfx.base.models.voice_constants import VOICE_MODEL_TYPE, is_voice_row
 from lfx.base.models.watsonx_constants import (
     IBM_WATSONX_URLS,
 )
@@ -1381,6 +1382,12 @@ def replace_with_live_models(
     """
     if not enabled_providers:
         return provider_models
+    if model_type in (None, VOICE_MODEL_TYPE):
+        from lfx.base.models.voice_account import add_account_voice_models
+
+        add_account_voice_models(provider_models, user_id, enabled_providers)
+    if model_type == VOICE_MODEL_TYPE:
+        return provider_models
 
     for provider in (*LIVE_MODEL_PROVIDERS, *CONDITIONAL_LIVE_MODEL_PROVIDERS, "TypeSafe"):
         if provider not in enabled_providers:
@@ -1422,14 +1429,14 @@ def replace_with_live_models(
         for provider_dict in provider_models:
             if provider_dict.get("provider") == provider:
                 # Replace only the kinds just discovered: chat/embedding discovery does not
-                # establish decision capability, and decision discovery says nothing about chat.
+                # establish decision or voice capability, and decision discovery says nothing about chat.
                 rows = provider_dict.get("models", [])
                 if model_type == "decision":
                     preserved = [row for row in rows if not is_decision_row(row)]
                 elif model_type is None and provider in LIVE_DECISION_PROVIDERS:
                     preserved = []
                 else:
-                    preserved = [row for row in rows if is_decision_row(row)]
+                    preserved = [row for row in rows if is_decision_row(row) or is_voice_row(row)]
                 provider_dict["models"] = [*catalog_models, *preserved]
                 provider_dict["num_models"] = len(provider_dict["models"])
                 if discovery_error:

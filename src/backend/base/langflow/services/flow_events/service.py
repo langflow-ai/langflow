@@ -4,12 +4,16 @@ import sqlite3
 import tempfile
 import threading
 import time
+from abc import abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal, get_args
+from typing import TYPE_CHECKING, Literal, get_args
 from uuid import uuid4
 
 from langflow.services.base import Service
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
 
 FLOW_EVENT_TYPES = Literal[
     "component_added",
@@ -115,18 +119,11 @@ CREATE INDEX IF NOT EXISTS idx_navigation_requests_user ON navigation_requests(u
 """
 
 
-class FlowEventsService(Service):
-    """SQLite-backed event queue keyed by flow_id.
+class BaseFlowEventsService(Service):
+    """The events, open flows, and page requests that tie an outside agent to the person's browser.
 
-    Uses Python's stdlib sqlite3 in WAL mode for cross-worker visibility (multiple
-    uvicorn/gunicorn workers share the same on-disk database file). TTL-based
-    cleanup is performed lazily on each write and read.
-
-    Limitations:
-    - Events are ephemeral: lost on disk cleanup or container restart.
-      This is acceptable since events only drive transient UI state (banner, canvas lock).
-    - Multiple browser tabs polling the same flow will each see events independently
-      but may show slightly different banner/lock state due to independent polling cycles.
+    Every record is short-lived: it only drives transient UI state (banner, canvas lock,
+    navigation), so a backend may lose it on restart.
     """
 
     name = "flow_events_service"
@@ -152,7 +149,96 @@ class FlowEventsService(Service):
 
     _VALID_EVENT_TYPES: frozenset[str] = frozenset(get_args(FLOW_EVENT_TYPES))
 
+    def __init__(self) -> None:
+        self._last_view_writes: dict[tuple[str, str], tuple[float, bool]] = {}
+        # The routes call these methods from worker threads.
+        self._view_lock = threading.Lock()
+
+    def _check_event_type(self, event_type: str) -> None:
+        if event_type not in self._VALID_EVENT_TYPES:
+            msg = f"Invalid event type: {event_type!r}. Must be one of {sorted(self._VALID_EVENT_TYPES)}"
+            raise ValueError(msg)
+
+    def _settle(self, all_events: list[FlowEvent], since: float, now: float) -> tuple[list[FlowEvent], bool]:
+        after = [e for e in all_events if e.timestamp > since]
+        if not after and not all_events:
+            return [], True
+        if any(e.type == "flow_settled" for e in after):
+            return after, True
+        return after, now - all_events[-1].timestamp >= self.SETTLE_TIMEOUT
+
+    def _finished(
+        self, rows: Iterable[tuple[str, float, str]], since: float, now: float
+    ) -> tuple[list[FinishedWork], float]:
+        last_by_flow: dict[str, tuple[float, str]] = {}
+        for flow_id, ts, event_type in rows:
+            last_by_flow[flow_id] = (ts, event_type)
+
+        finished = []
+        for flow_id, (ts, event_type) in last_by_flow.items():
+            finished_at = ts if event_type == "flow_settled" else ts + self.NOTICE_QUIET_SECONDS
+            if since < finished_at <= now:
+                finished.append(FinishedWork(flow_id=flow_id, finished_at=finished_at))
+        return finished, now - self.CURSOR_GRACE_SECONDS
+
+    def _view_is_fresh(self, key: tuple[str, str], now: float, *, on_screen: bool) -> bool:
+        with self._view_lock:
+            last = self._last_view_writes.get(key)
+        return last is not None and last[1] == on_screen and now - last[0] < self.VIEW_WRITE_INTERVAL
+
+    def _remember_view(self, key: tuple[str, str], now: float, *, on_screen: bool) -> None:
+        with self._view_lock:
+            self._last_view_writes[key] = (now, on_screen)
+            if len(self._last_view_writes) > self._VIEW_CACHE_LIMIT:
+                cutoff = now - self.TTL_SECONDS
+                self._last_view_writes = {k: v for k, v in self._last_view_writes.items() if v[0] >= cutoff}
+
+    @abstractmethod
+    def append(self, flow_id: str, event_type: str, summary: str = "", user_id: str | None = None) -> FlowEvent: ...
+
+    @abstractmethod
+    def get_since(self, flow_id: str, since: float) -> tuple[list[FlowEvent], bool]: ...
+
+    @abstractmethod
+    def finished_since(self, user_id: str, since: float) -> tuple[list[FinishedWork], float]: ...
+
+    @abstractmethod
+    def mark_viewed(self, user_id: str, flow_id: str, *, on_screen: bool) -> None: ...
+
+    @abstractmethod
+    def open_flows(self, user_id: str) -> list[OpenFlow]: ...
+
+    @abstractmethod
+    def request_navigation(self, user_id: str, page: str, flow_id: str | None = None) -> NavigationRequest: ...
+
+    @abstractmethod
+    def pending_navigation(self, user_id: str) -> list[NavigationRequest]: ...
+
+    @abstractmethod
+    def get_navigation(self, user_id: str, request_id: str) -> NavigationRequest | None: ...
+
+    @abstractmethod
+    def claim_navigation(self, user_id: str, request_id: str, outcome: str) -> NavigationRequest | None: ...
+
+
+class FlowEventsService(BaseFlowEventsService):
+    """SQLite-backed event queue keyed by flow_id.
+
+    Uses Python's stdlib sqlite3 in WAL mode for cross-worker visibility (multiple
+    uvicorn/gunicorn workers share the same on-disk database file). TTL-based
+    cleanup is performed lazily on each write and read.
+
+    Limitations:
+    - Events are ephemeral: lost on disk cleanup or container restart.
+    - Replicas with their own cache folders do not share it; with a Redis cache the
+      factory uses RedisFlowEventsService instead.
+      This is acceptable since events only drive transient UI state (banner, canvas lock).
+    - Multiple browser tabs polling the same flow will each see events independently
+      but may show slightly different banner/lock state due to independent polling cycles.
+    """
+
     def __init__(self, cache_dir: str | Path | None = None) -> None:
+        super().__init__()
         if cache_dir is None:
             cache_dir = Path(tempfile.gettempdir()) / "langflow_flow_events"
         cache_dir = Path(cache_dir)
@@ -169,7 +255,6 @@ class FlowEventsService(Service):
         # Serialize use of the single connection across asyncio tasks / FastAPI threads
         # in this worker. WAL handles cross-worker concurrency.
         self._lock = threading.Lock()
-        self._last_view_writes: dict[tuple[str, str], tuple[float, bool]] = {}
         with self._lock:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA synchronous=NORMAL")
@@ -193,9 +278,7 @@ class FlowEventsService(Service):
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_flow_events_user_ts ON flow_events(user_id, ts)")
 
     def append(self, flow_id: str, event_type: str, summary: str = "", user_id: str | None = None) -> FlowEvent:
-        if event_type not in self._VALID_EVENT_TYPES:
-            msg = f"Invalid event type: {event_type!r}. Must be one of {sorted(self._VALID_EVENT_TYPES)}"
-            raise ValueError(msg)
+        self._check_event_type(event_type)
 
         now = time.time()
         event = FlowEvent(type=event_type, timestamp=now, summary=summary)
@@ -254,18 +337,7 @@ class FlowEventsService(Service):
             ).fetchall()
 
         all_events = [FlowEvent(type=r[0], timestamp=r[1], summary=r[2]) for r in rows]
-        after = [e for e in all_events if e.timestamp > since]
-
-        if not after and not all_events:
-            return [], True
-
-        if any(e.type == "flow_settled" for e in after):
-            return after, True
-
-        last_event_age = time.time() - all_events[-1].timestamp
-        settled = last_event_age >= self.SETTLE_TIMEOUT
-
-        return after, settled
+        return self._settle(all_events, since, time.time())
 
     def finished_since(self, user_id: str, since: float) -> tuple[list[FinishedWork], float]:
         """Return the flows where this user's agent finished after `since`, and the next cursor.
@@ -286,23 +358,13 @@ class FlowEventsService(Service):
                 (user_id, now),
             ).fetchall()
 
-        last_by_flow: dict[str, tuple[float, str]] = {}
-        for flow_id, ts, event_type in rows:
-            last_by_flow[flow_id] = (ts, event_type)
-
-        finished = []
-        for flow_id, (ts, event_type) in last_by_flow.items():
-            finished_at = ts if event_type == "flow_settled" else ts + self.NOTICE_QUIET_SECONDS
-            if since < finished_at <= now:
-                finished.append(FinishedWork(flow_id=flow_id, finished_at=finished_at))
-        return finished, now - self.CURSOR_GRACE_SECONDS
+        return self._finished(rows, since, now)
 
     def mark_viewed(self, user_id: str, flow_id: str, *, on_screen: bool) -> None:
         """Record that this user's browser has the flow open, and whether that tab is in view."""
         now = time.time()
         key = (user_id, flow_id)
-        last = self._last_view_writes.get(key)
-        if last is not None and last[1] == on_screen and now - last[0] < self.VIEW_WRITE_INTERVAL:
+        if self._view_is_fresh(key, now, on_screen=on_screen):
             return
         with self._lock:
             self._conn.execute(
@@ -312,10 +374,7 @@ class FlowEventsService(Service):
                 (user_id, flow_id, now, int(on_screen)),
             )
             self._conn.execute("DELETE FROM flow_viewers WHERE seen_at < ?", (now - self.TTL_SECONDS,))
-        self._last_view_writes[key] = (now, on_screen)
-        if len(self._last_view_writes) > self._VIEW_CACHE_LIMIT:
-            cutoff = now - self.TTL_SECONDS
-            self._last_view_writes = {k: v for k, v in self._last_view_writes.items() if v[0] >= cutoff}
+        self._remember_view(key, now, on_screen=on_screen)
 
     def open_flows(self, user_id: str) -> list[OpenFlow]:
         """Return the flows this user's browser polled recently, the one in view first."""

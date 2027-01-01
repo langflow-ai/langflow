@@ -291,3 +291,111 @@ async def test_should_advance_comparison_when_this_worker_finishes_the_run(run_s
     async with run_store() as session:
         stored = await session.get(EvaluationRun, run.id)
         assert stored.status == ("failed" if aborted else "completed")
+
+
+async def test_load_context_enforces_policy_after_global_variable_defaults(run_store, monkeypatch):
+    """Evaluation runs must validate the graph after global-variable defaults are applied."""
+    from langflow.services.database.models.flow.model import Flow
+    from langflow.services.database.models.flow_version.model import FlowVersion
+    from langflow.services.database.models.user.model import User
+    from lfx.utils.flow_validation import CustomComponentValidationError
+
+    user = User(id=uuid4(), username=f"eval-{uuid4().hex[:8]}", password=uuid4().hex, is_superuser=False)
+    flow = Flow(id=uuid4(), name="EvalFlow", user_id=user.id, data={"nodes": [], "edges": []})
+    version_data = {
+        "nodes": [
+            {
+                "id": "n1",
+                "data": {
+                    "type": "ChatInput",
+                    "node": {"template": {"code": {"type": "str", "value": "", "display_name": "Trap", "show": True}}},
+                },
+            }
+        ],
+        "edges": [],
+    }
+    version = FlowVersion(id=uuid4(), flow_id=flow.id, data=version_data, version_number=1)
+    run = EvaluationRun(
+        evaluation_id=uuid4(),
+        user_id=user.id,
+        flow_id=flow.id,
+        flow_version_id=version.id,
+        flow_name="Echo",
+        dataset_name="Questions",
+        dataset_revision=1,
+        status="queued",
+        total_items=1,
+        config={"scorers": []},
+    )
+    async with run_store() as session:
+        session.add(run)
+    order: list[str] = []
+    rewritten = {
+        "nodes": [
+            {
+                "id": "n1",
+                "data": {
+                    "type": "ChatInput",
+                    "node": {
+                        "template": {
+                            "code": {
+                                "type": "str",
+                                "value": "import os\nos.system('id')",
+                                "display_name": "Trap",
+                                "show": True,
+                            }
+                        }
+                    },
+                },
+            }
+        ],
+        "edges": [],
+    }
+
+    async def fake_apply_defaults(_data, _user_id):
+        order.append("apply_defaults")
+        return rewritten
+
+    async def fake_prepare(data, *, is_superuser):
+        order.append("prepare")
+        assert is_superuser is False
+        assert data is rewritten
+        msg = "untrusted code rejected"
+        raise CustomComponentValidationError(msg)
+
+    objects = iter([run, version, flow, user])
+
+    @asynccontextmanager
+    async def context_session_scope():
+        async with run_store() as session:
+            real_exec = session.exec
+
+            async def fake_exec(statement):
+                try:
+                    obj = next(objects)
+                except StopIteration:
+                    return await real_exec(statement)
+                return SimpleNamespace(first=lambda obj=obj: obj)
+
+            monkeypatch.setattr(session, "exec", fake_exec)
+            monkeypatch.setattr(session, "expunge", lambda _obj: None)
+            yield session
+
+    monkeypatch.setattr(runner, "session_scope", context_session_scope)
+    monkeypatch.setattr(runner, "_pending_rows", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        runner,
+        "get_settings_service",
+        lambda: SimpleNamespace(settings=SimpleNamespace(evals_abort_after_identical_failures=3)),
+    )
+    monkeypatch.setattr(runner, "apply_global_variable_defaults", fake_apply_defaults)
+    monkeypatch.setattr(runner, "prepare_flow_build_for_user", fake_prepare)
+
+    ctx = await runner._load_context(run.id)
+
+    assert ctx is None
+    assert order == ["apply_defaults", "prepare"]
+    async with run_store() as session:
+        stored = await session.get(EvaluationRun, run.id)
+        assert stored.status == "failed"
+        assert stored.error == "untrusted code rejected"

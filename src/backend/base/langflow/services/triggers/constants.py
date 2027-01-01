@@ -75,6 +75,15 @@ LISTENER_FAKE_DEDUPE_PREFIX = "fake"
 LISTENER_FAKE_KIND = "listener_selftest"
 LISTENER_FAKE_MECHANISM = "selftest.tick"
 
+#: Kinds that never receive an event from a provider, so there is no real event
+#: to listen for: a schedule fires on its own clock, and the listener self-test
+#: emits synthetic ticks. The listen capability is absent for them.
+CAPTURE_UNSUPPORTED_KINDS = frozenset({"schedule", LISTENER_FAKE_KIND})
+
+#: Ledger ``error`` of an event that arrived while a builder listened on a
+#: trigger that was not on. The event is ``skipped``: kept to inspect, never run.
+SAMPLE_ONLY_EVENT_ERROR = "sample_only"
+
 #: Trigger kinds TRG-4 owns. ``inbound_webhook`` is the generic signed endpoint
 #: a third-party system posts to; provider kinds arrive with TRG-5 and TRG-6 and
 #: name their transport through ``config.mechanism_id``.
@@ -111,11 +120,16 @@ AUDIT_INGRESS_REJECT = "trigger_ingress:reject"
 AUDIT_SUBSCRIPTION_CREATE = "trigger_subscription:create"
 AUDIT_SUBSCRIPTION_RENEW = "trigger_subscription:renew"
 AUDIT_SUBSCRIPTION_REVOKE = "trigger_subscription:revoke"
+#: A receiver shared by several triggers moved to another member trigger.
+AUDIT_SUBSCRIPTION_HANDOFF = "trigger_subscription:handoff"
 POLICY_BLOCKED_ERROR = "Blocked by trigger policy. Ask an administrator to approve this trigger kind."
 #: An authenticated caller's actions on a flow they may manage or execute.
 AUDIT_PAUSE = "trigger:pause"
 AUDIT_RESUME = "trigger:resume"
 AUDIT_REPLAY = "trigger:replay"
+#: A builder starting or canceling a wait for one real event on a trigger.
+AUDIT_LISTEN_START = "trigger:listen_start"
+AUDIT_LISTEN_CANCEL = "trigger:listen_cancel"
 #: An operator's bulk pause or resume, one audit row per trigger it changed.
 AUDIT_ADMIN_PAUSE = "trigger:admin_pause"
 AUDIT_ADMIN_RESUME = "trigger:admin_resume"
