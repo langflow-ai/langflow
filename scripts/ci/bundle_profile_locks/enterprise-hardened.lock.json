@@ -168,9 +168,9 @@
       "providers": [
         "lfx-openai"
       ],
-      "requested": ">=0.3.0,<1.0.0",
-      "requirement": "lfx-openai==0.3.0",
-      "resolved_version": "0.3.0"
+      "requested": ">=0.4.0,<1.0.0",
+      "requirement": "lfx-openai==0.4.0",
+      "resolved_version": "0.4.0"
     },
     {
       "distribution": "lfx-openai-compatible",
@@ -270,7 +270,7 @@
     "https://pypi.org/simple"
   ],
   "profile": "enterprise-hardened",
-  "profile_digest": "sha256:dc78efd51b50146c",
+  "profile_digest": "sha256:44cd535ce55814ad",
   "providers": [
     "lfx-amazon",
     "lfx-anthropic",

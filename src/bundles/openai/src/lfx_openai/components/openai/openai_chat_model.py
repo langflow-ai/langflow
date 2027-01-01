@@ -2,7 +2,12 @@ from typing import Any
 
 from langchain_openai import ChatOpenAI
 from lfx.base.models.model import LCModelComponent
-from lfx.base.models.openai_constants import OPENAI_CHAT_MODEL_NAMES, OPENAI_REASONING_MODEL_NAMES
+from lfx.base.models.openai_constants import (
+    OPENAI_CHAT_MODEL_NAMES,
+    OPENAI_CHAT_MODEL_OPTIONS,
+    OPENAI_REASONING_MODEL_NAMES,
+    OPENAI_REASONING_MODEL_OPTIONS,
+)
 from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed, openai_compatible_client_kwargs
 from lfx.field_typing import LanguageModel
 from lfx.field_typing.range_spec import RangeSpec
@@ -24,7 +29,7 @@ MODEL_SHUTDOWN_DATES = {
     "gpt-5-chat-latest": "2026-07-23",
 }
 MODEL_OPTIONS = [
-    name for name in OPENAI_CHAT_MODEL_NAMES + OPENAI_REASONING_MODEL_NAMES if name not in MODEL_SHUTDOWN_DATES
+    name for name in OPENAI_CHAT_MODEL_OPTIONS + OPENAI_REASONING_MODEL_OPTIONS if name not in MODEL_SHUTDOWN_DATES
 ]
 
 
