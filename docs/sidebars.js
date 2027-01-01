@@ -629,6 +629,7 @@ module.exports = {
             "Components/bundles-popnow",
             "Components/bundles-qdrant",
             "Components/bundles-redis",
+            "Components/bundles-replynodes",
             "Components/bundles-salesforce",
             "Components/bundles-sambanova",
             "Components/bundles-searchapi",

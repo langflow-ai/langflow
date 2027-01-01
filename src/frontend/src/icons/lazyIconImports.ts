@@ -452,6 +452,10 @@ export const lazyIconsMapping = {
     })),
   Redis: () =>
     import("@/icons/Redis").then((mod) => ({ default: mod.RedisIcon })),
+  ReplyNodes: () =>
+    import("@/icons/ReplyNodes").then((mod) => ({
+      default: mod.ReplyNodesIcon,
+    })),
   Reddit: () =>
     import("@/icons/reddit").then((mod) => ({ default: mod.RedditIcon })),
   SambaNova: () =>
