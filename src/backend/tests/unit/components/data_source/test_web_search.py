@@ -1,5 +1,8 @@
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from threading import Thread
 from unittest.mock import MagicMock, Mock, patch
 
+import httpx
 import pandas as pd
 import pytest
 from lfx.components.data_source.web_search import (
@@ -13,6 +16,54 @@ from lfx.utils.ssrf_protection import SSRFProtectionError
 from pydantic import SecretStr, ValidationError
 
 from tests.base import ComponentTestBaseWithoutClient
+
+RSS_FEED = b"<rss><channel><item><title>Moved item</title></item></channel></rss>"
+METADATA_URL = "http://169.254.169.254/latest/meta-data/"
+
+
+class _RedirectHandler(BaseHTTPRequestHandler):
+    """Serve a feed and a page, plus paths that redirect."""
+
+    def do_GET(self):
+        self.server.requested_paths.append(self.path)
+        body = b""
+        if self.path.startswith("/redirect/"):
+            self.send_response(int(self.path.rsplit("/", 1)[1]))
+            self.send_header("Location", "/feed")
+        elif self.path == "/old-page":
+            self.send_response(301)
+            self.send_header("Location", "/page")
+        elif self.path == "/loop":
+            self.send_response(302)
+            self.send_header("Location", "/loop")
+        elif self.path == "/to-metadata":
+            self.send_response(302)
+            self.send_header("Location", METADATA_URL)
+        else:
+            body = RSS_FEED if self.path == "/feed" else b"<html><body>Moved page text</body></html>"
+            self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *_args):
+        """Keep request logs out of the test output."""
+
+
+@pytest.fixture
+def redirect_server(monkeypatch):
+    """Run a local server that SSRF protection allows by address, with protection left on."""
+    monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+    monkeypatch.setenv("LANGFLOW_SSRF_ALLOWED_HOSTS", "127.0.0.1")
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    server.requested_paths = []
+    server.url = f"http://127.0.0.1:{server.server_port}"
+    thread = Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield server
+    server.shutdown()
+    server.server_close()
+    thread.join()
 
 
 class TestWebSearchComponent(ComponentTestBaseWithoutClient):
@@ -112,6 +163,71 @@ class TestWebSearchComponent(ComponentTestBaseWithoutClient):
             component._safe_get_url("http://169.254.169.254/latest/meta-data")
 
         mock_validate.assert_called_once_with("http://169.254.169.254/latest/meta-data")
+
+    @pytest.mark.parametrize("status_code", [301, 302, 303, 307, 308])
+    def test_perform_rss_read_follows_redirects(self, redirect_server, status_code):
+        """A feed that moved is read from its new address."""
+        component = WebSearchComponent(search_mode="RSS", query=f"{redirect_server.url}/redirect/{status_code}")
+
+        result = component.perform_search()
+
+        assert result["title"].tolist() == ["Moved item"]
+
+    def test_perform_web_search_follows_result_redirects(self, redirect_server):
+        """A result link that redirects returns the text of the final page."""
+        component = WebSearchComponent(query="test query")
+        serp = Mock(headers={"content-type": "text/html"})
+        serp.text = f'<div class="result"><a class="result__a" href="{redirect_server.url}/old-page">Title</a></div>'
+
+        with patch("lfx.components.data_source.web_search.requests.get", return_value=serp):
+            result = component.perform_web_search()
+
+        assert result.iloc[0]["content"] == "Moved page text"
+
+    def test_safe_get_url_blocks_redirect_to_internal_address(self, redirect_server):
+        """Security: a permitted URL must not redirect to an internal address."""
+        component = WebSearchComponent()
+
+        with pytest.raises(ValueError, match="SSRF Protection"):
+            component._safe_get_url(f"{redirect_server.url}/to-metadata")
+
+        assert redirect_server.requested_paths == ["/to-metadata"]
+
+    def test_safe_get_url_stops_redirect_loops(self, redirect_server):
+        """A redirect loop ends in an error the callers already report."""
+        component = WebSearchComponent()
+
+        with (
+            patch("lfx.components.data_source.web_search.DEFAULT_MAX_REDIRECTS", 3),
+            pytest.raises(httpx.TooManyRedirects),
+        ):
+            component._safe_get_url(f"{redirect_server.url}/loop")
+
+        assert redirect_server.requested_paths == ["/loop"] * 4
+
+    def test_safe_get_url_pins_dns_on_every_redirect(self, monkeypatch):
+        """Security: each redirect host is validated and pinned to its own addresses."""
+        monkeypatch.setenv("LANGFLOW_SSRF_PROTECTION_ENABLED", "true")
+        addresses = {"http://old.example/feed": ["93.184.216.34"], "https://new.example/feed": ["93.184.216.35"]}
+        pins = []
+
+        def respond(request):
+            if request.url.host == "old.example":
+                return httpx.Response(301, headers={"Location": "https://new.example/feed"})
+            return httpx.Response(200, content=RSS_FEED)
+
+        def create_client(*, hostname, validated_ips):
+            pins.append((hostname, validated_ips))
+            return httpx.Client(transport=httpx.MockTransport(respond))
+
+        module = "lfx.components.data_source.web_search"
+        monkeypatch.setattr(f"{module}.validate_and_resolve_url", lambda url: (url, addresses[url]))
+        monkeypatch.setattr(f"{module}.create_ssrf_protected_sync_client", create_client)
+
+        response = WebSearchComponent()._safe_get_url("http://old.example/feed")
+
+        assert response.content == RSS_FEED
+        assert pins == [("old.example", ["93.184.216.34"]), ("new.example", ["93.184.216.35"])]
 
     def test_sanitize_query(self):
         """Test query sanitization."""
