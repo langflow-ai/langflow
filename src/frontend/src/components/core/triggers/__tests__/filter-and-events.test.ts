@@ -4,9 +4,14 @@ import {
   lineageOf,
   openRunBlockedKeyOf,
 } from "../eventsDrawer/event-helpers";
-import { filterTriggers, providersOf } from "../helpers/filter-triggers";
+import {
+  coreKindsOf,
+  filterTriggers,
+  providersOf,
+} from "../helpers/filter-triggers";
 import { formatRelativeTime } from "../helpers/format-relative-time";
 import { isTriggerEnabled } from "../helpers/trigger-enabled";
+import { bulkSelectionOf } from "../helpers/trigger-presentation";
 import { makeEvent, makeTrigger } from "./fixtures";
 
 describe("filterTriggers", () => {
@@ -50,6 +55,23 @@ describe("filterTriggers", () => {
     expect(filterTriggers(triggers, { search: ".*(", state: "all" })).toEqual(
       [],
     );
+  });
+
+  it("selects a provider apart from a core kind with the same name", () => {
+    const rows = [
+      makeTrigger({ id: "p", provider: "schedule", kind: "schedule.event" }),
+      makeTrigger({ id: "k", provider: null, kind: "schedule" }),
+    ];
+    const entries = [...providersOf(rows), ...coreKindsOf(rows)];
+    expect(entries.map((id) => bulkSelectionOf(id))).toEqual([
+      { provider: "schedule" },
+      { kind: "schedule" },
+    ]);
+    expect(
+      entries.map((provider) =>
+        ids(filterTriggers(rows, { search: "", state: "all", provider })),
+      ),
+    ).toEqual([["p"], ["k"]]);
   });
 
   it("groups dead with error under the Error filter", () => {

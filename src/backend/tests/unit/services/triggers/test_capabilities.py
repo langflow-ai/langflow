@@ -29,6 +29,7 @@ R = TriggerReason
 
 
 VALID_SCHEDULE = {"cron": "*/5 * * * *", "timezone": "UTC"}
+PASSED_ONCE = {"run_at": "2020-01-01T08:00", "timezone": "UTC"}
 
 
 def _row(state: str = "active", *, kind: str = "schedule", config: dict | None = None, **fields) -> Trigger:
@@ -258,7 +259,6 @@ def test_a_schedule_with_an_invalid_cron_cannot_be_resumed() -> None:
         pytest.param({"cron": "0 0 31 2 *", "timezone": "UTC"}, id="cron-never-matches"),
         pytest.param({"cron": "*/5 * * * *", "timezone": "Mars/Olympus"}, id="unknown-timezone"),
         pytest.param({"cron": "", "timezone": "UTC"}, id="unusable-pick"),
-        pytest.param({"run_at": "2020-01-01T08:00", "timezone": "UTC"}, id="run-at-passed"),
         pytest.param({"run_at": "9999-12-31T23:59", "timezone": "America/New_York"}, id="run-at-out-of-range"),
     ],
 )
@@ -268,6 +268,34 @@ def test_resume_is_blocked_whenever_enable_would_refuse_the_schedule(config) -> 
 
     assert caps.blocked_actions[A.RESUME] is R.CONFIG_INVALID
     assert A.RESUME not in caps.allowed_actions
+
+
+@pytest.mark.parametrize("state", ["paused", "pending"])
+def test_a_run_once_schedule_in_the_past_says_so_instead_of_inviting_a_resume(state) -> None:
+    caps = trigger_capabilities(_row(state, config=PASSED_ONCE), caller=FULL)
+
+    assert caps.reason is R.RUN_AT_PASSED
+    assert caps.blocked_actions[A.RESUME] is R.RUN_AT_PASSED
+
+
+def test_an_admin_pause_stays_visible_when_the_run_once_time_passes() -> None:
+    """The owner must still learn who stopped the trigger; the blocked resume carries the other half."""
+    row = _row("paused", config=PASSED_ONCE, admin_paused_at=datetime.now(timezone.utc))
+
+    caps = trigger_capabilities(row, caller=FULL)
+
+    assert caps.reason is R.PAUSED_BY_ADMIN
+    assert caps.blocked_actions[A.RESUME] is R.RUN_AT_PASSED
+
+
+def test_a_paused_schedule_that_cannot_be_resumed_does_not_invite_a_resume() -> None:
+    caps = trigger_capabilities(_row("paused", config={"cron": "not a cron", "timezone": "UTC"}), caller=FULL)
+
+    assert caps.reason is R.CONFIG_INVALID
+
+
+def test_a_run_once_schedule_that_already_ran_stays_healthy_while_active() -> None:
+    assert trigger_capabilities(_row("active", config=PASSED_ONCE), caller=FULL).reason is None
 
 
 def test_a_future_run_once_schedule_can_be_resumed() -> None:
@@ -287,3 +315,30 @@ def test_a_removed_node_still_explains_a_blocked_resume_before_the_schedule() ->
     row = _row("paused", config={"cron": "not a cron", "timezone": "UTC"}, last_error=NODE_REMOVED_ERROR)
 
     assert trigger_capabilities(row, caller=FULL).blocked_actions[A.RESUME] is R.NODE_REMOVED
+
+
+def test_an_active_trigger_with_no_listener_says_so_and_keeps_its_actions() -> None:
+    """The trigger is armed, so nothing is refused; it just cannot be reached yet."""
+    healthy = trigger_capabilities(_slack("active"), caller=FULL)
+    unheard = trigger_capabilities(_slack("active"), caller=FULL, listener_unavailable=True)
+
+    assert healthy.reason is None
+    assert unheard.reason is R.LISTENER_UNAVAILABLE
+    assert unheard.allowed_actions == healthy.allowed_actions
+    assert unheard.blocked_actions == healthy.blocked_actions
+
+
+def test_no_listener_outranks_an_earlier_listening_problem() -> None:
+    row = _slack("active", last_error="listener could not connect")
+
+    assert trigger_reason(row) is R.DEGRADED
+    assert trigger_reason(row, listener_unavailable=True) is R.LISTENER_UNAVAILABLE
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("pending", R.PENDING), ("paused", R.PAUSED), ("needs_reconnect", R.NEEDS_RECONNECT), ("dead", R.DEAD)],
+)
+def test_a_stopped_trigger_keeps_its_own_reason_whatever_the_listener_does(state, expected) -> None:
+    """A listener only reads ``active`` triggers, so its absence explains nothing else."""
+    assert trigger_reason(_slack(state), listener_unavailable=True) is expected

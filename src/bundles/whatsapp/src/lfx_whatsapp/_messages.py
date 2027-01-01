@@ -15,6 +15,8 @@ INVALID_TEMPLATE_NAME_MESSAGE = "Use an approved template name with lowercase le
 INVALID_TEMPLATE_LANGUAGE_MESSAGE = "Use the template language code, such as en_US or pt_BR."
 INVALID_BODY_PARAMETERS_MESSAGE = "Provide at most 100 nonempty text body parameters of at most 1024 characters."
 MISSING_TEMPLATE_MESSAGE = "The template name or language was not found or approved on this WhatsApp Business Account."
+# The text of lfx's AuthExpiredError, listed so a failed run can show why Meta rejected the token.
+REJECTED_CREDENTIAL_MESSAGE = "The provider credential is expired or was rejected."
 
 PUBLIC_ERROR_MESSAGES = (
     SERVER_CONFIGURATION_HINT,
@@ -30,5 +32,6 @@ PUBLIC_ERROR_MESSAGES = (
     INVALID_TEMPLATE_LANGUAGE_MESSAGE,
     INVALID_BODY_PARAMETERS_MESSAGE,
     MISSING_TEMPLATE_MESSAGE,
+    REJECTED_CREDENTIAL_MESSAGE,
     "WhatsApp rejected the request. Check account access, recipients and message eligibility.",
 )

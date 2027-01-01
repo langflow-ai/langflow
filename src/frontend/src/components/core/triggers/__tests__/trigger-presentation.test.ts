@@ -18,7 +18,12 @@ import { makeEvent, makeTrigger } from "./fixtures";
 describe("badgeStateOf", () => {
   it("distinguishes blocked configuration from setup in progress", () => {
     expect(badgeStateOf("pending", "config_invalid")).toBe("blocked");
+    expect(badgeStateOf("pending", "run_at_passed")).toBe("blocked");
     expect(badgeStateOf("pending", "pending")).toBe("pending");
+  });
+  it("never shows an armed trigger with no listener as Active", () => {
+    expect(badgeStateOf("active", "listener_unavailable")).toBe("blocked");
+    expect(badgeStateOf("active", "degraded")).toBe("active");
   });
   it("renders dead with the error treatment, never as a seventh badge", () => {
     expect(badgeStateOf("dead")).toBe("error");
@@ -192,6 +197,15 @@ describe("needsAttention", () => {
     expect(needsAttention({ state: "pending", reason: "config_invalid" })).toBe(
       true,
     );
+    expect(needsAttention({ state: "pending", reason: "run_at_passed" })).toBe(
+      true,
+    );
+  });
+  it("includes an active trigger that no listener is feeding", () => {
+    expect(
+      needsAttention({ state: "active", reason: "listener_unavailable" }),
+    ).toBe(true);
+    expect(needsAttention({ state: "active", reason: "degraded" })).toBe(false);
   });
   it.each(["needs_reconnect", "error", "dead", "expired"] as const)(
     "flags %s",

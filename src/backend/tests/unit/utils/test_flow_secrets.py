@@ -1519,3 +1519,109 @@ def test_deploy_packaging_keeps_a_curl_command_with_only_safe_options() -> None:
     strip_secret_field_values_in_place(flow_data, variable_references=set(), reject_unknown_bindings=True)
 
     assert _template(flow_data)["curl_input"]["value"] == command
+
+
+def _language_model_flow(**extra_fields) -> dict:
+    model = {
+        "_input_type": "ModelInput",
+        "name": "model",
+        "value": [
+            {
+                "name": "gemma4:12b",
+                "provider": "Ollama",
+                "metadata": {"api_key_param": "api_key", "model_class": "ChatOllama"},  # pragma: allowlist secret
+            }
+        ],
+    }
+    template = {"model": model, **extra_fields}
+    return {"nodes": [{"id": "LanguageModelComponent-1", "data": {"node": {"template": template}}}], "edges": []}
+
+
+def test_a_models_api_key_param_names_a_field_and_packages():
+    """``api_key_param`` holds "api_key", the argument the key goes into, so a stock Language Model deploys."""
+    packaged = strip_secret_field_values_in_place(
+        _language_model_flow(), variable_references=set(), reject_unknown_bindings=True
+    )
+
+    metadata = packaged["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    assert metadata == {"api_key_param": "api_key", "model_class": "ChatOllama"}  # pragma: allowlist secret
+
+
+@pytest.mark.parametrize("provider", ["Google Generative AI", "google-generative-ai"])
+def test_model_key_argument_matches_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    model = _template(flow)["model"]["value"][0]
+    model["provider"] = provider
+    model["metadata"]["api_key_param"] = "google_api_key"  # pragma: allowlist secret
+
+    packaged = strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    assert _template(packaged)["model"]["value"][0]["metadata"]["api_key_param"] == "google_api_key"
+
+
+@pytest.mark.parametrize("provider", ["Google Generative AI", "Unregistered Provider"])
+def test_model_key_argument_requires_a_matching_provider_mapping(provider: str) -> None:
+    flow = _language_model_flow()
+    _template(flow)["model"]["value"][0]["provider"] = provider
+
+    scrubbed = strip_secret_field_values(flow)
+    assert _template(scrubbed)["model"]["value"][0]["metadata"]["api_key_param"] is None
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_pasted_model_key_is_still_refused_beside_api_key_param():
+    pasted = {
+        "_input_type": "SecretStrInput",
+        "name": "api_key",
+        "password": True,
+        "value": "sk-test-123",  # pragma: allowlist secret
+        "load_from_db": False,
+    }
+
+    with pytest.raises(UncarriedCredentialError, match="'api_key'"):
+        strip_secret_field_values_in_place(
+            _language_model_flow(api_key=pasted), variable_references=set(), reject_unknown_bindings=True
+        )
+
+
+@pytest.mark.parametrize("name", ["api_key_params", "secret_param", "api_key_parameter"])
+def test_only_the_exact_pointer_name_is_kept(name):
+    flow = _language_model_flow()
+    planted = {name: "sk-test-123"}  # pragma: allowlist secret
+    flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"] = planted
+
+    with pytest.raises(UncarriedCredentialError):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_api_key_param_outside_model_metadata_is_still_a_secret():
+    """Only a ModelInput's metadata slot names an argument; the same key in a dict input is a credential."""
+    payload = {
+        "_input_type": "DictInput",
+        "name": "payload",
+        "value": {"api_key_param": "sk-live-abc123"},  # pragma: allowlist secret
+    }
+    flow = _language_model_flow(payload=payload)
+
+    with pytest.raises(UncarriedCredentialError, match="'payload'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+    scrubbed = strip_secret_field_values(_language_model_flow(payload=deepcopy(payload)))
+    assert scrubbed["nodes"][0]["data"]["node"]["template"]["payload"]["value"] == {"api_key_param": None}
+
+
+def test_a_key_shaped_value_in_the_model_pointer_slot_is_still_stripped():
+    flow = _language_model_flow()
+    metadata = flow["nodes"][0]["data"]["node"]["template"]["model"]["value"][0]["metadata"]
+    metadata["api_key_param"] = "sk-live-abc123"  # pragma: allowlist secret
+
+    with pytest.raises(UncarriedCredentialError, match="'model'"):
+        strip_secret_field_values_in_place(flow, variable_references=set(), reject_unknown_bindings=True)
+
+
+def test_a_curl_body_naming_api_key_param_still_reads_as_a_credential():
+    from langflow.utils.flow_secrets import _curl_body_contains_credentials
+
+    assert _curl_body_contains_credentials('{"api_key_param": "sk-live-abc123"}')  # pragma: allowlist secret

@@ -6,6 +6,7 @@ import time
 from collections.abc import AsyncGenerator, Collection, Mapping
 from copy import deepcopy
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID, uuid4
 
@@ -78,6 +79,11 @@ from langflow.api.utils.execution_principal import (
 )
 from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
+from langflow.api.utils.owner_equivalence import (
+    caller_may_act_as_owner,
+    resolve_webhook_flow,
+    webhook_connection_owner_id,
+)
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -531,7 +537,10 @@ async def simple_run_flow(
         execution_principal = execution_principal_for(
             execution_family,
             user=api_key_user,
-            flow_owner_id=flow.user_id,
+            # A webhook caller is the owner, or one the owner-equivalence seam admitted, which resolves its own.
+            flow_owner_id=webhook_connection_owner_id(flow.user_id, user_id)
+            if execution_family == FAMILY_WEBHOOK
+            else flow.user_id,
             interactive=interactive,
             end_user_id=getattr(input_request, "end_user_id", None),
         )
@@ -704,7 +713,7 @@ async def simple_run_flow(
 
         # Memory-base auto-capture resolves the flow owner's private credentials.
         # Delegated/public executions must never trigger that owner-scoped side effect.
-        if flow.user_id is not None and str(flow.user_id) == str(user_id):
+        if await caller_may_act_as_owner(flow, SimpleNamespace(id=user_id), "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only
                 await get_task_service().fire_and_forget_task(
@@ -1046,9 +1055,10 @@ async def get_webhook_auth(
     Centralizes the security logic for webhook run endpoints.
     """
     webhook_user = await get_webhook_user(flow_id_or_name, request)
-    # Webhook route also calls ``ensure_flow_permission`` after, so widening
-    # for shared resources is acceptable here.
-    flow = await get_flow_by_id_or_endpoint_name(flow_id_or_name, user_id=webhook_user.id, widen_for_shares=True)
+    # The very row the gate accepted for this caller: its own flow, or the one flow the owner-equivalence seam
+    # accepts. Resolving it again with a "first match" could land on another user's flow of the same endpoint name.
+    # The route still calls ``ensure_flow_permission`` on it.
+    flow = await resolve_webhook_flow(flow_id_or_name, webhook_user)
     # Only flows with a Webhook component run here. Any other flow answers like a missing one.
     # Trigger nodes, such as the Inbound Webhook trigger, have their own route and don't count.
     if not get_all_webhook_components_in_flow(flow.data):

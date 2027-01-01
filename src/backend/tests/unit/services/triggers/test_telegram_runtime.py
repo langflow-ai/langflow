@@ -385,6 +385,59 @@ async def test_telegram_admission_enforces_owner_consent_identity_and_policy(
 
 
 @pytest.mark.usefixtures("telegram_provider")
+async def test_token_less_connection_cannot_reserve_a_bot_or_block_its_owner(
+    active_user, logged_in_headers, client, trigger_owner, owned_flow, monkeypatch
+):
+    """A bot account the client typed in is not an identity Telegram verified."""
+    from langflow.services.database.models.flow.model import Flow
+
+    transport = BotTransport([BOT]).install(monkeypatch)
+    forged = await client.post(
+        "/api/v1/connections",
+        json={
+            "provider_key": "telegram",
+            "name": "bot",
+            "display_name": "forged",
+            "ownership_mode": "user",
+            "executing_identity": {"identity": "bot", "account": {"id": "123456789", "display": "example_bot"}},
+            "allow_non_interactive": True,
+        },
+        headers=logged_in_headers,
+    )
+    assert forged.status_code == 201, forged.text
+    assert forged.json()["has_credentials"] is False
+    async with session_scope() as session:
+        flow = Flow(name="forged Telegram", user_id=active_user.id, data={"nodes": [], "edges": []})
+        session.add(flow)
+        await session.flush()
+        flow_id = flow.id
+    claimed = await reconcile(flow_id, active_user.id, delivery="poll")
+    saved_state = claimed.state
+
+    refused = await client.post(f"/api/v1/triggers/{claimed.id}/enable", headers=logged_in_headers)
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {
+        "code": None,
+        "message": "This source connection has no verified credential. Reconnect it before enabling the trigger.",
+    }
+    async with session_scope() as session:
+        assert (await session.get(Trigger, claimed.id)).state == saved_state
+        assert not (await session.exec(select(TriggerSubscription))).all()
+
+    # The owner of the real token is the first, and only, receiver for the bot.
+    await connection(trigger_owner)
+    owned = await reconcile(owned_flow, trigger_owner, delivery="poll")
+    async with session_scope() as session:
+        row = await session.get(Trigger, owned.id)
+        await TriggerService().enable_and_activate(session, row=row)
+        assert row.state == "active"
+        receiver = (await session.exec(select(TriggerSubscription))).one()
+        assert (receiver.trigger_id, receiver.provider_subscription_id) == (row.id, "bot:123456789")
+    assert [method for method, _ in transport.calls] == ["getMe"]
+
+
+@pytest.mark.usefixtures("telegram_provider")
 async def test_registered_telegram_poll_adapter_commits_before_confirming_cursor(
     trigger_owner, owned_flow, monkeypatch
 ):

@@ -249,7 +249,12 @@ class BaseAuthService(Service, abc.ABC):
     # -------------------------------------------------------------------------
 
     @abc.abstractmethod
-    async def get_current_user_from_access_token(self, token: str | Coroutine[Any, Any, str] | None, db: Any) -> Any:
+    async def get_current_user_from_access_token(
+        self,
+        token: str | Coroutine[Any, Any, str] | None,
+        db: Any,
+        external_token: str | None = None,
+    ) -> Any:
         """Get user from access token only."""
 
     @abc.abstractmethod

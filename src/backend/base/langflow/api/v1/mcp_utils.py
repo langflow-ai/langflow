@@ -330,6 +330,16 @@ def get_mcp_config():
     return MCPConfig()
 
 
+def raise_if_mcp_server_disabled() -> None:
+    """Make the MCP server transports look unmounted when the deployment has turned the server off.
+
+    Read per request: the versioned router is assembled at import time, before the
+    environment file is loaded, so an include-time check would miss the configured value.
+    """
+    if not get_settings_service().settings.mcp_server_enabled:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not Found")
+
+
 def raise_if_sse_disabled() -> None:
     """Reject legacy SSE transport requests when the deployment has turned it off."""
     if not get_settings_service().settings.mcp_sse_enabled:

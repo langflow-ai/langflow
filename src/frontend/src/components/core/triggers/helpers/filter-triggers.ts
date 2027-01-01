@@ -1,5 +1,5 @@
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
-import { needsAttention } from "./trigger-presentation";
+import { needsAttention, providerFilterIdOf } from "./trigger-presentation";
 
 export type TriggerStateFilter =
   | "all"
@@ -37,7 +37,7 @@ export const filterTriggers = (
   const needle = normalize(search.trim());
   return triggers.filter((trigger) => {
     if (!matchesState(trigger, state)) return false;
-    if (provider && trigger.provider !== provider) return false;
+    if (provider && providerFilterIdOf(trigger) !== provider) return false;
     if (!needle) return true;
     return [
       trigger.flow_name,
@@ -51,6 +51,14 @@ export const filterTriggers = (
 
 const normalize = (value: string) =>
   value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+/** Core triggers (schedule, inbound webhook) have no provider, so their kind stands in for it. */
+export const coreKindsOf = (triggers: readonly TriggerRead[]): string[] =>
+  Array.from(
+    new Set(
+      triggers.filter((trigger) => !trigger.provider).map(providerFilterIdOf),
+    ),
+  ).sort();
 
 export const providersOf = (triggers: readonly TriggerRead[]): string[] =>
   Array.from(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import time
@@ -13,6 +14,7 @@ import httpx
 from lfx.integrations.errors import (
     AuthExpiredError,
     ConnectionNotAuthorizedError,
+    IntegrationError,
     InvalidRequestError,
     ProviderUnavailableError,
     RateLimitedError,
@@ -142,7 +144,27 @@ class WhatsAppClient:
     async def __aexit__(self, *args: object) -> None:
         await self.transport.__aexit__(*args)
 
+    async def _token_rejected(self, token: str) -> AuthExpiredError:
+        """Record a token Meta rejected on the saved connection and return the error to raise.
+
+        A pasted token cannot refresh, so the connection is marked expired and the
+        rejected request is never sent again. The report names the token the
+        request used, so a token the owner saved meanwhile is left alone.
+        """
+        rejection = AuthExpiredError(provider="whatsapp")
+        report = getattr(self.lease, "get_token_after_auth_error", None)
+        if report is not None:
+            with contextlib.suppress(IntegrationError):
+                await report(rejection, rejected_token=token)
+        return rejection
+
     async def request(self, method: str, path: str, *, params: dict | None = None, body: dict | None = None) -> dict:
+        return (await self._send(method, path, params=params, body=body))[0]
+
+    async def _send(
+        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None
+    ) -> tuple[dict, str]:
+        """Send one Graph request and return its result with the saved token it used."""
         allowed = {
             "debug_token",
             f"{self.config.waba_id}/phone_numbers",
@@ -191,7 +213,11 @@ class WhatsAppClient:
         code = error.get("code") if isinstance(error, dict) else None
         code = code if type(code) is int else None
         if status == httpx.codes.UNAUTHORIZED or code == TOKEN_EXPIRED_CODE:
-            raise AuthExpiredError(provider="whatsapp")
+            if path == "debug_token":
+                # The app credential signs this call, so the rejection points at the
+                # server's app settings and says nothing about the saved token.
+                raise InvalidRequestError(SERVER_CONFIGURATION_HINT, provider="whatsapp")
+            raise await self._token_rejected(token)
         if status == httpx.codes.TOO_MANY_REQUESTS or code in {4, 17, 32, 613, 130429, 131056}:
             raise RateLimitedError(provider="whatsapp")
         if status >= httpx.codes.INTERNAL_SERVER_ERROR:
@@ -211,11 +237,16 @@ class WhatsAppClient:
                 provider="whatsapp",
                 http_status=httpx.codes.BAD_REQUEST,
             )
-        return result
+        return result, token
 
     async def verify_account(self) -> tuple[frozenset[str], datetime | None]:
         """Prove the app, permission grant, expiry and WABA phone membership."""
-        debug = (await self.request("GET", "debug_token")).get("data")
+        result, token = await self._send("GET", "debug_token")
+        debug = result.get("data")
+        if isinstance(debug, dict) and debug.get("is_valid") is False:
+            invalid = debug.get("error")
+            if isinstance(invalid, dict) and invalid.get("code") == TOKEN_EXPIRED_CODE:
+                raise await self._token_rejected(token)
         if (
             not isinstance(debug, dict)
             or debug.get("is_valid") is not True
@@ -234,7 +265,7 @@ class WhatsAppClient:
                 raise ConnectionNotAuthorizedError(provider="whatsapp")
             if value:
                 if value <= time.time() + 60:
-                    raise AuthExpiredError(provider="whatsapp")
+                    raise await self._token_rejected(token)
                 expirations.append(datetime.fromtimestamp(value, timezone.utc))
         after = None
         seen = set()

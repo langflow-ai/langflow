@@ -168,8 +168,9 @@ export function getFilePreviewUrl(
   return null;
 }
 
-// The upload endpoint stores a chat attachment as "<timestamp>_<original name>".
-const UPLOAD_TIMESTAMP_PREFIX = /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(?=.)/;
+// Stored names are "<timestamp>_<name>", or "<timestamp>_<random key>_<name>" for a visitor's upload.
+const UPLOAD_TIMESTAMP_PREFIX =
+  /^\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}_(?:[0-9a-f]{32}_)?(?=.)/;
 
 /**
  * The name the user uploaded, without the timestamp the server prefixes.

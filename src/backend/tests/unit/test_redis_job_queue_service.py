@@ -2152,25 +2152,18 @@ async def test_generate_flow_events_calls_end_all_traces_on_cancel(monkeypatch):
     """
     from collections import defaultdict
     from contextlib import asynccontextmanager
+    from functools import partial
     from unittest.mock import AsyncMock, MagicMock
 
     from fastapi import BackgroundTasks
     from langflow.api.build import generate_flow_events
     from langflow.events.event_manager import EventManager
+    from lfx.graph import Graph
     from lfx.schema.schema import InputValueRequest
 
     # ── trace spy ────────────────────────────────────────────────────────────
     traces_ended = asyncio.Event()
-
-    async def _fake_end_all_traces(_outputs=None, _error=None):
-        traces_ended.set()
-
-    def _fake_end_all_traces_in_context(_outputs=None, _error=None):
-        # Mirror the real signature: returns a callable, not a coroutine.
-        async def _run():
-            await _fake_end_all_traces()
-
-        return _run
+    end_all_traces = AsyncMock(side_effect=lambda *_: traces_ended.set())
 
     # ── mock vertex that blocks so we can observe the cancel path ─────────────
     vertex_started = asyncio.Event()
@@ -2199,8 +2192,8 @@ async def test_generate_flow_events_calls_end_all_traces_on_cancel(monkeypatch):
     mock_graph.run_manager.vertices_being_run = set()
     mock_graph.build_vertex = _blocking_build_vertex
     mock_graph.check_and_handle_pause = AsyncMock()  # HITL pause seam awaited per-vertex
-    mock_graph.end_all_traces = _fake_end_all_traces
-    mock_graph.end_all_traces_in_context = _fake_end_all_traces_in_context
+    mock_graph.end_all_traces = end_all_traces
+    mock_graph.end_all_traces_in_context = partial(Graph.end_all_traces_in_context, mock_graph)
 
     # ── mock services ─────────────────────────────────────────────────────────
     mock_chat = MagicMock()
@@ -2260,15 +2253,9 @@ async def test_generate_flow_events_calls_end_all_traces_on_cancel(monkeypatch):
     with contextlib.suppress(asyncio.CancelledError):
         await build_task
 
-    # Give the spawned end_all_traces task a beat to complete.
-    await asyncio.sleep(0.1)
-
-    assert traces_ended.is_set(), (
-        "graph.end_all_traces was not called after the build was cancelled. "
-        "The cancel handler in _run_vertex_build must use asyncio.create_task() "
-        "not background_tasks.add_task(), which is silently dropped once FastAPI "
-        "drains the POST /build response queue."
-    )
+    # Wait for the independent cleanup task to run with the cancellation status.
+    await asyncio.wait_for(traces_ended.wait(), timeout=2.0)
+    end_all_traces.assert_awaited_once_with({"status": "cancelled"}, None)
 
 
 @pytest.mark.asyncio

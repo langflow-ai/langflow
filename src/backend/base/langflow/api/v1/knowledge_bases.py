@@ -39,6 +39,7 @@ from langflow.api.utils.kb_helpers import (
     KBStorageHelper,
     chunk_text_for_ingestion,
     local_chroma_rejection_reason,
+    normalize_kb_name,
     resolve_local_store_path,
     validate_kb_name,
 )
@@ -678,7 +679,7 @@ async def create_knowledge_base(
     kb_name = ""
     try:
         embedding_provider = _require_create_embedding_provider(request, current_user)
-        kb_name = request.name.strip().replace(" ", "_")
+        kb_name = normalize_kb_name(request.name)
         await _guard_kb_action(
             current_user=current_user,
             action=KnowledgeBaseAction.CREATE,

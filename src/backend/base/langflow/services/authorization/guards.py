@@ -103,11 +103,6 @@ def _auth_audit_details() -> dict[str, str]:
 _capability_probe: ContextVar[bool] = ContextVar("langflow_authz_capability_probe", default=False)
 
 
-_transaction_guard_audits: ContextVar[list[dict[str, Any]] | None] = ContextVar(
-    "transaction_guard_audits", default=None
-)
-
-
 @asynccontextmanager
 async def audit_guard_in_transaction(session: AsyncSession) -> AsyncIterator[None]:
     """Audit a locked permission recheck without waiting on a second DB writer.
@@ -116,21 +111,18 @@ async def audit_guard_in_transaction(session: AsyncSession) -> AsyncIterator[Non
     the lock, then persists its audit through the normal writer before raising.
     """
     decisions: list[dict[str, Any]] = []
-    token = _transaction_guard_audits.set(decisions)
     try:
-        try:
+        with _audit.collect_guard_decisions(decisions):
             yield
-        except Exception:
-            await session.rollback()
-            for decision in decisions:
+    except Exception:
+        await session.rollback()
+        for decision in decisions:
+            await _audit.audit_decision(**decision)
+        raise
+    else:
+        for decision in decisions:
+            if not _audit.stage_audit_decision(session=session, **decision):
                 await _audit.audit_decision(**decision)
-            raise
-        else:
-            for decision in decisions:
-                if not _audit.stage_audit_decision(session=session, **decision):
-                    await _audit.audit_decision(**decision)
-    finally:
-        _transaction_guard_audits.reset(token)
 
 
 @contextmanager
@@ -188,10 +180,6 @@ def _audit_guard_decision(
         "result": result,
         "details": {**(details or {}), "event": _audit.AUDIT_EVENT_DECISION},
     }
-    pending = _transaction_guard_audits.get()
-    if pending is not None:
-        pending.append(decision)
-        return _audit_suppressed()
     return _audit.audit_decision(**decision)
 
 

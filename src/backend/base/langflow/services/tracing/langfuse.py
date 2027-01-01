@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import hashlib
@@ -68,6 +69,7 @@ class _CallbackPropagationScope:
     """One callback observation's active propagation context."""
 
     observation: Any
+    invocation_runs: set[UUID] | None
     context_token: Any = None
 
 
@@ -319,6 +321,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
                 "langflow_langfuse_callback_state", default=None
             )
             self._states_by_run: dict[UUID, _CallbackPropagationState] = {}
+            self._invocation_runs: contextvars.ContextVar[set[UUID] | None] = contextvars.ContextVar(
+                "langflow_langfuse_invocation_runs", default=None
+            )
 
         def __deepcopy__(self, memo: dict[int, Any]) -> Any:
             # Component snapshots must reuse the callback and its SDK client (#13965).
@@ -337,17 +342,31 @@ def _langchain_handler_cls(base_cls: type) -> type:
             clean_context = _context_without_langfuse_attributes(context.get_current())
             clean_context = trace.set_span_in_context(trace.INVALID_SPAN, clean_context)
             token = context.attach(clean_context)
+            runs: set[UUID] = set()
+            runs_token = self._invocation_runs.set(runs)
             try:
                 with propagate_attributes(**self._trace_attributes):
                     yield
+            except asyncio.CancelledError:
+                for run_id in tuple(runs):
+                    # LangGraph may exit before dispatching an end callback for a child.
+                    with contextlib.suppress(Exception):
+                        observation = self._detach_observation(run_id)
+                        if observation is not None:
+                            observation.update(level="WARNING", status_message="Canceled").end()
+                raise
             finally:
+                self._invocation_runs.reset(runs_token)
                 context.detach(token)
+
+        def _get_error_level_and_status_message(self, error: BaseException) -> tuple[str, str]:
+            if isinstance(error, asyncio.CancelledError):
+                return "WARNING", "Canceled"
+            return super()._get_error_level_and_status_message(error)
 
         @staticmethod
         def _execution_owner() -> Any:
             try:
-                import asyncio
-
                 return asyncio.current_task()
             except RuntimeError:
                 return threading.get_ident()
@@ -366,8 +385,9 @@ def _langchain_handler_cls(base_cls: type) -> type:
             state = self._state()
             if state.active_run_id is None:
                 return
-            scope = state.scopes[state.active_run_id]
-            if scope.context_token is not None:
+            # An end callback in another task can remove the active run.
+            scope = state.scopes.get(state.active_run_id)
+            if scope is not None and scope.context_token is not None:
                 from opentelemetry import context
 
                 # AsyncCallbackManager may run start/end in different copied
@@ -417,21 +437,29 @@ def _langchain_handler_cls(base_cls: type) -> type:
             # cannot be detached safely.
             self._deactivate_attribute_scope()
             super()._attach_observation(run_id, observation)
-            state.scopes[run_id] = _CallbackPropagationScope(observation=observation)
+            invocation_runs = self._invocation_runs.get()
+            if invocation_runs is not None:
+                invocation_runs.add(run_id)
+            state.scopes[run_id] = _CallbackPropagationScope(observation, invocation_runs)
             self._states_by_run[run_id] = state
             self._activate_attribute_scope(run_id)
 
         def _detach_observation(self, run_id: UUID) -> Any:
             # Deactivate before the base handler detaches its observation token;
             # this keeps the SDK token and attribute scope paired.
-            state = self._states_by_run.pop(run_id, None) or self._state()
-            if state.owner == self._execution_owner():
+            state = self._states_by_run.pop(run_id, None)
+            if state is None:
+                return super()._detach_observation(run_id)
+            owns_context = state is self._attribute_state.get() and state.owner == self._execution_owner()
+            if owns_context:
                 self._deactivate_attribute_scope()
             result = super()._detach_observation(run_id)
-            state.scopes.pop(run_id, None)
-            if state.scopes and state.owner == self._execution_owner():
+            scope = state.scopes.pop(run_id)
+            if scope.invocation_runs is not None:
+                scope.invocation_runs.discard(run_id)
+            if owns_context and state.scopes:
                 self._activate_attribute_scope(next(reversed(state.scopes)))
-            elif state.owner == self._execution_owner():
+            elif owns_context:
                 self._attribute_state.set(None)
             return result
 
@@ -669,6 +697,12 @@ class LangFuseTracer(BaseTracer):
         )
         self._update_trace_metadata(metadata_ser)
         self._root_span.set_trace_io(input={"input": trace_input}, output={"output": trace_output})
+
+        if metadata and metadata.get("status") == "cancelled":
+            for span in self.spans.values():
+                span.update(level="WARNING", status_message="Canceled").end()
+            self.spans.clear()
+            self._root_span.update(level="WARNING", status_message="Canceled")
 
         # End the root span
         self._root_span.end()

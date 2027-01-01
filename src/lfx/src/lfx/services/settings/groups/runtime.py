@@ -360,10 +360,11 @@ class RuntimeSettings(BaseModel):
     """
 
     public_flow_cleanup_interval: int = Field(default=3600, gt=600)
-    """The interval in seconds at which public temporary flows will be cleaned up.
+    """The interval in seconds at which public temporary flows and expired visitor uploads will be cleaned up.
     Default is 1 hour (3600 seconds). Minimum is 600 seconds (10 minutes)."""
     public_flow_expiration: int = Field(default=86400, gt=600)
-    """The time in seconds after which a public temporary flow will be considered expired and eligible for cleanup.
+    """The time in seconds after which a public temporary flow, or a file a shareable-playground visitor
+    uploaded, will be considered expired and eligible for cleanup.
     Default is 24 hours (86400 seconds). Minimum is 600 seconds (10 minutes)."""
 
     webhook_polling_interval: int = 0
@@ -380,6 +381,16 @@ class RuntimeSettings(BaseModel):
 
     max_file_size_upload: int = 1024
     """The maximum file size for the upload in MB."""
+
+    public_max_file_size_upload: int = Field(default=10, gt=0)
+    """The maximum size, in MB, of a file a shareable-playground visitor attaches without owning
+    the flow (LANGFLOW_PUBLIC_MAX_FILE_SIZE_UPLOAD). Anyone with the link can upload, so the limit
+    stays well below max_file_size_upload, which still caps it."""
+
+    @property
+    def public_upload_limit_mb(self) -> int:
+        """The limit a visitor's upload gets: public_max_file_size_upload, never above max_file_size_upload."""
+        return min(self.public_max_file_size_upload, self.max_file_size_upload)
 
     url_component_max_response_bytes: int = Field(default=10 * 1024 * 1024, gt=0)
     """Maximum encoded or decoded size, in bytes, of a single response body the URL component

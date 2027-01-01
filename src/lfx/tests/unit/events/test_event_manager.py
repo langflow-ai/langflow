@@ -349,6 +349,37 @@ class TestEventManagerFactories:
 class TestEventManagerAsync:
     """Test async functionality related to EventManager."""
 
+    async def test_token_from_a_worker_loop_uses_the_queue_owner(self, monkeypatch):
+        queue = asyncio.Queue()
+        manager = create_default_event_manager(queue)
+        owner = asyncio.get_running_loop()
+        delivery_loops = []
+        put_nowait = queue.put_nowait
+
+        def record_delivery(item):
+            delivery_loops.append(asyncio.get_running_loop())
+            put_nowait(item)
+
+        monkeypatch.setattr(queue, "put_nowait", record_delivery)
+        await asyncio.to_thread(asyncio.run, emit_token(manager.on_token, data={"chunk": "hello"}))
+
+        _, payload, _ = await asyncio.wait_for(queue.get(), timeout=2)
+        assert delivery_loops == [owner]
+        assert json.loads(payload)["data"] == {"chunk": "hello"}
+
+    async def test_custom_token_callback_runs_in_a_worker_thread(self):
+        loop_thread = threading.get_ident()
+        calls = []
+
+        def on_token(*, data):
+            calls.append((threading.get_ident(), data))
+
+        await emit_token(on_token, data={"chunk": "hello"})
+
+        [(callback_thread, data)] = calls
+        assert callback_thread != loop_thread
+        assert data == {"chunk": "hello"}
+
     async def test_background_token_from_a_worker_loop_uses_the_queue_owner(self):
         queue = asyncio.Queue(maxsize=1)
         manager = create_default_event_manager(queue, await_token_capacity=True)

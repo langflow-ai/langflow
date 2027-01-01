@@ -22,6 +22,8 @@ interface BaseConfig {
   type: "public" | "full";
   frontend_timeout: number;
   max_file_size_upload: number;
+  // Absent from servers older than the public upload route.
+  public_max_file_size_upload?: number;
   event_delivery: EventDeliveryType;
   voice_mode_available: boolean;
   allow_custom_components: boolean;
@@ -91,6 +93,9 @@ export const useGetConfig: useQueryFunctionType<
   );
   const setMaxFileSizeUpload = useUtilityStore(
     (state) => state.setMaxFileSizeUpload,
+  );
+  const setPublicMaxFileSizeUpload = useUtilityStore(
+    (state) => state.setPublicMaxFileSizeUpload,
   );
   const setSerializationMaxItemsLength = useUtilityStore(
     (state) => state.setSerializationMaxItemsLength,
@@ -175,6 +180,9 @@ export const useGetConfig: useQueryFunctionType<
 
       // Set fields present in both public and full config
       setMaxFileSizeUpload(data.max_file_size_upload);
+      setPublicMaxFileSizeUpload(
+        data.public_max_file_size_upload ?? data.max_file_size_upload,
+      );
       setEventDelivery(data.event_delivery ?? EventDeliveryType.STREAMING);
       const allowCustomComponents = data.allow_custom_components ?? true;
       setAllowCustomComponents(allowCustomComponents);

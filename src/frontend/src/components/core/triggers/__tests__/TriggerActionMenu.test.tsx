@@ -133,6 +133,30 @@ describe("TriggerStatusSummary", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("says when an active trigger has no listener, and how to start one", () => {
+    render(
+      <TriggerStatusSummary
+        trigger={makeTrigger({
+          config: { mechanism_id: "slack.socket_mode" },
+          state: "active",
+          reason: "listener_unavailable",
+        })}
+        onFix={jest.fn()}
+      />,
+    );
+
+    const badge = screen.getByTestId("trigger-state-badge");
+    expect(badge).toHaveTextContent("Needs attention");
+    expect(badge).not.toHaveTextContent("Active");
+    expect(
+      screen.getByText(
+        "No trigger listener is running for this instance, so this trigger receives no events. Set LANGFLOW_LISTENERS_MODE=subprocess and restart Langflow, or run langflow listeners as a service.",
+      ),
+    ).toBeInTheDocument();
+    // Nothing to fix from here: the trigger is armed and waits for a listener.
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("renders the last error as text, never markup", () => {
     const { container } = render(
       <TriggerStatusSummary

@@ -402,6 +402,8 @@ class BaseConfigResponse(BaseModel):
 
     feature_flags: FeatureFlags
     max_file_size_upload: int
+    # The limit /files/public/upload applies, so a visitor's browser can refuse a larger file before sending it.
+    public_max_file_size_upload: int | None = None
     event_delivery: Literal["polling", "streaming", "direct"]
     voice_mode_available: bool
     frontend_timeout: int
@@ -451,6 +453,7 @@ class PublicConfigResponse(BaseConfigResponse):
         return cls(
             feature_flags=FEATURE_FLAGS,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             event_delivery=settings.event_delivery,
             voice_mode_available=settings.voice_mode_available,
             frontend_timeout=settings.frontend_timeout,
@@ -558,6 +561,7 @@ class ConfigResponse(BaseConfigResponse):
             auto_saving_interval=settings.auto_saving_interval,
             health_check_max_retries=settings.health_check_max_retries,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             webhook_polling_interval=settings.webhook_polling_interval,
             trigger_polling_interval=settings.trigger_polling_interval,
             public_flow_cleanup_interval=settings.public_flow_cleanup_interval,

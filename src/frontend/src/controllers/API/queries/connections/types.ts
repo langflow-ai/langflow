@@ -172,7 +172,14 @@ export interface IntegrationProviderRead {
   enabled: boolean;
   connection_count: number;
   capabilities: IntegrationCapabilityRead[];
+  auth_profiles?: AuthProfileRead[];
   manual_token_profiles?: ManualTokenProfileRead[];
+}
+
+/** The scopes an auth profile's registration needs whichever actions it serves. */
+export interface AuthProfileRead {
+  id: string;
+  default_scopes: string[];
 }
 
 export interface ManualTokenProfileRead {

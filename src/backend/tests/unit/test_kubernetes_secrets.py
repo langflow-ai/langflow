@@ -1,9 +1,11 @@
 from base64 import b64encode
+from http import HTTPStatus
 from unittest.mock import MagicMock
 from uuid import UUID
 
 import pytest
 from kubernetes.client import V1ObjectMeta, V1Secret
+from kubernetes.client.rest import ApiException
 from langflow.services.variable.kubernetes_secrets import KubernetesSecretManager, encode_user_id
 
 
@@ -105,3 +107,32 @@ def test_uuid_case_insensitivity():
     result_upper = encode_user_id(uuid_upper)
     result_lower = encode_user_id(uuid_lower)
     assert result_upper == result_lower
+
+
+# Kubernetes omits `data` from a secret with no keys, so the client returns data=None.
+@pytest.mark.parametrize("data", [{"other": b64encode(b"value").decode()}, None], ids=["other-key", "no-data"])
+def test_delete_secret_key_raises_not_found_for_missing_key(secret_manager, mocker, data):
+    mocker.patch.object(secret_manager.core_api, "read_namespaced_secret", return_value=V1Secret(data=data))
+
+    with pytest.raises(ApiException) as exc_info:
+        secret_manager.delete_secret_key(name="test-secret", key="missing")
+
+    assert exc_info.value.status == HTTPStatus.NOT_FOUND
+
+
+def test_get_secret_without_keys_returns_empty_dict(secret_manager, mocker):
+    mocker.patch.object(secret_manager.core_api, "read_namespaced_secret", return_value=V1Secret(data=None))
+
+    assert secret_manager.get_secret(name="test-secret") == {}
+
+
+@pytest.mark.parametrize("method", ["upsert_secret", "update_secret"])
+def test_write_to_secret_without_keys(secret_manager, mocker, method):
+    mocker.patch.object(secret_manager.core_api, "read_namespaced_secret", return_value=V1Secret(data=None))
+    replace = mocker.patch.object(secret_manager.core_api, "replace_namespaced_secret")
+
+    getattr(secret_manager, method)("test-secret", {"key": "value"})
+
+    replace.assert_called_once_with(
+        "test-secret", "test-namespace", V1Secret(data={"key": b64encode(b"value").decode()})
+    )

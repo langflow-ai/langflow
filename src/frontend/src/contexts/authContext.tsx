@@ -74,7 +74,7 @@ export function AuthProvider({ children }): React.ReactElement {
   }
 
   function login(
-    newAccessToken: string,
+    newAccessToken: string | null,
     autoLogin: string,
     _refreshToken?: string,
   ) {

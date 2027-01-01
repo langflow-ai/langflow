@@ -35,6 +35,10 @@ class InvalidScheduleError(ValueError):
     """The trigger's schedule configuration cannot be evaluated."""
 
 
+class RunAtPassedError(InvalidScheduleError):
+    """Raised when a run-once schedule's date and time is already in the past."""
+
+
 def has_timing(config: dict[str, Any]) -> bool:
     """Whether ``config`` names a timing at all; an unusable pick leaves only a blank cron."""
     return any(config.get(key) not in (None, "", []) for key in TIMING_KEYS)

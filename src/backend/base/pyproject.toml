@@ -122,7 +122,8 @@ dependencies = [
     "aiosqlite>=0.20.0,<1.0.0",
     "greenlet>=3.1.1,<4.0.0",
     "jsonquerylang>=1.1.1,<2.0.0",
-    "sqlalchemy[aiosqlite]>=2.0.38,<3.0.0",
+    # 2.0.59 fixes aiosqlite keeping the SQLite write lock after a cancelled statement (sqlalchemy#13831).
+    "sqlalchemy[aiosqlite]>=2.0.59,<3.0.0",
     'elevenlabs==1.58.1; python_version == "3.12"',
     'elevenlabs>=1.52.0,<2.0.0; python_version != "3.12"',
     "scipy>=1.15.2,<2.0.0",

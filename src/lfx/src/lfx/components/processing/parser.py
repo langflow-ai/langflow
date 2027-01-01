@@ -15,7 +15,11 @@ class _ParserFormatter(Formatter):
     def get_field(self, field_name, args, kwargs):
         # This hook also runs for replacement fields nested inside a format specifier.
         if "." in field_name or "[" in field_name:
-            msg = "Parser templates only support top-level field names."
+            msg = (
+                "Parser templates only support top-level field names. "
+                f"To replace {{{field_name}}}, extract the value into its own field before the Parser, "
+                "for example with a Data Operations component."
+            )
             raise ValueError(msg)
         return super().get_field(field_name, args, kwargs)
 
