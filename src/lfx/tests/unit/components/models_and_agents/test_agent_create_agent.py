@@ -2012,6 +2012,13 @@ async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_ord
     ) as get_messages:
         get_messages.return_value = history
 
-        assert await component.get_memory_data() == []
+        chat_history = await component.get_memory_data()
+        assert chat_history == []
 
     get_messages.assert_not_awaited()
+
+    from lfx.components.models_and_agents.agent_helpers.messages_input_builder import build_initial_messages
+
+    messages = build_initial_messages(input_value=component.input_value, chat_history=chat_history)
+    assert len(messages) == 1
+    assert messages[0].content == "what's 2+2?"
