@@ -11,6 +11,7 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import urlsplit
 
 import pytest
@@ -178,6 +179,21 @@ def test_run_writes_the_actor_log(api, monkeypatch):  # noqa: ARG001
     component.run_model()
 
     assert lines == ["first line", "second line ✓", "no newline at the end"]
+
+
+@pytest.mark.parametrize(
+    "chunks",
+    [
+        [b"first\nsecond\n"],
+        [b"first\r\nsecond\r\n"],
+        [b"first\r", b"\nsecond\r"],
+        [b"first\rsec", b"ond\r"],
+    ],
+)
+def test_log_lines_end_at_lf_crlf_and_cr(chunks):
+    response = SimpleNamespace(iter_bytes=lambda: iter(chunks))
+
+    assert list(ApifyActorsComponent._iter_log_lines(response)) == ["first", "second"]
 
 
 def test_client_is_reused_until_the_token_changes(api):  # noqa: ARG001

@@ -1,3 +1,5 @@
+import codecs
+import io
 import json
 import string
 from collections.abc import Iterator
@@ -315,13 +317,15 @@ class ApifyActorsComponent(Component):
 
         The response type depends on the apify-client version, iter_bytes() is what all of them share.
         """
-        buffer = b""
+        decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
+        buffer = ""
         for chunk in response.iter_bytes():
-            *lines, buffer = (buffer + chunk).split(b"\n")
-            for line in lines:
-                yield line.decode("utf-8", errors="replace")
+            *lines, buffer = (buffer + decoder.decode(chunk)).split("\n")
+            yield from lines
+        *lines, buffer = (buffer + decoder.decode(b"", final=True)).split("\n")
+        yield from lines
         if buffer:
-            yield buffer.decode("utf-8", errors="replace")
+            yield buffer
 
     @staticmethod
     def get_nested_value(data: dict[str, Any], key: str) -> Any:
