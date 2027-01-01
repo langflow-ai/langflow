@@ -11,8 +11,10 @@ import useAuthStore from "@/stores/authStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { VertexBuildTypeAPI } from "@/types/api";
+import type { FlowType } from "@/types/flow";
 import type { VertexLayerElementType } from "@/types/zustand/flow";
 import { WEBHOOK_COMPONENT } from "@/utils/componentConstraints";
+import { isTriggerComponent } from "@/utils/trigger-component";
 
 // The server sends a heartbeat every 30 s while idle. A proxy can keep a dead
 // stream looking open after the server restarts, so a longer silence means the
@@ -166,13 +168,16 @@ function handleError(eventOrError: Event): void {
   }
 }
 
-function hasWebhookComponent(
-  flow: { data?: { nodes?: Array<{ data?: { type?: string } }> } } | null,
-): boolean {
+function hasWebhookComponent(flow: FlowType | undefined): boolean {
   if (!flow?.data?.nodes) {
     return false;
   }
-  return flow.data.nodes.some((node) => node.data?.type === WEBHOOK_COMPONENT);
+  return flow.data.nodes.some(
+    (node) =>
+      node.type !== "noteNode" &&
+      node.data?.type === WEBHOOK_COMPONENT &&
+      !isTriggerComponent(node.data.node, node.data.type),
+  );
 }
 
 export function useWebhookEvents() {

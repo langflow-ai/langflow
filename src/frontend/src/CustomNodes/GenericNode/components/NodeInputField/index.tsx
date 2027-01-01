@@ -1,8 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import useHandleNodeClass from "@/CustomNodes/hooks/use-handle-node-class";
 import { classNameFromType } from "@/CustomNodes/utils/class-name-from-type";
+import MapFieldButton from "@/components/core/fieldMapping/MapFieldButton";
+import MappedFieldChip from "@/components/core/fieldMapping/MappedFieldChip";
+import { findMappedEdge } from "@/components/core/fieldMapping/resolve-field-mapping";
+import { useIsCanvasLocked } from "@/components/core/fieldMapping/use-field-mapping-details";
 import { ActionPickerAddButton } from "@/components/core/parameterRenderComponent/components/actionPickerComponent/AddButton";
 import { ActionPickerAddingContext } from "@/components/core/parameterRenderComponent/components/actionPickerComponent/addingContext";
 import type { NodeInfoType } from "@/components/core/parameterRenderComponent/types";
@@ -14,6 +18,7 @@ import {
 } from "@/customization/components/custom-parameter";
 import { useIsAutoLogin } from "@/hooks/use-is-auto-login";
 import useAuthStore from "@/stores/authStore";
+import { getMappingTargetKinds } from "@/utils/field-mapping";
 import { cn } from "@/utils/utils";
 import { default as IconComponent } from "../../../../components/common/genericIconComponent";
 import ShadTooltip from "../../../../components/common/shadTooltipComponent";
@@ -69,6 +74,25 @@ export default function NodeInputField({
     parameterId: name,
   });
   const setFilterEdge = useFlowStore((state) => state.setFilterEdge);
+  // Only a field that receives one mapped field renders the path chip.
+  const hasFieldMapping = useFlowStore(
+    useCallback(
+      (state) => findMappedEdge(state.edges, data.id, name) !== undefined,
+      [data.id, name],
+    ),
+  );
+  const isCanvasLocked = useIsCanvasLocked();
+  const fieldTemplate = data.node?.template[name];
+  const nodeToolMode = Boolean(data.node?.tool_mode);
+  // A text, number, or true or false field has no handle, so it offers
+  // "Map a field" to receive one field of another component's output. Once
+  // mapped, it shows a handle and the path chip instead.
+  const canMapWithoutHandle = useMemo(
+    () =>
+      !displayHandle &&
+      getMappingTargetKinds(fieldTemplate, nodeToolMode).length > 0,
+    [displayHandle, fieldTemplate, nodeToolMode],
+  );
   const { handleNodeClass, applyNodeClassFromRefresh } = useHandleNodeClass(
     data.id,
   );
@@ -202,6 +226,13 @@ export default function NodeInputField({
                 </div>
               </ShadTooltip>
             )}
+            {canMapWithoutHandle && !hasFieldMapping && !isCanvasLocked && (
+              <MapFieldButton
+                nodeId={data.id}
+                fieldName={name}
+                fieldLabel={title}
+              />
+            )}
           </div>
           <CustomParameterLabel
             name={name}
@@ -216,6 +247,10 @@ export default function NodeInputField({
             />
           )}
         </div>
+
+        {hasFieldMapping && (
+          <MappedFieldChip nodeId={data.id} fieldName={name} />
+        )}
 
         {data.node?.template[name] !== undefined && (
           <ActionPickerAddingContext.Provider value={addingContextValue}>

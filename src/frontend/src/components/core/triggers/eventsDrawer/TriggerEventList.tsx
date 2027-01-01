@@ -8,6 +8,7 @@ import {
   parseServerTime,
 } from "../helpers/trigger-presentation";
 import { eventTitleOf } from "./event-helpers";
+import TriggerEventSampleBadge from "./TriggerEventSampleBadge";
 import TriggerEventStateBadge from "./TriggerEventStateBadge";
 
 export interface TriggerEventListProps {
@@ -15,6 +16,8 @@ export interface TriggerEventListProps {
   selectedId: string | null;
   onSelect: (event: TriggerEventRead) => void;
   maxAttempts: number;
+  /** The trigger's captured sample, tagged so it stands apart from synthetic tests. */
+  sampleEventId?: string | null;
 }
 
 /** Ledger rows, newest first. Each row is one button; the selected one is current. */
@@ -23,6 +26,7 @@ export function TriggerEventList({
   selectedId,
   onSelect,
   maxAttempts,
+  sampleEventId = null,
 }: TriggerEventListProps) {
   const { t, i18n } = useTranslation();
   return (
@@ -47,14 +51,19 @@ export function TriggerEventList({
               )}
               data-testid={`trigger-event-${event.id}`}
             >
-              <span className="flex w-full items-center gap-2">
+              <span className="flex w-full flex-wrap items-center gap-2">
                 <TriggerEventStateBadge event={event} />
-                <span className="truncate font-medium">{title}</span>
+                <span className="min-w-0 truncate font-medium">{title}</span>
                 {origin !== "event" && !namesOrigin && (
-                  <Badge variant="outline" size="tag">
+                  <Badge
+                    variant="outline"
+                    size="tag"
+                    className="whitespace-nowrap"
+                  >
                     {t(`triggers.events.tag.${origin}`)}
                   </Badge>
                 )}
+                {event.id === sampleEventId && <TriggerEventSampleBadge />}
                 {time !== null && (
                   <time
                     className="ml-auto shrink-0 text-xs text-muted-foreground"
