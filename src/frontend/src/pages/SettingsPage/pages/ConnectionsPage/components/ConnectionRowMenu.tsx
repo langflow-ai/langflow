@@ -105,6 +105,7 @@ export function ConnectionRowMenu({
         <DropdownMenuItem
           disabled={!canRevoke}
           onSelect={() => onRevoke(connection)}
+          data-testid={`revoke-${connection.name}`}
         >
           <ForwardedIconComponent name="Unplug" className="mr-2 h-4 w-4" />
           {t("connections.actions.revoke")}

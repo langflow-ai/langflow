@@ -4,9 +4,29 @@ import ShadTooltip from "@/components/common/shadTooltipComponent";
 import { Button } from "@/components/ui/button";
 import { ICON_STROKE_WIDTH } from "@/constants/constants";
 import useFlowStore from "@/stores/flowStore";
+import type { InspectionPanelTab } from "@/stores/runInspectionStore";
 
-export default function InspectionPanelHeader() {
+const HEADINGS: Record<
+  InspectionPanelTab,
+  { title: string; subtitle: string }
+> = {
+  parameters: {
+    title: "inspectionPanel.title",
+    subtitle: "inspectionPanel.subtitle",
+  },
+  runData: {
+    title: "inspectionPanel.runData.title",
+    subtitle: "inspectionPanel.runData.subtitle",
+  },
+};
+
+export default function InspectionPanelHeader({
+  tab = "parameters",
+}: {
+  tab?: InspectionPanelTab;
+}) {
   const { t } = useTranslation();
+  const heading = HEADINGS[tab];
   const setInspectionPanelVisible = useFlowStore(
     (state) => state.setInspectionPanelVisible,
   );
@@ -18,7 +38,7 @@ export default function InspectionPanelHeader() {
     >
       <div className="flex items-center justify-between gap-2">
         <span className="text-sm font-semibold" data-testid="panel-title">
-          {t("inspectionPanel.title")}
+          {t(heading.title)}
         </span>
         <ShadTooltip content={t("inspectionPanel.close")}>
           <Button
@@ -40,7 +60,7 @@ export default function InspectionPanelHeader() {
         className="text-xs text-muted-foreground"
         data-testid="panel-subtitle"
       >
-        {t("inspectionPanel.subtitle")}
+        {t(heading.subtitle)}
       </span>
     </div>
   );

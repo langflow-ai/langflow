@@ -5,7 +5,7 @@ import warnings
 from typing import TYPE_CHECKING, Any
 
 import orjson
-from pydantic import PydanticDeprecatedSince20
+from pydantic import PydanticDeprecatedSince20, SecretStr
 
 from lfx.custom.eval import eval_custom_component_code
 from lfx.log.logger import logger
@@ -249,7 +249,7 @@ def _load_structured_from_env_vars(params, field: str, context, *, no_env_fallba
                     continue
                 value = _bound_value_without_database(name, context, no_env_fallback=no_env_fallback)
                 if value is not None:
-                    updated[column] = _unwrap_bound_secret(custom_component, value)
+                    updated[column] = _unwrap_bound_secret(custom_component, value, table_field=field_name)
                 elif bound is True:
                     updated[column] = None
             resolved_rows.append(updated)
@@ -310,7 +310,9 @@ def load_from_env_vars(
     return params
 
 
-def _unwrap_bound_secret(custom_component: CustomComponent | None, value: Any) -> Any:
+def _unwrap_bound_secret(
+    custom_component: CustomComponent | None, value: Any, *, table_field: str | None = None
+) -> Any:
     # Every value a binding resolves is registered for masking: the environment and the
     # request hand back a plain str, not SecretStr, and a credential is no less one for that.
     raw_value = unwrap_secret_value(value)
@@ -319,6 +321,9 @@ def _unwrap_bound_secret(custom_component: CustomComponent | None, value: Any) -
 
         if isinstance(custom_component, Component):
             custom_component.register_secret_value(raw_value)
+            # Opt in per table. Older saved components expect a plain string here.
+            if table_field and table_field in getattr(type(custom_component), "secret_table_fields", ()):
+                return SecretStr(raw_value)
     return raw_value
 
 
@@ -431,10 +436,7 @@ async def update_table_params_with_load_from_db_fields(
                             "Setting it to None."
                         )
                 else:
-                    # Revealed here, not at the component: a deployed flow runs the component code it
-                    # was saved with, and code older than this binding sends the cell as-is, so a
-                    # SecretStr would reach the HTTP client and fail. Register the value for redaction.
-                    updated_row[column_name] = _unwrap_bound_secret(custom_component, key)
+                    updated_row[column_name] = _unwrap_bound_secret(custom_component, key, table_field=table_field_name)
 
             updated_table_data.append(updated_row)
 

@@ -25,6 +25,7 @@ from lfx.base.models.openai_constants import (
     OPENAI_MODELS_DETAILED,
 )
 from lfx.base.models.openrouter_constants import OPENROUTER_MODELS_DETAILED
+from lfx.base.models.voice_constants import VOICE_MODELS_DETAILED
 from lfx.base.models.watsonx_constants import WATSONX_MODELS_DETAILED
 
 
@@ -63,6 +64,7 @@ _STATIC_MODELS_DETAILED: list[list[dict]] = [
     # Foundry after established providers for 1.8.x backwards compat.
     AZURE_AI_FOUNDRY_MODELS_DETAILED,
     DECISION_MODELS_DETAILED,
+    VOICE_MODELS_DETAILED,
 ]
 
 

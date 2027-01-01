@@ -1,11 +1,9 @@
 import {
   type Connection,
-  type Edge,
   type NodeChange,
   type OnNodeDrag,
   type OnSelectionChangeParams,
   ReactFlow,
-  reconnectEdge,
   type SelectionDragHandler,
 } from "@xyflow/react";
 import _, { cloneDeep } from "lodash";
@@ -26,6 +24,7 @@ import {
   MAX_ZOOM,
   MIN_ZOOM,
 } from "@/components/core/canvasControlsComponent/fit-view-options";
+import FieldMappingDialog from "@/components/core/fieldMapping/FieldMappingDialog";
 import { FlowBuilderWelcomeMount } from "@/components/core/flowBuilderWelcome/flow-builder-welcome-mount";
 import {
   ConflictBanner,
@@ -52,10 +51,11 @@ import { useFlowEvents } from "@/hooks/flows/use-flow-events";
 import useUploadFlow from "@/hooks/flows/use-upload-flow";
 import { useAddComponent } from "@/hooks/use-add-component";
 import InspectionPanel from "@/pages/FlowPage/components/InspectionPanel";
+import PinnedRunChip from "@/pages/FlowPage/components/InspectionPanel/components/RunData/PinnedRunChip";
 import useAssistantManagerStore from "@/stores/assistantManagerStore";
 import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import { nodeColorsName } from "@/utils/styleUtils";
-import { isSupportedNodeTypes } from "@/utils/utils";
+import { cn, isSupportedNodeTypes } from "@/utils/utils";
 import ExportModal from "../../../../modals/exportModal";
 import useAlertStore from "../../../../stores/alertStore";
 import useFlowStore from "../../../../stores/flowStore";
@@ -71,11 +71,10 @@ import type {
   NoteNodeType,
 } from "../../../../types/flow";
 import {
+  connectionNeedsFieldMapping,
   generateFlow,
   generateNodeFromFlow,
   getNodeId,
-  isValidConnection,
-  scapeJSONParse,
   updateIds,
   validateSelection,
 } from "../../../../utils/reactflowUtils";
@@ -92,6 +91,7 @@ import {
   getSnapPosition,
   type HelperLinesState,
 } from "./helpers/helper-lines";
+import { useEdgeReconnect } from "./hooks/use-edge-reconnect";
 import { useFitViewWhenMeasured } from "./hooks/use-fit-view-when-measured";
 import { useKeyboardMovePersistence } from "./hooks/use-keyboard-move-persistence";
 import { useCanvasDragSelectFix } from "./hooks/useCanvasDragSelectFix";
@@ -102,6 +102,7 @@ import {
   MemoizedSidebarTrigger,
 } from "./MemoizedComponents";
 import { computeNoteScreenPosition } from "./utils/compute-note-position";
+import { getCanvasSelection } from "./utils/get-canvas-selection";
 import { getEdgeAriaLabel } from "./utils/get-edge-aria-label";
 import { getNodeAriaLabels } from "./utils/get-node-aria-label";
 import getRandomName from "./utils/get-random-name";
@@ -201,7 +202,6 @@ export default function Page({
   const onNodesChange = useFlowStore((state) => state.onNodesChange);
   const onEdgesChange = useFlowStore((state) => state.onEdgesChange);
   const setNodes = useFlowStore((state) => state.setNodes);
-  const setEdges = useFlowStore((state) => state.setEdges);
   const deleteNode = useFlowStore((state) => state.deleteNode);
   const deleteEdge = useFlowStore((state) => state.deleteEdge);
   const undo = useFlowsManagerStore((state) => state.undo);
@@ -222,7 +222,6 @@ export default function Page({
   const updateCurrentFlow = useFlowStore((state) => state.updateCurrentFlow);
   const [selectionMenuVisible, setSelectionMenuVisible] = useState(false);
   const [openExportModal, setOpenExportModal] = useState(false);
-  const edgeUpdateSuccessful = useRef(true);
 
   const isLocked = useFlowStore(
     useShallow((state) => state.currentFlow?.locked),
@@ -244,6 +243,13 @@ export default function Page({
   );
   const effectiveLocked =
     isLocked || isPermissionReadOnly || isAgentWorking || isAssistantProcessing;
+  // A canvas that cannot be edited still lets the builder select a component
+  // to inspect its run data, unless the flow is being changed right now.
+  const canvasSelection = getCanvasSelection({
+    isPreviewActive,
+    effectiveLocked,
+    isBeingChanged: isAgentWorking || isAssistantProcessing,
+  });
 
   // The canvas marks each component the agent changes; screen readers hear it.
   const lastAgentEvent = isAgentWorking ? events[events.length - 1] : undefined;
@@ -594,6 +600,12 @@ export default function Page({
   const onConnectMod = useCallback(
     (params: Connection) => {
       if (effectiveLocked) return;
+      // A connection that needs a field only opens the picker here. The
+      // picker takes the undo snapshot when it adds the edge.
+      if (connectionNeedsFieldMapping(params)) {
+        onConnect(params);
+        return;
+      }
       takeSnapshot();
       onConnect(params);
       track("New Component Connection Added");
@@ -799,30 +811,7 @@ export default function Page({
     [effectiveLocked, takeSnapshot, addComponent],
   );
 
-  const onEdgeUpdateStart = useCallback(() => {
-    edgeUpdateSuccessful.current = false;
-  }, []);
-
-  const onEdgeUpdate = useCallback(
-    (oldEdge: EdgeType, newConnection: Connection) => {
-      if (isValidConnection(newConnection, nodes, edges)) {
-        edgeUpdateSuccessful.current = true;
-        oldEdge.data = {
-          targetHandle: scapeJSONParse(newConnection.targetHandle!),
-          sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
-        };
-        setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
-      }
-    },
-    [setEdges],
-  );
-
-  const onEdgeUpdateEnd = useCallback((_, edge: Edge): void => {
-    if (!edgeUpdateSuccessful.current) {
-      setEdges((eds) => eds.filter((edg) => edg.id !== edge.id));
-    }
-    edgeUpdateSuccessful.current = true;
-  }, []);
+  const { onReconnectStart, onReconnect, onReconnectEnd } = useEdgeReconnect();
 
   const [selectionEnded, setSelectionEnded] = useState(true);
 
@@ -1008,8 +997,15 @@ export default function Page({
                   isReadOnly={isPermissionReadOnly}
                 />
                 {!isPreviewActive && <FlowToolbar />}
-                {inspectionPanelVisible && !effectiveLocked && (
-                  <InspectionPanel selectedNode={selectedNode} />
+                {!isPreviewActive && <PinnedRunChip />}
+                {/* A canvas that cannot be edited still shows run data; the
+                    panel hides its Parameters tab there. See
+                    getCanvasSelection for how a component is selected. */}
+                {inspectionPanelVisible && (
+                  <InspectionPanel
+                    selectedNode={selectedNode}
+                    readOnly={effectiveLocked}
+                  />
                 )}
               </>
             )}
@@ -1034,19 +1030,21 @@ export default function Page({
               edgesFocusable={!effectiveLocked && !isPreviewActive}
               nodesDraggable={!isPreviewActive && !effectiveLocked}
               nodesConnectable={!isPreviewActive && !effectiveLocked}
-              elementsSelectable={!isPreviewActive && !effectiveLocked}
+              elementsSelectable={canvasSelection.elementsSelectable}
+              selectionKeyCode={canvasSelection.selectionKeyCode}
+              defaultEdgeOptions={canvasSelection.defaultEdgeOptions}
               onInit={setReactFlowInstance}
               nodeTypes={nodeTypes}
               onReconnect={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdate
+                effectiveLocked || isPreviewActive ? undefined : onReconnect
               }
               onReconnectStart={
                 effectiveLocked || isPreviewActive
                   ? undefined
-                  : onEdgeUpdateStart
+                  : onReconnectStart
               }
               onReconnectEnd={
-                effectiveLocked || isPreviewActive ? undefined : onEdgeUpdateEnd
+                effectiveLocked || isPreviewActive ? undefined : onReconnectEnd
               }
               onNodeDrag={
                 isPreviewActive || effectiveLocked ? undefined : onNodeDrag
@@ -1087,7 +1085,10 @@ export default function Page({
               deleteKeyCode={[]}
               fitView={isEmptyFlow.current ? false : true}
               fitViewOptions={FIT_VIEW_OPTIONS}
-              className="theme-attribution"
+              className={cn(
+                "theme-attribution",
+                canvasSelection.inspectOnly && "canvas-inspect-only",
+              )}
               tabIndex={effectiveLocked ? -1 : undefined}
               minZoom={MIN_ZOOM}
               maxZoom={MAX_ZOOM}
@@ -1113,6 +1114,7 @@ export default function Page({
               {helperLineEnabled && <HelperLines helperLines={helperLines} />}
             </ReactFlow>
             <FlowBuildingComponent />
+            <FieldMappingDialog />
             <div className="sr-only" role="status">
               {agentStatus}
             </div>

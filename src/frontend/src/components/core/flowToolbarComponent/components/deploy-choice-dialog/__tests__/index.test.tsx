@@ -512,6 +512,12 @@ describe("DeployChoiceDialog — review phase", () => {
     );
   });
 
+  it("marks the button that publishes, so the voice assistant asks first", () => {
+    expect(
+      screen.getByRole("button", { name: /^replace|^update/i }),
+    ).toHaveAttribute("data-consequential");
+  });
+
   it("shows Update Deployment title", () => {
     expect(screen.getByText("Update Deployment")).toBeInTheDocument();
   });

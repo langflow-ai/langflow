@@ -8,6 +8,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from fastapi import HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from langflow.middleware import CookieOriginMiddleware
 from lfx.services.settings.base import Settings
 
 
@@ -164,6 +165,8 @@ class TestCORSConfiguration:
         assert cors_middleware.kwargs["allow_credentials"] is True
         assert cors_middleware.kwargs["allow_methods"] == ["GET", "POST"]
         assert cors_middleware.kwargs["allow_headers"] == ["Content-Type"]
+        guard = next(m for m in app.user_middleware if m.cls is CookieOriginMiddleware)
+        assert guard.kwargs["trusted_origins"] == ["https://app.example.com"]
 
     @patch("langflow.main.add_sentry_middleware")  # Mock Sentry setup
     @patch("langflow.main.get_settings_service")
@@ -281,6 +284,8 @@ class TestCORSConfiguration:
 
         assert cors_middleware is not None
         assert cors_middleware.kwargs["allow_origins"] == ["https://app.example.com", "*"]
+        guard = next(m for m in app.user_middleware if m.cls is CookieOriginMiddleware)
+        assert not guard.kwargs["trusted_origins"]
         assert cors_middleware.kwargs["allow_credentials"] is False  # wildcard in list => credentials disabled
 
     @patch("langflow.main.add_sentry_middleware")  # Mock Sentry setup

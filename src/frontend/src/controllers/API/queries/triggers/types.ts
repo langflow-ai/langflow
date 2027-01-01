@@ -25,6 +25,8 @@ export const TRIGGER_ACTIONS = [
   "pause",
   "resume",
   "test",
+  "listen",
+  "stop_listening",
   "reconnect",
   "replay",
   "delete",
@@ -49,6 +51,8 @@ export const TRIGGER_STATE_REASONS = [
   "consent_required",
   "expired",
   "dead",
+  // On only because a builder listens for a sample on a trigger that was off.
+  "listening_for_sample",
 ] as const;
 
 /** Caller reasons: only ever values in `blocked_actions`. */
@@ -62,6 +66,41 @@ export const TRIGGER_CALLER_REASONS = [
 export type TriggerStateReason = (typeof TRIGGER_STATE_REASONS)[number];
 export type TriggerCallerReason = (typeof TRIGGER_CALLER_REASONS)[number];
 export type TriggerReason = TriggerStateReason | TriggerCallerReason;
+
+/**
+ * How a capture treats the events that arrive while it listens. `observe`
+ * leaves delivery alone: the captured event also runs the flow. `sample_only`
+ * turns on a trigger that was off for the window only: every event is kept as
+ * a sample and none runs the flow.
+ */
+export type TriggerCaptureMode = "observe" | "sample_only";
+
+/** Only `listening` is open; every other state is how the window ended. */
+export type TriggerCaptureState =
+  | "listening"
+  | "captured"
+  | "canceled"
+  | "timed_out"
+  | "failed";
+
+/**
+ * One window spent listening for a real event. An open window past
+ * `expires_at` already reads as `timed_out` from the server.
+ */
+export interface TriggerCaptureRead {
+  id: string;
+  trigger_id: string;
+  mode: TriggerCaptureMode;
+  state: TriggerCaptureState;
+  started_at: Iso8601 | null;
+  expires_at: Iso8601;
+  ended_at: Iso8601 | null;
+  /** The captured event, set only when `state` is `captured`. */
+  event_id: string | null;
+  /** `canceled`, `timed_out`, or the trigger's state reason when it `failed`. */
+  end_reason: string | null;
+  started_by_user_id: string | null;
+}
 
 export interface TriggerRead {
   id: string;
@@ -95,6 +134,10 @@ export interface TriggerRead {
   flow_name?: string | null;
   /** Operator view (`scope=all`) only. */
   owner_username?: string | null;
+  /** The newest capture on this trigger, open or ended. */
+  capture?: TriggerCaptureRead | null;
+  /** The event of the newest successful capture, while its ledger row exists. */
+  sample_event_id?: string | null;
 }
 
 export type TriggerListScope = "mine" | "all";

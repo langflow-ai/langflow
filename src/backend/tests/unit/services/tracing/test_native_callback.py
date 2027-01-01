@@ -5,6 +5,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
+from langflow.services.database.models.traces.model import SpanStatus
+from langflow.services.tracing.native import NativeTracer
 from langflow.services.tracing.native_callback import NativeCallbackHandler
 
 # ---------------------------------------------------------------------------
@@ -567,6 +569,20 @@ class TestToolCallbacks:
         tool.invoke(call, config={"callbacks": [handler]})
 
         assert mock_tracer.end_langchain_span.call_args[1].get("error") is None
+
+    def test_a_table_with_a_status_column_is_not_a_tool_error(self):
+        # An agent that runs on LangChain's AgentExecutor gets the table of a component as it is, not in a ToolMessage.
+        import pandas as pd
+        from langchain_core.tools import StructuredTool
+
+        table = pd.DataFrame({"id": [1, 2], "status": ["open", "error"]})
+        tool = StructuredTool.from_function(lambda: table, name="list_tickets", description="List the tickets.")
+        tracer = NativeTracer("Flow", "chain", "Langflow", uuid4())
+
+        tool.invoke({}, config={"callbacks": [NativeCallbackHandler(tracer)]})
+
+        [span] = tracer.completed_spans
+        assert (span["name"], span["status"]) == ("list_tickets", SpanStatus.OK)
 
 
 # ---------------------------------------------------------------------------

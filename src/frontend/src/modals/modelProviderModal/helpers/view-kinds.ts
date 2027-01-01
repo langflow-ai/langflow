@@ -1,7 +1,12 @@
 import type { ModelType, ModelTypeFilter } from "@/types/models";
 
 /** Every model kind the Model Providers dialog lists, in display order. */
-const MODEL_KINDS: readonly ModelType[] = ["llm", "embeddings", "decision"];
+const MODEL_KINDS: readonly ModelType[] = [
+  "llm",
+  "embeddings",
+  "decision",
+  "voice",
+];
 
 /** Kinds that can be added as free-text deployments (Azure AI Foundry). */
 const DEPLOYMENT_KINDS: readonly ModelType[] = ["llm", "embeddings"];
