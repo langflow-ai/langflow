@@ -150,8 +150,8 @@ class OnlineCompilerRunTestsComponent(Component):
         except OnlineCompilerAPIError as exc:
             await logger.aerror(str(exc))
             self.status = str(exc)
-            return Data(text=str(exc), data={"api_error": str(exc)})
+            return Data(data={"api_error": str(exc), "text": str(exc)})
 
-        data = Data(text=tests_summary(result), data=result)
+        data = Data(data={**result, "text": tests_summary(result)})
         self.status = data
         return data
