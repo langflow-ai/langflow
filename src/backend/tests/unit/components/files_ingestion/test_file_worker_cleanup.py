@@ -29,6 +29,7 @@ def test_description_worker_is_reaped_if_writing_config_is_interrupted(worker):
     component = FileDescriptionGeneratorComponent()
     component.file_data = [Data(data={"file_path": "notes.txt"})]
     with (
+        patch("lfx.utils.file_path_security.is_local_file_access_restricted", return_value=False),
         patch.object(component, "_serialize_llm", return_value={}),
         patch("subprocess.Popen", return_value=worker),
         patch.object(worker.stdin, "write", side_effect=asyncio.CancelledError),

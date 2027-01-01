@@ -23,6 +23,7 @@ def decide_progress_step(
     is_document_request: bool,
     is_run_request: bool,
     is_flow_request: bool,
+    is_workspace_request: bool = False,
     is_compound: bool,
     original_user_input: str,
 ) -> tuple[StepType, str]:
@@ -42,6 +43,8 @@ def decide_progress_step(
         return "generating_document", "Generating document..."
     if is_run_request:
         return "generating", "Running the flow..."
+    if is_workspace_request:
+        return "generating", "Checking your workspace..."
     if is_flow_request:
         stripped = original_user_input.strip()
         is_plan_approval = stripped == PLAN_APPROVAL_INPUT

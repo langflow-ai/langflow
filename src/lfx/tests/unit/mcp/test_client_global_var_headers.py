@@ -81,7 +81,8 @@ class TestGlobalVarHeaders:
 
         headers = LangflowClient(server_url="http://localhost:7860")._headers()
 
-        assert headers[name] == "tenant-value"
+        # Windows keeps environment variable names in upper case.
+        assert {key.lower(): value for key, value in headers.items()}[name.lower()] == "tenant-value"
 
     def test_explicit_api_key_argument_still_wins(self, env):
         """Guard the construction-time snapshot.

@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import SideBarFoldersButtonsComponent from "..";
 
 const mockMutateAddFolder = jest.fn();
+let mockFetching = 0;
 const mockMutateUpdateFolder = jest.fn();
 const mockSetErrorData = jest.fn();
 const mockCan = jest.fn(
@@ -20,7 +21,7 @@ let mockFolders: Array<{
 
 jest.mock("@tanstack/react-query", () => ({
   ...jest.requireActual("@tanstack/react-query"),
-  useIsFetching: () => 0,
+  useIsFetching: () => mockFetching,
   useIsMutating: () => 0,
 }));
 
@@ -252,6 +253,45 @@ describe("project rename focus handling", () => {
     fireEvent.blur(input);
 
     expect(newProjectButton).toHaveFocus();
+  });
+});
+
+// A refetch used to close the input, and the typed name was lost without a word.
+describe("project rename during a refetch", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCan.mockReturnValue(true);
+    mockFolders = [FOLDER];
+  });
+
+  afterEach(() => {
+    mockFetching = 0;
+  });
+
+  it("keeps the typed name and saves it", () => {
+    const sidebar = () => (
+      <SideBarFoldersButtonsComponent handleChangeFolder={jest.fn()} />
+    );
+    const { rerender } = render(sidebar());
+    fireEvent.doubleClick(screen.getByTestId(`sidebar-nav-${FOLDER.id}`));
+    const input = screen.getByTestId(`input-project-${FOLDER.id}`);
+    fireEvent.change(input, { target: { value: "Reports" } });
+
+    mockFetching = 1;
+    rerender(sidebar());
+    mockFetching = 0;
+    mockFolders = [{ ...FOLDER }];
+    rerender(sidebar());
+
+    expect(input).toBeInTheDocument();
+    expect(input).toHaveFocus();
+    fireEvent.blur(input);
+    expect(mockMutateUpdateFolder).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ name: "Reports" }),
+      }),
+      expect.anything(),
+    );
   });
 });
 

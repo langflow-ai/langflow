@@ -61,6 +61,7 @@ export default function DeploymentStepperFooter({
           <Button
             onClick={onPrimaryAction}
             disabled={!canGoNext || isCreatingAccount}
+            data-consequential={isFinalStep}
             data-testid="deployment-stepper-next"
           >
             {isFinalStep ? (

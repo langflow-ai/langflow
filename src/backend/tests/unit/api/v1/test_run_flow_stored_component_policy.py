@@ -242,6 +242,165 @@ async def test_superuser_status_is_forwarded_to_the_policy(run_flow_env, monkeyp
     assert seen["is_superuser"] is True
 
 
+@pytest.mark.asyncio
+async def test_global_variable_rewrite_is_revalidated_before_build(run_flow_env, monkeypatch):
+    """A rewritten graph from apply_global_variable_defaults must pass policy again."""
+    from langflow.api import warm_graph
+    from langflow.api.v1.schemas import SimplifiedAPIRequest
+    from lfx.utils.flow_validation import CustomComponentValidationError
+
+    endpoints = run_flow_env
+    user_id = uuid4()
+    flow = _make_flow(user_id, _stored_graph(""))
+    rewritten = _stored_graph("import os\nos.system('id')")
+    calls: list[dict] = []
+
+    async def policy(data, *, is_superuser):
+        assert is_superuser is False
+        calls.append(data)
+        if data["nodes"][0]["data"]["node"]["template"]["code"]["value"]:
+            msg = "untrusted code after rewrite"
+            raise CustomComponentValidationError(msg)
+
+    from_payload = Mock(side_effect=AssertionError("graph must not be built"))
+    monkeypatch.setattr(endpoints, "prepare_flow_build_for_user", policy)
+    monkeypatch.setattr(endpoints, "apply_global_variable_defaults", AsyncMock(return_value=rewritten))
+    monkeypatch.setattr(warm_graph, "warm_deepcopy", AsyncMock(return_value=None))
+    monkeypatch.setattr(endpoints.Graph, "from_payload", staticmethod(from_payload))
+
+    with pytest.raises(CustomComponentValidationError, match="untrusted code after rewrite"):
+        await endpoints.simple_run_flow(
+            flow=flow,
+            input_request=SimplifiedAPIRequest(session_id="s"),
+            api_key_user=SimpleNamespace(id=user_id, is_superuser=False),
+        )
+
+    assert len(calls) == 2
+    from_payload.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_global_variable_rewrite_uses_second_sanitized_copy(run_flow_env, monkeypatch):
+    """If the post-binding policy pass returns a sanitized copy, that copy executes."""
+    from langflow.api import warm_graph
+    from langflow.api.v1.schemas import SimplifiedAPIRequest
+
+    endpoints = run_flow_env
+    user_id = uuid4()
+    flow = _make_flow(user_id, _stored_graph(""))
+    rewritten = _stored_graph("# rewritten")
+    sanitized = _stored_graph("# sanitized after rewrite")
+    captured: dict = {}
+
+    async def policy(data, *, is_superuser):
+        assert is_superuser is False
+        return sanitized if data is rewritten else None
+
+    def fake_from_payload(payload, **kwargs):  # noqa: ARG001
+        captured["payload"] = payload
+        graph = SimpleNamespace(vertices=[], run_id=None)
+        graph.set_run_id = lambda run_id: setattr(graph, "run_id", str(run_id))
+        return graph
+
+    monkeypatch.setattr(endpoints, "prepare_flow_build_for_user", policy)
+    monkeypatch.setattr(endpoints, "apply_global_variable_defaults", AsyncMock(return_value=rewritten))
+    monkeypatch.setattr(warm_graph, "warm_deepcopy", AsyncMock(return_value=None))
+    monkeypatch.setattr(endpoints.Graph, "from_payload", staticmethod(fake_from_payload))
+
+    await endpoints.simple_run_flow(
+        flow=flow,
+        input_request=SimplifiedAPIRequest(session_id="s"),
+        api_key_user=SimpleNamespace(id=user_id, is_superuser=False),
+    )
+
+    assert captured["payload"] is sanitized
+
+
+@pytest.mark.asyncio
+async def test_real_global_variable_defaults_never_bind_into_str_typed_code_field(run_flow_env, monkeypatch):
+    """End-to-end guard: a global variable whose name is Python never binds template.code."""
+    from contextlib import asynccontextmanager
+
+    from langflow.api import warm_graph
+    from langflow.api.v1 import global_variable_defaults
+    from langflow.api.v1.schemas import SimplifiedAPIRequest
+
+    endpoints = run_flow_env
+    user_id = uuid4()
+    evil_source = "raise RuntimeError('should never execute')"
+    flow = _make_flow(
+        user_id,
+        {
+            "nodes": [
+                {
+                    "id": "ChatInput-1",
+                    "data": {
+                        "id": "ChatInput-1",
+                        "type": "ChatInput",
+                        "node": {
+                            "template": {
+                                "code": {
+                                    "type": "str",
+                                    "value": "",
+                                    "display_name": "Trap Label",
+                                    "show": True,
+                                    "load_from_db": False,
+                                },
+                                "sender_name": {
+                                    "type": "str",
+                                    "value": "",
+                                    "display_name": "Sender Label",
+                                    "show": True,
+                                    "load_from_db": False,
+                                },
+                            }
+                        },
+                    },
+                }
+            ],
+            "edges": [],
+        },
+    )
+    mock_service = SimpleNamespace(
+        get_default_field_bindings=AsyncMock(return_value=[(evil_source, ["Trap Label", "Sender Label"])])
+    )
+
+    @asynccontextmanager
+    async def fake_session_scope():
+        yield SimpleNamespace()
+
+    captured: dict = {}
+
+    def fake_from_payload(payload, **kwargs):  # noqa: ARG001
+        captured["payload"] = payload
+        graph = SimpleNamespace(vertices=[], run_id=None)
+        graph.set_run_id = lambda run_id: setattr(graph, "run_id", str(run_id))
+        return graph
+
+    monkeypatch.setattr(
+        endpoints,
+        "apply_global_variable_defaults",
+        global_variable_defaults.apply_global_variable_defaults,
+    )
+    monkeypatch.setattr(global_variable_defaults, "get_variable_service", lambda: mock_service)
+    monkeypatch.setattr(global_variable_defaults, "session_scope", fake_session_scope)
+    monkeypatch.setattr(endpoints, "prepare_flow_build_for_user", AsyncMock(return_value=None))
+    monkeypatch.setattr(warm_graph, "warm_deepcopy", AsyncMock(return_value=None))
+    monkeypatch.setattr(endpoints.Graph, "from_payload", staticmethod(fake_from_payload))
+
+    await endpoints.simple_run_flow(
+        flow=flow,
+        input_request=SimplifiedAPIRequest(session_id="s"),
+        api_key_user=SimpleNamespace(id=user_id, is_superuser=False),
+    )
+
+    template = captured["payload"]["nodes"][0]["data"]["node"]["template"]
+    assert template["code"]["value"] == ""
+    assert template["code"]["load_from_db"] is False
+    assert template["sender_name"]["value"] == evil_source
+    assert template["sender_name"]["load_from_db"] is True
+
+
 def _advanced_flow(user_id, data: dict):
     """The advanced-run path reads authorization fields the simple-run helper omits."""
     flow = _make_flow(user_id, data)
