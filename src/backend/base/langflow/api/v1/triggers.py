@@ -5,6 +5,10 @@ every route authorizes with ``ensure_flow_permission``. Reads need flow read,
 management needs flow write, and replay/test need flow execute — the same
 ceiling as running the flow by hand, which is what a trigger ultimately does.
 
+Listening for a real event (``/capture``) needs flow write, not execute: it
+runs nothing. A trigger that is on keeps delivering as usual, and the capture
+only records which event came first.
+
 Existence privacy follows the connections precedent: a trigger the caller cannot
 read at all is a 404, while a caller who can read the flow but not write it gets
 an honest 403.
@@ -31,6 +35,7 @@ from langflow.api.v1.triggers_helpers import (
     present,
     present_events,
     present_one,
+    recovery_reason_for,
 )
 from langflow.services.auth.utils import get_current_active_superuser
 from langflow.services.authorization import FlowAction, ensure_flow_permission
@@ -43,6 +48,10 @@ from langflow.services.database.models.trigger.schemas import (
     TriggerBindingTarget,
     TriggerBulkRequest,
     TriggerBulkResult,
+    TriggerCaptureDetail,
+    TriggerCaptureMode,
+    TriggerCaptureRead,
+    TriggerCaptureStart,
     TriggerCreate,
     TriggerEventFilter,
     TriggerEventRead,
@@ -59,8 +68,10 @@ from langflow.services.database.models.trigger.schemas import (
 )
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import get_settings_service, get_trigger_service
-from langflow.services.triggers import ledger, operator
+from langflow.services.triggers import capture, ledger, operator
 from langflow.services.triggers.constants import (
+    AUDIT_LISTEN_CANCEL,
+    AUDIT_LISTEN_START,
     AUDIT_PAUSE,
     AUDIT_REPLAY,
     AUDIT_RESUME,
@@ -535,6 +546,30 @@ async def list_trigger_events(
     return await present_events(session, trigger, rows, current_user)
 
 
+@router.get("/{trigger_id}/events/{event_id}", response_model=TriggerEventRead)
+async def get_trigger_event(
+    trigger_id: UUID,
+    event_id: UUID,
+    session: DbSessionReadOnly,
+    current_user: CurrentActiveUser,
+    service: TriggerServiceDep,
+) -> TriggerEventRead:
+    """One ledger row, addressed through its trigger.
+
+    Lets a client open a captured sample that is no longer on the first page of
+    events. An event of another trigger is 404, even one the caller could read.
+    """
+    trigger = await _authorized_trigger(
+        service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.READ
+    )
+    try:
+        row = await ledger.get_event(session, trigger_id=trigger_id, event_id=event_id)
+    except TriggerEventNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found") from exc
+    (response,) = await present_events(session, trigger, [row], current_user)
+    return response
+
+
 @router.post("/{trigger_id}/replay", response_model=TriggerEventRead, status_code=status.HTTP_202_ACCEPTED)
 async def replay_trigger_event(
     trigger_id: UUID,
@@ -608,6 +643,157 @@ async def test_trigger(
     return TriggerEventRead.model_validate(event)
 
 
+@router.post("/{trigger_id}/capture", response_model=TriggerCaptureRead, status_code=status.HTTP_201_CREATED)
+async def start_trigger_capture(
+    trigger_id: UUID,
+    response: Response,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    service: TriggerServiceDep,
+    payload: TriggerCaptureStart | None = None,
+) -> TriggerCaptureRead:
+    """Listen for one real event on the trigger.
+
+    The first real event the trigger receives after this call becomes its
+    selected sample. Test and replay events never count. Answers 201 with a new
+    capture, or 200 with the one already listening.
+
+    On a trigger that is on (``observe`` mode), listening changes nothing about
+    delivery: every event still runs the flow as usual, including the one that
+    becomes the sample. A trigger its owner left ``pending`` or ``paused`` is
+    armed for the window through the same enable path as ``/enable``
+    (``sample_only`` mode): every event in the window is kept as a skipped
+    ledger row and never runs, and the trigger returns to its earlier state when
+    the window ends. Arming is refused as ``/enable`` refuses it: 403 for a
+    policy denial, 409 for any other reason.
+
+    A trigger that cannot receive events now is 409 with a reason code: one an
+    administrator paused, that needs a reconnect, whose node is gone, or that
+    only a listener process feeds while none is running.
+
+    Needs flow write, the same as ``/enable``.
+    """
+    row = await _authorized_trigger(
+        service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.WRITE
+    )
+    timeout_s = (payload or TriggerCaptureStart()).timeout_s
+    # A refusal carries the reason the badge shows, which for a trigger waiting
+    # on a reconnect depends on its connection's current state.
+    recovery_reason = await recovery_reason_for(session, row)
+    actor_id = current_user.id
+    try:
+        started, created = await capture.start_capture(
+            session,
+            trigger_id=row.id,
+            user_id=actor_id,
+            timeout_s=timeout_s,
+            recovery_reason=recovery_reason,
+            arm=lambda arm_session, trigger: service.enable(arm_session, row=trigger),
+        )
+    except TriggerNotFoundError as exc:
+        raise _not_found() from exc
+    except capture.CaptureRefusedError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
+    except TriggerPolicyError as exc:
+        # As /enable: release admission's write lock, restore the original
+        # state, and keep the denial queryable.
+        await session.rollback()
+        row = await service.get(session, trigger_id)
+        stage_policy_denial(session, row=row, purpose=TriggerPolicyPurpose.ENABLE, actor_user_id=actor_id)
+        await session.commit()
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=refusal_detail(exc)) from exc
+    except IntegrationPolicyBlockedError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error_code": exc.code,
+                "message": exc.safe_message,
+                "hint": exc.hint,
+                "provider": exc.provider,
+            },
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
+    result = capture.present_capture(started)
+    if not created:
+        response.status_code = status.HTTP_200_OK
+        return result
+    details = {"capture_id": str(started.id), "mode": started.mode, "timeout_s": str(timeout_s)}
+    if started.restore_state is not None:
+        details["restore_state"] = started.restore_state
+    await _commit_trigger_action(session, user_id=actor_id, row=row, action=AUDIT_LISTEN_START, details=details)
+    if started.mode == TriggerCaptureMode.SAMPLE_ONLY.value:
+        # A push source is left pending by the enable path and subscribes only
+        # after the commit, as /enable does. If it cannot, the window ends and
+        # the trigger goes back to the state the owner left it in.
+        armed = await service.get(session, row.id)
+        try:
+            await service.activate_push_source(session, row=armed)
+        except ValueError as exc:
+            await capture.abandon_capture(session, capture_id=started.id)
+            await session.commit()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal_detail(exc)) from exc
+    return result
+
+
+@router.get("/{trigger_id}/capture", response_model=TriggerCaptureDetail)
+async def get_trigger_capture(
+    trigger_id: UUID,
+    session: DbSessionReadOnly,
+    current_user: CurrentActiveUser,
+    service: TriggerServiceDep,
+) -> TriggerCaptureDetail:
+    """The trigger's newest capture, with the captured event when there is one.
+
+    404 when the trigger has never listened. A capture past its expiry reads
+    as ``timed_out`` even before the server records it.
+    """
+    row = await _authorized_trigger(
+        service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.READ
+    )
+    newest = (await capture.latest_captures(session, [row.id])).get(row.id)
+    if newest is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This trigger has not listened for an event.")
+    detail = TriggerCaptureDetail(**capture.present_capture(newest).model_dump())
+    if newest.event_id is not None:
+        try:
+            event = await ledger.get_event(session, trigger_id=row.id, event_id=newest.event_id)
+        except TriggerEventNotFoundError:
+            # Purged with the ledger's retention; the capture outlives its sample briefly.
+            return detail
+        detail.event = (await present_events(session, row, [event], current_user))[0]
+    return detail
+
+
+@router.delete("/{trigger_id}/capture", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_trigger_capture(
+    trigger_id: UUID,
+    session: DbSession,
+    current_user: CurrentActiveUser,
+    service: TriggerServiceDep,
+) -> Response:
+    """Stop listening. Idempotent: 204 whether or not a capture was listening.
+
+    A trigger a sample-only window armed goes back to the state it had before,
+    here rather than at the next maintenance pass, including after a window
+    that already ended. Needs flow write, the same as starting one.
+    """
+    row = await _authorized_trigger(
+        service=service, session=session, user=current_user, trigger_id=trigger_id, action=FlowAction.WRITE
+    )
+    canceled = await capture.cancel_capture(session, trigger_id=row.id)
+    await capture.disarm_trigger(session, trigger_id=row.id)
+    if canceled is not None:
+        await _commit_trigger_action(
+            session,
+            user_id=current_user.id,
+            row=row,
+            action=AUDIT_LISTEN_CANCEL,
+            details={"capture_id": str(canceled.id), "mode": canceled.mode},
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.get("/{trigger_id}/ingress", response_model=TriggerIngressRead)
 async def get_trigger_ingress(
     trigger_id: UUID,
@@ -637,10 +823,19 @@ async def get_trigger_ingress(
     if row.kind in source_kinds() and row.public_id and supports_push:
         from langflow.services.triggers.source_subscription import source_ingress_url
 
+        public_id, ingress_url = row.public_id, await source_ingress_url(session, row)
+        if row.provider == "whatsapp":
+            # Every WhatsApp trigger of an owner shares one receiver, and Meta
+            # posts to the address of the trigger that claimed it first.
+            from langflow.services.triggers.providers.whatsapp.receiver import receiver_url
+
+            shared = await receiver_url(session, row)
+            if shared is not None:
+                public_id, ingress_url = shared.rsplit("/", 1)[-1], shared
         return TriggerIngressRead(
             trigger_id=row.id,
-            public_id=row.public_id,
-            ingress_url=await source_ingress_url(session, row),
+            public_id=public_id,
+            ingress_url=ingress_url,
             has_signing_secret=bool(row.signing_secret_encrypted),
         )
     _require_ingress_kind(row)

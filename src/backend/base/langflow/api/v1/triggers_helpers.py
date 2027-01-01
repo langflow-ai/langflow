@@ -46,10 +46,17 @@ from langflow.services.database.models.flow.model import Flow
 from langflow.services.database.models.folder.model import Folder
 from langflow.services.database.models.jobs.model import Job
 from langflow.services.database.models.trigger.model import Trigger, TriggerCleanup, TriggerEvent
-from langflow.services.database.models.trigger.schemas import TriggerEventRead, TriggerRead, TriggerReason, TriggerState
+from langflow.services.database.models.trigger.schemas import (
+    TriggerCaptureState,
+    TriggerEventRead,
+    TriggerRead,
+    TriggerReason,
+    TriggerState,
+)
 from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_settings_service
 from langflow.services.triggers.capabilities import NO_ACCESS, TriggerCaller, trigger_capabilities
+from langflow.services.triggers.capture import holds_for_sample, latest_captures, latest_samples, present_capture
 from langflow.services.triggers.connection_recovery import as_utc, connection_failure
 from langflow.services.triggers.error_codes import CodedTriggerError, last_error_code
 from langflow.services.triggers.ownership import is_owned_by
@@ -64,6 +71,10 @@ if TYPE_CHECKING:
     from langflow.services.database.models.user.model import UserRead
 
 _MAX_JOB_ERROR_DEPTH = 8
+
+#: States in which a trigger fed only by a listener process needs one running:
+#: to receive events, or to fill a sample-only window that would arm it.
+_LISTENER_FED_STATES = frozenset({TriggerState.ACTIVE.value, TriggerState.PENDING.value, TriggerState.PAUSED.value})
 
 
 async def _may(user: User | UserRead, flow: Flow, action: FlowAction) -> bool:
@@ -128,23 +139,13 @@ async def present(
         for row, _flow, _owner in rows
         if row.state == TriggerState.NEEDS_RECONNECT.value and row.connection_id is not None
     }
-    # Only non-secret metadata is loaded, once for the whole page. Keeping the
-    # rows here also lets readiness validators use the session's identity map.
-    connections = (
-        {
-            connection.id: (connection, credential_updated_at)
-            for connection, credential_updated_at in (
-                await session.exec(
-                    select(Connection, ConnectionSecret.updated_at)
-                    .outerjoin(ConnectionSecret, ConnectionSecret.connection_id == Connection.id)
-                    .where(col(Connection.id).in_(connection_ids))
-                )
-            ).all()
-        }
-        if connection_ids
-        else {}
-    )
-    resume_blocks = await _canvas_resume_blocks(session, rows)
+    connections = await _connection_metadata(session, connection_ids)
+    # One query each for the page's newest captures and samples, never one per trigger.
+    trigger_ids = [row.id for row, _flow, _owner in rows]
+    captures = await latest_captures(session, trigger_ids)
+    samples = await latest_samples(session, trigger_ids)
+    sampling = {row.id for row, _flow, _owner in rows if holds_for_sample(row, captures.get(row.id))}
+    resume_blocks = await _canvas_resume_blocks(session, rows, sampling=sampling)
     unheard = await _without_a_listener(session, rows)
     cleanup_errors: dict[UUID, str] = {}
     if rows:
@@ -174,12 +175,16 @@ async def present(
             if row.state == TriggerState.NEEDS_RECONNECT.value
             else None
         )
+        capture = captures.get(row.id)
+        capture_read = present_capture(capture) if capture is not None else None
         caps = trigger_capabilities(
             row,
             caller=replace(caller, owns_connection=owns),
             recovery_reason=recovery_reason,
             resume_block=resume_blocks.get(flow.id),
             listener_unavailable=row.id in unheard,
+            capture_open=capture_read is not None and capture_read.state is TriggerCaptureState.LISTENING,
+            sample_armed=row.id in sampling,
         )
         responses.append(
             TriggerRead.model_validate(row).model_copy(
@@ -191,6 +196,8 @@ async def present(
                     "blocked_actions": dict(caps.blocked_actions),
                     "flow_name": flow.name if with_flow_name else None,
                     "owner_username": owner_username,
+                    "capture": capture_read,
+                    "sample_event_id": samples.get(row.id),
                 }
             )
         )
@@ -244,7 +251,7 @@ async def present_events(
     job_ids = {
         row.job_id for row in rows if row.state == "failed" and row.error == "job_failed" and row.job_id is not None
     }
-    if (trigger.kind == "whatsapp.event" or owner_diagnostics) and job_ids:
+    if (trigger.provider == "whatsapp" or owner_diagnostics) and job_ids:
         statement = select(Job.job_id, Job.error).where(
             col(Job.job_id).in_(job_ids), Job.flow_id == trigger.flow_id, Job.user_id == trigger.user_id
         )
@@ -270,26 +277,33 @@ async def present_events(
 
 
 async def _without_a_listener(session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]]) -> set[UUID]:
-    """Active triggers only a listener process can feed, when none is running.
+    """Triggers only a listener process can feed, when none is running.
 
-    Such a trigger is armed and would otherwise read as healthy while it never
-    receives an event. The database is asked at most once per call, and only
-    when the page holds a trigger the answer could change.
+    An active one is armed and would otherwise read as healthy while it never
+    receives an event. A pending or paused one could not fill a sample-only
+    window. The database is asked at most once per call, and only when the page
+    holds a trigger the answer could change.
     """
     from langflow.services.triggers.listeners.availability import listener_running, needs_listener
 
-    waiting = {row.id for row, _flow, _owner in rows if row.state == TriggerState.ACTIVE.value and needs_listener(row)}
+    waiting = {row.id for row, _flow, _owner in rows if row.state in _LISTENER_FED_STATES and needs_listener(row)}
     if not waiting or await listener_running(session):
         return set()
     return waiting
 
 
 async def _canvas_resume_blocks(
-    session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]]
+    session: AsyncSession, rows: list[tuple[Trigger, Flow, str | None]], *, sampling: set[UUID] | None = None
 ) -> dict[UUID, TriggerReason]:
-    """Check the displayed resume candidates in one query without loading every flow."""
+    """Check the displayed resume candidates in one query without loading every flow.
+
+    ``sampling`` holds the active rows that are on only for a sample, which
+    still offer a resume.
+    """
     flow_ids = {
-        flow.id for row, flow, _ in rows if row.state not in {TriggerState.ACTIVE.value, TriggerState.DEAD.value}
+        flow.id
+        for row, flow, _ in rows
+        if row.state not in {TriggerState.ACTIVE.value, TriggerState.DEAD.value} or row.id in (sampling or set())
     }
     if not flow_ids:
         return {}
@@ -301,6 +315,41 @@ async def _canvas_resume_blocks(
         except CodedTriggerError:
             blocks[flow_id] = TriggerReason.MULTIPLE_TRIGGERS
     return blocks
+
+
+async def _connection_metadata(
+    session: AsyncSession, connection_ids: set[UUID]
+) -> dict[UUID, tuple[Connection, datetime | None]]:
+    """Each connection with the time its credential was last stored, in one query.
+
+    Only non-secret metadata is loaded. Keeping the rows in the session also
+    lets readiness validators use its identity map.
+    """
+    if not connection_ids:
+        return {}
+    statement = (
+        select(Connection, ConnectionSecret.updated_at)
+        .outerjoin(ConnectionSecret, col(ConnectionSecret.connection_id) == col(Connection.id))
+        .where(col(Connection.id).in_(connection_ids))
+    )
+    return {
+        connection.id: (connection, credential_updated_at)
+        for connection, credential_updated_at in (await session.exec(statement)).all()
+    }
+
+
+async def recovery_reason_for(session: AsyncSession, row: Trigger) -> TriggerReason | None:
+    """The connection recovery reason ``present`` gives ``row``, or ``None`` when it needs no reconnect.
+
+    A route that refuses ``row`` passes it to ``trigger_reason`` so the refusal
+    uses the reason the trigger's badge shows. For example, a trigger whose
+    connection was repaired reads ``ready_to_resume``, not ``needs_reconnect``.
+    """
+    if row.state != TriggerState.NEEDS_RECONNECT.value:
+        return None
+    connections = await _connection_metadata(session, {row.connection_id} if row.connection_id is not None else set())
+    connection, credential_updated_at = connections.get(row.connection_id, (None, None))
+    return await _connection_recovery_reason(session, row, connection, credential_updated_at)
 
 
 async def _connection_recovery_reason(

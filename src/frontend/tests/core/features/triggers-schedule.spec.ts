@@ -33,13 +33,16 @@ test.describe("Schedule trigger lifecycle", () => {
       const enabled = node.getByTestId("trigger-node-enabled");
       await expect(enabled).toHaveAttribute("aria-checked", "false");
 
-      // One trigger per flow: the other trigger is unavailable in the palette.
-      await searchPalette(page, "webhook");
-      await page.getByTestId("triggers_inbound webhook_draggable").hover();
+      // One trigger per flow. A second schedule is unavailable in the palette.
+      // Every unavailable row also keeps a screen-reader copy of its reason,
+      // so read the reason from the tooltip the hover opens.
+      await searchPalette(page, "schedule");
+      const schedule = page.getByTestId("triggers_schedule_draggable");
+      await schedule.getByTestId("display-name").hover();
       await expect(
-        page.getByText(
-          "This flow already has a trigger. A flow has one trigger.",
-        ),
+        page.getByRole("tooltip").filter({
+          hasText: "This flow already has a trigger. A flow has one trigger.",
+        }),
       ).toBeVisible();
 
       // Enable
@@ -52,6 +55,7 @@ test.describe("Schedule trigger lifecycle", () => {
       await badge.click();
       const popover = page.getByTestId("trigger-node-popover");
       await expect(popover).toBeVisible();
+      await expect(popover.getByTestId("trigger-node-listen")).toHaveCount(0);
       await popover.getByTestId("trigger-node-test").click();
       await expect(
         page.getByText("Sent a test event to Schedule"),

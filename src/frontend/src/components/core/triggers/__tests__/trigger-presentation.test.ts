@@ -6,6 +6,7 @@ import {
   eventErrorKeyOf,
   eventOriginOf,
   inlineFixOf,
+  listensForSample,
   needsAttention,
   parseServerTime,
   reasonKey,
@@ -44,6 +45,29 @@ describe("badgeStateOf", () => {
     "error",
   ] as const)("keeps %s as its own badge", (state) => {
     expect(badgeStateOf(state)).toBe(state);
+  });
+
+  it("never shows a trigger on only for a sample as Active", () => {
+    expect(badgeStateOf("active", "listening_for_sample")).toBe("pending");
+  });
+});
+
+describe("listensForSample", () => {
+  it("is true for a trigger that is off, or on only for a sample", () => {
+    expect(listensForSample({ state: "paused", reason: "paused" })).toBe(true);
+    expect(listensForSample({ state: "pending", reason: "pending" })).toBe(
+      true,
+    );
+    expect(
+      listensForSample({ state: "active", reason: "listening_for_sample" }),
+    ).toBe(true);
+  });
+
+  it("is false for a trigger its owner turned on", () => {
+    expect(listensForSample({ state: "active", reason: null })).toBe(false);
+    expect(listensForSample({ state: "active", reason: "degraded" })).toBe(
+      false,
+    );
   });
 });
 
@@ -285,6 +309,7 @@ describe("eventErrorKeyOf", () => {
     ["job_failed", "triggers.eventError.job"],
     ["job_cancelled", "triggers.eventError.job"],
     ["submit_failed:TimeoutError", "triggers.eventError.submit"],
+    ["sample_only", "triggers.eventError.sample_only"],
     ["<script>alert(1)</script>", "triggers.eventError.other"],
   ])("maps %s", (error, key) => {
     expect(eventErrorKeyOf(error)).toBe(key);
