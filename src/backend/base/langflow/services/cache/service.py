@@ -13,7 +13,7 @@ from typing import Generic, Union
 
 import dill
 from lfx.log.logger import logger
-from lfx.services.cache.utils import CACHE_MISS
+from lfx.services.cache.utils import CACHE_MISS, drop_expired
 from lfx.services.settings.utils import read_secret_from_file, set_secure_permissions
 from typing_extensions import override
 
@@ -197,6 +197,8 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
             expiration_time (int, optional): Time in seconds after which a cached item expires. Default is 1 hour.
         """
         self._cache: OrderedDict = OrderedDict()
+        # Held to read or change entries, also when the caller passes a lock of its own: a write
+        # removes expired entries of any key, so a lock per key doesn't protect them.
         self._lock = threading.RLock()
         self.max_size = max_size
         self.expiration_time = expiration_time
@@ -211,7 +213,7 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
         Returns:
             The value associated with the key, or CACHE_MISS if the key is not found or the item has expired.
         """
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
             return self._get_without_lock(key)
 
     def _get_without_lock(self, key):
@@ -237,7 +239,8 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
             value: The value to cache.
             lock: A lock to use for the operation.
         """
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
+            drop_expired(self._cache, self.expiration_time)
             if key in self._cache:
                 # Remove existing key before re-inserting to update order
                 self.delete(key)
@@ -257,7 +260,7 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
             value: The value to insert or update.
             lock: A lock to use for the operation.
         """
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
             existing_value = self._get_without_lock(key)
             if existing_value is not CACHE_MISS and isinstance(existing_value, dict) and isinstance(value, dict):
                 existing_value.update(value)
@@ -278,19 +281,19 @@ class ThreadingInMemoryCache(CacheService, Generic[LockType]):
         Returns:
             The cached value associated with the key.
         """
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
             if key in self._cache:
                 return self.get(key)
             self.set(key, value)
             return value
 
     def delete(self, key, lock: Union[threading.Lock, None] = None) -> None:  # noqa: UP007
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
             self._cache.pop(key, None)
 
     def clear(self, lock: Union[threading.Lock, None] = None) -> None:  # noqa: UP007
         """Clear all items from the cache."""
-        with lock or self._lock:
+        with lock or self._lock, self._lock:
             self._cache.clear()
 
     def contains(self, key) -> bool:
@@ -562,6 +565,7 @@ class AsyncInMemoryCache(AsyncBaseCacheService, Generic[AsyncLockType]):
             )
 
     async def _set(self, key, value) -> None:
+        drop_expired(self.cache, self.expiration_time)
         if self.max_size and len(self.cache) >= self.max_size:
             self.cache.popitem(last=False)
         self.cache[key] = {"value": value, "time": time.time()}
