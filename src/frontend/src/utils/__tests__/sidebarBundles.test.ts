@@ -115,6 +115,14 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies Little Canary as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toContainEqual({
+      display_name: "Little Canary",
+      icon: "ShieldCheck",
+      name: "little_canary",
+    });
+  });
+
   it("classifies Olostep as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([
