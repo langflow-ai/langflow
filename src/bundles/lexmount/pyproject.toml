@@ -1,0 +1,20 @@
+[project]
+name = "lfx-lexmount"
+version = "0.1.0"
+description = "Lexmount Web Fetch component for Langflow"
+requires-python = ">=3.11,<3.16"
+license = { text = "MIT" }
+dependencies = [
+    "lfx>=1.14.0.dev0,<2.0.0",
+    "httpx>=0.24.0,<1.0.0",
+]
+
+[project.entry-points."langflow.extensions"]
+lfx-lexmount = "lfx_lexmount"
+
+[build-system]
+requires = ["hatchling==1.31.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lfx_lexmount"]

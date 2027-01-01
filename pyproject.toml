@@ -128,6 +128,7 @@ lfx-amazon = { workspace = true }
 lfx-cohere = { workspace = true }
 lfx-oracle = { workspace = true }
 lfx-firecrawl = { workspace = true }
+lfx-lexmount = { workspace = true }
 lfx-nextplaid = { workspace = true }
 lfx-paddle = { workspace = true }
 lfx-vllm = { workspace = true }
@@ -177,6 +178,7 @@ members = [
     "src/bundles/cohere",
     "src/bundles/oracle",
     "src/bundles/firecrawl",
+    "src/bundles/lexmount",
     "src/bundles/nextplaid",
     "src/bundles/paddle",
     "src/bundles/vllm",
@@ -218,6 +220,7 @@ bundles = [
     "lfx-empiriolabs>=0.2.1,<1.0.0",
     "lfx-exa>=0.2.1,<1.0.0",
     "lfx-firecrawl>=0.2.1,<1.0.0",
+    "lfx-lexmount>=0.1.0,<1.0.0",
     "lfx-nextplaid>=0.3.2,<1.0.0",
     "lfx-paddle>=0.2.1,<1.0.0",
     "lfx-serpingapi>=0.1.1,<1.0.0",
