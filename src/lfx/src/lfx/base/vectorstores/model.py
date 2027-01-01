@@ -25,14 +25,13 @@ def check_cached_vector_store(f):
 
     @wraps(f)
     def check_cached(self, *args, **kwargs):
-        should_cache = getattr(self, "should_cache_vector_store", True)
+        if not getattr(self, "should_cache_vector_store", True):
+            self._cached_vector_store = None
+            return f(self, *args, **kwargs)
 
-        if should_cache and self._cached_vector_store is not None:
-            return self._cached_vector_store
-
-        result = f(self, *args, **kwargs)
-        self._cached_vector_store = result
-        return result
+        if self._cached_vector_store is None:
+            self._cached_vector_store = f(self, *args, **kwargs)
+        return self._cached_vector_store
 
     check_cached.is_cached_vector_store_checked = True
     return check_cached
@@ -173,11 +172,7 @@ class LCVectorStoreComponent(Component):
 
     def search_documents(self) -> list[Data]:
         """Search for documents in the vector store."""
-        if self._cached_vector_store is not None:
-            vector_store = self._cached_vector_store
-        else:
-            vector_store = self.build_vector_store()
-            self._cached_vector_store = vector_store
+        vector_store = self.build_vector_store()
 
         search_query: str = self.search_query
         if not search_query:

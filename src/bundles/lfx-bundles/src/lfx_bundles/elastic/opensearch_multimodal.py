@@ -2013,8 +2013,7 @@ class OpenSearchVectorStoreComponentMultimodalMultiEmbedding(LCVectorStoreCompon
         try:
             # Always build/cache the vector store to ensure ingestion happens
             logger.info(f"Search query: {self.search_query}")
-            if self._cached_vector_store is None:
-                self.build_vector_store()
+            self.build_vector_store()
 
             # Only perform search if query is provided
             search_query = (self.search_query or "").strip()
