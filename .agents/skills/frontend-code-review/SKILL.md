@@ -1,6 +1,6 @@
 ---
 name: frontend-code-review
-description: "Review frontend code (.tsx, .ts, .js files) for quality, performance, and correctness against Langflow's frontend conventions. Supports pending-change reviews and file-targeted reviews."
+description: "Review frontend code (.tsx, .ts, .js files) for quality, performance, and correctness against Langflow's frontend conventions. Supports pending-change reviews and file-targeted reviews. When a reviewed diff adds or changes user-facing text, also use frontend-i18n for localization and locale coverage."
 ---
 
 # Frontend Code Review
