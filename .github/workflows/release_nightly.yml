@@ -417,7 +417,6 @@ jobs:
       sdk-artifact-name: "dist-nightly-sdk"
       bundles-artifact-name: "dist-nightly-bundles"
       pre_release: true
-      run-experimental: false
 
   publish-nightly-lfx:
     name: Publish LFX Nightly to PyPI
@@ -544,10 +543,11 @@ jobs:
           publish_plan="$(mktemp)"
           uv run --with packaging --no-project python - "${wheels[@]}" > "$publish_plan" <<'PY'
           import email
+          import http.client
           import json
           import sys
+          import time
           import tomllib
-          import urllib.error
           import urllib.request
           import zipfile
           from pathlib import Path
@@ -571,17 +571,38 @@ jobs:
               metadata = email.message_from_bytes(wheel.read(metadata_path))
             return canonicalize_name(metadata["Name"]), Version(metadata["Version"])
 
+          lookup_max_attempts = 5
+          lookup_retry_delay_seconds = 5
+
+          def fetch_project(name: str) -> dict | None:
+            """Return the PyPI project, or None if it does not exist yet."""
+            url = f"https://pypi.org/pypi/{name}/json"
+            for attempt in range(1, lookup_max_attempts + 1):
+              try:
+                with urllib.request.urlopen(url, timeout=30) as response:
+                  return json.load(response)
+              except (OSError, http.client.HTTPException) as exc:
+                # Timeouts, URLError, and HTTPError are all OSErrors. Only HTTPError has a status code.
+                status = getattr(exc, "code", None)
+                if status == 404:
+                  return None
+                transient = status is None or status == 429 or status >= 500
+                if not transient or attempt == lookup_max_attempts:
+                  raise
+                delay = lookup_retry_delay_seconds * attempt
+                print(
+                  f"PyPI lookup for {name} failed ({exc}); retrying in {delay}s "
+                  f"(attempt {attempt + 1}/{lookup_max_attempts}).",
+                  file=sys.stderr,
+                )
+                time.sleep(delay)
+
           plan = []
           for wheel_arg in sys.argv[1:]:
             wheel_path = Path(wheel_arg)
             name, version = read_wheel_metadata(wheel_path)
-            url = f"https://pypi.org/pypi/{name}/json"
-            try:
-              with urllib.request.urlopen(url, timeout=30) as response:
-                project = json.load(response)
-            except urllib.error.HTTPError as exc:
-              if exc.code != 404:
-                raise
+            project = fetch_project(name)
+            if project is None:
               print(f"Will publish new PyPI project {name} {version}: {wheel_path}", file=sys.stderr)
               plan.append((0, root_order.get(name, 9999), name, str(wheel_path)))
               continue
@@ -852,9 +873,9 @@ jobs:
   #   secrets: inherit
 
   test-cross-platform-experimental:
-    name: Experimental / Test Cross-Platform Installation (Python 3.15)
+    name: Test Cross-Platform Installation (Python 3.15)
     needs: [build-nightly-lfx, build-nightly-base, build-nightly-main]
-    uses: ./.github/workflows/cross-platform-test.yml
+    uses: ./.github/workflows/cross-platform-test-experimental.yml
     with:
       base-artifact-name: "dist-nightly-base"
       main-artifact-name: "dist-nightly-main"
@@ -862,5 +883,3 @@ jobs:
       sdk-artifact-name: "dist-nightly-sdk"
       bundles-artifact-name: "dist-nightly-bundles"
       pre_release: true
-      run-stable: false
-      run-experimental: true

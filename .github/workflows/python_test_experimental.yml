@@ -1,0 +1,257 @@
+name: Experimental Python 3.15 tests
+
+on:
+  workflow_call:
+    secrets:
+      OPENAI_API_KEY:
+        required: true
+      ANTHROPIC_API_KEY:
+        required: true
+    inputs:
+      ref:
+        description: "(Optional) ref to checkout"
+        required: false
+        type: string
+      runs-on:
+        description: "Runner to use for the tests"
+        required: false
+        type: string
+        default: "ubuntu-latest"
+  workflow_dispatch:
+    inputs:
+      runs-on:
+        description: "Runner to use for the tests"
+        required: false
+        type: choice
+        options:
+          - ubuntu-latest
+          - self-hosted
+          - '["self-hosted", "linux", "ARM64", "langflow-ai-arm64-40gb-ephemeral"]'
+        default: ubuntu-latest
+
+permissions:
+  contents: read
+
+env:
+  POETRY_VERSION: "1.8.2"
+  NODE_VERSION: "22"
+  PYTEST_RUN_PATH: "src/backend/tests"
+
+jobs:
+  unit-tests:
+    uses: ./.github/workflows/backend-unit-tests-experimental.yml
+    with:
+      ref: ${{ inputs.ref || github.ref }}
+      runs-on: ${{ inputs.runs-on || 'ubuntu-latest' }}
+    secrets:
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+
+  bundle-guarded-tests-experimental:
+    permissions:
+      contents: read
+    name: Experimental / Unit Tests (bundles installed) - Python 3.15
+    continue-on-error: true
+    runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+          persist-credentials: false
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.15"
+          prune-cache: false
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+      - name: Install the project with the bundles extra
+        run: uv sync --extra bundles
+      - name: Fail if the bundles extra did not actually install lfx_bundles
+        run: uv run python -c "import lfx_bundles; print('lfx_bundles', lfx_bundles.__file__)"
+      - name: Run the bundle-guarded backend unit tests
+        run: |
+          guarded=()
+          while IFS= read -r f; do guarded+=("$f"); done < <(grep -rlE --include='*.py' "pytest\.importorskip\([[:space:]]*['\"]lfx_bundles" src/backend/tests || true)
+          if [ ${#guarded[@]} -eq 0 ]; then
+            echo "No lfx_bundles-guarded backend tests found -- nothing to run."
+            exit 0
+          fi
+          printf 'Running %d bundle-guarded backend test file(s):\n' "${#guarded[@]}"
+          printf '  %s\n' "${guarded[@]}"
+          uv run pytest "${guarded[@]}" -v --timeout=300 -m "not api_key_required"
+      - name: Run the bundle-guarded lfx unit tests
+        working-directory: src/lfx
+        run: |
+          guarded=()
+          while IFS= read -r f; do guarded+=("$f"); done < <(grep -rlE --include='*.py' "pytest\.importorskip\([[:space:]]*['\"]lfx_bundles" tests || true)
+          if [ ${#guarded[@]} -eq 0 ]; then
+            echo "No lfx_bundles-guarded lfx tests found -- nothing to run."
+            exit 0
+          fi
+          uv sync --dev --extra otel
+          uv pip install "../bundles/lfx-bundles[all-no-torch]"
+          uv run --no-sync python -c "import lfx_bundles; print('lfx_bundles', lfx_bundles.__file__)"
+          printf 'Running %d bundle-guarded lfx test file(s):\n' "${#guarded[@]}"
+          printf '  %s\n' "${guarded[@]}"
+          uv run --no-sync pytest "${guarded[@]}" -v -m "not api_key_required"
+
+  integration-tests-experimental:
+    name: Experimental / Integration Tests - Python 3.15
+    continue-on-error: true
+    runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.15"
+          prune-cache: false
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+      - name: Install the project
+        run: uv sync
+      - name: Run integration tests
+        run: make integration_tests_no_api_keys
+        env:
+          PYLEAK_LOG_LEVEL: debug
+          DO_NOT_TRACK: true
+
+  lfx-tests-experimental:
+    name: Experimental / LFX Tests - Python 3.15
+    continue-on-error: true
+    runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.15"
+          prune-cache: false
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+      - name: Fetch source release tags
+        run: git fetch --depth=1 --force origin tag v1.12.6 tag v1.13.0
+      - name: Run lfx tests
+        run: make lfx_tests args="--no-cov --deselect=tests/unit/upgrade/test_component_compat.py::test_source_release_statuses"
+        env:
+          DO_NOT_TRACK: true
+      - name: Enforce exact historical LFX pins
+        run: >-
+          uv run --project src/lfx --no-sync python scripts/ci/historical_compatibility_gate.py
+          --ledger scripts/ci/historical_compatibility_limitations.json --output src/lfx/historical-pins.json
+        env:
+          DO_NOT_TRACK: true
+      - name: Retain historical LFX evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lfx-preview-historical-pins-py3.15
+          path: src/lfx/historical-pins.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  test-cli-experimental:
+    name: Experimental / Test CLI - Python 3.15
+    continue-on-error: true
+    runs-on: ${{ (inputs['runs-on'] && startsWith(format('{0}', inputs['runs-on']), '[') && fromJSON(inputs['runs-on'])) || inputs['runs-on'] || github.event.inputs['runs-on'] || 'ubuntu-latest' }}
+    steps:
+      - name: Check out the code at a specific ref
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+      - name: "Setup Environment"
+        uses: astral-sh/setup-uv@v10.0.0
+        with:
+          version: "0.13.0"
+          enable-cache: true
+          cache-dependency-glob: "uv.lock"
+          python-version: "3.15"
+          prune-cache: false
+          ignore-nothing-to-cache: true
+      - name: Verify final CPython 3.15 interpreter
+        run: |
+          uv run --no-project --python 3.15 python -c \
+            "import platform, sys; assert platform.python_implementation() == 'CPython' and sys.version_info[:2] == (3, 15) and sys.version_info.releaselevel == 'final', sys.version"
+      - name: Set up Python preview builds
+        uses: ./.github/actions/setup-python-preview
+      - name: Check Version
+        id: check-version
+        run: |
+          version=$(python -c "import pathlib, tomllib; print(tomllib.loads(pathlib.Path('src/backend/base/pyproject.toml').read_text())['project']['version'])")
+          url="https://pypi.org/pypi/langflow-base/json"
+
+          status=$(curl -sS -o "$RUNNER_TEMP/langflow-base-pypi.json" -w "%{http_code}" "$url")
+          version_released=false
+          if [ "$status" = "404" ]; then
+            version_released=false
+          elif [ "$status" != "200" ]; then
+            echo "Failed to fetch langflow-base releases: HTTP $status"
+            cat "$RUNNER_TEMP/langflow-base-pypi.json"
+            exit 1
+          elif jq -e --arg v "$version" '.releases | has($v) and (.[$v] | length > 0)' "$RUNNER_TEMP/langflow-base-pypi.json" >/dev/null; then
+            version_released=true
+          fi
+
+          if [ "$version_released" != "true" ]; then
+            echo "Version $version has not been released yet. Skipping the rest of the job."
+            echo skipped=true >> "$GITHUB_OUTPUT"
+            exit 0
+          else
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo skipped=false >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build wheel
+        if: steps.check-version.outputs.skipped == 'false'
+        run: |
+          make build main=true
+      - name: Install wheel and Test CLI
+        if: steps.check-version.outputs.skipped == 'false'
+        run: |
+          uv venv new-venv --python 3.15
+          source new-venv/bin/activate
+          uv pip install dist/*.whl
+      - name: Test CLI
+        if: steps.check-version.outputs.skipped == 'false'
+        env:
+          LANGFLOW_SUPERUSER_PASSWORD: ci-startup-only-password  # pragma: allowlist secret
+        run: |
+          source new-venv/bin/activate
+          python -m langflow run --host localhost --port 7860 --backend-only &
+          SERVER_PID=$!
+          timeout 120 bash -c 'until curl -f http://localhost:7860/health_check; do sleep 5; done' || (echo "Server did not start in time" && kill $SERVER_PID && exit 1)
+          kill $SERVER_PID || (echo "Failed to terminate the server" && exit 1)
+          sleep 20
+          if kill -0 "$SERVER_PID" 2>/dev/null; then
+            echo "Failed to terminate the server"
+            kill -9 "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit 1
+          else
+            echo "Server terminated successfully"
+          fi
