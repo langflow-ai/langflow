@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import threading
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -11,10 +12,33 @@ import pytest
 from lfx.base.data import utils as data_utils
 from lfx.base.data.utils import aparallel_load_data, aparse_text_file_to_data
 from lfx.schema.data import Data
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 
 def _settings(storage_type: str) -> SimpleNamespace:
     return SimpleNamespace(settings=SimpleNamespace(storage_type=storage_type, restrict_local_file_access=False))
+
+
+def _pdf_bytes(text: str) -> bytes:
+    writer = PdfWriter()
+    page = writer.add_blank_page(width=200, height=200)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(f"BT /F1 12 Tf 20 100 Td ({text}) Tj ET".encode())
+    page[NameObject("/Contents")] = writer._add_object(content)
+    buffer = BytesIO()
+    writer.write(buffer)
+    return buffer.getvalue()
 
 
 class TestAparallelLoadData:
@@ -101,3 +125,35 @@ class TestAparseTextFileToData:
 
         assert result.data == {"file_path": "user-id/data.json", "text": '{"key":"value"}', "encoding": "ascii"}
         storage_service.get_file.assert_awaited_once_with("user-id", "data.json")
+
+    @pytest.mark.parametrize("storage_type", ["local", "s3"])
+    @pytest.mark.parametrize(
+        ("file_name", "content", "expected"),
+        [
+            ("REPORT.PDF", _pdf_bytes("Quarterly report"), "Quarterly report"),
+            ("REPORT.DOCX", b"docx bytes", "Quarterly report"),
+            ("DATA.JSON", b'{"key": "value"}', '{"key":"value"}'),
+            ("CONFIG.YAML", b"key: value\n", {"key": "value"}),
+            ("CONFIG.Yml", b"key: value\n", {"key": "value"}),
+            ("FEED.XML", b"<?xml version='1.0'?><a><b /></a>", "<a><b /></a>"),
+        ],
+    )
+    async def test_extension_case_does_not_change_the_parser(
+        self, monkeypatch, tmp_path, storage_type, file_name, content, expected
+    ):
+        """An uppercase extension selects the same parser as its lowercase form."""
+        monkeypatch.setattr(data_utils, "get_settings_service", lambda: _settings(storage_type))
+        # python-docx is not a dependency of lfx.
+        monkeypatch.setattr(data_utils, "read_docx_file", lambda _path: "Quarterly report")
+        if storage_type == "s3":
+            file_path = f"user-id/{file_name}"
+            read_file_bytes = AsyncMock(return_value=content)
+            monkeypatch.setattr(data_utils, "read_file_bytes", read_file_bytes)
+            monkeypatch.setattr("lfx.base.data.storage_utils.read_file_bytes", read_file_bytes)
+        else:
+            file_path = str(tmp_path / file_name)
+            (tmp_path / file_name).write_bytes(content)
+
+        result = await aparse_text_file_to_data(file_path, silent_errors=False)
+
+        assert result.data["text"] == expected
