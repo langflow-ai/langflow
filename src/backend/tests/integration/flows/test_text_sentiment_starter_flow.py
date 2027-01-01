@@ -19,7 +19,6 @@ from pydantic import PrivateAttr
 @pytest.mark.parametrize("completion_order", ["classification-first", "summary-first"])
 async def test_text_sentiment_starter_flow_excludes_classifier_history(completion_order, active_user, monkeypatch):
     """Run the starter graph with both branch orders and inspect persisted history and the insights prompt."""
-
     starter_projects = await load_starter_projects()
     project = next(
         (project for _, project in starter_projects if project.get("name") == "Text Sentiment Analysis"), None
