@@ -360,6 +360,7 @@ def test_resubmit_supersedes_the_stale_suspended_run(client):
 
     stale = _get_status(client, stale_job_id)
     assert stale["status"] == "cancelled"
+    assert [event["event"] for event in _read_events(client, stale_job_id)][-1] == "end"
     resp = client.get(f"/api/v2/workflows/{stale_job_id}/pending", headers=_HEADERS)
     assert resp.status_code == 404
     pending = _pending_request(client, new_job_id)
@@ -647,6 +648,7 @@ def test_stop_suspended_job_cancels(client):
     )
     assert resp.status_code == 200, resp.text
     assert _get_status(client, job_id)["status"] == "cancelled"
+    assert [event["event"] for event in _read_events(client, job_id)][-1] == "end"
 
 
 def test_background_requires_api_key(client):
