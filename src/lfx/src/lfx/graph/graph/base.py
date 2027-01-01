@@ -123,6 +123,7 @@ if TYPE_CHECKING:
     from lfx.graph.checkpoint.store import CheckpointStore
     from lfx.graph.edge.schema import EdgeData
     from lfx.graph.schema import ResultData
+    from lfx.graph.supervisor import RunSupervisor
     from lfx.schema.schema import InputValueRequest
     from lfx.services.chat.schema import GetCache, SetCache
     from lfx.services.tracing.service import TracingService
@@ -294,6 +295,9 @@ class Graph:
         # round-tripped (e.g. an Agent's Message) are not needlessly re-executed. Empty otherwise.
         self.checkpoint_opaque_dropped_ids: set[str] = set()
         self.pause_probe: Callable[[str], Any] | None = None
+        # Set by a caller, or created from settings on the first build. None after that means off.
+        self.supervisor: RunSupervisor | None = None
+        self._supervisor_resolved = False
 
         if context and not isinstance(context, dict):
             msg = "Context must be a dictionary"
@@ -2094,6 +2098,9 @@ class Graph:
         self.__dict__.setdefault("_call_order", [])
         # Never part of the saved state: a span belongs to the run that opened it.
         self.__dict__.setdefault("_flow_span", None)
+        # Nor is the supervisor: a restored graph reads the current settings.
+        self.__dict__.setdefault("supervisor", None)
+        self.__dict__.setdefault("_supervisor_resolved", False)
         self.vertex_map = {vertex.id: vertex for vertex in self.vertices}
         # Tracing service will be lazily initialized via property when needed
         self.set_run_id(self._run_id)
@@ -2676,6 +2683,18 @@ class Graph:
             return f"{scope}:flow:{flow_scope}:{vertex_id}"
         return f"{scope}:{vertex_id}"
 
+    def _active_supervisor(self) -> RunSupervisor | None:
+        """The supervisor for this run. Settings are read once, so a run doesn't change policy midway."""
+        if self.supervisor is None and not self._supervisor_resolved:
+            from lfx.graph.supervisor import supervisor_from_settings
+            from lfx.services.deps import get_settings_service
+
+            settings_service = get_settings_service()
+            if settings_service is not None:
+                self.supervisor = supervisor_from_settings(settings_service.settings)
+            self._supervisor_resolved = True
+        return self.supervisor
+
     async def build_vertex(
         self,
         vertex_id: str,
@@ -2759,13 +2778,19 @@ class Graph:
                         should_build = True
 
             if should_build:
-                await vertex.build(
+                build = partial(
+                    vertex.build,
                     user_id=user_id,
                     inputs=inputs_dict,
                     fallback_to_env_vars=fallback_to_env_vars,
                     files=files,
                     event_manager=event_manager,
                 )
+                supervisor = self._active_supervisor()
+                if supervisor is None:
+                    await build()
+                else:
+                    await supervisor.run_step(self, vertex, build)
                 if set_cache is not None:
                     vertex_dict = {
                         "built": vertex.built,
@@ -3691,6 +3716,9 @@ class Graph:
         subgraph.source_flow_id = self.source_flow_id
         subgraph.runs_stored_flow = self.runs_stored_flow
         subgraph._is_subgraph = True
+        # Loop iterations belong to the parent's run, so they share its restart budget and audit trail.
+        subgraph.supervisor = self._active_supervisor()
+        subgraph._supervisor_resolved = True
 
         # Add the filtered nodes and edges
         subgraph.add_nodes_and_edges(subgraph_nodes, subgraph_edges)

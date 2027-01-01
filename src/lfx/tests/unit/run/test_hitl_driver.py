@@ -290,6 +290,24 @@ async def test_ontime_decision_routes_to_chosen_branch() -> None:
     assert "out_fallback" not in built
 
 
+async def test_a_supervised_run_pauses_and_resumes(monkeypatch) -> None:
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "run_supervisor_enabled", True)
+    monkeypatch.setattr(settings, "run_supervisor_restartable_components", ["LanguageModelComponent"])
+    monkeypatch.setattr(settings, "run_supervisor_backoff_s", 0)
+
+    store = InMemoryCheckpointStore()
+    graph = _hitl_graph(store, enable_fallback=True, late=False)
+    results = await run_graph_with_human_input(
+        graph, decision_provider=lambda _r: {"action_id": "approve", "values": {}}, store=store
+    )
+    out_approve = next(result for result in results if result.vertex.id == "out_approve")
+    resumed_graph = out_approve.vertex.graph
+    assert resumed_graph.supervisor is not None
+    # A pause is not a failure, so the resumed supervisor has nothing to record.
+    assert not resumed_graph.supervisor.history
+
+
 def _two_hitl_graph(store, *, job_id="job-1"):
     """Two HumanInput nodes in sequence (human1 -> human2 -> final_out), both approve-only.
 
