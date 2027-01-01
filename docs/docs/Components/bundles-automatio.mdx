@@ -1,0 +1,95 @@
+---
+title: Automatio
+slug: /bundles-automatio
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Automatio** bundle.
+
+[Automatio](https://automatio.ai) runs web agents.
+You describe a task in plain words, and an agent searches the web, opens pages, and writes up what it found.
+Web search and page reading are also available as single calls.
+
+All components need an Automatio API key.
+Create a key on the [API keys page](https://automatio.ai/integrations?tab=api-keys), then enter it in the **Automatio API Key** field, or store it in a [global variable](/configuration-global-variables) named `AUTOMATIO_API_KEY` and select that variable in the field.
+The **Automatio Task** component needs a key with agent runs switched on.
+Calls use the credits of the Automatio account that the key belongs to.
+
+Langflow only sends requests to `automatio.ai`.
+
+For more information, see the [Automatio API documentation](https://automatio.ai/api-docs).
+
+## Use Automatio components in a flow
+
+To let an agent use Automatio, connect the components to an **Agent** component as tools:
+
+1. Add one or more **Automatio** components to your flow.
+2. Enter your API key in each component.
+3. In each component's [header menu](/concepts-components#component-menus), enable **Tool Mode**.
+4. Connect each component's **Toolset** port to the **Tools** port of the **Agent** component.
+5. Open the **Playground**, and then ask the agent a question that needs the web.
+
+## Automatio Task
+
+This component gives a task to a separate agent, waits for it, and returns the agent's written answer.
+The agent does its searching and reading in its own context, so only the finished answer enters your flow.
+A task takes from under a minute to several minutes.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the answer, and the data has the `task_id`, `status`, and `credits_spent`.
+If the task isn't finished within **Max Wait**, it keeps running in Automatio, and the component returns its ID.
+
+### Automatio Task parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Automatio API Key (`api_key`) | SecretString | Input parameter. Your Automatio API key, with agent runs switched on. |
+| Goal (`goal`) | String | Input parameter. What should be done, with every fact the agent needs. The agent doesn't see your flow or conversation. |
+| Max Wait (seconds) (`max_wait_seconds`) | Float | Input parameter. How long to wait for the task. Default: `600`. |
+
+## Automatio Search
+
+This component searches the web.
+
+It outputs a [`Table`](/data-types#table) with one row per result.
+The columns are `title`, `url`, `date`, and `text`, where `text` is a short description of the page.
+To read a whole page, pass its `url` to the **Automatio Read Page** component.
+
+### Automatio Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Automatio API Key (`api_key`) | SecretString | Input parameter. Your Automatio API key. |
+| Search Query (`query`) | String | Input parameter. The words to search the web for. |
+| Country (`country`) | String | Input parameter. A two-letter country code, such as `us` or `de`, for results from one country. |
+| Language (`language`) | String | Input parameter. A two-letter language code, such as `en` or `es`, for results in one language. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Automatio to answer. Default: `60`. |
+
+## Automatio Read Page
+
+This component reads one web page.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the main text of the page, and the data has the `url` and `title`.
+
+### Automatio Read Page parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Automatio API Key (`api_key`) | SecretString | Input parameter. Your Automatio API key. |
+| URL (`url`) | String | Input parameter. The full address of the page, such as `https://example.com`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Automatio to answer. Default: `60`. |
+
+## See also
+
+* [**Agent** component](/components-agents)
+* [Use Langflow as an MCP client](/mcp-client)

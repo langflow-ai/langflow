@@ -1,0 +1,1 @@
+"""Automatio bundle tests."""
