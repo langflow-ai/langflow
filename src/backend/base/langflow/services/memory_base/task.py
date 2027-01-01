@@ -68,6 +68,7 @@ if TYPE_CHECKING:
     import uuid
 
     from lfx.services.model_provider_policy import ModelProviderPolicySnapshot
+    from sqlmodel.ext.asyncio.session import AsyncSession
 
     from langflow.services.jobs.service import JobService
 
@@ -419,6 +420,13 @@ async def _ingest_memory_task_in_scope(
             if preprocessing:
                 # Phase A — produce or resume preproc output (DB only, no KB I/O).
                 preproc_row = await _get_pending_preproc_row(db, memory_base_id, session_id)
+
+                # A blank row yields no documents, so it would stay ``processed`` and be
+                # picked up by every later run. Retire it and preprocess again.
+                if preproc_row is not None and not (preproc_row.output_text or "").strip():
+                    await _update_preproc_row_status(db, preproc_row, status="skipped", task_job_id=task_job_id)
+                    await db.commit()
+                    preproc_row = None
 
                 if preproc_row is not None:
                     await fence_preprocessing_snapshot()
@@ -807,7 +815,7 @@ async def _insert_preproc_row(
 
 
 async def _update_preproc_row_status(
-    db: Session,
+    db: AsyncSession,
     row: MemoryBasePreprocessingOutput,
     *,
     status: str,

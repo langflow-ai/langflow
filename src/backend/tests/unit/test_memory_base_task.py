@@ -2458,6 +2458,59 @@ class TestIngestMemoryTaskPreprocessing:
         assert result == {"message": "No non-empty messages to ingest", "ingested": 0}
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("reply", ["", "  \n\n "])
+    async def test_blank_model_reply_raises_instead_of_being_stored(self, reply):
+        from langflow.services.memory_base.preprocessing import run_preprocessing
+        from lfx.schema.message import Message
+
+        with (
+            patch("langflow.services.memory_base.preprocessing.infer_llm_provider", return_value="OpenAI"),
+            patch("langflow.services.memory_base.preprocessing.get_api_key_for_provider", return_value="k"),
+            patch("langflow.services.memory_base.preprocessing.LanguageModelComponent") as component,
+        ):
+            component.return_value.text_response = AsyncMock(return_value=Message(text=reply))
+            with pytest.raises(ValueError, match="empty response"):
+                await run_preprocessing(
+                    messages=[_make_message()],
+                    preproc_model="gpt-4o-mini",
+                    preproc_instructions=None,
+                    kill_phrase="NO_INGEST",
+                    user_id=uuid.uuid4(),
+                    provider_policy=MagicMock(),
+                )
+
+    @pytest.mark.asyncio
+    async def test_blank_pending_row_is_retired_and_preprocessing_runs_again(self, tmp_path):
+        """A blank ``processed`` row must not be reused by every later run."""
+        from langflow.services.memory_base.preprocessing import PreprocessingResult
+        from langflow.services.memory_base.task import ingest_memory_task
+
+        flow_id = uuid.uuid4()
+        msg = _make_message(flow_id=flow_id)
+        stuck_row = self._make_preproc_row_mock(source_ids=[str(msg.id)], output_text="\n")
+        rerun = AsyncMock(return_value=PreprocessingResult(status="skipped", output_text="", raw_response="NO_INGEST"))
+        update, advance = AsyncMock(), AsyncMock()
+
+        with (
+            patch("langflow.services.memory_base.task.resolve_local_store_path", return_value=tmp_path),
+            patch("langflow.services.memory_base.task._acquire_session_lock", AsyncMock(return_value=asyncio.Lock())),
+            patch("langflow.services.memory_base.task._release_session_lock", AsyncMock()),
+            patch("langflow.services.memory_base.task._read_live_cursor", AsyncMock(return_value=None)),
+            patch("langflow.services.memory_base.task._fetch_pending_messages", AsyncMock(return_value=[msg])),
+            patch("langflow.services.memory_base.task._get_pending_preproc_row", AsyncMock(return_value=stuck_row)),
+            patch("langflow.services.memory_base.task.run_preprocessing", rerun),
+            patch("langflow.services.memory_base.task._update_preproc_row_status", update),
+            patch("langflow.services.memory_base.task._insert_preproc_row", AsyncMock()),
+            patch("langflow.services.memory_base.task._mark_messages_ingested", AsyncMock()),
+            patch("langflow.services.memory_base.task._advance_cursor", advance),
+        ):
+            await ingest_memory_task(request=self._make_request(flow_id))
+
+        rerun.assert_awaited_once()
+        assert update.call_args.kwargs["status"] == "skipped"
+        assert advance.call_args.kwargs["new_cursor_id"] == msg.id
+
+    @pytest.mark.asyncio
     async def test_preprocessing_job_cancelled_before_chroma(self, tmp_path):
         from langflow.services.memory_base.preprocessing import PreprocessingResult
         from langflow.services.memory_base.task import ingest_memory_task
