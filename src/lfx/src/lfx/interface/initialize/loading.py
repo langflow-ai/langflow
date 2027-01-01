@@ -109,6 +109,7 @@ async def get_instance_results(
         vertex.load_from_db_fields,
         fallback_to_env_vars=fallback_to_env_vars,
     )
+    from lfx.graph.vertex.vertex_types import ComponentVertex
     from lfx.memory.flow_context import (
         coerce_flow_id,
         reset_current_flow_id,
@@ -155,7 +156,10 @@ async def get_instance_results(
             if base_type == "custom_components":
                 return await build_custom_component(params=custom_params, custom_component=custom_component)
             if base_type == "component":
-                return await build_component(params=custom_params, custom_component=custom_component)
+                result = await build_component(params=custom_params, custom_component=custom_component)
+                if isinstance(vertex, ComponentVertex):
+                    await vertex.capture_shared_message_streams(custom_component, result[1])
+                return result
             msg = f"Base type {base_type} not found."
             raise ValueError(msg)
     finally:

@@ -228,6 +228,11 @@ the deserialize half is covered by
   user on the server. When reload is enabled, the HTTP endpoint now requires
   an active superuser. Disabled servers still return 404.
 
+- **Playground replies with message storage off (2026-12-17).** Chat Output
+  delivers replies and reports delivery errors without creating Chat Output
+  history rows. `Component` omits the private text iterator from message
+  events so synchronous and asynchronous streams can deliver every chunk.
+
 - **pandas 3 `StringDtype` and `UNDEFINED` output guards (2026-12-17).**
   `TableInput.validate_value()` now normalizes missing pandas 3 `StringDtype`
   cells to `None` when serializing table rows to lists of dictionaries, matching

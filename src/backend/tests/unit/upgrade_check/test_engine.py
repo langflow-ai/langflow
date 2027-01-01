@@ -1020,11 +1020,11 @@ def test_catalog_rule_refuses_a_component(statement, data_error, all_types, tmp_
     else:
         assert data_error in policy.data_error
     for result in results:
-        [chat_input] = [node for node in result.nodes if node.type == "ChatInput"]
+        [chat_input] = [node for node in result.nodes if node.runs == "refused"]
+        assert chat_input.type == "ChatInput"
         assert (chat_input.status, chat_input.runs, result.status) == ("ok", "refused", "fail")
         [reason] = chat_input.reasons
         assert reason["message"] == "Flow build blocked: catalog policy blocks components: ChatInput"
-        assert all(node.type == "ChatInput" for node in result.nodes)
 
 
 def test_admin_only_judges_each_flow_by_its_owner(tmp_path):

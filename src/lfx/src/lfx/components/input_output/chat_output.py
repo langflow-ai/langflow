@@ -7,6 +7,7 @@ from fastapi.encoders import jsonable_encoder
 from lfx.base.io.chat import ChatComponent
 from lfx.helpers.data import safe_convert
 from lfx.inputs.inputs import BoolInput, DropdownInput, HandleInput, MessageTextInput
+from lfx.memory.flow_context import reset_messages_persist, set_messages_persist
 from lfx.schema.data import Data
 from lfx.schema.dataframe import DataFrame
 from lfx.schema.message import Message
@@ -109,6 +110,17 @@ class ChatOutput(ChatComponent):
                 source_dict["source"] = str(source)
         return Source(**source_dict)
 
+    async def build_results(self):
+        if self.should_store_message or getattr(self, "_event_manager", None) is None:
+            return await super().build_results()
+
+        # Keep chat history disabled while the base build reports delivery failures.
+        token = set_messages_persist(persist=False)
+        try:
+            return await super().build_results()
+        finally:
+            reset_messages_persist(token)
+
     async def message_response(self) -> Message:
         # First convert the input to string if needed
         text = self.convert_to_string()
@@ -116,44 +128,66 @@ class ChatOutput(ChatComponent):
         # Get source properties
         source, _, display_name, source_id = self.get_properties_from_source_component()
 
-        # Create or use existing Message object
-        if isinstance(self.input_value, Message) and not self.is_connected_to_chat_input():
-            message = self.input_value
-            # Update message properties
-            message.text = text
-            # Preserve existing session_id from the incoming message if it exists
-            existing_session_id = message.session_id
-        else:
+        input_message = (
+            self.input_value
+            if isinstance(self.input_value, Message) and not self.is_connected_to_chat_input()
+            else None
+        )
+        session_id = (
+            self.session_id
+            or (input_message.session_id if input_message is not None else None)
+            or (self.graph.session_id if hasattr(self, "graph") else None)
+            or ""
+        )
+        emit_ephemeral = (
+            bool(session_id) and not self.should_store_message and getattr(self, "_event_manager", None) is not None
+        )
+        if input_message is None:
             message = Message(text=text)
-            existing_session_id = None
+        else:
+            message = input_message
+            if emit_ephemeral:
+                message = input_message.model_copy(
+                    update={"data": input_message.data.copy(), "properties": input_message.properties.model_copy()}
+                )
+            message.text = text
 
-        # Set message properties
         message.sender = self.sender
         message.sender_name = self.sender_name
-        # Preserve session_id from incoming message, or use component/graph session_id
-        message.session_id = (
-            self.session_id or existing_session_id or (self.graph.session_id if hasattr(self, "graph") else None) or ""
-        )
+        message.session_id = session_id
         message.context_id = self.context_id
         message.flow_id = self.graph.flow_id if hasattr(self, "graph") else None
         message.properties.source = self._build_source(source_id, display_name, source)
 
-        # Store message if needed
-        if message.session_id and self.should_store_message:
-            stored_message = await self.send_message(message)
-            self.message.value = stored_message
-            message = stored_message
+        # Give the Playground a fresh delivery ID so it cannot replace an upstream history entry.
+        original_id = message.data.pop("id", None) if emit_ephemeral else None
+        token = set_messages_persist(persist=False) if emit_ephemeral else None
+        try:
+            if message.session_id and (self.should_store_message or emit_ephemeral):
+                message = await self.send_message(message)
+                if self.should_store_message:
+                    self.message.value = message
 
-        # Set accumulated token usage from all upstream LLM vertices.
-        # This must happen AFTER send_message() because streaming captures
-        # usage from chunks and would overwrite accumulated totals.
-        if hasattr(self, "_vertex") and self._vertex is not None:
-            accumulated_usage = self._vertex._accumulate_upstream_token_usage()  # noqa: SLF001
-            if accumulated_usage:
-                message.properties.usage = accumulated_usage
-                if self.should_store_message and message.get_id():
-                    message = await self._update_stored_message(message)
-                    await self._send_message_event(message, id_=message.get_id())
+            # Streaming captures usage from chunks, so apply the upstream totals afterward.
+            if hasattr(self, "_vertex") and self._vertex is not None:
+                accumulated_usage = self._vertex._accumulate_upstream_token_usage()  # noqa: SLF001
+                if accumulated_usage:
+                    message.properties.usage = accumulated_usage
+                    if (self.should_store_message or emit_ephemeral) and message.get_id():
+                        if self.should_store_message:
+                            message = await self._update_stored_message(message)
+                        message_id = message.get_id()
+                        await self._send_message_event(message, id_=str(message_id) if message_id is not None else None)
+        finally:
+            if token is not None:
+                reset_messages_persist(token)
+
+        # Only the events use the delivery ID. Preserve the graph result's original identity.
+        if emit_ephemeral:
+            if original_id is None:
+                message.data.pop("id", None)
+            else:
+                message.data["id"] = original_id
 
         self.status = message
         return message
