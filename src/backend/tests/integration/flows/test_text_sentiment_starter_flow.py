@@ -18,20 +18,7 @@ from pydantic import PrivateAttr
 @pytest.mark.integration
 @pytest.mark.parametrize("completion_order", ["classification-first", "summary-first"])
 async def test_text_sentiment_starter_flow_excludes_classifier_history(completion_order, active_user, monkeypatch):
-async def test_text_sentiment_starter_flow_excludes_classifier_history(completion_order, active_user, monkeypatch):
     """Run the starter graph with both branch orders and inspect persisted history and the insights prompt."""
-    import asyncio
-    from copy import deepcopy
-
-    from langchain_core.language_models.chat_models import BaseChatModel
-    from langchain_core.messages import AIMessage, BaseMessage
-    from langchain_core.outputs import ChatGeneration, ChatResult
-    from langflow.memory import aget_messages
-    from lfx.components.models_and_agents.agent import AgentComponent
-    from lfx.graph import Graph
-    from lfx.graph.graph.dag_scheduler import inspect_dag_candidate
-    from lfx.schema.message import Message
-    from pydantic import PrivateAttr
 
     starter_projects = await load_starter_projects()
     project = next(
