@@ -2005,7 +2005,17 @@ async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_ord
 
     # Model the two possible persisted-history orderings. With memory disabled, neither
     # ordering should trigger a database history read.
-    history = [MagicMock(text=f"{branch} response") for branch in completion_order]
+    from lfx.schema.message import Message
+
+    history = [
+        Message(
+            text=f"{branch} response",
+            sender="AI",
+            sender_name="Assistant",
+            session_id="session-id",
+        )
+        for branch in completion_order
+    ]
     with patch(
         "lfx.components.models_and_agents.memory.aget_messages",
         new_callable=AsyncMock,
@@ -2015,10 +2025,17 @@ async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_ord
         chat_history = await component.get_memory_data()
         assert chat_history == []
 
+    # The shared session may contain either persisted branch result, but an Agent
+    # with memory disabled must not fetch or pass either result to its model.
+    assert [message.text for message in history] == [f"{branch} response" for branch in completion_order]
     get_messages.assert_not_awaited()
 
     from lfx.components.models_and_agents.agent_helpers.messages_input_builder import build_initial_messages
 
     messages = build_initial_messages(input_value=component.input_value, chat_history=chat_history)
-    assert len(messages) == 1
-    assert messages[0].content == "what's 2+2?"
+    assert [message.content for message in messages] == ["what's 2+2?"]
+    assert all(
+        stored_message.text not in message.content
+        for stored_message in history
+        for message in messages
+    )
