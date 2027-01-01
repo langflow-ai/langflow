@@ -17869,6 +17869,14 @@
         "lineCount": 1
       }
     ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/uploadpost/__init__.py": [
+      {
+        "rule": "missing-union-attribute",
+        "startColumn": 68,
+        "endColumn": 83,
+        "lineCount": 1
+      }
+    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/upstash/__init__.py": [
       {
         "rule": "missing-union-attribute",
