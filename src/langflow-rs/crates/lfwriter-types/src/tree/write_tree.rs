@@ -186,8 +186,7 @@ impl Root {
     /// along `path` in `object`,
     /// but replacing each value
     /// obtained from `object`
-    /// while walking the `path` with
-    /// the corresponding node's
+    /// with the corresponding node's
     /// value in this `Root`s subtree,
     /// when there is such a node.
     #[must_use]
