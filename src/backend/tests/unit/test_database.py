@@ -1406,6 +1406,8 @@ async def test_text_sentiment_starter_project_does_not_store_intermediate_output
     nodes = {node["data"]["id"]: node["data"]["node"] for node in project["data"]["nodes"]}
     assert nodes["ChatOutput-DVXkn"]["template"]["should_store_message"]["value"] is False
     assert nodes["ChatOutput-h5fAd"]["template"]["should_store_message"]["value"] is True
+    assert nodes["Agent-tsa-a"]["template"]["n_messages"]["value"] == 0
+    assert nodes["Agent-tsa-b"]["template"]["n_messages"]["value"] == 0
 
 
 async def test_sqlite_pragmas():
