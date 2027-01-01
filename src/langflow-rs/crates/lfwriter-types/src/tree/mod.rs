@@ -1,10 +1,12 @@
 //! Trees for staging edits to flow values.
 
+mod error;
 mod list_node;
 pub mod node;
 pub mod write;
 pub mod write_tree;
 
+pub use error::PathError;
 pub use list_node::ListNode;
 pub use node::Node;
-pub use write_tree::{Key, PathError, Root, WriteNode};
+pub use write_tree::{Key, Root, WriteNode};

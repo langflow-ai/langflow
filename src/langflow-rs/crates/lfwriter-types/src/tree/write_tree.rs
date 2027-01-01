@@ -16,6 +16,7 @@
 
 use std::sync::Arc;
 
+pub use super::error::PathError;
 use super::write::{Write, write};
 use super::{ListNode, Node};
 use crate::maps::hash::HashSet;
@@ -121,32 +122,6 @@ impl WriteNode {
             | Self::Delete => false,
         }
     }
-}
-
-/// Handle invalid paths
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-pub enum PathError {
-    /// A field path must have a key.
-    #[error("the path is empty")]
-    Empty,
-    /// The path continues past a deleted field or list item.
-    #[error("cannot write past deleted key {0}")]
-    Deleted(usize),
-    /// An object key is missing.
-    #[error("no value at key {0}")]
-    MissingKey(usize),
-    /// A list item is missing.
-    #[error("no item at key {0}")]
-    MissingItem(usize),
-    /// An object key on a non-object value
-    #[error("expected an object at key {0}")]
-    ExpectedObject(usize),
-    /// A list index on a non-list value.
-    #[error("expected a list at key {0}")]
-    ExpectedList(usize),
-    /// An append would leave a gap.
-    #[error("invalid list index at key {0}")]
-    InvalidIndex(usize),
 }
 
 impl From<WriteNode> for FlowValue {
