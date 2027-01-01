@@ -82,6 +82,34 @@ async def test_uses_nudge_for_public_endpoints_or_no_visible_text(chat, host, te
     _assert_nudge(requests[1])
 
 
+async def test_mixed_content_blocks_use_nudge(chat, monkeypatch):
+    make_model, _, _ = chat
+    model = make_model()
+    calls = []
+
+    async def fake_agenerate(_self, messages, **kwargs):
+        calls.append((messages, kwargs))
+        if len(calls) == 1:
+            msg = AIMessage(
+                content=[
+                    {"type": "text", "text": "partial"},
+                    {"type": "image_url", "image_url": {"url": "https://example.com/a.png"}},
+                ]
+            )
+            return LLMResult(generations=[[ChatGeneration(message=msg, generation_info={"finish_reason": "length"})]])
+        return LLMResult(
+            generations=[
+                [ChatGeneration(message=AIMessage(content=" rest"), generation_info={"finish_reason": "stop"})]
+            ]
+        )
+
+    monkeypatch.setattr(type(model), "agenerate", fake_agenerate)
+    assert await LangchainModelWrapper(model).generate(_PROMPT) == "partial rest"
+    messages, kwargs = calls[1]
+    assert "extra_body" not in kwargs
+    assert [message.type for message in messages[0]] == ["human", "ai", "human"]
+
+
 @pytest.mark.parametrize("options", [{"use_responses_api": True}, {"reasoning": {"effort": "low"}}])
 async def test_local_responses_api_excluded(chat, options):
     make_model, _, _ = chat

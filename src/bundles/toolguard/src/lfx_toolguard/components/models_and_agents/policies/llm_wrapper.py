@@ -238,7 +238,7 @@ class LangchainModelWrapper(LanguageModelBase):
             return chunk
 
         # Keep the open assistant turn separate from history so repeated cuts replace it.
-        if isinstance(choice0.text, str) and chunk.strip():
+        if isinstance(choice0.message.content, str) and isinstance(choice0.text, str) and chunk.strip():
             return chunk + await self._generate(history, depth + 1, partial + chunk)
 
         nudged = [*history, AIMessage(content=partial + chunk), HumanMessage(content=_CONTINUE)]
