@@ -100,7 +100,7 @@ def _curl_body_value(value: object) -> str:
             return value
         except (ValueError, RecursionError):
         return json.dumps(value)
-    return json.dumps(value)
+        return json.dumps(value)
     return json.dumps(value)
 
 
