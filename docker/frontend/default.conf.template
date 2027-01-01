@@ -38,6 +38,7 @@ http {
         }
 
         location /api {
+            proxy_set_header Host $http_host;
             proxy_pass ${BACKEND_URL};
             proxy_http_version 1.1;
         }

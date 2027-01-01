@@ -224,6 +224,10 @@ the deserialize half is covered by
 
 ## Changelog
 
+- **Extension reload access (2026-12-29).** Reloading a bundle affects every
+  user on the server. When reload is enabled, the HTTP endpoint now requires
+  an active superuser. Disabled servers still return 404.
+
 - **Playground replies with message storage off (2026-12-17).** Chat Output
   delivers replies and reports delivery errors without creating Chat Output
   history rows. `Component` omits the private text iterator from message

@@ -219,4 +219,47 @@ describe("computeDisplayHandle", () => {
       ).toBe(false);
     });
   });
+  describe("field mapping edges", () => {
+    it("shows a handle on a plain field while a mapping edge targets it", () => {
+      for (const type of ["str", "int", "float", "bool"]) {
+        expect(computeDisplayHandle({ type }, false, true)).toBe(true);
+        expect(
+          computeDisplayHandle({ type, input_types: [] }, false, true),
+        ).toBe(true);
+        expect(computeDisplayHandle({ type }, false, false)).toBe(false);
+      }
+    });
+
+    it("keeps the handle of a field that already has one", () => {
+      expect(
+        computeDisplayHandle(
+          { type: "str", input_types: ["Message"] },
+          false,
+          true,
+        ),
+      ).toBe(true);
+    });
+
+    it("shows a handle on a field with a refresh button while mapped", () => {
+      expect(
+        computeDisplayHandle(
+          { type: "str", refresh_button: true },
+          false,
+          true,
+        ),
+      ).toBe(true);
+    });
+
+    it("shows no handle on a tool-mode field of a component in tool mode", () => {
+      expect(
+        computeDisplayHandle({ type: "str", tool_mode: true }, true, true),
+      ).toBe(false);
+    });
+
+    it("never shows a handle on a connection reference", () => {
+      expect(
+        computeDisplayHandle({ type: "connection_ref" }, false, true),
+      ).toBe(false);
+    });
+  });
 });

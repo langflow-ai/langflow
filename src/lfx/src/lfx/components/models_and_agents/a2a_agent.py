@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import httpx
 
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.custom import Component
 from lfx.io import (
     DataDisplayInput,
@@ -150,6 +151,7 @@ def build_a2a_client(
     toggle is off, matching the webhook path. Redirects stay disabled so a 3xx can't smuggle the
     key or connection to an unvalidated host.
     """
+    ensure_credential_endpoint_allowed(api_key, agent_url)
     agent_origin = _origin(agent_url)
     agent_pin_host = _pin_host(agent_url)
     # Shared, mutable host -> validated-IPs map read by the transport's network backend at

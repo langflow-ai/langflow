@@ -120,6 +120,32 @@ describe("useGetConfig", () => {
     });
   });
 
+  it.each([
+    [true, true],
+    [false, false],
+    // A server older than the run inspector writes no records the canvas reads.
+    [undefined, false],
+  ])(
+    "stores native_tracing_enabled %p from full config as %p",
+    async (flag, expected) => {
+      useUtilityStore.setState({ nativeTracingEnabled: !expected });
+      mockApiGet.mockResolvedValue({
+        data: {
+          type: "full",
+          max_file_size_upload: 100,
+          native_tracing_enabled: flag,
+        },
+      });
+
+      renderHook(() => useGetConfig());
+      await act(async () => {
+        await mockQueryFn?.();
+      });
+
+      expect(useUtilityStore.getState().nativeTracingEnabled).toBe(expected);
+    },
+  );
+
   it("defaults trusted outdated-component substitution on for older config responses", async () => {
     useUtilityStore.setState({ substituteOutdatedComponentCode: false });
     mockApiGet.mockResolvedValue({
