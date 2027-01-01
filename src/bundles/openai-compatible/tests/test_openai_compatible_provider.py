@@ -501,6 +501,49 @@ def test_validate_happy_path_uses_v1_models():
     assert captured[0] == "http://localhost:8000/v1/models"
 
 
+@pytest.mark.parametrize("error", [{"code": "invalid_api_key", "message": "private detail"}, "private detail"])
+def test_validate_rejects_http_200_error_envelopes_without_disclosing_the_body(error):
+    response = _ok_response({"error": error, "data": [{"id": "stale"}]})
+    with (
+        patch.object(discovery, "ssrf_safe_httpx_get", return_value=response),
+        pytest.raises(ValueError, match="returned an error") as exc_info,
+    ):
+        discovery.validate_openai_compatible_credentials(
+            "OpenAI Compatible", {"OPENAI_COMPATIBLE_BASE_URL": "https://gateway.example/v1"}
+        )
+    assert "private detail" not in str(exc_info.value)
+
+
+def test_validate_rejects_an_http_200_login_page_without_showing_its_contents():
+    request = httpx.Request("GET", "https://gateway.example/v1/models")
+    response = httpx.Response(200, request=request, text="private page")
+    with (
+        patch.object(discovery, "ssrf_safe_httpx_get", return_value=response),
+        pytest.raises(ValueError, match="invalid JSON") as exc_info,
+    ):
+        discovery.validate_openai_compatible_credentials(
+            "OpenAI Compatible", {"OPENAI_COMPATIBLE_BASE_URL": "https://gateway.example/v1"}
+        )
+    assert "private page" not in str(exc_info.value)
+
+
+def test_discovery_does_not_offer_models_from_a_rejected_request():
+    response = _ok_response({"error": {"code": 429}, "data": [{"id": "stale"}]})
+    with (
+        patch.object(discovery, "get_provider_variable_value", side_effect=["https://gateway.example/v1", None]),
+        patch.object(discovery, "ssrf_safe_httpx_get", return_value=response),
+    ):
+        assert discovery.fetch_live_openai_compatible_models("user-id") == []
+
+
+@pytest.mark.parametrize("payload", [{"data": [], "error": None}, [], ["local-model"]])
+def test_validate_accepts_empty_or_plain_model_lists(payload):
+    with patch.object(discovery, "ssrf_safe_httpx_get", return_value=_ok_response(payload)):
+        discovery.validate_openai_compatible_credentials(
+            "OpenAI Compatible", {"OPENAI_COMPATIBLE_BASE_URL": "http://localhost:8000/v1"}
+        )
+
+
 def test_validate_allows_literal_loopback_by_default(monkeypatch):
     _set_loopback_policy(monkeypatch, allowed=True)
     response = _ok_response({"data": []})
