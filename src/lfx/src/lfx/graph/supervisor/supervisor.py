@@ -3,13 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
+import numbers
 import time
 from collections import deque
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import date, timedelta
+from datetime import time as datetime_time
+from decimal import Decimal
+from enum import Enum
 from importlib import import_module
+from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from lfx.graph.exceptions import GraphPausedException
 from lfx.graph.supervisor.attempt import StepAttempt, running_attempt
@@ -33,6 +42,141 @@ if TYPE_CHECKING:
 
 DEFAULT_RESTARTABLE_COMPONENTS = ("LanguageModelComponent", "EmbeddingModel")
 _AUDIT_HISTORY_LIMIT = 1000
+_SNAPSHOT_REFUSAL = "runtime inputs cannot be restored safely"
+
+
+class _UnsafeSnapshotError(ValueError):
+    """A runtime input cannot be copied or restored faithfully."""
+
+
+def _clone_schema_model(model: Any, memo: dict[int, Any], *, allow_opaque: bool = True) -> Any:
+    try:
+        clone = copy.copy(model)
+    except Exception as exc:
+        raise _UnsafeSnapshotError from exc
+    memo[id(model)] = clone
+    for key, attr in model.__dict__.items():
+        if not key.startswith("__"):
+            clone.__dict__[key] = _clone_runtime_value(attr, memo, allow_opaque=allow_opaque)
+    extra = getattr(model, "__pydantic_extra__", None)
+    if extra is not None:
+        clone.__pydantic_extra__ = _clone_runtime_value(extra, memo, allow_opaque=allow_opaque)
+    fields_set = getattr(model, "__pydantic_fields_set__", None)
+    if isinstance(fields_set, set):
+        clone.__pydantic_fields_set__ = set(fields_set)
+    return clone
+
+
+def _is_immutable_scalar(value: Any) -> bool:
+    return isinstance(
+        value,
+        type(None)
+        | bool
+        | int
+        | float
+        | complex
+        | str
+        | bytes
+        | numbers.Number
+        | date
+        | datetime_time
+        | timedelta
+        | Decimal
+        | Enum
+        | PurePath
+        | UUID,
+    )
+
+
+def _clone_table(value: Any, memo: dict[int, Any]) -> Any:
+    import pandas as pd
+
+    try:
+        clone_table = value.copy(deep=True)
+    except Exception as exc:
+        raise _UnsafeSnapshotError from exc
+    memo[id(value)] = clone_table
+    try:
+        for position in range(len(clone_table.columns)):
+            column = clone_table.iloc[:, position]
+            if column.dtype != object:
+                continue
+            cells = list(column)
+            cloned_cells = [
+                cell if cell is pd.NA or cell is pd.NaT else _clone_runtime_value(cell, memo, allow_opaque=False)
+                for cell in cells
+            ]
+            if any(cloned is not original for cloned, original in zip(cloned_cells, cells, strict=True)):
+                clone_table.isetitem(position, pd.Series(cloned_cells, index=clone_table.index, dtype=object))
+    except _UnsafeSnapshotError:
+        raise
+    except Exception as exc:
+        raise _UnsafeSnapshotError from exc
+    return clone_table
+
+
+def _clone_runtime_value(value: Any, memo: dict[int, Any], *, allow_opaque: bool = True) -> Any:
+    """Copy mutable data inputs, but keep live graph references and opaque runtime objects."""
+    if _is_immutable_scalar(value):
+        return value
+    object_id = id(value)
+    if object_id in memo:
+        return memo[object_id]
+    if isinstance(value, Iterator | AsyncIterator):
+        raise _UnsafeSnapshotError
+    from pydantic import BaseModel
+
+    from lfx.schema.data import JSON
+    from lfx.schema.dataframe import Table
+    from lfx.schema.message import Message
+
+    if isinstance(value, dict):
+        clone_dict: dict[Any, Any] = {}
+        memo[object_id] = clone_dict
+        for key, item in value.items():
+            clone_dict[_clone_runtime_value(key, memo, allow_opaque=allow_opaque)] = _clone_runtime_value(
+                item, memo, allow_opaque=allow_opaque
+            )
+        return clone_dict
+    if isinstance(value, list):
+        clone_list: list[Any] = []
+        memo[object_id] = clone_list
+        clone_list.extend(_clone_runtime_value(item, memo, allow_opaque=allow_opaque) for item in value)
+        return clone_list
+    if isinstance(value, tuple):
+        clone_tuple = tuple(_clone_runtime_value(item, memo, allow_opaque=allow_opaque) for item in value)
+        memo[object_id] = clone_tuple
+        return clone_tuple
+    if isinstance(value, set):
+        clone_set: set[Any] = set()
+        memo[object_id] = clone_set
+        for item in value:
+            clone_set.add(_clone_runtime_value(item, memo, allow_opaque=allow_opaque))
+        return clone_set
+    if isinstance(value, frozenset):
+        clone_frozen = frozenset(_clone_runtime_value(item, memo, allow_opaque=allow_opaque) for item in value)
+        memo[object_id] = clone_frozen
+        return clone_frozen
+    if isinstance(value, bytearray):
+        clone_bytes = bytearray(value)
+        memo[object_id] = clone_bytes
+        return clone_bytes
+    if isinstance(value, Message | JSON):
+        return _clone_schema_model(value, memo, allow_opaque=allow_opaque)
+    if isinstance(value, Table):
+        return _clone_table(value, memo)
+    if isinstance(value, BaseModel) and type(value).__module__.startswith("lfx.schema"):
+        return _clone_schema_model(value, memo, allow_opaque=allow_opaque)
+    if not allow_opaque:
+        # Unknown objects inside a table cell may be mutable and alias the failed attempt.
+        raise _UnsafeSnapshotError
+    # Vertices, components, clients and other live resources are references, not data to copy.
+    return value
+
+
+def _clone_mapping(values: dict[str, Any], memo: dict[int, Any] | None = None) -> dict[str, Any]:
+    memo = {} if memo is None else memo
+    return {key: _clone_runtime_value(value, memo) for key, value in values.items()}
 
 
 @dataclass(frozen=True)
@@ -50,23 +194,38 @@ class _StepCheckpoint:
 
     runtime_params: _RuntimeParams | None
     routing: tuple[Any, ...]
+    unsafe_reason: str | None = None
 
     @classmethod
     def take(cls, graph: Graph, vertex: Vertex) -> _StepCheckpoint:
-        runtime_params = (
-            _RuntimeParams(dict(vertex.raw_params), dict(vertex.params), list(vertex.load_from_db_fields))
-            if vertex.updated_raw_params
-            else None
+        runtime_params = None
+        unsafe_reason = None
+        if vertex.updated_raw_params:
+            try:
+                memo: dict[int, Any] = {}
+                runtime_params = _RuntimeParams(
+                    _clone_mapping(vertex.raw_params, memo),
+                    _clone_mapping(vertex.params, memo),
+                    list(vertex.load_from_db_fields),
+                )
+            except Exception:  # noqa: BLE001 - an unsafe snapshot refuses restart instead of failing the step
+                unsafe_reason = _SNAPSHOT_REFUSAL
+        return cls(
+            runtime_params=runtime_params,
+            routing=_routing_state(graph, vertex.id),
+            unsafe_reason=unsafe_reason,
         )
-        return cls(runtime_params=runtime_params, routing=_routing_state(graph, vertex.id))
 
     def restore(self, vertex: Vertex) -> None:
+        if self.unsafe_reason is not None:
+            raise _UnsafeSnapshotError
         # Vertex.build resets results and rebuilds parameters from the flow, except when this flag
         # says a caller changed them. Those have to be put back, or the rebuild would lose them.
         vertex.updated_raw_params = self.runtime_params is not None
         if self.runtime_params is not None:
-            vertex.raw_params = dict(self.runtime_params.raw_params)
-            vertex.params = dict(self.runtime_params.params)
+            # Each checkpoint is restored once, so the saved snapshot can become the new live state.
+            vertex.raw_params = self.runtime_params.raw_params
+            vertex.params = self.runtime_params.params
             vertex.load_from_db_fields = list(self.runtime_params.load_from_db_fields)
         # An output computed before the failure is cached on the component.
         reset_outputs = getattr(vertex.custom_component, "reset_all_output_values", None)
@@ -98,8 +257,10 @@ def _runs_in_thread(vertex: Vertex) -> bool:
 
 
 def _root_error_type(error: BaseException) -> str:
-    while error.__cause__ is not None:
+    seen = {id(error)}
+    while error.__cause__ is not None and id(error.__cause__) not in seen:
         error = error.__cause__
+        seen.add(id(error))
     return type(error).__name__
 
 
@@ -189,10 +350,29 @@ class RunSupervisor:
                 decision = attempt.decision_for(error)
                 error_type = _root_error_type(error)
                 await audit(AuditEvent.FAILED, started, error_type=error_type)
+                if decision.restart:
+                    # A component can change guards while unwinding (for example send a message in a
+                    # finally block). Check them again without charging another restart.
+                    refusal = self._refusal(graph, attempt, error, checkpoint, restartable=restartable)
+                    if refusal is not None:
+                        decision = RestartDecision(restart=False, reason=refusal)
                 if not decision.restart:
                     await audit(AuditEvent.GAVE_UP, started, error_type=error_type, reason=decision.reason)
                     raise
-                checkpoint.restore(vertex)
+                restore_failed = False
+                try:
+                    checkpoint.restore(vertex)
+                except Exception:  # noqa: BLE001 - refuse a restart whose checkpoint cannot be put back
+                    restore_failed = True
+                if restore_failed:
+                    await audit(
+                        AuditEvent.GAVE_UP,
+                        started,
+                        error_type=error_type,
+                        reason=_SNAPSHOT_REFUSAL,
+                    )
+                    # Bare raise keeps the step error's original cause, context and traceback.
+                    raise
                 await audit(AuditEvent.ROLLED_BACK, started)
                 await asyncio.sleep(decision.delay_s)
                 attempt_number += 1
@@ -213,8 +393,12 @@ class RunSupervisor:
             return "step already sent a message"
         if _routing_state(graph, attempt.vertex.id) != checkpoint.routing:
             return "step already changed the run's routing"
+        if checkpoint.unsafe_reason is not None:
+            return checkpoint.unsafe_reason
         if isinstance(error, StepStalledError) and _runs_in_thread(attempt.vertex):
             return "stalled step may still be running in a thread"
+        if isinstance(error, StepStalledError) and attempt.executor_backed_model:
+            return "stalled model call may still be running in an executor"
         return None
 
     @staticmethod

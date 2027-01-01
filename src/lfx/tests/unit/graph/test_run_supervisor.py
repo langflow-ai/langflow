@@ -237,6 +237,161 @@ async def test_runtime_inputs_survive_a_restart():
     assert graph.get_vertex("solo").results["out"].text == "from the request!"
 
 
+async def test_mutated_runtime_message_input_is_restored_for_the_next_attempt():
+    from lfx.inputs.inputs import MessageInput
+
+    seen = []
+
+    class MutatesInput(Component):
+        name = "MutatesInput"
+        inputs = [MessageInput(name="input_value", display_name="Input")]
+        outputs = [Output(display_name="Out", name="out", method="run")]
+
+        async def run(self) -> Message:
+            seen.append(self.input_value.text)
+            self.input_value.text = f"{self.input_value.text} changed"
+            if len(seen) == 1:
+                msg = "reset"
+                raise ConnectionError(msg)
+            return self.input_value
+
+    graph = Graph()
+    graph.add_component(MutatesInput(_id="mutates"), "mutates")
+    graph.supervisor = _supervisor(restartable_components=["MutatesInput"])
+    graph.prepare()
+    graph.get_vertex("mutates").update_raw_params({"input_value": Message(text="original")}, overwrite=True)
+
+    await _run(graph)
+
+    assert seen == ["original", "original"]
+    assert graph.get_vertex("mutates").results["out"].text == "original changed"
+
+
+async def test_mutated_runtime_table_cells_are_restored_for_the_next_attempt():
+    from lfx.inputs.inputs import DataFrameInput
+    from lfx.schema.dataframe import Table
+
+    seen = []
+
+    class MutatesTable(Component):
+        name = "MutatesTable"
+        inputs = [DataFrameInput(name="table", display_name="Table")]
+        outputs = [Output(display_name="Out", name="out", method="run")]
+
+        async def run(self) -> Message:
+            cell = self.table.at[0, "items"]
+            seen.append(list(cell))
+            cell.append("changed")
+            if len(seen) == 1:
+                msg = "reset"
+                raise ConnectionError(msg)
+            return Message(text=",".join(cell))
+
+    graph = Graph()
+    graph.add_component(MutatesTable(_id="mutates"), "mutates")
+    graph.supervisor = _supervisor(restartable_components=["MutatesTable"])
+    graph.prepare()
+    table = Table([{"items": ["original"]}])
+    graph.get_vertex("mutates").update_raw_params({"table": table}, overwrite=True)
+
+    await _run(graph)
+
+    assert seen == [["original"], ["original"]]
+    assert graph.get_vertex("mutates").results["out"].text == "original,changed"
+
+
+def test_a_table_cell_with_an_opaque_object_refuses_a_snapshot():
+    from lfx.graph.supervisor.supervisor import _StepCheckpoint
+    from lfx.schema.dataframe import Table
+
+    graph = Graph()
+    graph.add_component(_flaky(), "flaky")
+    graph.supervisor = _supervisor()
+    graph.prepare()
+    vertex = graph.get_vertex("flaky")
+    vertex.update_raw_params({"input_value": Table([{"opaque": threading.Lock()}])}, overwrite=True)
+
+    checkpoint = _StepCheckpoint.take(graph, vertex)
+
+    assert checkpoint.unsafe_reason == "runtime inputs cannot be restored safely"
+
+
+async def test_a_checkpoint_restore_failure_preserves_the_original_error_cause(monkeypatch):
+    from lfx.graph.supervisor.supervisor import _StepCheckpoint
+
+    def fail_restore(self, vertex):  # noqa: ARG001
+        msg = "restore failed"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(_StepCheckpoint, "restore", fail_restore)
+    provider_error = ValueError("provider")
+    step_error = ConnectionError("reset")
+    step_error.__cause__ = provider_error
+    supervisor = _supervisor()
+    graph = _graph(_flaky(step_error), supervisor)
+
+    with pytest.raises(ComponentBuildError) as excinfo:
+        await _run(graph)
+
+    chain = []
+    error = excinfo.value
+    while error is not None:
+        chain.append(error)
+        error = error.__cause__
+    assert step_error in chain
+    assert provider_error in chain
+    assert supervisor.history[-1].reason == "runtime inputs cannot be restored safely"
+
+
+async def test_a_streaming_runtime_input_refuses_a_restart():
+    from lfx.inputs.inputs import MessageInput
+
+    class Fails(Component):
+        name = "Fails"
+        inputs = [MessageInput(name="input_value", display_name="Input")]
+        outputs = [Output(display_name="Out", name="out", method="run")]
+        runs = 0
+
+        async def run(self) -> Message:
+            self.runs += 1
+            msg = "reset"
+            raise ConnectionError(msg)
+
+    streaming = Message(text="original")
+    streaming.text = iter(["chunk"])
+    supervisor = _supervisor(restartable_components=["Fails"])
+    graph = Graph()
+    graph.add_component(Fails(_id="fails"), "fails")
+    graph.supervisor = supervisor
+    graph.prepare()
+    graph.get_vertex("fails").update_raw_params({"input_value": streaming}, overwrite=True)
+
+    with pytest.raises(ComponentBuildError):
+        await _run(graph)
+
+    assert _component(graph, "fails").runs == 1
+    assert supervisor.history[-1].event is AuditEvent.GAVE_UP
+    assert supervisor.history[-1].reason == "runtime inputs cannot be restored safely"
+
+
+def test_runtime_checkpoint_preserves_graph_references_and_opaque_objects():
+    from lfx.graph.supervisor.supervisor import _StepCheckpoint
+
+    graph = _graph(_flaky(), _supervisor())
+    vertex = graph.get_vertex("flaky")
+    vertex.update_raw_params({"input_value": "x"}, overwrite=True)
+    source = graph.get_vertex("source")
+    opaque = threading.Lock()
+    vertex.raw_params["source"] = source
+    vertex.raw_params["opaque"] = opaque
+
+    checkpoint = _StepCheckpoint.take(graph, vertex)
+    checkpoint.restore(vertex)
+
+    assert vertex.raw_params["source"] is source
+    assert vertex.raw_params["opaque"] is opaque
+
+
 async def test_a_step_that_already_sent_a_message_is_not_restarted():
     class Talkative(Flaky):
         async def before_failure(self) -> None:
@@ -254,6 +409,39 @@ async def test_a_step_that_already_sent_a_message_is_not_restarted():
 
     assert _component(graph, "flaky").runs == 1
     assert supervisor.history[-1].reason == "step already sent a message"
+
+
+async def test_a_message_sent_while_unwinding_is_not_restarted_or_double_charged():
+    class SendsOnUnwind(Flaky):
+        async def build_results(self):
+            try:
+                return await super().build_results()
+            finally:
+                await self.send_message(Message(text="partial", sender="AI", sender_name="AI", session_id="s"))
+
+        def _should_skip_message(self, message) -> bool:  # noqa: ARG002
+            return False
+
+    class CountingPolicy:
+        calls = 0
+
+        def decide(self, failure):  # noqa: ARG002
+            self.calls += 1
+            return RestartDecision(restart=True, reason="always")
+
+    policy = CountingPolicy()
+    supervisor = _supervisor(policy=policy)
+    graph = _graph(_flaky(ConnectionError("reset"), cls=SendsOnUnwind), supervisor)
+    graph.persist_messages = False
+
+    with pytest.raises(ComponentBuildError):
+        await _run(graph)
+
+    assert _component(graph, "flaky").runs == 1
+    assert policy.calls == 1
+    assert supervisor.history[-1].event is AuditEvent.GAVE_UP
+    assert supervisor.history[-1].reason == "step already sent a message"
+    assert not [record for record in supervisor.history if record.event is AuditEvent.RESTARTED]
 
 
 async def test_a_step_that_already_stopped_a_branch_is_not_restarted():
@@ -346,6 +534,105 @@ async def test_a_stalled_thread_is_not_restarted():
     assert supervisor.history[-1].reason == "stalled step may still be running in a thread"
 
 
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_stalled_executor_backed_model_is_not_restarted(stream):
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage, AIMessageChunk
+    from langchain_core.outputs import ChatGeneration, ChatGenerationChunk, ChatResult
+
+    release = threading.Event()
+    calls = []
+
+    class ExecutorChatModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "executor-chat-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+            calls.append(1)
+            release.wait(5)
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="late"))])
+
+        async def _astream(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+            yield ChatGenerationChunk(message=AIMessageChunk(content="streamed"))
+
+    class Model(LanguageModelComponent):
+        name = "LanguageModelComponent"
+
+        def build_model(self):
+            return ExecutorChatModel()
+
+    supervisor = RunSupervisor(
+        policy=BoundedRestartPolicy(backoff_s=0),
+        restartable_components=["LanguageModelComponent"],
+        step_timeout_s=0.05,
+        sinks=(),
+    )
+    graph = Graph()
+    graph.add_component(Model(_id="model").set(input_value="question", stream=stream), "model")
+    graph.add_component(Sink(_id="sink"), "sink")
+    graph.add_component_edge("model", ("text_output", "input_value"), "sink")
+    graph.supervisor = supervisor
+    graph.prepare()
+
+    try:
+        with pytest.raises(StepStalledError):
+            await _run(graph)
+    finally:
+        release.set()
+
+    assert len(calls) == 1
+    assert supervisor.history[-1].event is AuditEvent.GAVE_UP
+    assert "executor" in supervisor.history[-1].reason
+
+
+@pytest.mark.parametrize("stream", [False, True])
+async def test_a_stalled_native_async_model_is_restarted(stream):
+    from langchain_core.language_models.chat_models import BaseChatModel
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, ChatResult
+
+    calls = []
+
+    class NativeAsyncChatModel(BaseChatModel):
+        @property
+        def _llm_type(self) -> str:
+            return "native-async-chat-model"
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+            raise AssertionError
+
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):  # noqa: ARG002
+            calls.append(1)
+            if len(calls) == 1:
+                await asyncio.Event().wait()
+            return ChatResult(generations=[ChatGeneration(message=AIMessage(content="awake"))])
+
+    class Model(LanguageModelComponent):
+        name = "LanguageModelComponent"
+
+        def build_model(self):
+            return NativeAsyncChatModel()
+
+    supervisor = RunSupervisor(
+        policy=BoundedRestartPolicy(backoff_s=0),
+        restartable_components=["LanguageModelComponent"],
+        step_timeout_s=0.05,
+        sinks=(),
+    )
+    graph = Graph()
+    graph.add_component(Model(_id="model").set(input_value="question", stream=stream), "model")
+    graph.add_component(Sink(_id="sink"), "sink")
+    graph.add_component_edge("model", ("text_output", "input_value"), "sink")
+    graph.supervisor = supervisor
+    graph.prepare()
+
+    await _run(graph)
+
+    assert len(calls) == 2
+    assert graph.get_vertex("sink").results["out"].text == "awake"
+
+
 async def test_cancelling_the_run_is_not_a_failure():
     supervisor = _supervisor(step_timeout_s=30)
     graph = _graph(_flaky(cls=Stalls), supervisor)
@@ -415,6 +702,25 @@ async def test_a_subgraph_shares_its_parents_supervisor():
         assert subgraph.supervisor is supervisor
 
 
+async def test_a_subgraph_resolves_the_parents_supervisor_before_copying(monkeypatch):
+    from lfx.services.deps import get_settings_service
+
+    settings = get_settings_service().settings
+    monkeypatch.setattr(settings, "run_supervisor_enabled", True)
+    monkeypatch.setattr(settings, "run_supervisor_restartable_components", ["Flaky"])
+    monkeypatch.setattr(settings, "run_supervisor_backoff_s", 0)
+    graph = Graph()
+    graph.add_component(_flaky(), "flaky")
+    graph.prepare()
+    assert graph.supervisor is None
+    assert not graph._supervisor_resolved
+
+    async with graph.create_subgraph({"flaky"}) as subgraph:
+        assert subgraph.supervisor is not None
+        assert subgraph.supervisor is graph.supervisor
+        assert subgraph._supervisor_resolved
+
+
 def test_a_restored_graph_does_not_keep_the_supervisor():
     graph = Graph()
     graph.set_run_id()
@@ -449,6 +755,49 @@ def _http_error(status: int) -> httpx.HTTPStatusError:
 )
 def test_transient_errors(error, expected):
     assert is_transient_error(error) is expected
+
+
+def _transport_with_cause(cause: BaseException) -> Exception:
+    error = ConnectionError("reset")
+    error.__cause__ = cause
+    return error
+
+
+def test_transport_error_wrapping_an_http_status_is_not_always_transient():
+    assert is_transient_error(_transport_with_cause(_http_error(401))) is False
+    assert is_transient_error(_transport_with_cause(_http_error(503))) is True
+    assert is_transient_error(_transport_with_cause(httpx.UnsupportedProtocol("ftp"))) is False
+
+
+def test_http_status_inside_an_exception_group_is_inspected():
+    assert is_transient_error(ExceptionGroup("mcp", [_http_error(401)])) is False  # noqa: F821
+    assert is_transient_error(ExceptionGroup("mcp", [_http_error(429)])) is True  # noqa: F821
+    assert is_transient_error(ExceptionGroup("mcp", [httpx.ConnectError("refused")])) is True  # noqa: F821
+
+
+def test_permanent_transport_error_vetoes_a_transient_group_member():
+    group = ExceptionGroup("mcp", [_http_error(503), httpx.UnsupportedProtocol("ftp")])  # noqa: F821
+    assert is_transient_error(group) is False
+
+    nested = ExceptionGroup(  # noqa: F821
+        "outer",
+        [ExceptionGroup("inner", [_http_error(503), httpx.LocalProtocolError("bad")])],  # noqa: F821
+    )
+    assert is_transient_error(nested) is False
+
+
+def test_root_error_type_stops_on_a_cyclic_cause_chain():
+    from lfx.graph.supervisor.supervisor import _root_error_type
+
+    self_caused = ConnectionError("loop")
+    self_caused.__cause__ = self_caused
+    assert _root_error_type(self_caused) == "ConnectionError"
+
+    first = ValueError("first")
+    second = RuntimeError("second")
+    first.__cause__ = second
+    second.__cause__ = first
+    assert _root_error_type(first) == "RuntimeError"
 
 
 def test_backoff_doubles_up_to_the_limit():

@@ -3609,8 +3609,8 @@ class Graph:
         subgraph.runs_stored_flow = self.runs_stored_flow
         subgraph._is_subgraph = True
         # Loop iterations belong to the parent's run, so they share its restart budget and audit trail.
-        subgraph.supervisor = self.supervisor
-        subgraph._supervisor_resolved = self._supervisor_resolved
+        subgraph.supervisor = self._active_supervisor()
+        subgraph._supervisor_resolved = True
 
         # Add the filtered nodes and edges
         subgraph.add_nodes_and_edges(subgraph_nodes, subgraph_edges)

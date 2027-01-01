@@ -50,13 +50,20 @@ class SupervisorPolicy(Protocol):
     def decide(self, failure: StepFailure) -> RestartDecision: ...
 
 
-def _cause_chain(error: BaseException) -> Iterator[BaseException]:
+def _linked_errors(error: BaseException) -> Iterator[BaseException]:
+    """Every explicit cause and exception-group member reachable from ``error``."""
     seen: set[int] = set()
-    current: BaseException | None = error
-    while current is not None and id(current) not in seen:
+    pending: list[BaseException] = [error]
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
         seen.add(id(current))
         yield current
-        current = current.__cause__
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+        if isinstance(current, BaseExceptionGroup):  # noqa: F821 - built in on Python >= 3.11
+            pending.extend(current.exceptions)
 
 
 def _status_code(error: BaseException) -> int | None:
@@ -69,18 +76,17 @@ def _status_code(error: BaseException) -> int | None:
 def is_transient_error(error: BaseException) -> bool:
     """Whether the failure can go away by itself: a timeout, a dropped connection, a busy server.
 
-    Components wrap provider errors, so the explicit cause chain is searched. An HTTP status is
-    the server's own answer and settles the question: a 401 is permanent however it arrived.
+    Components wrap provider errors, so the explicit cause chain and exception groups are
+    searched. An HTTP status is the server's own answer and settles the question: a 401 is
+    permanent however it arrived, even behind a transport error.
     """
-    for link in _cause_chain(error):
-        status = _status_code(link)
-        if status is not None:
-            return status in _TRANSIENT_STATUS_CODES
-        if isinstance(link, _PERMANENT_TRANSPORT_ERRORS):
-            return False
-        if isinstance(link, (TimeoutError, ConnectionError, httpx.TransportError)):
-            return True
-    return False
+    errors = list(_linked_errors(error))
+    if any(isinstance(link, _PERMANENT_TRANSPORT_ERRORS) for link in errors):
+        return False
+    statuses = [status for link in errors if (status := _status_code(link)) is not None]
+    if statuses:
+        return all(status in _TRANSIENT_STATUS_CODES for status in statuses)
+    return any(isinstance(link, (TimeoutError, ConnectionError, httpx.TransportError)) for link in errors)
 
 
 @dataclass(frozen=True)

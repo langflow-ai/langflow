@@ -24,6 +24,8 @@ class StepAttempt:
         self.vertex = vertex
         self.sent_message = False
         """True once the component sent a chat message, which a restart would send twice."""
+        self.executor_backed_model = False
+        """True once this attempt invoked a model whose async call falls back to an executor."""
         self._decide = decide
         self._decision: RestartDecision | None = None
 
@@ -62,3 +64,10 @@ def note_message_sent(vertex: Vertex | None) -> None:
     attempt = _attempt_of(vertex)
     if attempt is not None:
         attempt.sent_message = True
+
+
+def note_executor_backed_model(vertex: Vertex | None) -> None:
+    """Record that cancelling this attempt may leave a model call running in an executor."""
+    attempt = _attempt_of(vertex)
+    if attempt is not None:
+        attempt.executor_backed_model = True

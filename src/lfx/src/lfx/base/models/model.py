@@ -49,6 +49,34 @@ def _normalize_message_content(content: Any) -> Any:
     return "".join(parts)
 
 
+def _unwrap_runnable_model(model: Any) -> Any:
+    try:
+        from langchain_core.runnables import RunnableBinding
+    except ImportError:
+        return model
+    while isinstance(model, RunnableBinding):
+        model = model.bound
+    return model
+
+
+def _model_uses_executor(model: Any, *, stream: bool) -> bool:
+    """Whether this async call path falls back to running the sync model in an executor."""
+    try:
+        from langchain_core.language_models.chat_models import BaseChatModel, SimpleChatModel
+    except ImportError:
+        return False
+    model = _unwrap_runnable_model(model)
+    if not isinstance(model, BaseChatModel):
+        return False
+    cls = type(model)
+    if stream:
+        return getattr(cls, "_astream", None) is getattr(BaseChatModel, "_astream", None)
+    agenerate = getattr(cls, "_agenerate", None)
+    return agenerate is getattr(BaseChatModel, "_agenerate", None) or agenerate is getattr(
+        SimpleChatModel, "_agenerate", None
+    )
+
+
 class LCModelComponent(Component):
     # ``standalone`` gates this component at the outer build/config boundary.
     # Unified provider selectors override this with ``delegate`` and enforce
@@ -312,8 +340,11 @@ class LCModelComponent(Component):
                 )
                 with callback_invocation_scope(callbacks):
                     if stream:
-                        lf_message, result, message = await self._handle_stream(active, inputs, callbacks)
+                        lf_message, result, message = await self._handle_stream(
+                            active, inputs, callbacks, chat_model=chat_model
+                        )
                     else:
+                        self._note_model_invocation(chat_model, stream=False)
                         message = await active.ainvoke(inputs)
                         result = message.content if hasattr(message, "content") else message
                         result = _normalize_message_content(result)
@@ -367,19 +398,27 @@ class LCModelComponent(Component):
         )
         return True
 
-    async def _handle_stream(self, runnable, inputs, callbacks=None):
+    def _note_model_invocation(self, model: Any, *, stream: bool) -> None:
+        if _model_uses_executor(model, stream=stream):
+            from lfx.graph.supervisor.attempt import note_executor_backed_model
+
+            note_executor_backed_model(self.__dict__.get("_vertex"))
+
+    async def _handle_stream(self, runnable, inputs, callbacks=None, *, chat_model: Any = None):
         """Handle streaming responses from the language model.
 
         Args:
             runnable: The language model configured for streaming
             inputs: The inputs to send to the model
             callbacks: Callbacks whose scopes span stream consumption
+            chat_model: The original model before prompt wrapping, for invocation reporting
 
         Returns:
             tuple: (Message object if connected to chat output, model result, AIMessage or None)
         """
         if callbacks is None:
             callbacks = self.get_langchain_callbacks()
+        model = runnable if chat_model is None else chat_model
         lf_message = None
         ai_message = None
         if self.is_connected_to_chat_output():
@@ -399,6 +438,7 @@ class LCModelComponent(Component):
             # If either is missing, fall back to a non-streaming ainvoke.
             event_manager = getattr(self, "_event_manager", None)
             if session_id and event_manager:
+                self._note_model_invocation(model, stream=True)
                 model_message = Message(
                     text=ScopedAsyncIterator(runnable.astream(inputs), callbacks),
                     sender=MESSAGE_SENDER_AI,
@@ -421,10 +461,12 @@ class LCModelComponent(Component):
                     f"(id={getattr(self, '_id', '<unknown>')}): missing {', '.join(missing)}. "
                     "UI will not see token-by-token streaming for this run."
                 )
+                self._note_model_invocation(model, stream=False)
                 ai_message = await runnable.ainvoke(inputs)
                 result = ai_message.content if hasattr(ai_message, "content") else ai_message
                 result = _normalize_message_content(result)
         else:
+            self._note_model_invocation(model, stream=False)
             ai_message = await runnable.ainvoke(inputs)
             result = ai_message.content if hasattr(ai_message, "content") else ai_message
             result = _normalize_message_content(result)
