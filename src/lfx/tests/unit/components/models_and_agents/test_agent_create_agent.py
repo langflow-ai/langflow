@@ -2034,8 +2034,4 @@ async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_ord
 
     messages = build_initial_messages(input_value=component.input_value, chat_history=chat_history)
     assert [message.content for message in messages] == ["what's 2+2?"]
-    assert all(
-        stored_message.text not in message.content
-        for stored_message in history
-        for message in messages
-    )
+    assert all(stored_message.text not in message.content for stored_message in history for message in messages)
