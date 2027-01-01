@@ -440,6 +440,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Memories", name: "memories", icon: "Cpu" },
   { display_name: "Amazon", name: "amazon", icon: "Amazon" },
   { display_name: "Anthropic", name: "anthropic", icon: "Anthropic" },
+  { display_name: "AnySearch", name: "anysearch", icon: "Search" },
   { display_name: "Apify", name: "apify", icon: "Apify" },
   { display_name: "arXiv", name: "arxiv", icon: "arXiv" },
   { display_name: "AssemblyAI", name: "assemblyai", icon: "AssemblyAI" },
