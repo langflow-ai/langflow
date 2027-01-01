@@ -19,6 +19,7 @@ from lfx.io import IntInput, MessageTextInput, Output, TabInput
 from lfx.schema import Data, DataFrame, Message
 from lfx.utils.request_utils import get_user_agent
 from lfx.utils.ssrf_protection import SSRFProtectionError, is_ssrf_protection_enabled, validate_and_resolve_url
+from lfx.utils.ssrf_requests import DEFAULT_MAX_REDIRECTS, REDIRECT_STATUS_CODES
 from lfx.utils.ssrf_transport import create_ssrf_protected_sync_client, pin_host_for_url
 
 DEFAULT_MAX_RESULTS = 5
@@ -191,16 +192,28 @@ class WebSearchComponent(Component):
         return httpx.Client()
 
     def _safe_get_url(self, url: str, *, headers: dict[str, str] | None = None) -> httpx.Response:
-        """Validate an arbitrary URL and fetch it without following unvalidated redirects."""
+        """Fetch an arbitrary URL, validating it and every redirect target before connecting."""
         url = self.ensure_url(url)
-        try:
-            safe_url, validated_ips = validate_and_resolve_url(url)
-        except SSRFProtectionError as e:
-            msg = f"SSRF Protection: {e}"
-            raise ValueError(msg) from e
+        cookies = httpx.Cookies()
+        for _ in range(DEFAULT_MAX_REDIRECTS + 1):
+            try:
+                safe_url, validated_ips = validate_and_resolve_url(url)
+            except SSRFProtectionError as e:
+                msg = f"SSRF Protection: {e}"
+                raise ValueError(msg) from e
 
-        with self._build_safe_client(safe_url, validated_ips) as client:
-            return client.get(safe_url, headers=headers, timeout=self.timeout, follow_redirects=False)
+            # httpx would follow a redirect without validating its target, so follow each one here.
+            with self._build_safe_client(safe_url, validated_ips) as client:
+                # Each hop has its own client, so carry over cookies; the jar limits each one to its own site.
+                client.cookies.update(cookies)
+                response = client.get(safe_url, headers=headers, timeout=self.timeout, follow_redirects=False)
+                cookies = client.cookies
+            if response.status_code not in REDIRECT_STATUS_CODES or response.next_request is None:
+                return response
+            url = str(response.next_request.url)
+
+        msg = f"Exceeded the maximum of {DEFAULT_MAX_REDIRECTS} redirects."
+        raise httpx.TooManyRedirects(msg, request=response.request)
 
     def _sanitize_query(self, query: str) -> str:
         """Sanitize search query."""
