@@ -115,6 +115,18 @@ describe("SIDEBAR_BUNDLES", () => {
     );
   });
 
+  it("classifies ReplyNodes as a sidebar bundle", () => {
+    expect(SIDEBAR_BUNDLES).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          display_name: "ReplyNodes",
+          icon: "ReplyNodes",
+          name: "replynodes",
+        }),
+      ]),
+    );
+  });
+
   it("classifies Olostep as a sidebar bundle", () => {
     expect(SIDEBAR_BUNDLES).toEqual(
       expect.arrayContaining([

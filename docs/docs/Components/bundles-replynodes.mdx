@@ -1,0 +1,156 @@
+---
+title: ReplyNodes
+slug: /bundles-replynodes
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **ReplyNodes** bundle.
+
+[ReplyNodes](https://replynodes.com) is an API for AI agents.
+Its endpoints cover web search, turning web pages into markdown, site maps and crawls, company search, and brand data such as logos.
+
+All components need a ReplyNodes API key.
+A free key includes 500 credits.
+Create one on the [ReplyNodes platform](https://platform.replynodes.com/api-keys) and enter it in the **ReplyNodes API Key** field, or store it in a [global variable](/configuration-global-variables) named `REPLYNODES_API_KEY`.
+
+ReplyNodes loads every page on its own servers, so Langflow only sends requests to `api.replynodes.com`.
+If a request fails, the component returns a short error message in its output, and the message never includes your API key.
+
+For more information, see the [ReplyNodes documentation](https://docs.replynodes.com).
+
+## ReplyNodes URL to Markdown
+
+This component turns one web page into clean markdown.
+
+It outputs a [`Data`](/data-types#json) object.
+Its text is the page's markdown, and its data has the page's `url` and `title`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the URL.
+
+### ReplyNodes URL to Markdown parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page to convert. |
+| Include Selectors (`include_selectors`) | String | Input parameter. Optional. Keep only the parts of the page that match these CSS selectors, comma-separated. |
+| Exclude Selectors (`exclude_selectors`) | String | Input parameter. Optional. Remove the parts of the page that match these CSS selectors, comma-separated. |
+| Max Characters (`max_chars`) | Integer | Input parameter. Optional. Cut the markdown at this many characters. `0` returns the whole page. Default: `0`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## ReplyNodes Web Search
+
+This component searches the web with ReplyNodes.
+
+It returns the results as a [`Table`](/data-types#table), with one row per result.
+Each row has the result's `rank`, `title`, `snippet`, `url`, and `domain`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the search query.
+
+### ReplyNodes Web Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Search Query (`query`) | String | Input parameter. The query to search the web for. |
+| Max Results (`limit`) | Integer | Input parameter. Optional. The number of results to return, up to 100. `0` uses the API default. Default: `0`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## ReplyNodes Map
+
+This component lists the page URLs of a website.
+
+It returns the URLs as a [`Table`](/data-types#table), with one row per URL.
+Use it to find the pages to pass to **ReplyNodes URL to Markdown**, or to check what **ReplyNodes Crawl** can reach.
+
+### ReplyNodes Map parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Website URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the website to map. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## ReplyNodes Crawl
+
+This component crawls a website from a start URL and returns each page as markdown.
+
+It returns the pages as a [`Table`](/data-types#table), with one row per page.
+Each row has the page's `url`, `depth`, `title`, and `markdown`.
+
+### ReplyNodes Crawl parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Start URL (`url`) | String | Input parameter. The `http://` or `https://` URL to start crawling from. |
+| Max Pages (`max_pages`) | Integer | Input parameter. The most pages to crawl, from 1 to 50. Default: `10`. |
+| Max Depth (`max_depth`) | Integer | Input parameter. How many links deep to follow from the start URL, from 1 to 3. Default: `2`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `180`. |
+
+## ReplyNodes Company Search
+
+This component searches companies by keyword.
+
+It returns the companies as a [`Table`](/data-types#table), with one row per company.
+Each row has the company's `name`, `domain`, `description`, `industries`, `headquarters`, `employees`, and `funding`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the query and the filters.
+
+### ReplyNodes Company Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Search Query (`query`) | String | Input parameter. The keyword or company name to search for. |
+| Countries (`countries`) | String | Input parameter. Optional. Only return companies in these countries, comma-separated, such as `US,GB`. |
+| Min Employees (`employees_min`) | Integer | Input parameter. Optional. Only return companies with at least this many employees. `0` means no minimum. Default: `0`. |
+| Max Employees (`employees_max`) | Integer | Input parameter. Optional. Only return companies with at most this many employees. `0` means no maximum. Default: `0`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## ReplyNodes Brand
+
+This component gets the brand profile of a website from its domain or URL.
+
+It outputs a [`Data`](/data-types#json) object with the brand profile.
+Its text is the brand's description.
+Enter a **Domain** such as `stripe.com`, or a **URL**. **Domain** takes priority when both are set.
+
+### ReplyNodes Brand parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Domain (`domain`) | String | Input parameter. The bare domain of the brand, such as `stripe.com`. A URL is reduced to its domain. |
+| URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the brand's website. Used when **Domain** is empty. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## ReplyNodes Logo
+
+This component gets the logo kit of a brand from its domain.
+
+It outputs a [`Data`](/data-types#json) object with the brand's logos, favicon, and social image.
+Its text is the brand's name.
+
+### ReplyNodes Logo parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| ReplyNodes API Key (`api_key`) | SecretString | Input parameter. Your ReplyNodes API key. |
+| Domain (`domain`) | String | Input parameter. The bare domain of the brand, such as `stripe.com`. A URL is reduced to its domain. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for ReplyNodes to answer. Default: `60`. |
+
+## See also
+
+* [**Web Search** component](/web-search)
+* [**Olostep** bundle](./bundles-olostep)
+* [**Keenable** bundle](./bundles-keenable)

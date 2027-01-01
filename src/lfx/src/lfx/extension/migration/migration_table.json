@@ -5325,6 +5325,41 @@
       "bare_class_name": "SocialScrapeTranscriptComponent",
       "target": "ext:socialscrape:SocialScrapeTranscriptComponent@official",
       "added_in": "1.14.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesBrandComponent",
+      "target": "ext:replynodes:ReplyNodesBrandComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesCompanySearchComponent",
+      "target": "ext:replynodes:ReplyNodesCompanySearchComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesCrawlComponent",
+      "target": "ext:replynodes:ReplyNodesCrawlComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesLogoComponent",
+      "target": "ext:replynodes:ReplyNodesLogoComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesMapComponent",
+      "target": "ext:replynodes:ReplyNodesMapComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesScrapeComponent",
+      "target": "ext:replynodes:ReplyNodesScrapeComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "ReplyNodesWebSearchComponent",
+      "target": "ext:replynodes:ReplyNodesWebSearchComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [
