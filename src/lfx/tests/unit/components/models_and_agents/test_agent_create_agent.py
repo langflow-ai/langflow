@@ -2001,7 +2001,7 @@ async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_ord
     """
     component = _build_component()
     component.set_attributes({"n_messages": 0})
-    component.graph = SimpleNamespace(session_id="session-id", flow_id="flow-id")
+    component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="session-id", flow_id="flow-id"))
 
     # Model the two possible persisted-history orderings. With memory disabled, neither
     # ordering should trigger a database history read.
