@@ -1016,16 +1016,26 @@ class AgentComponent(ToolApprovalMixin, ToolCallingAgentComponent):
         # cannot leak chat history across unrelated flows. See issue #13059.
         # The helper also returns [] when n_messages == 0, preserving the
         # explicit "memory disabled" contract from MemoryComponent.retrieve_messages.
+        n_messages = self.n_messages
+        input_id = getattr(self.input_value, "id", None)
+        # The current input may already be stored, so it can occupy a slot in the
+        # fetched window. Ask for one extra message so filtering it out still
+        # leaves n_messages previous messages (issue #17390).
+        fetch_n_messages = n_messages + 1 if input_id is not None and n_messages else n_messages
         messages = await aget_agent_chat_history(
             session_id=self.graph.session_id,
             flow_id=getattr(self.graph, "flow_id", None),
             context_id=self.context_id,
-            n_messages=self.n_messages,
+            n_messages=fetch_n_messages,
             user_id=_safe_graph_user_id(self),
         )
-        return [
-            message for message in messages if getattr(message, "id", None) != getattr(self.input_value, "id", None)
-        ]
+        if input_id is None:
+            # The input has no stored identity: nothing to exclude.
+            return messages
+        history = [message for message in messages if getattr(message, "id", None) != input_id]
+        if n_messages:
+            history = history[-n_messages:]
+        return history
 
     def update_input_types(self, build_config: dotdict) -> dotdict:
         """Update input types for all fields in build_config."""
