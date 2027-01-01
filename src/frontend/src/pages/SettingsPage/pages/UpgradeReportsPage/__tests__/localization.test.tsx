@@ -5,6 +5,7 @@ import de from "@/locales/de.json";
 import en from "@/locales/en.json";
 import es from "@/locales/es.json";
 import fr from "@/locales/fr.json";
+import id from "@/locales/id.json";
 import ja from "@/locales/ja.json";
 import ko from "@/locales/ko.json";
 import pt from "@/locales/pt.json";
@@ -21,6 +22,7 @@ const locales = [
   ["de", de, "Bereitstellungen: deployment-1 · Trigger: trigger-1"],
   ["es", es, "Despliegues: deployment-1 · Activadores: trigger-1"],
   ["fr", fr, "Déploiements : deployment-1 · Déclencheurs : trigger-1"],
+  ["id", id, "Deployment: deployment-1 · Trigger: trigger-1"],
   ["ja", ja, "デプロイ: deployment-1 · トリガー: trigger-1"],
   ["ko", ko, "배포: deployment-1 · 트리거: trigger-1"],
   ["pt", pt, "Implantações: deployment-1 · Gatilhos: trigger-1"],

@@ -8,6 +8,13 @@ describe("SUPPORTED_LANGUAGES", () => {
     localStorage.removeItem("languagePreference");
   });
 
+  it("offers Indonesian as Bahasa Indonesia", () => {
+    expect(SUPPORTED_LANGUAGES).toContainEqual({
+      code: "id",
+      label: "Bahasa Indonesia",
+    });
+  });
+
   it("offers Turkish as Türkçe", () => {
     expect(SUPPORTED_LANGUAGES).toContainEqual({ code: "tr", label: "Türkçe" });
   });

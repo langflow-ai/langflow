@@ -13,11 +13,13 @@ import i18n, { loadLanguage } from "./i18n";
 describe("loadLanguage", () => {
   beforeEach(() => {
     // Clear cached non-English bundles between tests
-    ["fr", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach((lang) => {
-      if (i18n.hasResourceBundle(lang, "translation")) {
-        i18n.removeResourceBundle(lang, "translation");
-      }
-    });
+    ["fr", "id", "ja", "ko", "es", "de", "pt", "tr", "zh-Hans"].forEach(
+      (lang) => {
+        if (i18n.hasResourceBundle(lang, "translation")) {
+          i18n.removeResourceBundle(lang, "translation");
+        }
+      },
+    );
   });
 
   it("does not call addResourceBundle for 'en' (already statically loaded)", async () => {
@@ -50,6 +52,39 @@ describe("loadLanguage", () => {
     await loadLanguage("ja");
     expect(i18n.hasResourceBundle("fr", "translation")).toBe(true);
     expect(i18n.hasResourceBundle("ja", "translation")).toBe(true);
+  });
+});
+
+describe("Indonesian locale", () => {
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+    document.documentElement.lang = i18n.language;
+  });
+
+  it("loads Indonesian and interpolates the provider and file name", async () => {
+    await loadLanguage("id");
+    expect(i18n.t("settings.saveButton", { lng: "id" })).toBe("Simpan");
+    expect(i18n.t("evals.compare.timesMin", { lng: "id", ratio: "1.7×" })).toBe(
+      "1.7× nilai minimum",
+    );
+    expect(
+      i18n.t("connections.add.methodOauth", { lng: "id", provider: "Jira" }),
+    ).toBe("Login dengan Jira");
+    expect(
+      i18n.t("playgroundComponent.deleteFile", { lng: "id", name: "a.csv" }),
+    ).toBe("Hapus a.csv");
+  });
+
+  it.each([
+    ["id", "id"],
+    ["id-ID", "id"],
+    ["idk", "en"],
+  ])("normalizes %s to %s", (stored, expected) => {
+    localStorage.setItem("languagePreference", stored);
+    jest.isolateModules(() => {
+      expect(require("./i18n").detectedLang).toBe(expected);
+    });
+    expect(document.documentElement.lang).toBe(expected);
   });
 });
 

@@ -166,7 +166,7 @@ describe("Button behavior", () => {
     );
 
     // Other shipped locales must render exactly what the locale-blind casing did.
-    it.each(["en", "de", "es", "fr", "ja", "ko", "pt", "zh-Hans"])(
+    it.each(["en", "de", "es", "fr", "id", "ja", "ko", "pt", "zh-Hans"])(
       "keeps the default casing in %s",
       (lang) => {
         document.documentElement.lang = lang;

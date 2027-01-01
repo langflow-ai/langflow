@@ -29,6 +29,7 @@ export const DEFAULT_LOCALES = [
   "de",
   "es",
   "fr",
+  "id",
   "ja",
   "ko",
   "pt",
