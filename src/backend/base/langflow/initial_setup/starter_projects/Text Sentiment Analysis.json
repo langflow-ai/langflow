@@ -629,7 +629,7 @@
                 "tool_mode": false,
                 "trace_as_metadata": true,
                 "type": "bool",
-                "value": true
+                "value": false
               }
             },
             "tool_mode": false
