@@ -4,9 +4,13 @@ Pydantic cannot declare a field named ``_user_goal``, so the input model sanitiz
 ``user_goal``. The call must still send ``_user_goal``, or the server never receives it.
 """
 
+from unittest.mock import AsyncMock
+
 import pytest
-from lfx.base.mcp.util import create_tool_coroutine, create_tool_func
+from lfx.base.mcp.util import create_tool_coroutine, create_tool_func, update_tools
 from lfx.schema.json_schema import create_input_schema_from_json_schema
+from mcp.types import CallToolResult, Tool
+from pydantic import ValidationError
 
 SCHEMA = {
     "type": "object",
@@ -114,3 +118,138 @@ async def test_tool_keeps_colliding_properties_distinct(use_async):
         tool(_foo="private", foo="public")
 
     assert client.calls == [{"_foo": "private", "foo": "public"}]
+
+
+async def _order_tool(schema):
+    client = AsyncMock(_connected=True)
+    client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
+    client.run_tool.return_value = CallToolResult(content=[])
+    _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
+    return tool, client
+
+
+async def _assert_order_arguments(schema, arguments, expected):
+    tool, client = await _order_tool(schema)
+    await tool.ainvoke(arguments)
+
+    client.run_tool.assert_awaited_once_with("orders", arguments=expected)
+
+
+@pytest.mark.parametrize("trace_key", ["trace.user_id", "_trace.user_id", "_trace.userId"])
+async def test_declared_tool_keys_take_precedence_over_flattened_paths(trace_key):
+    schema = {
+        "type": "object",
+        "properties": {
+            "_trace.user_id": {"type": "string"},
+            "sku_id[0]": {"type": "string"},
+            "_labels": {"type": "array", "items": {"type": "string"}},
+            "_options": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+        },
+        "required": ["_trace.user_id", "sku_id[0]", "_labels", "_options"],
+    }
+    await _assert_order_arguments(
+        schema,
+        {trace_key: "T135", "sku_id[0]": "A01", "skuId[0]": "B02", "_options.limit": 3, "_labels[0]": "a"},
+        {"_trace.user_id": "T135", "sku_id[0]": "A01", "_options": {"limit": 3}, "_labels": ["a"]},
+    )
+
+
+@pytest.mark.parametrize("container", ["object", ["object", "null"]])
+async def test_flattened_paths_use_the_longest_declared_container(container):
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "customer.options": {"type": "object"},
+            "customer.options.page": {"type": "object", "properties": {"limit": {"type": "integer"}}},
+            "_customer.tag_ids": {"type": "array", "items": {"type": "string"}},
+            "line[0]": {"type": container},
+        },
+    }
+    await _assert_order_arguments(
+        schema,
+        {"customer.options.page.limit": 3, "_customer.tagIds[0]": "VIP", "line[0].sku": "A01"},
+        {"customer.options.page": {"limit": 3}, "_customer.tag_ids": ["VIP"], "line[0]": {"sku": "A01"}},
+    )
+
+
+@pytest.mark.parametrize(("field_type", "explicit"), [("string", {}), ("object", {"line[0]": {"id": "marker"}})])
+async def test_indexed_path_skips_scalar_or_already_supplied_parents(field_type, explicit):
+    schema = {
+        "type": "object",
+        "properties": {
+            "line": {"type": "array", "items": {"type": "object"}},
+            "line[0]": {"type": field_type},
+        },
+    }
+    await _assert_order_arguments(schema, {**explicit, "line[0].sku": "A01"}, {**explicit, "line": [{"sku": "A01"}]})
+
+
+async def test_flattened_paths_only_use_parents_that_accept_the_child():
+    row = {"type": "object", "properties": {"sku": {"type": "string"}}, "required": ["sku"]}
+    marker = {"type": "object", "properties": {"label": {"type": "string"}}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+
+    await _assert_order_arguments(
+        schema,
+        {"line[0].label": "first", "line[0].sku": "A", "line[1].sku": "B"},
+        {"line[0]": {"label": "first"}, "line": [{"sku": "A"}, {"sku": "B"}]},
+    )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_flattened_children_fill_supplied_rows_without_changing_the_input(reverse):
+    text = {"type": "string"}
+    row = {"type": "object", "properties": {"name": text, "sku.id": text}, "additionalProperties": False}
+    marker = {"type": "object", "properties": {"label": text}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+    rows = [{"name": "tea"}]
+    arguments = {"line": rows, "line[0].name": "alternate", "line[0].sku.id": "A", "line[0].label": "first"}
+    if reverse:
+        arguments = dict(reversed(arguments.items()))
+
+    await _assert_order_arguments(
+        schema, arguments, {"line": [{"name": "tea", "sku.id": "A"}], "line[0]": {"label": "first"}}
+    )
+    assert rows == [{"name": "tea"}]
+
+
+async def test_untyped_array_can_receive_a_child_rejected_by_a_literal_field():
+    marker = {"type": "object", "properties": {"label": {"type": "string"}}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {}, "line[0]": marker}, "additionalProperties": False}
+
+    await _assert_order_arguments(schema, {"line[0].sku": "A"}, {"line": [{"sku": "A"}]})
+
+
+async def test_indexed_aliases_fill_the_same_list_and_prefer_the_field_name():
+    schema = {"type": "object", "properties": {"_tag_ids": {"type": "array", "items": {"type": "string"}}}}
+    arguments = {"tag_ids[0]": "first", "_tag_ids[1]": "second", "_tagIds[0]": "alternate"}
+
+    await _assert_order_arguments(schema, arguments, {"_tag_ids": ["first", "second"]})
+
+
+async def test_invalid_child_under_a_supplied_literal_parent_is_validated_before_dispatch():
+    marker = {"type": "object", "properties": {"sku": {"type": "string"}}}
+    schema = {"type": "object", "properties": {"line[0]": marker}, "additionalProperties": False}
+    tool, client = await _order_tool(schema)
+
+    with pytest.raises(ValidationError) as exc:
+        await tool.ainvoke({"line[0]": {}, "line[0].sku.id": "A"})
+
+    assert exc.value.errors()[0]["type"] == "string_type"
+    client.run_tool.assert_not_called()
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_flattened_paths_do_not_descend_into_scalar_fields(reverse):
+    text = {"type": "string"}
+    row = {"type": "object", "properties": {"sku": {"type": "object"}, "tags": {"type": "array", "items": text}}}
+    marker = {"type": "object", "properties": {"sku": text, "tags": text}}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+    arguments = {"line[0].sku": "SKU", "line[0].sku.id": "A", "line[0].tags": "Tags", "line[0].tags[0]": "sale"}
+
+    await _assert_order_arguments(
+        schema,
+        dict(reversed(arguments.items())) if reverse else arguments,
+        {"line[0]": {"sku": "SKU", "tags": "Tags"}, "line": [{"sku": {"id": "A"}, "tags": ["sale"]}]},
+    )

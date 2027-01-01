@@ -1,5 +1,8 @@
 """MCP arguments use configured values even when their names collide with Component members."""
 
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 from lfx.components.models_and_agents.mcp_component import MCPToolsComponent
 from lfx.io import IntInput
@@ -77,3 +80,16 @@ def test_tool_arguments_preserve_empty_required_and_false_values_and_server_defa
 
     assert kwargs == {"required_text": "", "enabled": False, "items": []}
     assert ToolArgs(**kwargs).optional_text == "server default"
+
+
+async def test_build_output_preserves_declared_dotted_argument():
+    schema = create_model("OrderArgs", **{"customer.id": (str, ...)})
+    tool = SimpleNamespace(args_schema=schema, coroutine=AsyncMock(return_value=SimpleNamespace(content=[])))
+    component = MCPToolsComponent()
+    component.set_attributes({"tool": "orders", "customer.id": "C135"})
+    component._tool_cache = {"orders": tool}
+    component.update_tool_list = AsyncMock(return_value=([tool], {}))
+
+    await component.build_output()
+
+    tool.coroutine.assert_awaited_once_with(**{"customer.id": "C135"})
