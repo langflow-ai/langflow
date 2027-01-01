@@ -91,9 +91,23 @@ class InProcessBackend:
 
         await self._executor.submit(str(job_id), _coro)
 
-    async def hand_back(self, job_id: UUID, *, flow_id: UUID, request: dict[str, Any], user: Any, owner: str) -> bool:  # noqa: ARG002
-        """Resume hand-off: in-process mode re-runs the job right here."""
-        await self.dispatch(job_id, flow_id=flow_id, request=request, user=user)
+    async def hand_back(
+        self, job_id: UUID, *, flow_id: UUID, request: dict[str, Any], user: Any, request_id: str, decision: Any
+    ) -> bool:
+        """Claim locally so a startup sweep cannot also dispatch this run."""
+        from langflow.services.deps import get_job_service
+
+        jobs = get_job_service()
+        signal_id = await jobs.publish_suspended_resume(
+            job_id, request_id=request_id, decision=decision, owner=self._owner
+        )
+        if signal_id is None:
+            return False
+        try:
+            await self.dispatch(job_id, flow_id=flow_id, request=request, user=user)
+        except Exception:
+            await jobs.rollback_local_resume(job_id, owner=self._owner, signal_id=signal_id)
+            raise
         return True
 
     # ---------------------------------------------------------------- control
