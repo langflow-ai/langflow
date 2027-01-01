@@ -28,7 +28,15 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     flow_id = uuid4()
     session_id = f"sentiment-history-{uuid4()}"
     user_id = str(active_user.id)
-    graph = Graph.from_payload(deepcopy(project["data"]), flow_id=str(flow_id), user_id=user_id)
+    graph_data = deepcopy(project["data"])
+    # RecordingModel is deliberately non-streaming. Disable the Agent UI stream
+    # inputs in this test copy so the graph is eligible for dependency-ready
+    # scheduling; the production template keeps its streaming settings unchanged.
+    for node in graph_data["nodes"]:
+        if node["id"] in {"Agent-tsa-a", "Agent-tsa-b", "Agent-tsa-c"}:
+            node["data"]["node"]["template"]["stream"]["value"] = False
+
+    graph = Graph.from_payload(graph_data, flow_id=str(flow_id), user_id=user_id)
     graph.session_id = session_id
     await asyncio.to_thread(graph.prepare)
     file_component = graph.get_vertex("File-a3YoT").custom_component
