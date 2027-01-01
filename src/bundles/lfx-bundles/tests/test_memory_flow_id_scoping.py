@@ -541,6 +541,7 @@ class TestCugaGetMemoryDataIntegration:
         assert result == []
         mock_get.assert_not_awaited()
 
+
 class TestExternalMemoryStoreReturnsLatestMessage:
     """Store mode should return the message just appended to external history."""
 
