@@ -44,6 +44,7 @@ from langflow.api.v1 import (
     policy_bundle_router,
     projects_audits_router,
     projects_router,
+    run_inspection_router,
     starter_projects_router,
     store_router,
     traces_router,
@@ -128,6 +129,7 @@ router_v1.include_router(variables_router)
 router_v1.include_router(files_router)
 router_v1.include_router(files_public_router)
 router_v1.include_router(monitor_router)
+router_v1.include_router(run_inspection_router)
 router_v1.include_router(traces_router)
 router_v1.include_router(folders_router)
 # Before projects_router, whose /{project_id} would otherwise capture /audits and answer 422.

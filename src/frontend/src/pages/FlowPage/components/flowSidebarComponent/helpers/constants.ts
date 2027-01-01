@@ -12,3 +12,6 @@ export const TOOLTIP_MESSAGES = {
   // component outright, so it can never be added to any flow.
   BLOCKED_BY_CATALOG_POLICY: "Blocked by your organization's catalog policy",
 } as const;
+
+/** The turned-off integrations group's key in the open-categories list. */
+export const RESTRICTED_INTEGRATIONS_GROUP = "restricted_integrations";

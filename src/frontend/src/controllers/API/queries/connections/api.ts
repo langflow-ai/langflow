@@ -1,5 +1,9 @@
 import { api } from "../../api";
 import { getURL } from "../../helpers/constants";
+import {
+  appendProviderScope,
+  type ProviderScopeParams,
+} from "../../helpers/provider-scope";
 import type {
   ConnectionCreate,
   ConnectionRead,
@@ -125,20 +129,29 @@ export async function listOAuthRegistrations(
   }
 }
 
-export async function listIntegrations(options?: {
-  provider?: string;
-  includeBlocked?: boolean;
-}): Promise<IntegrationListRead> {
+export async function listIntegrations(
+  options?: {
+    provider?: string;
+    includeBlocked?: boolean;
+  } & ProviderScopeParams,
+): Promise<IntegrationListRead> {
   const query = new URLSearchParams();
   if (options?.provider) query.set("provider", options.provider);
   // include_blocked is superuser-only; the backend answers 403 for anyone else.
   if (options?.includeBlocked) query.set("include_blocked", "true");
+  // A plugin can scope the integration ceiling per workspace or project, so a
+  // flow-scoped read gives the same answer as that flow's palette.
+  appendProviderScope(query, {
+    flowId: options?.flowId,
+    projectId: options?.projectId,
+  });
   const suffix = query.toString();
   const { data } = await api.get<IntegrationListRead>(
     suffix ? `${integrations()}?${suffix}` : integrations(),
   );
   return {
     providers: asArray(data?.providers),
+    restricted_providers: asArray(data?.restricted_providers),
     deployment_context: data?.deployment_context,
   };
 }
