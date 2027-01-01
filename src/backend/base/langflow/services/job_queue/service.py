@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import random
 import time
 from typing import TYPE_CHECKING, Any
@@ -14,6 +15,7 @@ from lfx.services.settings.feature_flags import FEATURE_FLAGS
 
 from langflow.events.event_manager import EventManager
 from langflow.services.base import Service
+from langflow.services.tracing.service import trace_context_var
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -339,13 +341,18 @@ class JobQueueService(Service):
         # Wrap the coroutine so that any crash emits on_error + sentinel before exit.
         from langflow.api.utils.migration_pause import admitted_maintenance_caller
 
+        context = contextvars.copy_context()
         task = asyncio.create_task(
             self._guarded_task(
                 job_id, task_coro, event_manager, main_queue, maintenance_caller=admitted_maintenance_caller()
-            )
+            ),
+            context=context,
         )
         # Also close a coroutine canceled before the wrapper gets its first turn.
         task.add_done_callback(lambda _done: task_coro.close())
+        # A finished task stays registered for the grace period, and its context with it. Drop the run's
+        # trace from that context, because it holds the inputs and outputs of every component.
+        task.add_done_callback(lambda _done: trace_context_var.set(None), context=context)
         self._queues[job_id] = (main_queue, event_manager, task, None)
         if FEATURE_FLAGS.instance_migration:
             # Loaded only where an instance can be paused. The task goes on after the request that started
@@ -1155,7 +1162,11 @@ class RedisJobQueueService(JobQueueService):
     def create_queue(self, job_id: str) -> tuple[asyncio.Queue, EventManager]:
         """Create a local queue + EventManager and start the producer bridge to Redis."""
         local_queue, event_manager = super().create_queue(job_id)
-        bridge = asyncio.create_task(self._bridge_to_redis(job_id, local_queue))
+        # The bridge of a job that sends no end-of-stream sentinel lives until the job is cleaned up,
+        # so it starts without the trace of the run that creates the job.
+        context = contextvars.copy_context()
+        context.run(trace_context_var.set, None)
+        bridge = asyncio.create_task(self._bridge_to_redis(job_id, local_queue), context=context)
         self._bridge_tasks[job_id] = bridge
         return local_queue, event_manager
 
