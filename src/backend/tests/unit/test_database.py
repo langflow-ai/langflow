@@ -1464,10 +1464,6 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     original_run_agent = AgentComponent.run_agent
 
     async def controlled_requirements(component):
-        component.chat_history = await component.get_memory_data()
-        return models[component._vertex.id], component.chat_history, []
-
-    async def controlled_run_agent(component, agent):
         node_id = component._vertex.id
         if node_id == "Agent-tsa-a" and completion_order == "classification-first":
             await classification_done.wait()
@@ -1475,6 +1471,19 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
             await summary_done.wait()
         if node_id == "Agent-tsa-b":
             await classification_done.wait()
+            shared_history = await aget_messages(
+                session_id=session_id,
+                flow_id=flow_id,
+                user_id=active_user.id,
+                order="ASC",
+            )
+            assert any("CLASSIFICATION_BRANCH_RESULT" in message.text for message in shared_history)
+
+        component.chat_history = await component.get_memory_data()
+        return models[node_id], component.chat_history, []
+
+    async def tracked_run_agent(component, agent):
+        node_id = component._vertex.id
         result = await original_run_agent(component, agent)
         if node_id == "Agent-tsa-c":
             classification_done.set()
@@ -1484,7 +1493,7 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
 
     monkeypatch.setattr(AgentComponent, "get_agent_requirements", controlled_requirements)
     monkeypatch.setattr(AgentComponent, "_get_llm", lambda component: models[component._vertex.id])
-    monkeypatch.setattr(AgentComponent, "run_agent", controlled_run_agent)
+    monkeypatch.setattr(AgentComponent, "run_agent", tracked_run_agent)
 
     async for _ in graph.async_start(user_id=user_id):
         pass
