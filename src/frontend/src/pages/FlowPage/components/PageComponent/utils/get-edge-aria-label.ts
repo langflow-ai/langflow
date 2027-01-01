@@ -1,4 +1,5 @@
 import type { AllNodeType, EdgeType } from "@/types/flow";
+import { formatFieldPath, getEdgeFieldMapping } from "@/utils/field-mapping";
 
 /**
  * ReactFlow's EdgeWrapper reads `edge.ariaLabel` natively and uses it to name
@@ -14,8 +15,16 @@ export function getEdgeAriaLabel(
 ): string {
   const sourceNode = getNode(edge.source);
   const targetNode = getNode(edge.target);
-  return t("edge.ariaLabel", {
-    source: sourceNode?.data?.node?.display_name ?? edge.source,
-    target: targetNode?.data?.node?.display_name ?? edge.target,
-  });
+  const source = sourceNode?.data?.node?.display_name ?? edge.source;
+  const target = targetNode?.data?.node?.display_name ?? edge.target;
+  // A mapped edge passes one field, so its name says which.
+  const mapping = getEdgeFieldMapping(edge);
+  if (mapping) {
+    return t("edge.ariaLabelMapped", {
+      source,
+      target,
+      path: formatFieldPath(mapping.path),
+    });
+  }
+  return t("edge.ariaLabel", { source, target });
 }

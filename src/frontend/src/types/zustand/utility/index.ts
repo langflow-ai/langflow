@@ -59,6 +59,9 @@ export type UtilityStoreType = {
   setVoiceControlEnabled: (voiceControlEnabled: boolean) => void;
   agenticExperienceEnabled: boolean;
   setAgenticExperienceEnabled: (agenticExperienceEnabled: boolean) => void;
+  /** True when the server records per-component run data (native tracing on). */
+  nativeTracingEnabled: boolean;
+  setNativeTracingEnabled: (nativeTracingEnabled: boolean) => void;
   // Mirror of LANGFLOW_ASSISTANT_MAX_MESSAGE_LENGTH — the Assistant composer enforces the
   // server's cap instead of a UI-local constant that can drift below it.
   assistantMaxMessageLength: number;
