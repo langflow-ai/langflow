@@ -915,18 +915,11 @@ class OpenSearchVectorStoreComponentMultimodalMultiEmbedding(LCVectorStoreCompon
         """
         logger.debug("[OpenSearchMultimodel][INGESTION] _add_documents_to_vector_store called")
         # Convert DataFrame to Data if needed using parent's method
-        self.ingest_data = self._prepare_ingest_data()
+        docs = self._prepare_ingest_data()
 
-        logger.debug(
-            f"[OpenSearchMultimodel][INGESTION] ingest_data type: "
-            f"{type(self.ingest_data)}, length: {len(self.ingest_data) if self.ingest_data else 0}"
-        )
-        logger.debug(
-            f"[OpenSearchMultimodel][INGESTION] ingest_data content: "
-            f"{self.ingest_data[:2] if self.ingest_data and len(self.ingest_data) > 0 else 'empty'}"
-        )
+        logger.debug(f"[OpenSearchMultimodel][INGESTION] ingest_data type: {type(docs)}, length: {len(docs)}")
+        logger.debug(f"[OpenSearchMultimodel][INGESTION] ingest_data content: {docs[:2] if docs else 'empty'}")
 
-        docs = self.ingest_data or []
         if not docs:
             logger.debug("Ingestion complete: No documents provided")
             return
@@ -1087,11 +1080,9 @@ class OpenSearchVectorStoreComponentMultimodalMultiEmbedding(LCVectorStoreCompon
         logger.debug(f"[LF] Docs metadata {self.docs_metadata}")
         if hasattr(self, "docs_metadata") and self.docs_metadata:
             logger.info(f"[LF] Docs metadata {self.docs_metadata}")
-            if isinstance(self.docs_metadata[-1], Data):
-                logger.info(f"[LF] Docs metadata is a Data object {self.docs_metadata}")
-                self.docs_metadata = self.docs_metadata[-1].data
-                logger.info(f"[LF] Docs metadata is a Data object {self.docs_metadata}")
-                additional_metadata.update(self.docs_metadata)
+            last_row = self.docs_metadata[-1]
+            if isinstance(last_row, Data):
+                additional_metadata.update(last_row.data)
             else:
                 for item in self.docs_metadata:
                     if isinstance(item, dict) and "key" in item and "value" in item:
@@ -2013,8 +2004,7 @@ class OpenSearchVectorStoreComponentMultimodalMultiEmbedding(LCVectorStoreCompon
         try:
             # Always build/cache the vector store to ensure ingestion happens
             logger.info(f"Search query: {self.search_query}")
-            if self._cached_vector_store is None:
-                self.build_vector_store()
+            self.build_vector_store()
 
             # Only perform search if query is provided
             search_query = (self.search_query or "").strip()
