@@ -1,0 +1,57 @@
+---
+title: DarkEye
+slug: /bundles-darkeye
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **DarkEye** bundle.
+
+Two [DarkEye](https://darkeye.io) threat intelligence products have a public API:
+
+* [HaveIBeenRansom](https://haveibeenransom.com) lists the ransomware leaks, data breaches, and leaks where an email address or a domain appears. See the [HaveIBeenRansom API documentation](https://haveibeenransom.com/howapi).
+* [Breach House](https://breach.house) tracks ransomware victims, breaches, leads, and stealer logs. See the [Breach House API documentation](https://breach.house/docs).
+
+Each product has its own API key, and both keys are optional.
+The component only queries the products that have a key, so set at least one.
+You can enter each key in its field or store it in a [global variable](/configuration-global-variables).
+
+## DarkEye Search
+
+This component searches an email address or a domain in HaveIBeenRansom and Breach House.
+
+It returns the results as a [`Table`](/data-types#table), with one row per record.
+Every record has the same columns, whichever product it comes from:
+
+* `provider`: Always `DarkEye`.
+* `product`: `HaveIBeenRansom` or `Breach House`.
+* `category`: `ransomware`, `breach`, `leak`, `leads`, or `stealer`.
+* `id`, `title`, `website`, `group`, `country`, and `discovered`: The listing details of the record. `discovered` is a `YYYY-MM-DD` date.
+
+The component only returns these listing details.
+It never calls the HaveIBeenRansom stealer endpoint, because that endpoint returns saved credentials.
+
+Breach House search is free text, so the component keeps a Breach House record only when it is about the exact email address or domain.
+If one product fails and the other answers, the table also has a row with the failed `product` and its `error`.
+
+When the component is used as a [tool](/agents-tools), the agent can set the search type and the email address or domain.
+
+### DarkEye Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| HaveIBeenRansom API Key (`hibr_api_key`) | SecretString | Input parameter. Optional. Leave it empty to skip HaveIBeenRansom. |
+| Breach House API Key (`breach_house_api_key`) | SecretString | Input parameter. Optional. Leave it empty to skip Breach House. |
+| Search Type (`search_type`) | String | Input parameter. Whether the query is an `email` address or a `domain`. Default: `email`. |
+| Email or Domain (`query`) | String | Input parameter. The email address or domain to search, such as `name@example.com` or `example.com`. |
+| Max Records (`max_records`) | Integer | Input parameter. The maximum number of records to return for each product, from 1 to 500. Default: `100`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for each product to answer. Default: `30`. |
+
