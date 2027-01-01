@@ -84,6 +84,26 @@ def _literal_row(key: str, value: object) -> dict:
     return {"key": key, "value": value, "__load_from_db_fields": {"value": False}}
 
 
+def _curl_body_value(value: object) -> str:
+    """Encode a cURL JSON body value as table-cell text without losing its type.
+
+    Table cells are read back as JSON once, so a string that is itself valid
+    JSON (``"1234"``, ``"true"``, ``"NaN"``) is quoted to stay a string, and
+    non-string values are written as JSON so ``true``/``null``/numbers keep
+    their type instead of becoming Python spellings like ``True``/``None``.
+    A plain string stays as typed, matching what a user would enter by hand.
+    """
+    if isinstance(value, str):
+        try:
+            json.loads(value)
+        except json.JSONDecodeError:
+            return value
+        except (ValueError, RecursionError):
+        return json.dumps(value)
+        return json.dumps(value)
+    return json.dumps(value)
+
+
 class APIRequestComponent(Component):
     display_name = "API Request"
     description = "Make HTTP requests using URL or cURL commands."
@@ -260,8 +280,17 @@ class APIRequestComponent(Component):
         return {}
 
     def _process_dict_body(self, body: dict) -> dict:
-        """Process dictionary body by parsing JSON values."""
-        return {k: self._parse_json_value(v) for k, v in body.items()}
+        """Return a dictionary body with its values' types unchanged.
+
+        A dict body comes from a connected component or a parsed JSON string,
+        so its values already have their real types: a string like ``"1234"``
+        or ``"true"`` must be sent as a string, not re-read as JSON. Only
+        table rows, whose cells can hold text only, are parsed as JSON (see
+        ``_process_list_body``). Keeping dict values untouched also makes
+        processing idempotent, so the second pass in ``make_request`` cannot
+        change a value the first pass already produced.
+        """
+        return dict(body)
 
     def _process_string_body(self, body: str) -> dict:
         """Process string body by attempting JSON parse."""
@@ -321,10 +350,7 @@ class APIRequestComponent(Component):
                 try:
                     json_data = json.loads(parsed.data)
                     if isinstance(json_data, dict):
-                        body_list = [
-                            _literal_row(k, json.dumps(v) if isinstance(v, dict | list) else str(v))
-                            for k, v in json_data.items()
-                        ]
+                        body_list = [_literal_row(k, _curl_body_value(v)) for k, v in json_data.items()]
                         build_config["body"]["value"] = body_list
                     else:
                         build_config["body"]["value"] = [_literal_row("data", json.dumps(json_data))]

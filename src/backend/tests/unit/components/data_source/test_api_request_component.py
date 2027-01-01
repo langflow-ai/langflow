@@ -281,6 +281,49 @@ class TestAPIRequestComponent(ComponentTestBaseWithoutClient):
         assert component._process_body(None) == {}
         assert component._process_body([{"invalid": "format"}]) == {}
 
+    async def test_process_body_preserves_string_types(self, component):
+        # Regression test for #17502: strings that look like JSON keep their
+        # type in a connected/Data body, a JSON string body, and table rows
+        # typed with quotes; unquoted table cells are still read as JSON once.
+        body = {"pin": "1234", "ref": "1e5", "answer": "true", "name": "null", "code": "NaN"}
+        assert component._process_body(body) == body
+        assert component._process_body(Data(data=body)) == body
+        assert component._process_body('{"pin": "1234", "answer": "true"}') == {
+            "pin": "1234",
+            "answer": "true",
+        }
+        rows = [{"key": "pin", "value": '"1234"'}, {"key": "count", "value": "1234"}]
+        processed = component._process_body(rows)
+        assert processed == {"pin": "1234", "count": 1234}
+        # Processing runs twice per request; the second pass must not change types.
+        assert component._process_body(processed) == processed
+
+    async def test_parse_curl_preserves_body_types(self, component):
+        # Regression test for #17502: a cURL JSON body round-trips through the
+        # Body table with each value's type intact.
+        curl_cmd = (
+            "curl -X POST https://example.com/api/test "
+            '-d \'{"pin": "1234", "count": 1234, "answer": true, '
+            '"name": null, "code": "NaN", "label": "value"}\''
+        )
+        build_config = dotdict(
+            {
+                "method": {"value": ""},
+                "url_input": {"value": ""},
+                "headers": {"value": []},
+                "body": {"value": []},
+            }
+        )
+        rows = component.parse_curl(curl_cmd, build_config.copy())["body"]["value"]
+        assert component._process_body(rows) == {
+            "pin": "1234",
+            "count": 1234,
+            "answer": True,
+            "name": None,
+            "code": "NaN",
+            "label": "value",
+        }
+
     async def test_add_query_params(self, component):
         # Test query parameter handling
         url = "https://example.com/api/test"
