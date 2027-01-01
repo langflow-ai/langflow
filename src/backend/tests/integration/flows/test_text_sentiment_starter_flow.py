@@ -129,5 +129,3 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     insights_prompt = "\n".join(str(message.content) for message in captured_inputs["Agent-tsa-b"])
     assert "CLASSIFICATION_BRANCH_RESULT" not in insights_prompt
     assert "INSIGHTS_BRANCH_RESULT" not in insights_prompt
-
-
