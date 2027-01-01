@@ -1982,3 +1982,36 @@ async def test_legacy_agent_provider_options_are_filtered_by_active_scope(monkey
 
     assert build_config["agent_llm"]["options"] == ["OpenAI"]
     assert build_config["agent_llm"]["options_metadata"] == [{"icon": "OpenAI"}]
+
+
+@pytest.mark.parametrize(
+    "completion_order",
+    [
+        ("classification", "summary"),
+        ("summary", "classification"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_disabled_agent_memory_ignores_shared_history_in_either_branch_order(completion_order) -> None:
+    """A parallel branch must not leak its persisted response into another Agent's prompt.
+
+    The starter project's summary and insights Agents disable history retrieval. Since
+    the shared session can contain either branch's response first, the disabled-memory
+    contract must hold regardless of which branch completes first.
+    """
+    component = _build_component()
+    component.set_attributes({"n_messages": 0})
+    component.graph = SimpleNamespace(session_id="session-id", flow_id="flow-id")
+
+    # Model the two possible persisted-history orderings. With memory disabled, neither
+    # ordering should trigger a database history read.
+    history = [MagicMock(text=f"{branch} response") for branch in completion_order]
+    with patch(
+        "lfx.components.models_and_agents.memory.aget_messages",
+        new_callable=AsyncMock,
+    ) as get_messages:
+        get_messages.return_value = history
+
+        assert await component.get_memory_data() == []
+
+    get_messages.assert_not_awaited()
