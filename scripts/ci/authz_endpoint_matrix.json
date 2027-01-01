@@ -545,7 +545,7 @@
       "resource": "flow",
       "domain": "the workspace/project domain of the flow the trigger fires",
       "privacy": "a trigger whose flow the caller cannot read is 404, never 403; ledger rows are addressed through their trigger, never by id alone; the unscoped list applies the flow list's visibility (plugin SQL prefilter, else owner-scoped plus filter_visible_resources); scope=all and the /bulk routes are superuser-only and are the only responses that name a trigger's owner",
-      "side_effects": "management mutates the trigger row; replay and test append ledger rows that the dispatcher will execute as the trigger owner; operator bulk pause marks each armed trigger it pauses and writes one trigger:admin_pause audit row per trigger, and bulk resume re-enables only operator-paused triggers (trigger:admin_resume); dry_run changes nothing",
+      "side_effects": "management mutates the trigger row; replay and test append ledger rows that the dispatcher will execute as the trigger owner; starting or canceling a capture writes a trigger_capture row and one trigger:listen_start or trigger:listen_cancel audit row, never a ledger row or a run; on a trigger that is on, the captured event is an ordinary delivery the trigger already ran; on a trigger its owner left pending or paused, starting arms it through the same enable path, policy check and flow-write permission as /enable for the window only, the dispatcher marks every event in the window skipped and never runs it, and cancel or the maintenance pass returns the trigger to its earlier state through the /disable revoke and cleanup path; operator bulk pause marks each armed trigger it pauses and writes one trigger:admin_pause audit row per trigger, and bulk resume re-enables only operator-paused triggers (trigger:admin_resume); dry_run changes nothing",
       "frontend": "the triggers surface lists only triggers on flows the caller can read and renders each row's server-computed allowed_actions, blocked_actions and reason instead of deriving controls from state; the operator view and its bulk controls are shown only to superusers, and the API refuses them independently",
       "personas": "canonical_v1",
       "test_references": [
@@ -559,7 +559,11 @@
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_a_collaborator_is_offered_exactly_what_their_role_allows",
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_bulk_pause_and_resume_are_superuser_only",
         "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_bulk_resume_rearms_only_what_an_administrator_paused",
-        "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_trigger_session_labels_need_read_access_to_the_flow"
+        "src/backend/tests/unit/api/v1/test_trigger_settings_api.py::test_trigger_session_labels_need_read_access_to_the_flow",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_capture_routes_follow_flow_permissions",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_a_single_event_is_addressed_through_its_own_trigger",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_listening_on_a_paused_trigger_arms_it_until_canceled",
+        "src/backend/tests/unit/api/v1/test_trigger_capture.py::test_a_policy_denial_refuses_listening_as_it_refuses_enable"
       ],
       "routes": [
         "GET||list_triggers|read|authenticated",
@@ -574,8 +578,12 @@
         "POST|/{trigger_id}/disable|disable_trigger|write|authenticated",
         "POST|/{trigger_id}/pin|pin_trigger|write|authenticated",
         "GET|/{trigger_id}/events|list_trigger_events|read|authenticated",
+        "GET|/{trigger_id}/events/{event_id}|get_trigger_event|read|authenticated",
         "POST|/{trigger_id}/replay|replay_trigger_event|execute|authenticated",
         "POST|/{trigger_id}/test|test_trigger|execute|authenticated",
+        "POST|/{trigger_id}/capture|start_trigger_capture|write|authenticated",
+        "GET|/{trigger_id}/capture|get_trigger_capture|read|authenticated",
+        "DELETE|/{trigger_id}/capture|cancel_trigger_capture|write|authenticated",
         "GET|/{trigger_id}/ingress|get_trigger_ingress|read|authenticated",
         "POST|/{trigger_id}/signing-secret|rotate_trigger_signing_secret|write|authenticated"
       ]
@@ -652,6 +660,27 @@
         "POST|/deletion-request|request_own_deletion|write|authenticated",
         "DELETE|/deletion-request|withdraw_own_deletion|write|authenticated",
         "GET|/data-export|export_own_data|read|authenticated"
+      ]
+    },
+    {
+      "family": "run_inspection",
+      "source": "api/v1/run_inspection.py",
+      "resource": "flow",
+      "domain": "project folder, then workspace, then global",
+      "privacy": "a flow the caller cannot read answers 404 on both routes; a run is read only through the flow that recorded it, and a run of another flow answers 404",
+      "side_effects": "none; reads native trace and span rows and masks credential-like keys and known mask strings before returning them",
+      "frontend": "canvas run inspector, shown when native_tracing_enabled is true in /config",
+      "personas": "canonical_v1",
+      "test_references": [
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_the_owner_reads_what_a_component_received_and_returned",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_flow_the_caller_cannot_read_answers_404_on_both_routes",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_plugin_denial_answers_404_not_403",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_reader_granted_by_a_plugin_sees_runs_of_a_flow_they_do_not_own",
+        "src/backend/tests/unit/api/v1/test_run_inspection_api.py::test_a_run_of_another_flow_does_not_read_through_a_readable_flow"
+      ],
+      "routes": [
+        "GET||list_flow_runs_route|read|authenticated",
+        "GET|/{run_id}/components/{component_id}|get_component_run_record_route|read|authenticated"
       ]
     }
   ]

@@ -54,7 +54,7 @@ from langflow.initial_setup.setup import (
     load_flows_from_directory,
     sync_flows_from_fs,
 )
-from langflow.middleware import ContentSizeLimitMiddleware
+from langflow.middleware import ContentSizeLimitMiddleware, CookieOriginMiddleware
 from langflow.plugin_routes import (
     PluginLifespanHook,
     load_plugin_routes,
@@ -1061,7 +1061,7 @@ async def backend_only_not_found_handler(request: Request, exc: Exception) -> JS
     """Give a Workflow API 404 its documented top-level shape when no frontend is served.
 
     When the frontend is served, ``setup_static_files`` replaces this handler with one that
-    unwraps a dict detail for every /api path. Here only the Workflow API's dict detail goes to
+    copies a dict detail to the top level for every /api path. Here only the Workflow API's dict detail goes to
     the top level, and it is kept under ``detail`` too, because backend-only clients read
     ``body["detail"]["code"]``. Every other 404 keeps FastAPI's ``{"detail": ...}``.
     """
@@ -1147,6 +1147,9 @@ def create_app():
         allow_credentials = False
     if isinstance(origins, str) and origins != "*":
         origins = [origins]
+
+    # CORS controls whether the browser can read a response. Check writes before routing.
+    app.add_middleware(CookieOriginMiddleware, trusted_origins=origins if allow_credentials else ())
 
     app.add_middleware(JavaScriptMIMETypeMiddleware)
     app.add_middleware(AuditRequestContextMiddleware)
@@ -1493,7 +1496,7 @@ def setup_static_files(app: FastAPI, static_files_dir: Path) -> None:
             detail = _exc.detail if isinstance(_exc, HTTPException) else "Not Found"
             return JSONResponse(
                 status_code=404,
-                content=detail if isinstance(detail, dict) else {"detail": detail},
+                content={**detail, "detail": detail} if isinstance(detail, dict) else {"detail": detail},
             )
 
         return await frontend_index()

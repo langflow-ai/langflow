@@ -106,9 +106,11 @@ const mutationCallbacks: Array<{
   onSettled?: () => void;
 }> = [];
 
+let mutationOptions: { onSettled?: () => void } | undefined;
 jest.mock("@/controllers/API/queries/models/use-update-enabled-models", () => ({
-  useUpdateEnabledModels: () => ({
+  useUpdateEnabledModels: (options?: { onSettled?: () => void }) => ({
     mutate: jest.fn((vars, callbacks) => {
+      mutationOptions = options;
       mutationCalls.push(vars);
       mutationCallbacks.push(callbacks);
     }),
@@ -503,6 +505,54 @@ describe("useModelToggleQueue", () => {
           updated.enabled_models_by_type.OpenAI.decision?.["gpt-6-luna"],
         ).toBe(after.decision);
         expect(updated.enabled_models.OpenAI["gpt-6-luna"]).toBe(flat);
+      },
+    );
+
+    it.each([
+      ["off", false],
+      ["on", true],
+    ])(
+      "records a decision model switched %s as the server will",
+      (_label, enabled) => {
+        // The canvas keeps a saved decision model only if this says the user switched it off.
+        const { result } = renderHook(() =>
+          useModelToggleQueue({ providerName: "OpenAI" }),
+        );
+        act(() => {
+          invokeTypedToggle(
+            result.current.handleModelToggle,
+            "gpt-6-luna",
+            enabled,
+            "decision",
+          );
+        });
+
+        const updater = trackingQueryClient.setQueryData.mock.calls[0][1] as (
+          old: unknown,
+        ) => unknown;
+        const updated = updater({
+          enabled_models: { OpenAI: { "gpt-6-luna": !enabled } },
+          enabled_models_by_type: {
+            OpenAI: { decision: { "gpt-6-luna": !enabled } },
+          },
+          disabled_models_by_type: {
+            OpenAI: {
+              llm: { "gpt-4": true },
+              decision: { "gpt-6-luna": enabled },
+            },
+            TypeSafe: { decision: { "jev-latest": true } },
+          },
+        });
+
+        expect(updated).toMatchObject({
+          disabled_models_by_type: {
+            OpenAI: {
+              llm: { "gpt-4": true },
+              decision: { "gpt-6-luna": !enabled },
+            },
+            TypeSafe: { decision: { "jev-latest": true } },
+          },
+        });
       },
     );
 
@@ -1083,6 +1133,29 @@ describe("useModelToggleQueue", () => {
         await result.current.flushPendingChanges();
       });
       expect(mutationCalls).toHaveLength(0);
+    });
+
+    it("refreshes the voice assistant even when the modal closed before the answer", () => {
+      const { result, unmount } = renderHook(() =>
+        useModelToggleQueue({ providerName: "OpenAI" }),
+      );
+      act(() => {
+        invokeTypedToggle(
+          result.current.handleModelToggle,
+          "gpt-4",
+          false,
+          "llm",
+        );
+      });
+      act(() => {
+        runDebounced();
+      });
+      unmount();
+      // After an unmount React Query runs only the callbacks of the mutation itself.
+      mutationOptions?.onSettled?.();
+      expect(trackingQueryClient.invalidateQueries).toHaveBeenCalledWith({
+        queryKey: ["useGetVoiceStatus"],
+      });
     });
 
     it("invalidates useGetEnabledModels on success without relying on the caller", async () => {

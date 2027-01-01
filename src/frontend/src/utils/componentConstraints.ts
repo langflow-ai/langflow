@@ -79,7 +79,13 @@ export function placementKeysOf(
   component: unknown,
 ): string[] {
   const keys = type === undefined ? [] : [type];
-  if (isTriggerComponent(component as Parameters<typeof isTriggerComponent>[0]))
+  if (type === "InboundWebhookTrigger") keys.push(WEBHOOK_COMPONENT);
+  if (
+    isTriggerComponent(
+      component as Parameters<typeof isTriggerComponent>[0],
+      type,
+    )
+  )
     keys.push(TRIGGER_PLACEMENT_KEY);
   return keys;
 }

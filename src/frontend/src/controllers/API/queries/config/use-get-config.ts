@@ -60,6 +60,8 @@ export interface ConfigResponse extends BaseConfig {
   custom_component_admin_only: boolean;
   a2a_enabled: boolean;
   agentic_experience: boolean;
+  // Absent from servers older than the voice assistant.
+  voice_controll?: boolean;
   assistant_max_message_length: number;
   local_vector_store_available: boolean;
   /** Backend a new KB/MB lands on when none is named: postgres | opensearch | sqlite. */
@@ -68,6 +70,9 @@ export interface ConfigResponse extends BaseConfig {
   /** Component types an administrator blocked. Authenticated callers only:
    *  the public response deliberately withholds the policy contents. */
   blocked_component_types?: string[];
+  /** True when the server records per-component run data. Absent from
+   *  servers older than the run inspector. */
+  native_tracing_enabled?: boolean;
 }
 
 // Union type for the response (can be either public or full config)
@@ -153,8 +158,14 @@ export const useGetConfig: useQueryFunctionType<
     (state) => state.setCustomComponentAdminOnly,
   );
   const setA2aEnabled = useUtilityStore((state) => state.setA2aEnabled);
+  const setVoiceControlEnabled = useUtilityStore(
+    (state) => state.setVoiceControlEnabled,
+  );
   const setAgenticExperienceEnabled = useUtilityStore(
     (state) => state.setAgenticExperienceEnabled,
+  );
+  const setNativeTracingEnabled = useUtilityStore(
+    (state) => state.setNativeTracingEnabled,
   );
   const setAssistantMaxMessageLength = useUtilityStore(
     (state) => state.setAssistantMaxMessageLength,
@@ -236,6 +247,9 @@ export const useGetConfig: useQueryFunctionType<
         setCustomComponentAdminOnly(data.custom_component_admin_only ?? false);
         setA2aEnabled(data.a2a_enabled ?? false);
         setAgenticExperienceEnabled(data.agentic_experience ?? true);
+        setVoiceControlEnabled(data.voice_controll ?? false);
+        // A server without the field writes no run records the canvas can read.
+        setNativeTracingEnabled(data.native_tracing_enabled ?? false);
         setAssistantMaxMessageLength(
           data.assistant_max_message_length ??
             DEFAULT_ASSISTANT_MAX_MESSAGE_LENGTH,

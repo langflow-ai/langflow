@@ -1,7 +1,9 @@
 import asyncio
 import dataclasses
 import os
+import time
 import uuid
+from random import SystemRandom
 from typing import Any
 
 import pytest
@@ -102,23 +104,47 @@ class JSONFlow:
             raise ValueError(msg)
 
 
-def download_flow_from_github(name: str, version: str) -> JSONFlow:
-    response = requests.get(
-        f"https://raw.githubusercontent.com/langflow-ai/langflow/v{version}/src/backend/base/langflow/initial_setup/starter_projects/{name}.json",
-        timeout=10,
-    )
+_GITHUB_RETRY_STATUS_CODES = frozenset({502, 503, 504})
+_GITHUB_RETRY_DELAYS = (0, 1, 3, 8)
+
+
+def _get_github_fixture(url: str) -> requests.Response:
+    """Retry transient gateway or transport errors when fetching historical GitHub fixtures."""
+    # Parallel CI workers can hit the same raw.githubusercontent.com 503 for several
+    # seconds. Stagger retries across workers and cap total sleep at ~15 seconds.
+    response: requests.Response | None = None
+    for attempt, delay in enumerate(_GITHUB_RETRY_DELAYS):
+        if delay:
+            time.sleep(delay + SystemRandom().random())
+        try:
+            response = requests.get(url, timeout=10)
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == len(_GITHUB_RETRY_DELAYS) - 1:
+                raise
+            continue
+        if response.status_code not in _GITHUB_RETRY_STATUS_CODES:
+            response.raise_for_status()
+            return response
+    if response is None:
+        msg = f"Failed to fetch GitHub fixture from {url}"
+        raise RuntimeError(msg)
     response.raise_for_status()
+    return response
+
+
+def download_flow_from_github(name: str, version: str) -> JSONFlow:
+    response = _get_github_fixture(
+        f"https://raw.githubusercontent.com/langflow-ai/langflow/v{version}/src/backend/base/langflow/initial_setup/starter_projects/{name}.json",
+    )
     as_json = response.json()
     return JSONFlow(json=as_json)
 
 
 def download_component_from_github(module: str, file_name: str, version: str) -> Component:
     version_string = f"v{version}" if version != "main" else version
-    response = requests.get(
+    response = _get_github_fixture(
         f"https://raw.githubusercontent.com/langflow-ai/langflow/{version_string}/src/backend/base/langflow/components/{module}/{file_name}.py",
-        timeout=10,
     )
-    response.raise_for_status()
     return Component(_code=response.text)
 
 

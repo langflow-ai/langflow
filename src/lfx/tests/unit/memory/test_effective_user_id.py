@@ -12,10 +12,12 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 from lfx.memory.flow_context import (
+    compute_virtual_flow_id,
     derive_message_owner_uuid,
     resolve_effective_user_id,
     resolve_message_owner_id,
 )
+from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 
 
 def _graph(*, user_id=None, end_user_id=None):
@@ -27,6 +29,33 @@ def test_message_owner_is_executing_user_when_no_end_user():
     sid = uuid4()
     assert resolve_message_owner_id(_graph(user_id=sid)) == sid
     assert resolve_effective_user_id(_graph(user_id=sid)) == sid
+
+
+def test_public_history_uses_the_same_message_owner_without_changing_the_executor():
+    visitor, source = uuid4(), uuid4()
+    history = compute_virtual_flow_id(visitor, source, principal_type="user")
+    regular = SimpleNamespace(user_id=str(visitor), source_flow_id=str(source), flow_id=str(history))
+    public = SimpleNamespace(user_id=PUBLIC_ANONYMOUS_ACTOR_ID, source_flow_id=source, flow_id=history)
+
+    assert resolve_message_owner_id(regular) == resolve_message_owner_id(public) == PUBLIC_ANONYMOUS_ACTOR_ID
+    assert resolve_effective_user_id(regular) == str(visitor)
+    assert resolve_effective_user_id(public) == PUBLIC_ANONYMOUS_ACTOR_ID
+
+    regular.end_user_id = str(uuid4())
+    assert resolve_message_owner_id(regular) == UUID(regular.end_user_id)
+
+
+def test_public_history_owner_requires_the_visitors_exact_namespace():
+    visitor, source = uuid4(), uuid4()
+    graph = SimpleNamespace(user_id=visitor, source_flow_id=source, flow_id=source)
+    assert resolve_message_owner_id(graph) == visitor
+    graph.flow_id = compute_virtual_flow_id(uuid4(), source, principal_type="user")
+    assert resolve_message_owner_id(graph) == visitor
+    graph.flow_id = compute_virtual_flow_id(visitor, source, principal_type="client")
+    assert resolve_message_owner_id(graph) == visitor
+    graph.flow_id = compute_virtual_flow_id(visitor, source, principal_type="user")
+    graph.user_id = None
+    assert resolve_message_owner_id(graph) is None
 
 
 def test_message_owner_prefers_uuid_end_user():

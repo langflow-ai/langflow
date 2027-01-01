@@ -22,6 +22,7 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import { useHitlStore } from "@/stores/hitlStore";
 import { useMessagesStore } from "@/stores/messagesStore";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 import type {
   LogsLogType,
   VertexBuildTypeAPI,
@@ -52,6 +53,22 @@ const AGUI_STATUS_TO_BUILD_STATUS: Record<string, BuildStatus> = {
   // canvas can render them as skipped instead of leaving them on ``pending``.
   inactive: BuildStatus.INACTIVE,
 };
+
+/**
+ * Tell the canvas run inspector which run this is, so it can follow the newest
+ * run. The run ID is the ID the server records the run's components under.
+ * Shareable-playground runs record under a visitor's flow ID, so they are left
+ * out, with the same default as the run request itself.
+ */
+function announceLiveRun(
+  opts: { flowId: string; usePublicEndpoint?: boolean },
+  runId: string,
+): void {
+  const publicRun =
+    opts.usePublicEndpoint ?? useFlowStore.getState().playgroundPage;
+  if (publicRun || !runId) return;
+  useRunInspectionStore.getState().noteLiveRun(opts.flowId, runId);
+}
 
 function showWorkflowWarning(message: string): void {
   useAlertStore.getState().setNoticeData({
@@ -211,6 +228,7 @@ export function applyStateDelta(
   nodeIds: Set<string>,
   runningNodeIds?: Set<string>,
   originalBuildStatuses?: Map<string, FlowBuildStatusEntry | undefined>,
+  streamedLogs?: Map<string, VertexDataTypeAPI["logs"]>,
 ): void {
   const flowStore = useFlowStore.getState();
   for (const op of ops) {
@@ -270,6 +288,15 @@ export function applyStateDelta(
     // Only the final per-vertex emission carries the result data; running
     // states have ``output: null`` and contribute no flow-pool entry.
     if (value.output) {
+      // The backend attaches logs to an output only after that output finishes,
+      // so a failed node's result has none. Keep the ones streamed during this
+      // build, or the new entry would hide them.
+      const buildLogs = streamedLogs?.get(nodeId);
+      streamedLogs?.delete(nodeId);
+      const data =
+        value.status === "error" && buildLogs
+          ? { ...value.output, logs: { ...buildLogs, ...value.output.logs } }
+          : value.output;
       const entry: VertexBuildTypeAPI = {
         id: nodeId,
         inactivated_vertices: null,
@@ -277,7 +304,7 @@ export function applyStateDelta(
         top_level_vertices: [],
         run_id: runId,
         valid: value.status === "success",
-        data: value.output,
+        data,
         timestamp: new Date().toISOString(),
         params: null,
         messages: [] as ChatOutputType[] | ChatInputType[],
@@ -335,6 +362,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
     string,
     FlowBuildStatusEntry | undefined
   >();
+  const streamedLogs = new Map<string, VertexDataTypeAPI["logs"]>();
   // Server derives run_id from session_id/flow_id and announces it via
   // RUN_STARTED. Until that arrives we have no id to stamp on flow-pool
   // entries, so we fall back to an empty string (matches the legacy
@@ -402,11 +430,13 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
       );
       return;
     }
-    useFlowStore.getState().appendLogToFlowPool(component_id, output, {
-      name,
-      message,
-      type: logType,
-    } as LogsLogType);
+    const log = { name, message, type: logType } as LogsLogType;
+    const buildLogs = streamedLogs.get(component_id) ?? {};
+    streamedLogs.set(component_id, {
+      ...buildLogs,
+      [output]: [...(buildLogs[output] ?? []), log],
+    });
+    useFlowStore.getState().appendLogToFlowPool(component_id, output, log);
   };
 
   const markRunningNodesFailed = () => {
@@ -458,6 +488,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun({ ...opts, usePublicEndpoint }, r);
     },
     applyDelta: (ops) =>
       applyStateDelta(
@@ -466,6 +497,7 @@ export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
         touchedNodeIds,
         runningNodeIds,
         originalBuildStatuses,
+        streamedLogs,
       ),
     handleCustomEvent: (eventType, data) =>
       handleRunMessageEvent(eventType, data, opts),
@@ -623,10 +655,13 @@ export async function consumeBackgroundEvents(
   let runId = jobId;
   let suspended = false;
   let terminalSeen = false;
+  // A background run is recorded under its job ID.
+  announceLiveRun(opts, jobId);
 
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun(opts, r);
     },
     applyDelta: (ops) => applyStateDelta(ops, runId, touchedNodeIds),
     handleCustomEvent: (eventType, data) =>
