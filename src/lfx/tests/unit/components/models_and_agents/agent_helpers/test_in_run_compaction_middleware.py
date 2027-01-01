@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from langchain.agents import create_agent
 from langchain.agents.middleware import HumanInTheLoopMiddleware
+from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -15,6 +16,8 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.types import Command
 from lfx.base.agents.events import process_agent_events
+from lfx.base.memory.context_budget import estimate_tokens
+from lfx.base.memory.session_memory import FOLD_SYSTEM_PROMPT
 from lfx.components.models_and_agents.agent_helpers.graph_event_adapter import adapt_graph_events_to_executor_shape
 from lfx.components.models_and_agents.agent_helpers.in_run_compaction_middleware import (
     COMPACTION_PROMPT,
@@ -435,6 +438,28 @@ async def test_should_keep_the_summarized_parts_when_a_later_part_fails():
     sent = str(main.calls[-1])
     assert all(f"LEDGER-{i}-HEAD" in sent for i in range(4))
     assert len(str(main.calls[-1])) < len(str(max(main.calls, key=lambda c: len(str(c)))))
+
+
+def test_should_only_trim_multipart_text_for_the_current_request():
+    middleware = InRunCompactionMiddleware(ChatAnthropic(model_name="claude-sonnet-4-6"), window=512)
+    request = HumanMessage(content=[{"type": "text", "text": COMPACTION_PROMPT}, FOLD_SYSTEM_PROMPT])
+    limit = middleware.trim_tokens_to_summarize
+    assert limit is not None
+    assert middleware.token_counter([request]) > limit
+
+    fitted = middleware._fit_request(request)
+
+    first, second = fitted.content
+    assert estimate_tokens(first["text"]) + estimate_tokens(second) <= limit // 4 + 60  # two cut markers
+    for part, original in ((first["text"], COMPACTION_PROMPT), (second, FOLD_SYSTEM_PROMPT)):
+        assert part.startswith(original[:20])
+        assert part.endswith(original[-20:])
+    assert request.content == [{"type": "text", "text": COMPACTION_PROMPT}, FOLD_SYSTEM_PROMPT]
+
+    # An earlier turn only survives in the summary, so the summarizer needs its full text.
+    taken, pending = middleware._take_part([(0, request)], used=0)
+    assert taken == [request]
+    assert not pending
 
 
 @pytest.mark.parametrize("share", [0.5, 0.7])
