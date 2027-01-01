@@ -89,8 +89,7 @@ async def test_text_sentiment_starter_flow_excludes_classifier_history(completio
     classification_done = asyncio.Event()
     summary_done = asyncio.Event()
     agent_components = {
-        node_id: graph.get_vertex(node_id).custom_component
-        for node_id in ("Agent-tsa-a", "Agent-tsa-b", "Agent-tsa-c")
+        node_id: graph.get_vertex(node_id).custom_component for node_id in ("Agent-tsa-a", "Agent-tsa-b", "Agent-tsa-c")
     }
     original_run_agents = {node_id: component.run_agent for node_id, component in agent_components.items()}
 
