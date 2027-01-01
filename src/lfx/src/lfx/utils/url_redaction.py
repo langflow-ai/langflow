@@ -43,7 +43,11 @@ async def suppress_sensitive_http_logs():
         _sensitive_http_request.reset(token)
 
 
-URL_IN_TEXT_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s'\"<>]+")
+# Quotes are allowed inside the match: userinfo can contain one, and stopping
+# there would leave the rest of the URL (host, query secret) unredacted.
+# Trailing quotes/punctuation that belong to the surrounding sentence are
+# split back off in redact_urls_in_text.
+URL_IN_TEXT_PATTERN = re.compile(r"[a-zA-Z][a-zA-Z0-9+.\-]*://[^\s<>]+")
 
 
 def sanitize_url_for_display(url: str) -> str:
@@ -58,7 +62,11 @@ def sanitize_url_for_display(url: str) -> str:
         return url
     if not parsed.scheme or not parsed.hostname:
         return url
-    host = f"{parsed.hostname}:{parsed.port}" if parsed.port else parsed.hostname
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    host = f"{parsed.hostname}:{port}" if port else parsed.hostname
     return f"{parsed.scheme}://{host}{parsed.path}"
 
 
@@ -69,4 +77,13 @@ def redact_urls_in_text(text: str) -> str:
     containing the full request URL, so a 401 arrives carrying the credential it just
     rejected, and that message is reproduced verbatim inside any traceback that crosses it.
     """
-    return URL_IN_TEXT_PATTERN.sub(lambda match: sanitize_url_for_display(match.group(0)), text)
+
+    def replace(match: re.Match[str]) -> str:
+        url = match.group(0)
+        suffix = ""
+        while url and url[-1] in "'\")]}.,;":
+            suffix = url[-1] + suffix
+            url = url[:-1]
+        return sanitize_url_for_display(url) + suffix
+
+    return URL_IN_TEXT_PATTERN.sub(replace, text)
