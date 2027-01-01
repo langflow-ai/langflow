@@ -8,8 +8,9 @@
 
 Để chuyển về tiếng Anh, mở **Cài đặt** → **Chung** → **Ngôn ngữ** rồi chọn **English**.
 
-Bản dịch tập trung vào đăng nhập, quản lý dự án, thiết kế luồng và trò chuyện.
-Một số phần như quản trị, triển khai và đánh giá vẫn hiển thị bằng tiếng Anh.
+Bản dịch bao phủ toàn bộ 4.296 chuỗi giao diện, gồm quản trị, di chuyển instance,
+nâng cấp lưu trữ, triển khai, đánh giá, kết nối và trigger. Một số tên riêng và
+chuỗi chỉ chứa placeholder (GitHub, Discord, JSON, URL, v.v.) được giữ nguyên tiếng Anh.
 Thay đổi ngôn ngữ giao diện không dịch nội dung lời nhắc hoặc câu trả lời của mô hình.
 
 ## Tạo và thử luồng trò chuyện
@@ -36,3 +37,18 @@ Thay đổi ngôn ngữ giao diện không dịch nội dung lời nhắc hoặc
 | Global variable | Biến toàn cục |
 | Trigger | Trình kích hoạt |
 | Deployment | Bản triển khai |
+| Knowledge base | Cơ sở tri thức |
+| Memory base | Cơ sở bộ nhớ |
+| Embedding | Embedding |
+| Migration | Di chuyển |
+| Instance | Instance |
+| Credential | Thông tin đăng nhập |
+| Connection | Kết nối |
+| Evaluation | Đánh giá |
+| Dataset | Tập dữ liệu |
+| Chunk | Đoạn |
+| Ingestion | Nạp |
+| Workspace | Không gian làm việc |
+| Secret key | Khóa bí mật |
+| Maintenance | Bảo trì |
+| Upgrade compatibility | Khả năng tương thích khi nâng cấp |
