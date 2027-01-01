@@ -303,7 +303,12 @@ class Vertex:
 
     @property
     def edges_source_names(self) -> set[str | None]:
-        return {edge.source_handle.name for edge in self.edges}
+        """Names of this vertex's own outputs that are connected to another vertex.
+
+        Incoming edges are left out: their source handle names an output of the upstream vertex,
+        which can share its name with an unconnected output of this one.
+        """
+        return {edge.source_handle.name for edge in self.edges if edge.source_id == self.id}
 
     @property
     def predecessors(self) -> list[Vertex]:
