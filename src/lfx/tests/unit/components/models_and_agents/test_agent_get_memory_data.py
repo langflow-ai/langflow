@@ -40,9 +40,7 @@ def _component(input_value, n_messages=None) -> AgentComponent:
     component.input_value = input_value
     component.n_messages = n_messages
     component.context_id = None
-    component._vertex = SimpleNamespace(
-        graph=SimpleNamespace(session_id="session-1", flow_id=None, user_id=None)
-    )
+    component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="session-1", flow_id=None, user_id=None))
     return component
 
 
