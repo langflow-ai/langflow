@@ -12,6 +12,13 @@ describe("SUPPORTED_LANGUAGES", () => {
     expect(SUPPORTED_LANGUAGES).toContainEqual({ code: "tr", label: "Türkçe" });
   });
 
+  it("offers Traditional Chinese as 繁體中文", () => {
+    expect(SUPPORTED_LANGUAGES).toContainEqual({
+      code: "zh-Hant",
+      label: "繁體中文",
+    });
+  });
+
   it("lists each language code once", () => {
     const codes = SUPPORTED_LANGUAGES.map((lang) => lang.code);
     expect(new Set(codes).size).toBe(codes.length);

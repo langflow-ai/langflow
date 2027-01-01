@@ -10,6 +10,7 @@ import {
   ptBR,
   tr,
   zhCN,
+  zhTW,
 } from "react-day-picker/locale";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
@@ -33,6 +34,7 @@ const calendarLocales: Record<string, DayPickerLocale> = {
   pt: ptBR,
   tr,
   "zh-Hans": zhCN,
+  "zh-Hant": zhTW,
 };
 
 const DATE_TIME = /^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/;

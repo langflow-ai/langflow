@@ -87,9 +87,9 @@ describe("LanguageFormComponent", () => {
     const options = select.querySelectorAll("option");
     expect(options).toHaveLength(SUPPORTED_LANGUAGES.length);
     SUPPORTED_LANGUAGES.forEach((lang) => {
-      expect(
-        screen.getByRole("option", { name: new RegExp(lang.label) }),
-      ).toBeInTheDocument();
+      const label = lang.label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const option = new RegExp(`^${label}(\\s|\\(|$)`);
+      expect(screen.getByRole("option", { name: option })).toBeInTheDocument();
     });
   });
 

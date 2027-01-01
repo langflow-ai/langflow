@@ -12,6 +12,7 @@ const SUPPORTED_LANGUAGES = [
   "pt",
   "tr",
   "zh-Hans",
+  "zh-Hant",
 ] as const;
 
 const normalizeLanguage = (lang?: string | null): string => {
@@ -27,6 +28,10 @@ const normalizeLanguage = (lang?: string | null): string => {
 
   if (["zh-hans", "zh-cn", "zh-sg"].includes(lowerLang)) {
     return "zh-Hans";
+  }
+
+  if (["zh-hant", "zh-tw", "zh-hk", "zh-mo"].includes(lowerLang)) {
+    return "zh-Hant";
   }
 
   const baseLang = lang.split("-")[0];
