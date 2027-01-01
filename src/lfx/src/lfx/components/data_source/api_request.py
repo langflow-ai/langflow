@@ -98,7 +98,9 @@ def _curl_body_value(value: object) -> str:
             json.loads(value)
         except json.JSONDecodeError:
             return value
+        except (ValueError, RecursionError):
         return json.dumps(value)
+    return json.dumps(value)
     return json.dumps(value)
 
 
