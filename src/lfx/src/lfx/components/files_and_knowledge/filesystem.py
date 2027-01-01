@@ -7,7 +7,7 @@ import json
 import os
 import re
 from pathlib import Path, PureWindowsPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, Field
@@ -24,6 +24,7 @@ from lfx.custom.custom_component.component import Component
 from lfx.inputs.inputs import BoolInput, StrInput
 from lfx.io import Output
 from lfx.schema.data import Data
+from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 from lfx.services.deps import get_settings_service
 
 if TYPE_CHECKING:
@@ -62,6 +63,27 @@ _pinned_user_id_var: contextvars.ContextVar[str | None] = contextvars.ContextVar
 # check — both names point at the same casefold set.
 RESERVED_SEGMENT = ".lfsig"
 RESERVED_SEGMENTS: tuple[str, ...] = (".lfsig", ".components")
+
+
+def _is_public_anonymous_user_id(value: str) -> bool:
+    """Return True when value matches the shared anonymous public actor ID."""
+    return value.strip().lower() == str(PUBLIC_ANONYMOUS_ACTOR_ID).lower()
+
+
+def _is_anonymous_public_principal(graph: Any) -> bool:
+    """Return True when graph carries an anonymous public execution principal."""
+    principal = getattr(graph, "execution_principal", None)
+    if getattr(principal, "kind", None) != "anonymous_public":
+        return False
+    if getattr(principal, "family", None) == "a2a":
+        # Authenticated A2A keeps kind set to anonymous_public to disable
+        # connection resolution while graph.user_id carries the real owner.
+        graph_user_id = getattr(graph, "user_id", None)
+        if graph_user_id is not None:
+            cleaned = str(graph_user_id).strip()
+            if cleaned and cleaned.lower() not in {"none", "null"} and not _is_public_anonymous_user_id(cleaned):
+                return False
+    return True
 
 
 def _default_config_dir() -> Path:
@@ -704,8 +726,10 @@ class FileSystemToolComponent(Component):
         """
         pinned = _pinned_user_id_var.get()
         if pinned is not None:
-            return pinned
+            return None if _is_public_anonymous_user_id(pinned) else pinned
         graph = getattr(self, "graph", None)
+        if _is_anonymous_public_principal(graph):
+            return None
         candidates: list[object | None] = []
         # Serving-plane: an identified end user owns the files they write during their session, so
         # their id wins the sandbox namespace over the executing service account. None on editor /
@@ -722,6 +746,9 @@ class FileSystemToolComponent(Component):
             cleaned = str(value).strip()
             if not cleaned or cleaned.lower() in {"none", "null"}:
                 continue
+            if _is_public_anonymous_user_id(cleaned):
+                # Fail closed instead of falling through to an owner or service account id.
+                return None
             return cleaned
         return None
 
@@ -760,6 +787,8 @@ class FileSystemToolComponent(Component):
         if self._resolve_auto_login():
             return True
         graph = getattr(self, "graph", None)
+        if _is_anonymous_public_principal(graph):
+            return False
         principal = getattr(graph, "execution_principal", None)
         generated_user = getattr(graph, "_headless_filesystem_user_id", None)
         return bool(

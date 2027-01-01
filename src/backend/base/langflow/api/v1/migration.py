@@ -32,6 +32,7 @@ import psutil
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from lfx.base.knowledge_bases.backends import is_local_backend
+from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured
 from lfx.log.logger import logger
 from lfx.utils.file_path_security import flow_storage_scope, user_storage_scope
@@ -65,6 +66,7 @@ from langflow.api.utils.migration_target import (
     check_command,
     check_environment,
     check_outcome,
+    mongodb_variables,
     opensearch_variables,
     start_settings,
 )
@@ -1095,17 +1097,23 @@ async def _stream_checks(step: dict[str, Any]) -> AsyncIterator[bytes]:
         else:
             step["status"] = "done"
     finally:
-        # Stopped first, so a record that fails to save cannot leave the child running.
+        # Stopped and reaped first, so neither cancellation nor a record that fails to save
+        # can leave the child running or unreaped.
         if drain:
             drain.cancel()
-        if process and process.returncode is None:
-            process.kill()
+        if process:
+            if process.returncode is None:
+                with contextlib.suppress(ProcessLookupError):
+                    process.kill()
+            with anyio.CancelScope(shield=True):
+                await process.wait()
+        if drain:
+            with anyio.CancelScope(shield=True), contextlib.suppress(asyncio.CancelledError):
+                await drain
         if step["status"] == "running":
             step["status"] = "cancelled"
         step["finished_at"] = _now()
         _save(keep)
-        if process:
-            await process.wait()
 
 
 def _event(event: dict[str, Any]) -> bytes:
@@ -1221,7 +1229,14 @@ async def _instance() -> dict[str, Any]:
         "knowledge_bases": {
             "folder": str(Path(settings.knowledge_bases_dir).expanduser()) if settings.knowledge_bases_dir else None,
             "local": any(is_local_backend(backend, config) for backend, config in knowledge_bases),
-            "environment_variables": opensearch_variables(knowledge_bases),
+            # Variable names (never values) the remote knowledge bases read on the new instance. MongoDB
+            # Atlas counts without one too: it may be the only store the new instance could start with.
+            "environment_variables": sorted(
+                {
+                    *opensearch_variables(knowledge_bases),
+                    *mongodb_variables([*knowledge_bases, *([("mongodb", None)] if mongodb_env_configured() else [])]),
+                }
+            ),
         },
         "files": files,
         "secret_key": secret_key,

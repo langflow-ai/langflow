@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import ForwardedIconComponent from "@/components/common/genericIconComponent";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
@@ -10,11 +10,14 @@ import {
 } from "@/components/ui/popover";
 import type { TriggerRead } from "@/controllers/API/queries/triggers";
 import { useTriggerPollingInterval } from "@/controllers/API/queries/triggers";
-import { ENABLE_NEW_SIDEBAR } from "@/customization/feature-flags";
-import useTriggerEventsStore from "@/stores/triggerEventsStore";
+import {
+  openTriggerEvents,
+  useTriggerInspectorStore,
+} from "@/stores/triggerInspectorStore";
 import { cn } from "@/utils/utils";
 import TriggerEventsDrawer from "./eventsDrawer";
 import { formatRelativeTime } from "./helpers/format-relative-time";
+import { openCaptureOf } from "./helpers/trigger-capture";
 import {
   availabilityOf,
   badgeLabelKey,
@@ -24,29 +27,53 @@ import {
   TRIGGER_BADGE_STYLE,
   transportOf,
 } from "./helpers/trigger-presentation";
+import { useCaptureOutcome } from "./hooks/use-capture-outcome";
 import { useNodeTrigger } from "./hooks/use-node-trigger";
 import { useTriggerActionRunner } from "./hooks/use-trigger-action-runner";
+import TriggerListenControl from "./TriggerListenControl";
 import TriggerStatusSummary from "./TriggerStatusSummary";
 import TriggerTransportLabel from "./TriggerTransportLabel";
 
 /**
  * A1/B1: the trigger's state in the node header. Opens a popover with the
  * reason, the one fix, and the actions the server allows; unavailable ones
- * stay visible with their reason.
+ * stay visible with their reason. While a capture is open on a trigger that
+ * is on, the badge reads "Listening" in the state's own style. Once the
+ * trigger leaves `active` the badge reads its state, which says why the
+ * window can no longer capture, even before the server ends the window.
+ *
+ * The node's events drawer lives here. The node body opens it
+ * through the inspector store.
  */
 export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
   const { t, i18n } = useTranslation();
   const interval = useTriggerPollingInterval();
+  const popoverRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const [eventsFor, setEventsFor] = useState<TriggerRead | null>(null);
-  const openEventsSection = useTriggerEventsStore((state) => state.requestOpen);
-  // The flow page shows events full page, like its other rail sections.
+  const inspectedTriggerId = useTriggerInspectorStore(
+    (state) => state.triggerId,
+  );
+  const inspectedEventId = useTriggerInspectorStore((state) => state.eventId);
+  const openInspector = useTriggerInspectorStore((state) => state.open);
+  const closeInspector = useTriggerInspectorStore((state) => state.close);
+  const inspecting = inspectedTriggerId === trigger.id;
   const runner = useTriggerActionRunner({
-    onViewEvents: ENABLE_NEW_SIDEBAR ? openEventsSection : setEventsFor,
+    onViewEvents: (row) => openTriggerEvents(row.id),
   });
+  useCaptureOutcome(trigger);
+  // Leaving the flow must not leave its drawer queued to open elsewhere.
+  useEffect(
+    () => () => {
+      const inspector = useTriggerInspectorStore.getState();
+      if (inspector.triggerId === trigger.id) inspector.close();
+    },
+    [trigger.id],
+  );
   const badgeState = badgeStateOf(trigger.state, trigger.reason);
   const style = TRIGGER_BADGE_STYLE[badgeState];
-  const label = t(badgeLabelKey(badgeState));
+  const label = openCaptureOf(trigger)
+    ? t("triggers.node.listening")
+    : t(badgeLabelKey(badgeState));
   const lastFired = parseServerTime(trigger.last_fired_at);
   const busy = runner.busyId === trigger.id;
   const test = availabilityOf(trigger, "test");
@@ -80,6 +107,13 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
         </ShadTooltip>
         {/* Non-portaled so the popover follows the canvas transform. */}
         <PopoverContentWithoutPortal
+          ref={popoverRef}
+          // Focus the details first. Focusing Send Test Event on open also
+          // opens its tooltip over the last event. Tab still reaches it.
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            popoverRef.current?.focus({ preventScroll: true });
+          }}
           side="bottom"
           align="end"
           className="nodrag nopan nowheel flex w-80 cursor-auto flex-col gap-3 p-4"
@@ -115,17 +149,17 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                 : formatRelativeTime(lastFired, i18n.language)}
             </dd>
           </dl>
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {test && (
               <ShadTooltip
                 content={
                   test.blockedReason
                     ? t(blockedReasonKey(test.blockedReason))
-                    : undefined
+                    : t("triggers.actions.testTooltip")
                 }
               >
                 <Button
-                  size="sm"
+                  size="xs"
                   variant="outline"
                   aria-disabled={test.blockedReason ? true : undefined}
                   aria-description={
@@ -133,11 +167,11 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                       ? t(blockedReasonKey(test.blockedReason))
                       : undefined
                   }
-                  className={
-                    test.blockedReason
-                      ? "cursor-not-allowed opacity-50 aria-disabled:pointer-events-auto"
-                      : ""
-                  }
+                  className={cn(
+                    "min-h-7 whitespace-normal px-2 text-xs",
+                    test.blockedReason &&
+                      "cursor-not-allowed opacity-50 aria-disabled:pointer-events-auto",
+                  )}
                   loading={busy}
                   onClick={() => {
                     if (!test.blockedReason) runner.run(trigger, "test");
@@ -148,8 +182,14 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
                 </Button>
               </ShadTooltip>
             )}
+            <TriggerListenControl
+              trigger={trigger}
+              layout="button"
+              onAction={() => setOpen(false)}
+            />
             <Button
-              size="sm"
+              size="xs"
+              className="min-h-7 px-2 text-xs"
               variant="ghost"
               onClick={() => {
                 setOpen(false);
@@ -159,13 +199,30 @@ export function TriggerNodeBadge({ trigger }: { trigger: TriggerRead }) {
             >
               {t("triggers.actions.view_events")}
             </Button>
+            {trigger.sample_event_id &&
+              !availabilityOf(trigger, "stop_listening") && (
+                <Button
+                  size="xs"
+                  className="min-h-7 px-2 text-xs"
+                  variant="ghost"
+                  ignoreTitleCase
+                  onClick={() => {
+                    setOpen(false);
+                    openInspector(trigger.id, trigger.sample_event_id);
+                  }}
+                  data-testid="trigger-listen-view-sample"
+                >
+                  {t("triggers.listen.viewSample")}
+                </Button>
+              )}
           </div>
         </PopoverContentWithoutPortal>
       </Popover>
       <TriggerEventsDrawer
-        trigger={eventsFor}
+        trigger={inspecting ? trigger : null}
+        initialEventId={inspecting ? inspectedEventId : null}
         onOpenChange={(next) => {
-          if (!next) setEventsFor(null);
+          if (!next) closeInspector();
         }}
       />
       {runner.dialogs}

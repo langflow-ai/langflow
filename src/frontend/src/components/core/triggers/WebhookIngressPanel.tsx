@@ -22,6 +22,9 @@ export function WebhookIngressPanel({ trigger }: { trigger: TriggerRead }) {
 
   return (
     <div className="flex flex-col gap-3" data-testid="trigger-webhook-panel">
+      <p className="text-xs text-muted-foreground">
+        {t("triggers.node.webhookHint")}
+      </p>
       {ingress.data?.ingress_url && (
         <CopyField
           id={`trigger-endpoint-${trigger.id}`}

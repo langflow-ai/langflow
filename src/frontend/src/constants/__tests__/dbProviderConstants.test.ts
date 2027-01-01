@@ -229,6 +229,49 @@ describe("dbProviderConstants", () => {
     ).toBe(true);
   });
 
+  describe("when the server resolves MongoDB Atlas as the default backend", () => {
+    it.each([true, false])(
+      "defaults to MongoDB Atlas (local storage available: %s)",
+      (localAvailable) => {
+        expect(
+          getDefaultDBProviderConfig([], localAvailable, "mongodb", [
+            "mongodb",
+          ]),
+        ).toEqual({ backendType: "mongodb", backendConfig: {} });
+        expect(
+          isDBProviderConfigured("mongodb", [], localAvailable, "mongodb"),
+        ).toBe(true);
+      },
+    );
+
+    it.each([true, false])(
+      "ignores a pgVector choice from before the server moved to Atlas (local storage: %s)",
+      (localAvailable) => {
+        const pinned = [variable(ACTIVE_DB_PROVIDER_VARIABLE, "postgres")];
+        expect(
+          getActiveDBProvider(pinned, localAvailable, "mongodb", ["mongodb"]),
+        ).toBe("mongodb");
+      },
+    );
+
+    it("keeps a SQLite pin where local storage is allowed", () => {
+      const pinned = [variable(ACTIVE_DB_PROVIDER_VARIABLE, "sqlite")];
+      expect(getActiveDBProvider(pinned, true, "mongodb", ["mongodb"])).toBe(
+        "sqlite",
+      );
+    });
+
+    it("reads a stored MongoDB Atlas base back as itself, not as retired Chroma", () => {
+      expect(resolveUIBackendType("mongodb", {})).toBe("mongodb");
+    });
+  });
+
+  it("does not report MongoDB Atlas as configured when the server has none", () => {
+    expect(isDBProviderConfigured("mongodb", [], true, "sqlite", [])).toBe(
+      false,
+    );
+  });
+
   describe("when local vector storage is unavailable (production profile)", () => {
     const localUnavailable = false;
 

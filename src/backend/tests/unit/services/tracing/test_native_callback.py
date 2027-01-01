@@ -5,6 +5,8 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 from uuid import UUID, uuid4
 
+from langflow.services.database.models.traces.model import SpanStatus
+from langflow.services.tracing.native import NativeTracer
 from langflow.services.tracing.native_callback import NativeCallbackHandler
 
 # ---------------------------------------------------------------------------
@@ -534,6 +536,53 @@ class TestToolCallbacks:
         handler._get_span_id(run_id)
         handler.on_tool_error(RuntimeError("err"), run_id=run_id)
         assert run_id not in handler._spans
+
+    def test_a_tool_error_the_tool_handles_ends_its_span_as_an_error(self):
+        # Component tools set handle_tool_error, so LangChain reports their failure through on_tool_end.
+        from langchain_core.tools import StructuredTool, ToolException
+
+        def fetch(url: str) -> str:
+            msg = f"SSRF Protection: {url} is blocked"
+            raise ToolException(msg)
+
+        tool = StructuredTool.from_function(fetch, name="fetch", description="Fetch a URL.", handle_tool_error=True)
+        handler, mock_tracer = _make_handler()
+        call = {"name": "fetch", "args": {"url": "http://127.0.0.1"}, "id": "call_1", "type": "tool_call"}
+
+        message = tool.invoke(call, config={"callbacks": [handler]})
+
+        assert message.status == "error"
+        call_kwargs = mock_tracer.end_langchain_span.call_args[1]
+        assert call_kwargs["error"] == "SSRF Protection: http://127.0.0.1 is blocked"
+        assert "SSRF Protection" in str(call_kwargs["outputs"]["output"])
+
+    def test_a_tool_call_that_succeeds_ends_its_span_without_an_error(self):
+        from langchain_core.tools import StructuredTool
+
+        def fetch(url: str) -> str:
+            return f"page at {url}"
+
+        tool = StructuredTool.from_function(fetch, name="fetch", description="Fetch a URL.")
+        handler, mock_tracer = _make_handler()
+        call = {"name": "fetch", "args": {"url": "https://example.com"}, "id": "call_1", "type": "tool_call"}
+
+        tool.invoke(call, config={"callbacks": [handler]})
+
+        assert mock_tracer.end_langchain_span.call_args[1].get("error") is None
+
+    def test_a_table_with_a_status_column_is_not_a_tool_error(self):
+        # An agent that runs on LangChain's AgentExecutor gets the table of a component as it is, not in a ToolMessage.
+        import pandas as pd
+        from langchain_core.tools import StructuredTool
+
+        table = pd.DataFrame({"id": [1, 2], "status": ["open", "error"]})
+        tool = StructuredTool.from_function(lambda: table, name="list_tickets", description="List the tickets.")
+        tracer = NativeTracer("Flow", "chain", "Langflow", uuid4())
+
+        tool.invoke({}, config={"callbacks": [NativeCallbackHandler(tracer)]})
+
+        [span] = tracer.completed_spans
+        assert (span["name"], span["status"]) == ("list_tickets", SpanStatus.OK)
 
 
 # ---------------------------------------------------------------------------

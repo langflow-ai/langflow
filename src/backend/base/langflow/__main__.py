@@ -1467,11 +1467,12 @@ def relocate_files(
 
 @app.command(name="relocate-kb")
 def relocate_kb(
-    to: str = typer.Option(..., "--to", help="Target backend type, for example 'postgres' or 'opensearch'."),
+    to: str = typer.Option(..., "--to", help="Target backend type, for example 'postgres', 'opensearch' or 'mongodb'."),
     target_config: str = typer.Option(
         "{}",
         help="Target backend_config as JSON. Postgres needs none; it reads PGVECTOR_CONNECTION_STRING. "
-        "Per-collection names are not supported.",
+        "MongoDB needs none; it reads MONGODB_ATLAS_URI and MONGODB_ATLAS_DB_NAME, and takes an optional "
+        "'similarity' (cosine, euclidean or dotProduct). Per-collection names are not supported.",
     ),
     username: str = typer.Option("", help="Only relocate this user's knowledge bases."),
     dry_run: bool = typer.Option(default=False, help="Report what would be moved without writing."),  # noqa: FBT001

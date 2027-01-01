@@ -265,6 +265,7 @@ export const useProviderConfiguration = ({
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["useGetModelProviders"] }),
       queryClient.invalidateQueries({ queryKey: ["useGetEnabledModels"] }),
+      queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] }),
       queryClient.invalidateQueries({ queryKey: ["useGetProviderVariables"] }),
       queryClient.invalidateQueries({
         queryKey: getGlobalVariablesQueryKey({ flowId, projectId }),

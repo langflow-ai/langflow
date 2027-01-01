@@ -785,7 +785,7 @@ def prepare_lfx_bundle_extras(*, base_dir: Path = BASE_DIR) -> None:
     if parse_version(project["version"])[3] == 0:
         return
 
-    for extra in ("toolguard", "bundles"):
+    for extra in ("cassandra", "toolguard", "bundles"):
         (requirement,) = project["optional-dependencies"][extra]
         name, specifier = _requirement_parts(requirement)
         floor = specifier.removeprefix(">=").split(",", 1)[0]

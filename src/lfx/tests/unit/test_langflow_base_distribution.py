@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from packaging.markers import Marker
 from packaging.requirements import Requirement
 
@@ -89,6 +90,47 @@ def test_langflow_base_default_is_service_complete_without_extensions_or_torch()
             or any(Marker(marker).evaluate(env) for marker in pkg["resolution-markers"])
         ]
         assert resolved == [expected_version]
+
+
+@pytest.mark.parametrize(
+    ("distribution", "dependency"),
+    [
+        ("src/backend/base", "dynaconf"),
+        ("src/backend/base", "ibm-watsonx-ai"),
+        ("src/backend/base", "langchain-ibm"),
+        ("src/backend/base", "openinference-instrumentation-langchain"),
+        ("src/bundles/ibm", "ibm-watsonx-ai"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-clients"),
+        ("src/bundles/ibm", "ibm-watsonx-orchestrate-core"),
+        ("src/bundles/ibm", "langchain-ibm"),
+        ("src/bundles/toolguard", "toolguard"),
+    ],
+)
+def test_default_install_omits_dependencies_that_reject_python_315(distribution, dependency):
+    """These releases declare Requires-Python <3.15, so pip cannot install Langflow on 3.15 while it needs them."""
+    project = _load_pyproject(REPO_ROOT / distribution / "pyproject.toml")["project"]
+    requirements = [
+        requirement for value in project["dependencies"] if (requirement := Requirement(value)).name == dependency
+    ]
+
+    def active(python_version: str) -> list[Requirement]:
+        env = {"python_version": python_version, "python_full_version": f"{python_version}.0", "sys_platform": "linux"}
+        return [req for req in requirements if req.marker is None or req.marker.evaluate(env)]
+
+    assert len(active("3.11")) == 1
+    assert len(active("3.14")) == 1
+    assert active("3.15") == []
+
+
+def test_langflow_base_rejects_weaviate_clients_that_predate_httpx():
+    """Python 3.15 resolves httpx 0.29, which only the pre-httpx 4.4 betas of weaviate-client accept."""
+    project = _load_pyproject(BASE_ROOT / "pyproject.toml")["project"]
+    dependencies = [Requirement(value) for value in project["dependencies"]]
+    requirements = [requirement for requirement in dependencies if requirement.name == "weaviate-client"]
+
+    assert len(requirements) == 1
+    assert requirements[0].marker is None
+    assert not requirements[0].specifier.contains("4.4b6", prereleases=True)
 
 
 def test_full_langflow_consumes_base_workspace_distribution():

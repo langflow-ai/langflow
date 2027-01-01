@@ -602,7 +602,10 @@ class TestAPIRequestSSRFProtection:
             "https://www.google.com",
         ]
 
-        with patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "true"}):
+        with (
+            patch("socket.getaddrinfo", side_effect=_resolve_public),
+            patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "true"}),
+        ):
             for url in public_urls:
                 component.url_input = url
                 respx.get(url).mock(return_value=Response(200, json={"status": "ok"}))

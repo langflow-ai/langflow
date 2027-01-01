@@ -63,9 +63,18 @@ export function applyFeatureFlagFilters(
   // With triggers off there is no control to arm a trigger node, so one dropped
   // on the canvas would sit in `pending` forever: keep every trigger out, the
   // Triggers category and the provider triggers listed in their own groups.
-  const paletteData = enableTriggers
+  let paletteData = enableTriggers
     ? integrationData
     : hideTriggers(integrationData);
+
+  // Keep the original template in the store for saved flows and older servers.
+  if (
+    paletteData.input_output?.Webhook?.template?.signed_requests &&
+    paletteData.triggers?.InboundWebhookTrigger
+  ) {
+    const { InboundWebhookTrigger: _, ...triggers } = paletteData.triggers;
+    paletteData = { ...paletteData, triggers };
+  }
 
   if (enableKnowledgeBases) {
     return paletteData;

@@ -35,7 +35,18 @@ jest.mock("@/CustomNodes/hooks/use-handle-new-value", () => ({
   }),
 }));
 
-let mockEdges: { target: string; targetHandle?: string }[] = [];
+jest.mock("@/components/core/fieldMapping/MappedFieldChip", () => ({
+  __esModule: true,
+  default: ({ fieldName }: { fieldName: string }) => (
+    <span data-testid={`mapped-field-chip-${fieldName}`} />
+  ),
+}));
+
+let mockEdges: {
+  target: string;
+  targetHandle?: string;
+  data?: Record<string, unknown>;
+}[] = [];
 jest.mock("@/stores/flowStore", () => ({
   __esModule: true,
   default: (selector: (state: unknown) => unknown) =>
@@ -321,6 +332,39 @@ describe("InspectionPanelParameterRow", () => {
       expect(removeButton).toBeDisabled();
       await user.click(removeButton);
       expect(mockHandleOnNewValue).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("field mapping", () => {
+    it("shows the mapped field of a mapped edge", () => {
+      mockEdges = [
+        {
+          target: "test-node-123",
+          targetHandle: JSON.stringify({ fieldName: "test_field" }),
+          data: {
+            targetHandle: { fieldName: "test_field" },
+            fieldMapping: { version: 1, path: ["payload", "id"] },
+          },
+        },
+      ];
+      renderWithProviders(<InspectionPanelParameterRow {...defaultProps} />);
+
+      expect(
+        screen.getByTestId("mapped-field-chip-test_field"),
+      ).toBeInTheDocument();
+    });
+
+    it("shows no chip for an edge that passes the whole output", () => {
+      mockEdges = [
+        {
+          target: "test-node-123",
+          targetHandle: JSON.stringify({ fieldName: "test_field" }),
+          data: { targetHandle: { fieldName: "test_field" } },
+        },
+      ];
+      renderWithProviders(<InspectionPanelParameterRow {...defaultProps} />);
+
+      expect(screen.queryByTestId("mapped-field-chip-test_field")).toBeNull();
     });
   });
 

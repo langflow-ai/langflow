@@ -1,6 +1,7 @@
 """Tests for minimal service implementations in LFX."""
 
 import os
+from uuid import uuid4
 
 import pytest
 from lfx.services.storage.local import LocalStorageService
@@ -25,6 +26,28 @@ class TestLocalStorageService:
 
         retrieved = await storage.get_file("flow_123", "test.txt")
         assert retrieved == data
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("prefix", ["flow-", ""])
+    async def test_namespace_is_reserved_while_files_remain(self, storage, prefix):
+        namespace = f"{prefix}{uuid4()}"
+        assert not await storage.namespace_in_use(namespace)
+
+        await storage.save_file(namespace, "attachment.txt", b"example")
+        assert await storage.namespace_in_use(namespace)
+
+        await storage.delete_file(namespace, "attachment.txt")
+        assert not await storage.namespace_in_use(namespace)
+
+    @pytest.mark.asyncio
+    @pytest.mark.skipif(os.name == "nt", reason="Creating a directory symlink may require elevated privileges")
+    async def test_namespace_symlink_to_empty_directory_is_reserved(self, storage, tmp_path):
+        namespace = f"flow-{uuid4()}"
+        target = tmp_path / "other"
+        target.mkdir()
+        (tmp_path / namespace).symlink_to(target, target_is_directory=True)
+
+        assert await storage.namespace_in_use(namespace)
 
     @pytest.mark.asyncio
     async def test_list_files(self, storage):
@@ -104,29 +127,29 @@ class TestTelemetryService:
         os.environ["DO_NOT_TRACK"] = "1"
         try:
             svc = TelemetryService()
-            assert svc.do_not_track is True
+            assert svc.transport.do_not_track is True
         finally:
             del os.environ["DO_NOT_TRACK"]
 
     def test_start_skipped_when_do_not_track(self, telemetry):
         """Start is a no-op when do_not_track is set."""
         telemetry.start()
-        assert telemetry._running is False
-        assert telemetry._worker_task is None
-        assert telemetry._client is None
+        assert telemetry.transport.running is False
+        assert telemetry.transport.worker_task is None
+        assert telemetry.transport.client is None
 
     @pytest.mark.asyncio
     async def test_start_and_stop_lifecycle(self):
         """Test that start creates worker/client and stop cleans them up."""
         svc = TelemetryService(base_url="http://localhost:0", write_key="test-key", do_not_track=False)
         svc.start()
-        assert svc._running is True
-        assert svc._worker_task is not None
-        assert svc._client is not None
+        assert svc.transport.running is True
+        assert svc.transport.worker_task is not None
+        assert svc.transport.client is not None
 
         await svc.stop()
-        assert svc._running is False
-        assert svc._client is None
+        assert svc.transport.running is False
+        assert svc.transport.client is None
 
     @pytest.mark.asyncio
     async def test_enqueue_skipped_when_do_not_track(self, telemetry):
@@ -134,7 +157,7 @@ class TestTelemetryService:
         from lfx.services.telemetry.schema import MCPToolPayload
 
         await telemetry.log_mcp_tool(MCPToolPayload(tool="test", success=True, ms=5))
-        assert telemetry._queue.empty()
+        assert telemetry.transport.queue.empty()
 
     @pytest.mark.asyncio
     async def test_flush_when_do_not_track(self, telemetry):
@@ -162,10 +185,10 @@ class TestTelemetryService:
         """Test that teardown properly stops a started service."""
         svc = TelemetryService(base_url="http://localhost:0", write_key="test-key", do_not_track=False)
         svc.start()
-        assert svc._running is True
+        assert svc.transport.running is True
         await svc.teardown()
-        assert svc._running is False
-        assert svc._client is None
+        assert svc.transport.running is False
+        assert svc.transport.client is None
 
 
 class TestTracingService:

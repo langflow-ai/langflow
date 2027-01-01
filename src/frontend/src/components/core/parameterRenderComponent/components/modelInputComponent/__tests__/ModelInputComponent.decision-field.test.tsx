@@ -127,16 +127,18 @@ const props = (
 
 const renderPicker = (
   overrides: Partial<BaseInputProps & ModelInputComponentType> = {},
-) =>
-  render(
-    <QueryClientProvider
-      client={
-        new QueryClient({ defaultOptions: { queries: { retry: false } } })
-      }
-    >
+) => {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const picker = () => (
+    <QueryClientProvider client={client}>
       <ModelInputComponent {...props(overrides)} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const { rerender } = render(picker());
+  return { refresh: () => rerender(picker()) };
+};
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -213,23 +215,88 @@ describe("ModelInputComponent on a decision field (LE-3129)", () => {
     expect(handleOnNewValue).not.toHaveBeenCalled();
   });
 
-  it("clears a saved decision model that is switched off, never picking another one", () => {
-    // OpenAI is set up and lists gpt-6-luna, but the user switched it off (LE-3117 F4).
+  it("clears a saved decision model that was never switched on, never picking another one", () => {
+    // OpenAI is set up and lists gpt-6-luna, but nobody turned it on for decisions. A run would
+    // still send it the flow's messages, so the user has to pick it first (LE-3117 F4).
     const handleOnNewValue = jest.fn();
     renderPicker({ value: [LUNA], handleOnNewValue });
     expect(handleOnNewValue).toHaveBeenCalledTimes(1);
     expect(handleOnNewValue).toHaveBeenCalledWith({ value: [] });
   });
 
-  it("clears a switched-off model even when no decision model is on", () => {
-    (useGetEnabledModels as jest.Mock).mockReturnValue({
-      data: { enabled_models: {}, enabled_models_by_type: {} },
-      isLoading: false,
-      isFetching: false,
+  describe("when the saved model is switched off in Model Providers (LE-3438)", () => {
+    const switchJev = (
+      on: boolean,
+      otherModels: Record<string, { decision: Record<string, boolean> }> = {},
+    ) =>
+      (useGetEnabledModels as jest.Mock).mockReturnValue({
+        data: {
+          enabled_models: {},
+          enabled_models_by_type: {
+            TypeSafe: { decision: { "jev-latest": on } },
+            ...otherModels,
+          },
+          disabled_models_by_type: on
+            ? {}
+            : { TypeSafe: { decision: { "jev-latest": true } } },
+        },
+        isLoading: false,
+        isFetching: false,
+      });
+
+    it("keeps the model and marks it switched off", async () => {
+      // Clearing it would be autosaved, and switching it back on would not bring it back.
+      switchJev(false, {
+        Perplexity: { decision: { "pplx-decider-latest": true } },
+      });
+      const user = userEvent.setup();
+      const handleOnNewValue = jest.fn();
+      renderPicker({ value: [JEV], handleOnNewValue });
+
+      expect(handleOnNewValue).not.toHaveBeenCalled();
+      const trigger = screen.getByRole("combobox");
+      expect(trigger).toHaveTextContent("jev-latest");
+      expect(
+        screen.getByTestId("decision-model-input-switched-off"),
+      ).toHaveTextContent("Switched off");
+      expect(
+        screen.getByTestId("decision-model-input-configure"),
+      ).toBeInTheDocument();
+
+      // It is named, not offered: only a model that is on can be picked.
+      await user.click(trigger);
+      expect(
+        screen.getByTestId("Perplexity-pplx-decider-latest-option"),
+      ).toBeVisible();
+      expect(
+        screen.queryByTestId("TypeSafe-jev-latest-option"),
+      ).not.toBeInTheDocument();
     });
-    const handleOnNewValue = jest.fn();
-    renderPicker({ value: [JEV], handleOnNewValue });
-    expect(handleOnNewValue).toHaveBeenCalledWith({ value: [] });
+
+    it("keeps it even when no decision model is on", () => {
+      switchJev(false);
+      const handleOnNewValue = jest.fn();
+      renderPicker({ value: [JEV], handleOnNewValue });
+      expect(handleOnNewValue).not.toHaveBeenCalled();
+      expect(screen.getByRole("combobox")).toHaveTextContent("jev-latest");
+    });
+
+    it("drops the mark once the model is back on", () => {
+      switchJev(false);
+      const handleOnNewValue = jest.fn();
+      const { refresh } = renderPicker({ value: [JEV], handleOnNewValue });
+      expect(
+        screen.getByTestId("decision-model-input-switched-off"),
+      ).toBeInTheDocument();
+
+      switchJev(true);
+      refresh();
+      expect(screen.getByRole("combobox")).toHaveTextContent("jev-latest");
+      expect(
+        screen.queryByTestId("decision-model-input-switched-off"),
+      ).not.toBeInTheDocument();
+      expect(handleOnNewValue).not.toHaveBeenCalled();
+    });
   });
 
   it("keeps a saved decision model that is switched on", () => {
