@@ -3,6 +3,23 @@
 use super::{WriteNode, write::Write};
 use crate::types::FlowValue;
 
+/// Why an edit could not be applied to an existing value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum ApplyError {
+    /// The object to walk is absent.
+    #[error("missing object")]
+    MissingObject,
+    /// The list to walk is absent.
+    #[error("missing list")]
+    MissingList,
+    /// The existing value is not an object.
+    #[error("expected an object")]
+    ExpectedObject,
+    /// The existing value is not a list.
+    #[error("expected a list")]
+    ExpectedList,
+}
+
 /// Handle invalid paths
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum PathError {
@@ -27,12 +44,15 @@ pub enum PathError {
     /// An append would leave a gap.
     #[error("invalid list index at key {0}")]
     InvalidIndex(usize),
+    /// Pending edits could not be applied to obtain the previous value.
+    #[error(transparent)]
+    Apply(#[from] ApplyError),
 }
 
 impl PathError {
     pub(super) fn offset(self, start: usize) -> Self {
         match self {
-            Self::Empty => Self::Empty,
+            Self::Empty | Self::Apply(_) => self,
             Self::Deleted(i) => Self::Deleted(start + i),
             Self::MissingKey(i) => Self::MissingKey(start + i),
             Self::MissingItem(i) => Self::MissingItem(start + i),
@@ -58,4 +78,10 @@ pub(super) enum WriteError<'a> {
         /// The edit to apply at the end of the path.
         write: Write,
     },
+}
+
+impl From<ApplyError> for WriteError<'_> {
+    fn from(error: ApplyError) -> Self {
+        Self::Invalid(PathError::Apply(error))
+    }
 }

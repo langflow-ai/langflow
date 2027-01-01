@@ -6,7 +6,7 @@ pub mod node;
 pub mod write;
 pub mod write_tree;
 
-pub use error::PathError;
+pub use error::{ApplyError, PathError};
 pub use list_node::ListNode;
 pub use node::Node;
-pub use write_tree::{Key, Root, WriteNode};
+pub use write_tree::{Key, WriteNode};
