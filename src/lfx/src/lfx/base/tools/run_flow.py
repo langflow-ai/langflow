@@ -606,6 +606,13 @@ class RunFlowBaseComponent(Component):
             # have the same owner and persistence policy as the parent run.
             parent_graph = getattr(getattr(self, "_vertex", None), "graph", None)
             request_variables = None
+            # An explicit Session ID on this node wins; otherwise the child
+            # inherits the parent run's session. The vertex stamp in
+            # Graph._run usually copies it into self.session_id, but paths
+            # that never stamp (tool-mode copies, async_start) would
+            # otherwise run the child with an empty session, and its
+            # chat-history lookup would query every chat (#17455).
+            session_id = self.session_id or getattr(parent_graph, "session_id", None)
             if parent_graph is not None:
                 # Same caller, same error policy. The child has no event manager today; this holds if it ever gets one.
                 graph.expose_error_details = getattr(parent_graph, "expose_error_details", None)
@@ -631,7 +638,7 @@ class RunFlowBaseComponent(Component):
                 flow_id=self.flow_id_selected,
                 flow_name=self.flow_name_selected,
                 user_id=user_id,
-                session_id=self.session_id,
+                session_id=session_id,
                 output_type=output_type,
                 graph=graph,
                 # The target is a sub-flow of THIS execution, so it resolves

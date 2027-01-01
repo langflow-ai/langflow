@@ -591,6 +591,9 @@ class CustomComponent(BaseComponent):
             tweaks=tweaks,
             user_id=str(self.user_id),
             run_id=self.graph.run_id,
+            # Same for the session: without it the child runs sessionless and
+            # its chat-history lookup queries every chat (#17455).
+            session_id=getattr(self.graph, "session_id", None) or None,
             # A sub-flow is part of the parent's execution, not a new entry point:
             # it must resolve connections under exactly the parent's principal, and
             # never fall back to the fail-closed unknown() a fresh graph carries.
