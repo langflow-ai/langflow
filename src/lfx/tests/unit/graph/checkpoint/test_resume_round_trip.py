@@ -183,3 +183,61 @@ async def test_resume_still_leaves_out_the_blank_message_of_an_output_the_router
     await resumed.process(fallback_to_env_vars=False)
 
     assert resumed.get_vertex("collector").results["out"].text == "approve"
+
+
+async def test_context_survives_checkpoint_roundtrip():
+    from lfx.graph.checkpoint.resume import resume_graph_with_decision
+    from lfx.schema.data import Data
+
+    store = InMemoryCheckpointStore()
+    graph = _graph(store)
+    graph.context["order"] = Data(data={"total": 250})
+    graph.context["request_variables"] = {"test": "transient-value"}
+    graph.context["no_env_fallback"] = True
+    graph.context["temporary"] = {"handle": object()}
+    graph.context["cycle"] = cycle = []
+    cycle.append(cycle)
+    with pytest.raises(GraphPausedException):
+        await graph.process(fallback_to_env_vars=False)
+    saved = await store.load_by_run_id("job-1")
+    assert "transient-value" not in saved.model_dump_json()
+    checkpoint = GraphCheckpoint.model_validate_json(saved.model_dump_json())
+    assert set(checkpoint.graph_context) == {"order"}
+    checkpoint.graph_context["obsolete"] = {"__lfx_ser__": "unknown"}
+    checkpoint.graph_context["request_variables"] = {"__lfx_ser__": "raw", "value": {"test": "ignored"}}
+    resumed = resume_graph_with_decision(checkpoint, store, "pauser:job-1", {"action_id": "approve", "values": {}})
+    assert resumed.context.get("order") == graph.context["order"]
+    assert "obsolete" not in resumed.context
+    assert "request_variables" not in resumed.context
+    legacy = GraphCheckpoint.model_validate(saved.model_dump(exclude={"graph_context"}))
+    assert not Graph.resume_from_checkpoint(legacy, checkpoint_store=store).context
+
+
+async def test_loop_completion_requires_restorable_results():
+    from lfx.components.flow_controls.loop import LoopComponent
+    from lfx.graph.checkpoint.builder import build_checkpoint
+    from lfx.schema.data import Data
+
+    store = InMemoryCheckpointStore()
+    graph = _graph(store)
+    with pytest.raises(GraphPausedException):
+        await graph.process(fallback_to_env_vars=False)
+    graph.add_component(LoopComponent(_id="loop"))
+    graph.context.update(loop_initialized=True, loop_data=[object()])
+    graph.context.update(loop_iterated=True, loop_aggregated=[Data(data={"handle": object()})])
+    graph.context["survey_iterated"] = True
+    saved = build_checkpoint(graph)
+    assert "loop_initialized" not in saved.graph_context
+    assert "loop_aggregated" not in saved.graph_context
+    assert "loop_iterated" not in saved.graph_context
+    assert "survey_iterated" in saved.graph_context
+
+    graph.context["loop_aggregated"] = []
+    saved = GraphCheckpoint.model_validate_json(build_checkpoint(graph).model_dump_json())
+    resumed = Graph.resume_from_checkpoint(saved, checkpoint_store=store)
+    assert resumed.context["loop_iterated"] is True
+    assert resumed.context["loop_aggregated"] == []
+
+    saved.graph_context["loop_aggregated"] = {"__lfx_ser__": "unknown"}
+    resumed = Graph.resume_from_checkpoint(saved, checkpoint_store=store)
+    assert "loop_iterated" not in resumed.context

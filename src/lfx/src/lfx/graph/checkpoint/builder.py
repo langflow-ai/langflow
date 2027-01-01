@@ -5,8 +5,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from lfx.graph.checkpoint.schema import (
+    RUNTIME_CONTEXT_KEYS,
     GraphCheckpoint,
     VertexCheckpointData,
+    drop_incomplete_loop_flags,
     serialize_value,
     wire_has_opaque_drop,
 )
@@ -40,6 +42,23 @@ def _vertex_data(vertex: Vertex) -> VertexCheckpointData:
         built_object=built_object_wire,
         built_result=built_result_wire,
     )
+
+
+def _context_snapshot(graph: Graph) -> dict[str, dict[str, Any]]:
+    """Keep independent entries without partially restoring an opaque container."""
+    snapshot = {}
+    for key, value in graph.context.items():
+        if not isinstance(key, str) or key in RUNTIME_CONTEXT_KEYS:
+            continue
+        try:
+            wire = serialize_value(value)
+            if wire is not None and not wire_has_opaque_drop(wire):
+                snapshot[key] = wire
+        except RecursionError:
+            # A cycle in transient component state must not prevent a pause.
+            continue
+    drop_incomplete_loop_flags(snapshot, graph.vertices)
+    return snapshot
 
 
 def build_checkpoint(graph: Graph) -> GraphCheckpoint:
@@ -86,6 +105,7 @@ def build_checkpoint(graph: Graph) -> GraphCheckpoint:
         },
         activated_vertices=list(graph.activated_vertices),
         vertex_results={vertex.id: _vertex_data(vertex) for vertex in graph.vertices},
+        graph_context=_context_snapshot(graph),
         pause_context=graph.pause_info,
         human_input_decisions=dict(getattr(graph, "human_input_decisions", {}) or {}),
     )

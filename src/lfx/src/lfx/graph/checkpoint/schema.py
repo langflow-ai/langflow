@@ -8,12 +8,20 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from importlib import import_module
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
 from lfx.log.logger import logger
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+    from lfx.graph.vertex.base import Vertex
+
+# Request variables may contain credentials; the host owns the environment policy.
+RUNTIME_CONTEXT_KEYS = frozenset({"request_variables", "no_env_fallback"})
 
 _WIRE_KIND = "__lfx_ser__"
 
@@ -57,10 +65,23 @@ class GraphCheckpoint(BaseModel):
     conditional_exclusion_outputs: dict[str, set[str]] = Field(default_factory=dict)
     activated_vertices: list[str] = Field(default_factory=list)
     vertex_results: dict[str, VertexCheckpointData] = Field(default_factory=dict)
+    graph_context: dict[str, dict[str, Any]] = Field(default_factory=dict)
     pause_context: dict[str, Any] | None = None
     human_input_decisions: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     expires_at: datetime | None = None
+
+
+def drop_incomplete_loop_flags(context: dict[str, Any], vertices: Iterable[Vertex]) -> None:
+    """Loop treats a missing cache as an empty result when the completion flag survives."""
+    for vertex in vertices:
+        if vertex.display_name != "Loop" and not vertex.is_loop:
+            continue
+        vertex_id = vertex.id
+        if f"{vertex_id}_aggregated" not in context:
+            context.pop(f"{vertex_id}_iterated", None)
+        if f"{vertex_id}_data" not in context:
+            context.pop(f"{vertex_id}_initialized", None)
 
 
 def serialize_value(value: Any) -> dict[str, Any] | None:
