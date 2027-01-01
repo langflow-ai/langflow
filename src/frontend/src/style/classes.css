@@ -182,6 +182,20 @@ textarea[class^="ag-"] {
   z-index: -1 !important;
 }
 
+/* A locked or read-only canvas lets a builder select a component to inspect
+   its run data, and nothing more (see getCanvasSelection). Selection gives
+   each node box pointer events, so the node's contents are turned off again
+   here, as they are when selection is off: a click lands on the box, and the
+   fields inside cannot be edited. Notes stay out of reach; the !important
+   beats React Flow's inline pointer-events on the node box. */
+.react-flow.canvas-inspect-only .react-flow__node > * {
+  pointer-events: none;
+}
+
+.react-flow.canvas-inspect-only .react-flow__node-noteNode {
+  pointer-events: none !important;
+}
+
 /* A node awaiting human input paints above its neighbors (selected nodes sit at 1000),
    so the inline decision card is never occluded by an overlapping node. */
 .react-flow__node:has([data-testid="human-input-node-badge"]) {

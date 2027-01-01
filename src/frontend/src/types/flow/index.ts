@@ -105,6 +105,25 @@ export type EdgeType = Edge<EdgeDataType, "default">;
 export type EdgeDataType = {
   sourceHandle: sourceHandleType;
   targetHandle: targetHandleType;
+  /**
+   * Passes one field of the source output instead of the whole output. It
+   * sits beside the handles, not inside them, so handle and edge ids do not
+   * change. The engine reads it in `lfx.graph.edge.field_mapping`.
+   */
+  fieldMapping?: EdgeFieldMapping;
+};
+
+/** One key (text) or list index (whole number; negative counts from the end). */
+export type FieldPathSegment = string | number;
+
+/** What a run does when the mapped field is missing from the source output. */
+export type FieldMappingOnMissing = "error" | "default";
+
+export type EdgeFieldMapping = {
+  version: number;
+  /** Never parsed from dotted text, so a key may contain dots or spaces. */
+  path: FieldPathSegment[];
+  onMissing?: FieldMappingOnMissing;
 };
 
 // FlowStyleType is the type of the style object that is used to style the
