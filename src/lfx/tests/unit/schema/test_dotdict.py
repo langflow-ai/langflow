@@ -1,3 +1,6 @@
+import copy
+
+import pytest
 from lfx.schema.dotdict import dotdict
 
 
@@ -63,3 +66,45 @@ def test_dotdict_list_conversion():
     assert dotdict_list[0].name == "item1"
     assert dotdict_list[1].value == 2
     assert dotdict_list[2].name == "item3"
+
+
+def test_dotdict_deepcopy_uses_the_dict_protocol():
+    """copy.deepcopy must copy the mapping instead of calling the missing-key fallback."""
+    sample = dotdict({"name": "test", "nested": {"key": "value"}})
+
+    assert hasattr(sample, "__deepcopy__") is False
+
+    copied = copy.deepcopy(sample)
+
+    assert copied == sample
+    assert copied is not sample
+    assert copied["nested"] is not sample["nested"]
+
+
+def test_dotdict_dunder_lookups_do_not_reach_the_missing_key_fallback():
+    """Underscore-prefixed names are protocol probes, not keys, so they raise like any other attribute."""
+    sample = dotdict({"name": "test"})
+
+    with pytest.raises(AttributeError):
+        _ = sample.__deepcopy__
+    with pytest.raises(AttributeError):
+        _ = sample.__copy__
+
+    assert getattr(sample, "__deepcopy__", None) is None
+
+
+def test_dotdict_still_resolves_underscore_keys_that_exist():
+    """A real underscore-prefixed key stays reachable through both access styles."""
+    sample = dotdict({"_input_type": "MultilineInput"})
+
+    assert sample._input_type == "MultilineInput"
+    assert sample["_input_type"] == "MultilineInput"
+
+
+def test_dotdict_keeps_the_missing_key_fallback_for_regular_names():
+    """Chained access on ordinary names keeps returning an empty dotdict."""
+    sample = dotdict({"name": "test"})
+
+    assert sample.missing == {}
+    assert sample.missing.deeper == {}
+    assert getattr(sample, "missing", "default") == {}
