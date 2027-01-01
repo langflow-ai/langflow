@@ -249,9 +249,19 @@ async def test_f03_heartbeat_survives_terminal_write_pool_exhaustion(real_servic
             assert not run.done()
             token = task_db.set(worker_db)
             try:
-                # The held connection outlasts the lease while dedicated heartbeats continue.
-                await asyncio.sleep(0.8)
-                swept = await worker.sweep_orphans(lease_ttl_s=0.5)
+                # Wait for a committed heartbeat past one full lease while the terminal write is still blocked.
+                lease_ttl_s = 0.5
+                renew_after = datetime.now(timezone.utc) + timedelta(seconds=lease_ttl_s)
+                async with asyncio.timeout(5):
+                    while True:
+                        job = await worker.get_job_by_job_id(job_id)
+                        assert job is not None
+                        assert job.job_metadata
+                        if datetime.fromisoformat(job.job_metadata["heartbeat_at"]) > renew_after:
+                            break
+                        await asyncio.sleep(settings.background_heartbeat_interval_s)
+                assert not run.done()
+                swept = await worker.sweep_orphans(lease_ttl_s=lease_ttl_s)
                 assert job_id not in swept
             finally:
                 task_db.reset(token)
