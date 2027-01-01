@@ -673,8 +673,9 @@ def test_failed_background_run_emits_error_and_end_events(tmp_path):
 
         graph = _echo_graph()
 
-        async def fail_process(**kwargs):
-            raise RuntimeError("component execution failed")
+        async def fail_process(**_kwargs):
+            message = "component execution failed"
+            raise RuntimeError(message)
 
         graph.process = fail_process
         await host._drive(job_id, graph, owner=owner)
