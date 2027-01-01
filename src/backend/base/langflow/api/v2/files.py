@@ -6,7 +6,7 @@ import sys
 import unicodedata
 import uuid
 import zipfile
-from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterable, AsyncIterator, Sequence
 from datetime import datetime
 from http import HTTPStatus
 from pathlib import Path
@@ -159,6 +159,29 @@ def is_permanent_storage_failure(error: Exception) -> bool:
     permanent_patterns = ("NoSuchBucket", "NoSuchKey", "not found", "FileNotFoundError")
 
     return any(pattern in error_str for pattern in permanent_patterns)
+
+
+def _next_free_file_name(root: str, extension: str, existing: Sequence[tuple[str, str]]) -> str:
+    """Return ``root``, or ``root (n)`` if taken. Renaming a file keeps its stored path, so check both."""
+    names = {name for name, _ in existing}
+    stored = [Path(path) for _, path in existing]
+    stored_names = {path.name.casefold() for path in stored}
+    filename = f"{root}.{extension}" if extension else root
+
+    # Ignore case for stored files: some filesystems do.
+    if root not in names and filename.casefold() not in stored_names:
+        return root
+
+    numbered = re.compile(rf"{re.escape(root)} \((\d+)\)", re.IGNORECASE)
+    stored_roots = {path.stem if extension else path.name for path in stored}
+    matches = (numbered.fullmatch(taken) for taken in names | stored_roots)
+    count = max((int(match.group(1)) for match in matches if match), default=0) + 1
+    while True:
+        candidate = f"{root} ({count})"
+        candidate_filename = f"{candidate}.{extension}" if extension else candidate
+        if candidate not in names and candidate_filename.casefold() not in stored_names:
+            return candidate
+        count += 1
 
 
 async def get_mcp_file(current_user: CurrentActiveUser, *, extension: bool = False) -> str:
@@ -422,23 +445,10 @@ async def upload_user_file(
                 unique_filename = f"{root_filename}.{file_extension}" if file_extension else root_filename
         else:
             # For normal files, ensure unique name by appending a count if necessary
-            stmt = select(UserFile).where(
-                col(UserFile.name).like(f"{root_filename}%"), UserFile.user_id == current_user.id
+            existing_files = await session.exec(
+                select(UserFile.name, UserFile.path).where(UserFile.user_id == current_user.id)
             )
-            existing_files = await session.exec(stmt)
-            files = existing_files.all()  # Fetch all matching records
-
-            if files:
-                counts = []
-
-                # Extract the count from the filename
-                for my_file in files:
-                    match = re.search(r"\((\d+)\)(?=\.\w+$|$)", my_file.name)
-                    if match:
-                        counts.append(int(match.group(1)))
-
-                count = max(counts) if counts else 0
-                root_filename = f"{root_filename} ({count + 1})"
+            root_filename = _next_free_file_name(root_filename, file_extension, existing_files.all())
 
             # Create the unique filename with extension for storage
             unique_filename = f"{root_filename}.{file_extension}" if file_extension else root_filename
