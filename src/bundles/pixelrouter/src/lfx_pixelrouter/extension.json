@@ -1,0 +1,25 @@
+{
+  "$schema": "https://schemas.langflow.org/extension/v1.json",
+  "id": "lfx-pixelrouter",
+  "version": "0.1.0",
+  "name": "Pixel Router",
+  "description": "Generate an image or video from a text prompt.",
+  "lfx": {
+    "compat": [
+      "1"
+    ]
+  },
+  "bundles": [
+    {
+      "name": "pixelrouter",
+      "path": "components/pixelrouter"
+    }
+  ],
+  "integrations": [
+    {
+      "provider_id": "pixelrouter",
+      "bundle": "pixelrouter",
+      "path": "capabilities.v1.json"
+    }
+  ]
+}
