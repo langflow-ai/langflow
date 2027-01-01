@@ -168,7 +168,7 @@ class SqliteDurableJobStore:
         result: dict[str, Any] | None = None,
         error: dict[str, Any] | None = None,
         metadata: dict[str, Any] | None = None,
-        event: tuple[str, dict[str, Any]] | None = None,
+        event: tuple[str, dict[str, Any]] | list[tuple[str, dict[str, Any]]] | None = None,
     ) -> None:
         """Commit the outcome and event together only while this worker owns the run."""
 
@@ -191,7 +191,9 @@ class SqliteDurableJobStore:
             if metadata is not None:
                 _merge_metadata(conn, job_id, metadata)
             if event is not None:
-                _append_event(conn, job_id, *event)
+                events = event if isinstance(event, list) else [event]
+                for event_type, payload in events:
+                    _append_event(conn, job_id, event_type, payload)
 
         await self._run(op)
 
