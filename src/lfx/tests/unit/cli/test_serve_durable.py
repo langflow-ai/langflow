@@ -657,3 +657,32 @@ def test_background_requires_api_key(client):
         json={"flow_id": _ECHO_FLOW_ID, "input_value": "x", "mode": "background"},
     )
     assert resp.status_code == 401
+
+
+def test_failed_background_run_emits_error_and_end_events(tmp_path):
+    from lfx.cli.serve_durable import DurableServeWorkflowHost
+    from lfx.services.durable.models import JobStatus as DurableJobStatus
+
+    host = DurableServeWorkflowHost(_build_registry(), lambda: None, db_path=tmp_path / "failure.db")
+
+    async def scenario():
+        job_id = "job-failure-events"
+        owner = "worker-1"
+        await host.jobs.create_job(job_id=job_id, flow_id=_ECHO_FLOW_ID, user_id="")
+        assert await host.jobs.claim_queued_for_run(job_id, owner=owner)
+
+        graph = _echo_graph()
+
+        async def fail_process(**kwargs):
+            raise RuntimeError("component execution failed")
+
+        graph.process = fail_process
+        await host._drive(job_id, graph, owner=owner)
+
+        job = await host.jobs.get_job(job_id)
+        events = await host.jobs.read_events(job_id)
+        assert job.status == DurableJobStatus.FAILED
+        assert job.error["error"] == "component execution failed"
+        assert [event.event_type for event in events] == ["error", "end"]
+
+    asyncio.run(scenario())
