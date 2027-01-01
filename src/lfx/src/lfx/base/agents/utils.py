@@ -1,9 +1,9 @@
 import contextlib
 import os
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from types import UnionType
-from typing import Any, Union, get_args, get_origin
+from typing import Any, NamedTuple, Union, get_args, get_origin
 
 from langchain_classic.agents import (
     create_json_chat_agent,
@@ -235,17 +235,29 @@ def safe_cache_set(cache: CacheService, key, value):
 
 _PATH_SEPARATOR = re.compile(r"\.|\[\d+\]")
 _ARRAY_ITEM = re.compile(r"^(.+)\[(\d+)\]$")
+_ArgumentPart = tuple[str, int | None]
+_ArgumentPath = list[_ArgumentPart]
 
 
-def _argument_fields(schema: type[BaseModel], supplied: dict[str, Any] | None = None) -> dict[str, Any]:
+class _ArgumentField(NamedTuple):
+    name: str
+    annotation: Any
+    supplied: bool
+    priority: int
+
+
+_ArgumentFields = dict[str, _ArgumentField]
+
+
+def _argument_fields(schema: type[BaseModel], supplied: dict[str, Any] | None = None) -> _ArgumentFields:
     fields = {}
     for name, field in schema.model_fields.items():
-        names = {name}
+        names = [name]
         if isinstance(field.validation_alias, AliasChoices):
-            names.update(alias for alias in field.validation_alias.choices if isinstance(alias, str))
-        # Keep directly supplied arguments intact, including when a different alias is used.
-        supplied_directly = supplied is not None and not names.isdisjoint(supplied)
-        fields.update(dict.fromkeys(names, None if supplied_directly else field.annotation))
+            names.extend(alias for alias in field.validation_alias.choices if isinstance(alias, str) and alias != name)
+        given = next((alias for alias in names if supplied and alias in supplied), None)
+        for priority, alias in enumerate(names):
+            fields[alias] = _ArgumentField(given or name, field.annotation, given is not None, priority)
     return fields
 
 
@@ -255,24 +267,7 @@ def _unwrapped_type(annotation: Any) -> Any:
     return annotation
 
 
-def _accepts_children(annotation: Any, path: list[tuple[str, int | None]]) -> bool:
-    """Check that each path segment fits its container. Leave leaf values to Pydantic."""
-    for name, index in path:
-        annotation = _unwrapped_type(annotation)
-        if not isinstance(annotation, type) or not issubclass(annotation, BaseModel):
-            return annotation is Any or (get_origin(annotation) or annotation) is dict
-        fields = _argument_fields(annotation)
-        if name not in fields:
-            return annotation.model_config.get("extra") == "allow"
-        annotation = _unwrapped_type(fields[name])
-        if index is not None:
-            if get_origin(annotation) is not list:
-                return annotation is Any
-            annotation = get_args(annotation)[0]
-    return True
-
-
-def _split_argument(key: str) -> list[tuple[str, int | None]]:
+def _split_argument(key: str) -> _ArgumentPath:
     path = []
     for part in key.split("."):
         match = _ARRAY_ITEM.match(part)
@@ -280,50 +275,97 @@ def _split_argument(key: str) -> list[tuple[str, int | None]]:
     return path
 
 
-def _argument_path(key: str, fields: dict[str, Any]) -> list[tuple[str, int | None]]:
-    """Use the longest declared parent that can keep the supplied child."""
-    fallback = None
+def _child_path(key: str, annotation: Any) -> _ArgumentPath | None:
+    annotation = _unwrapped_type(annotation)
+    if annotation is Any or (get_origin(annotation) or annotation) is dict:
+        return _split_argument(key)
+    if not isinstance(annotation, type) or not issubclass(annotation, BaseModel):
+        return None
+    fields = _argument_fields(annotation)
+    path = _argument_path(key, fields)
+    if path is None and annotation.model_config.get("extra") == "allow":
+        extra = _split_argument(key)
+        if extra[0][0] not in fields:
+            return extra
+    return path
+
+
+def _argument_parents(key: str, fields: _ArgumentFields) -> Iterator[tuple[_ArgumentPart, Any, str | None]]:
+    """Try declared object and list prefixes from longest to shortest."""
     for separator in reversed(list(_PATH_SEPARATOR.finditer(key))):
         name = key[: separator.start()]
-        # An ordinary root with no competing literal parent needs no schema walk.
-        if fallback is None and not _PATH_SEPARATOR.search(name):
-            break
-        annotation = _unwrapped_type(fields.get(name))
-        if annotation is None:
+        if name not in fields:
             continue
+        annotation = _unwrapped_type(fields[name].annotation)
         rest = key[separator.end() :]
         if separator[0] == ".":
             is_model = isinstance(annotation, type) and issubclass(annotation, BaseModel)
-            if (get_origin(annotation) or annotation) is not dict and not is_model:
-                continue
-            index = None
-            children = _split_argument(rest)
-        else:
-            if get_origin(annotation) is not list or (rest and not rest.startswith(".")):
-                continue
+            if annotation is Any or (get_origin(annotation) or annotation) is dict or is_model:
+                yield (name, None), annotation, rest
+        elif (annotation is Any or get_origin(annotation) is list) and (not rest or rest.startswith(".")):
             index = int(separator[0][1:-1])
-            annotation = get_args(annotation)[0]
-            children = _split_argument(rest[1:]) if rest else []
-        path = [(name, index), *children]
-        if _accepts_children(annotation, children):
-            return path
-        if fallback is None:
-            fallback = path
-    return fallback or _split_argument(key)
+            item = Any if annotation is Any else get_args(annotation)[0]
+            yield (name, index), item, rest[1:] if rest else None
+
+
+def _argument_path(key: str, fields: _ArgumentFields, *, root: type[BaseModel] | None = None) -> _ArgumentPath | None:
+    """Prefer exact names, then the longest compatible parent without a supplied value."""
+    if key in fields:
+        return [(key, None)]
+    explicit = fallback = None
+    for parent, annotation, rest in _argument_parents(key, fields):
+        supplied = fields[parent[0]].supplied
+        children = [] if rest is None else _child_path(rest, annotation)
+        if children is not None:
+            if not supplied:
+                return [parent, *children]
+            if explicit is None:
+                explicit = [parent, *children]
+        elif root is not None and fallback is None and rest is not None:
+            # Keep invalid paths for Pydantic unless a separate argument can carry the value.
+            if supplied and (root.model_config.get("extra") == "allow" or _split_argument(key)[0][0] in fields):
+                continue
+            fallback = [parent, *_split_argument(rest)]
+    return explicit or fallback
+
+
+def _merge_argument(value: Any, children: Any) -> Any:
+    """Fill missing children without modifying the caller's containers or replacing explicit values."""
+    if isinstance(value, dict) and isinstance(children, dict):
+        return children | {key: _merge_argument(item, children.get(key)) for key, item in value.items()}
+    if isinstance(value, list) and isinstance(children, list):
+        merged = [_merge_argument(item, child) for item, child in zip(value, children, strict=False)]
+        return merged + value[len(merged) :] + children[len(merged) :]
+    return value
+
+
+def _argument_items(flat: dict[str, Any], schema: type[BaseModel]) -> list[tuple[_ArgumentPath, Any]]:
+    fields = _argument_fields(schema, flat)
+    items = []
+    for key, value in flat.items():
+        path = _argument_path(key, fields, root=schema) or _split_argument(key)
+        name, index = path[0]
+        priority = 0
+        if key != name and name in fields:
+            # Different spellings of the same parent must contribute to a single container.
+            field = fields[name]
+            path[0] = (field.name, index)
+            priority = field.priority
+        depth = sum(1 if index is None else 2 for _, index in path)
+        items.append(((depth, priority), path, value))
+    # Build children first. Apply preferred aliases and explicit values last.
+    items.sort(key=lambda item: item[0], reverse=True)
+    return [(path, value) for _, path, value in items]
 
 
 def maybe_unflatten_dict(flat: dict[str, Any], *, schema: type[BaseModel] | None = None) -> dict[str, Any]:
-    """Expand dotted and indexed paths while respecting declared top-level fields."""
+    """Expand paths while respecting literal names at each level of a tool's schema."""
     if not any(_PATH_SEPARATOR.search(key) for key in flat):
         return flat
 
-    field_types = _argument_fields(schema, flat) if schema else {}
+    items = _argument_items(flat, schema) if schema else ((_split_argument(k), v) for k, v in flat.items())
     nested: dict[str, Any] = {}
-    for key, val in flat.items():
-        if key in field_types:
-            nested[key] = val
-            continue
-        parts = _argument_path(key, field_types) if field_types else _split_argument(key)
+    for parts, val in items:
         cur = nested
         for i, (part, idx) in enumerate(parts):
             if idx is not None:
@@ -331,11 +373,11 @@ def maybe_unflatten_dict(flat: dict[str, Any], *, schema: type[BaseModel] | None
                 while len(lst) <= idx:
                     lst.append({})
                 if i == len(parts) - 1:
-                    lst[idx] = val
+                    lst[idx] = _merge_argument(val, lst[idx]) if schema else val
                 else:
                     cur = lst[idx]
             elif i == len(parts) - 1:
-                cur[part] = val
+                cur[part] = _merge_argument(val, cur.get(part)) if schema else val
             else:
                 cur = cur.setdefault(part, {})
 

@@ -10,6 +10,7 @@ import pytest
 from lfx.base.mcp.util import create_tool_coroutine, create_tool_func, update_tools
 from lfx.schema.json_schema import create_input_schema_from_json_schema
 from mcp.types import CallToolResult, Tool
+from pydantic import ValidationError
 
 SCHEMA = {
     "type": "object",
@@ -119,12 +120,16 @@ async def test_tool_keeps_colliding_properties_distinct(use_async):
     assert client.calls == [{"_foo": "private", "foo": "public"}]
 
 
-async def _assert_order_arguments(schema, arguments, expected):
+async def _order_tool(schema):
     client = AsyncMock(_connected=True)
     client.connect_to_server.return_value = [Tool(name="orders", inputSchema=schema)]
     client.run_tool.return_value = CallToolResult(content=[])
     _, [tool], _ = await update_tools("shop", {"command": "uvx", "args": ["mcp-server-fetch"]}, mcp_stdio_client=client)
+    return tool, client
 
+
+async def _assert_order_arguments(schema, arguments, expected):
+    tool, client = await _order_tool(schema)
     await tool.ainvoke(arguments)
 
     client.run_tool.assert_awaited_once_with("orders", arguments=expected)
@@ -190,6 +195,49 @@ async def test_flattened_paths_only_use_parents_that_accept_the_child():
         {"line[0].label": "first", "line[0].sku": "A", "line[1].sku": "B"},
         {"line[0]": {"label": "first"}, "line": [{"sku": "A"}, {"sku": "B"}]},
     )
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_flattened_children_fill_supplied_rows_without_changing_the_input(reverse):
+    text = {"type": "string"}
+    row = {"type": "object", "properties": {"name": text, "sku.id": text}, "additionalProperties": False}
+    marker = {"type": "object", "properties": {"label": text}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {"type": "array", "items": row}, "line[0]": marker}}
+    rows = [{"name": "tea"}]
+    arguments = {"line": rows, "line[0].name": "alternate", "line[0].sku.id": "A", "line[0].label": "first"}
+    if reverse:
+        arguments = dict(reversed(arguments.items()))
+
+    await _assert_order_arguments(
+        schema, arguments, {"line": [{"name": "tea", "sku.id": "A"}], "line[0]": {"label": "first"}}
+    )
+    assert rows == [{"name": "tea"}]
+
+
+async def test_untyped_array_can_receive_a_child_rejected_by_a_literal_field():
+    marker = {"type": "object", "properties": {"label": {"type": "string"}}, "additionalProperties": False}
+    schema = {"type": "object", "properties": {"line": {}, "line[0]": marker}, "additionalProperties": False}
+
+    await _assert_order_arguments(schema, {"line[0].sku": "A"}, {"line": [{"sku": "A"}]})
+
+
+async def test_indexed_aliases_fill_the_same_list_and_prefer_the_field_name():
+    schema = {"type": "object", "properties": {"_tag_ids": {"type": "array", "items": {"type": "string"}}}}
+    arguments = {"tag_ids[0]": "first", "_tag_ids[1]": "second", "_tagIds[0]": "alternate"}
+
+    await _assert_order_arguments(schema, arguments, {"_tag_ids": ["first", "second"]})
+
+
+async def test_invalid_child_under_a_supplied_literal_parent_is_validated_before_dispatch():
+    marker = {"type": "object", "properties": {"sku": {"type": "string"}}}
+    schema = {"type": "object", "properties": {"line[0]": marker}, "additionalProperties": False}
+    tool, client = await _order_tool(schema)
+
+    with pytest.raises(ValidationError) as exc:
+        await tool.ainvoke({"line[0]": {}, "line[0].sku.id": "A"})
+
+    assert exc.value.errors()[0]["type"] == "string_type"
+    client.run_tool.assert_not_called()
 
 
 @pytest.mark.parametrize("reverse", [False, True])
