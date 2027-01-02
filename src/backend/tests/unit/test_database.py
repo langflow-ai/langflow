@@ -1396,6 +1396,20 @@ async def test_read_only_starter_projects(client: AsyncClient, logged_in_headers
     )
 
 
+async def test_text_sentiment_starter_project_does_not_store_intermediate_output():
+    starter_projects = await load_starter_projects()
+    project = next(
+        (project for _, project in starter_projects if project.get("name") == "Text Sentiment Analysis"), None
+    )
+
+    assert project is not None
+    nodes = {node["data"]["id"]: node["data"]["node"] for node in project["data"]["nodes"]}
+    assert nodes["ChatOutput-DVXkn"]["template"]["should_store_message"]["value"] is False
+    assert nodes["ChatOutput-h5fAd"]["template"]["should_store_message"]["value"] is True
+    assert nodes["Agent-tsa-a"]["template"]["n_messages"]["value"] == 0
+    assert nodes["Agent-tsa-b"]["template"]["n_messages"]["value"] == 0
+
+
 async def test_sqlite_pragmas():
     import asyncio
     import sqlite3

@@ -1982,3 +1982,43 @@ async def test_legacy_agent_provider_options_are_filtered_by_active_scope(monkey
 
     assert build_config["agent_llm"]["options"] == ["OpenAI"]
     assert build_config["agent_llm"]["options_metadata"] == [{"icon": "OpenAI"}]
+
+
+@pytest.mark.asyncio
+async def test_disabled_agent_memory_excludes_shared_history_from_initial_messages() -> None:
+    """An Agent with history disabled must build its prompt from the current input only."""
+    component = _build_component()
+    component.set_attributes({"n_messages": 0})
+    component._vertex = SimpleNamespace(graph=SimpleNamespace(session_id="session-id", flow_id="flow-id"))
+
+    from lfx.schema.message import Message
+
+    history = [
+        Message(
+            text="CLASSIFICATION_BRANCH_RESULT",
+            sender="AI",
+            sender_name="Assistant",
+            session_id="session-id",
+        ),
+        Message(
+            text="SUMMARY_BRANCH_RESULT",
+            sender="AI",
+            sender_name="Assistant",
+            session_id="session-id",
+        ),
+    ]
+    with patch(
+        "lfx.components.models_and_agents.memory.aget_messages",
+        new_callable=AsyncMock,
+    ) as get_messages:
+        get_messages.return_value = history
+        chat_history = await component.get_memory_data()
+        assert chat_history == []
+
+    get_messages.assert_not_awaited()
+
+    from lfx.components.models_and_agents.agent_helpers.messages_input_builder import build_initial_messages
+
+    messages = build_initial_messages(input_value=component.input_value, chat_history=chat_history)
+    assert [message.content for message in messages] == ["what's 2+2?"]
+    assert all(stored_message.text not in message.content for stored_message in history for message in messages)
