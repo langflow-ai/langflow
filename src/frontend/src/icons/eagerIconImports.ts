@@ -30,6 +30,7 @@ import { DuckDuckGoIcon } from "@/icons/DuckDuckGo";
 import { ElasticsearchIcon } from "@/icons/ElasticsearchStore";
 import { EvernoteIcon } from "@/icons/Evernote";
 import { ExaIcon } from "@/icons/Exa";
+import { FarazSMSIcon } from "@/icons/FarazSMS";
 import { FBIcon } from "@/icons/FacebookMessenger";
 import { FirecrawlIcon } from "@/icons/Firecrawl";
 import { FlyIcon } from "@/icons/Fly";
@@ -162,6 +163,7 @@ export const eagerIconsMapping = {
   Evernote: EvernoteIcon,
   Exa: ExaIcon,
   FacebookMessenger: FBIcon,
+  FarazSMS: FarazSMSIcon,
   Firecrawl: FirecrawlIcon,
   Fly: FlyIcon,
   FreezeAll: freezeAllIcon,

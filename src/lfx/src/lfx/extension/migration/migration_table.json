@@ -5340,6 +5340,21 @@
       "bare_class_name": "AtomicMailSendEmailComponent",
       "target": "ext:atomicmail:AtomicMailSendEmailComponent@official",
       "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "FarazSmsAccountComponent",
+      "target": "ext:farazsms:FarazSmsAccountComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "FarazSmsSendPatternComponent",
+      "target": "ext:farazsms:FarazSmsSendPatternComponent@official",
+      "added_in": "1.15.0"
+    },
+    {
+      "bare_class_name": "FarazSmsSendSMSComponent",
+      "target": "ext:farazsms:FarazSmsSendSMSComponent@official",
+      "added_in": "1.15.0"
     }
   ],
   "ambiguous_bare_names": [
