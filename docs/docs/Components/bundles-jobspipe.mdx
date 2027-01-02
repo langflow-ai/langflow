@@ -1,0 +1,95 @@
+---
+title: JobsPipe
+slug: /bundles-jobspipe
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **JobsPipe** bundle.
+
+[JobsPipe](https://jobspipe.dev) is a job-postings data API.
+It returns live job postings from 57 sources across 160+ countries in one normalized schema, and it can detect the technologies a company's website runs.
+
+All components need a JobsPipe API key.
+Create one in the JobsPipe dashboard under **Settings** > **API Keys** and enter it in the **JobsPipe API Key** field, or store it in a [global variable](/configuration-global-variables) named `JOBSPIPE_API_KEY`.
+The Free plan includes 1,000 credits.
+
+Langflow only sends requests to `api.jobspipe.dev`.
+For more information, see the [JobsPipe documentation](https://docs.jobspipe.dev).
+
+## JobsPipe Job Search
+
+This component searches JobsPipe's job postings.
+Every filter is optional, and filters you leave empty are not sent.
+
+It returns the postings as a [`Table`](/data-types#table), with one row per job.
+Each row has fields such as `id`, `job_title`, `company`, `company_domain`, `location`, `country_code`, `remote`, `seniority`, `date_posted`, `technology_slugs`, and `url`.
+Fields without a value are left out.
+For the full list, see the [job schema](https://docs.jobspipe.dev/api-reference/job-schema).
+
+Each posting costs one credit the first time you receive it in a calendar month, and nothing after that.
+
+When the component is used as a [tool](/agents-tools), the agent can set the job titles, countries, locations, remote flag, seniority, skills, company names, and how recently the job was posted.
+
+### JobsPipe Job Search parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| JobsPipe API Key (`api_key`) | SecretString | Input parameter. Your JobsPipe API key, which starts with `jp_live_`. |
+| Job Titles (`job_titles`) | String | Input parameter. Match postings whose title contains any of these, comma-separated. |
+| Country Codes (`country_codes`) | String | Input parameter. Only postings in these countries, as comma-separated ISO alpha-2 codes, such as `US, GB, DE`. |
+| Locations (`locations`) | String | Input parameter. Match postings whose city or region contains any of these, comma-separated. |
+| Remote Only (`remote_only`) | Boolean | Input parameter. Only return remote postings. Default: `false`. |
+| Seniority (`seniority`) | String | Input parameter. Match any of these seniority levels, comma-separated. Postings that do not state a level are left out. |
+| Skills (`skills`) | String | Input parameter. Match postings tagged with any of these skill slugs, such as `python, kubernetes`. |
+| Company Names (`company_names`) | String | Input parameter. Only postings at these companies, comma-separated. |
+| Min Salary (USD) (`min_salary_usd`) | Integer | Input parameter. Only postings whose posted annual salary reaches this amount. `0` means no minimum. Default: `0`. |
+| Posted Within (days) (`posted_within_days`) | Integer | Input parameter. Only postings newer than this many days, up to 365. `0` means any age. Default: `0`. |
+| Max Results (`limit`) | Integer | Input parameter. The number of postings to return, from 1 to 100. Your plan's page size caps this, at 25 on the Free plan. Default: `10`. |
+| Include Description (`include_description`) | Boolean | Input parameter. Add the full posting text to each row. Default: `false`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for JobsPipe to answer. Default: `60`. |
+
+## JobsPipe Company Jobs
+
+This component lists the postings of specific companies, newest first, to show what they are hiring for.
+
+It returns a [`Table`](/data-types#table) in the same format as **JobsPipe Job Search**.
+
+### JobsPipe Company Jobs parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| JobsPipe API Key (`api_key`) | SecretString | Input parameter. Your JobsPipe API key. |
+| Company Names (`company_names`) | String | Input parameter. The companies to list postings for, comma-separated. |
+| Job Titles (`job_titles`) | String | Input parameter. Only postings whose title contains any of these, comma-separated. |
+| Posted Within (days) (`posted_within_days`) | Integer | Input parameter. Only postings newer than this many days, up to 365. `0` means any age. Default: `0`. |
+| Max Results (`limit`) | Integer | Input parameter. The number of postings to return, from 1 to 100, capped by your plan's page size. Default: `25`. |
+| Include Description (`include_description`) | Boolean | Input parameter. Add the full posting text to each row. Default: `false`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for JobsPipe to answer. Default: `60`. |
+
+## JobsPipe Tech Stack Scan
+
+This component detects the technologies a website runs, such as frameworks, analytics tools, CDNs, and payment processors.
+
+It returns a [`Table`](/data-types#table) with one row per detected technology.
+Each row has the `domain`, and the technology's `slug`, `name`, `categories`, `confidence` from 0 to 100, and, when known, its `version`, `website`, `saas`, and `oss` flags.
+
+A scan that detects at least one technology costs 5 credits when it scans the site live and 3 credits when it is served from cache.
+A scan that detects nothing, or fails, costs nothing.
+
+### JobsPipe Tech Stack Scan parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| JobsPipe API Key (`api_key`) | SecretString | Input parameter. Your JobsPipe API key. |
+| Domain (`domain`) | String | Input parameter. The website to scan, such as `stripe.com`. A full URL works too, and only the host is used. |
+| Scan Mode (`mode`) | Dropdown | Input parameter. `auto` tries a fast HTTP fetch, then a headless browser render if results are thin. `html` or `render` forces one method. Default: `auto`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for the scan. Default: `60`. |
