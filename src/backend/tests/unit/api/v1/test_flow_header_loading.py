@@ -204,6 +204,16 @@ def capture_loads(engine):
         sa.event.remove(Flow, "load", load)
 
 
+def header_route_selects(statements):
+    """Return the flow-list endpoint's SELECTs, excluding concurrent worker activity."""
+    return [
+        statement
+        for statement in statements
+        if statement.lstrip().upper().startswith("SELECT")
+        and ("FROM FLOW" in statement.upper() or "FROM FOLDER" in statement.upper())
+    ]
+
+
 def headers_by_name(response):
     assert response.status_code == 200, response.text
     return {item["name"]: item for item in response.json()}
@@ -226,10 +236,12 @@ async def test_get_all_headers_do_not_hydrate_ordinary_data(header_store):
         assert result[name]["data"] is None
     assert "foreign_component" not in result
     assert "null_owner" not in result
-    selects = [statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]
-    assert len(selects) == 3, sql
-    assert "CASE WHEN" in selects[-1]
-    assert "ELSE flow.data END" in selects[-1]
+    selects = header_route_selects(sql)
+    assert len(selects) == 3, selects
+    flow_selects = [statement for statement in selects if "FROM FLOW" in statement.upper()]
+    assert len(flow_selects) == 1
+    assert "CASE WHEN" in flow_selects[0]
+    assert "ELSE flow.data END" in flow_selects[0]
     assert store.closed
     async with AsyncSession(store.engine) as session:
         stored = {flow.name: flow for flow in (await session.exec(select(Flow))).all()}
@@ -259,15 +271,8 @@ async def test_header_projection_preserves_authorization_and_secrets(header_stor
     else:
         assert "foreign_component" not in result
     assert result["component"]["data"]["nodes"][0]["data"]["node"]["template"]["api_key"]["value"] == "fixture-only"
-    # The shared SQLite engine may also serve background workers during this request.
-    # Count only the endpoint tables so unrelated worker reads cannot make this flaky.
-    flow_and_folder_selects = [
-        statement
-        for statement in sql
-        if statement.lstrip().upper().startswith("SELECT")
-        and ("FROM FLOW" in statement.upper() or "FROM FOLDER" in statement.upper())
-    ]
-    assert len(flow_and_folder_selects) == 3, flow_and_folder_selects
+    # Background workers can use the shared engine while this request is running.
+    assert len(header_route_selects(sql)) == 3, header_route_selects(sql)
     # The prefilter is authoritative, and owned fallback rows bypass enforce.
     assert not store.authz.requests
     async with AsyncSession(store.engine) as session:
@@ -351,7 +356,7 @@ async def test_header_payload_matches_unprojected_same_engine_baseline(header_st
     assert candidate == baseline
     assert candidate["ordinary"]["updated_at"] == "2026-01-01T00:00:00+00:00"
     assert loaded["ordinary"][1] is None
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    assert len(header_route_selects(sql)) == 3, header_route_selects(sql)
 
 
 async def test_projected_request_does_not_change_data_on_later_metadata_write(header_store):
@@ -442,7 +447,7 @@ async def test_header_sql_count_does_not_grow_with_ordinary_rows(header_store):
         result = headers_by_name(await store.http.get("/api/v1/flows/", params={"header_flows": True}))
     assert len(result) == 60
     assert all(loaded[f"bulk-{index}"] == (False, None) for index in range(50))
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    assert len(header_route_selects(sql)) == 3, header_route_selects(sql)
 
 
 async def test_header_projection_is_session_local_and_does_not_dirty_data(header_store):
