@@ -1,0 +1,93 @@
+---
+title: Spicrawl
+slug: /bundles-spicrawl
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Spicrawl** bundle.
+
+[Spicrawl](https://spicrawl.com) is a web scraping API that returns web pages as markdown.
+
+All components need a Spicrawl API key.
+Create one in the [Spicrawl dashboard](https://app.spicrawl.com/dashboard/keys) and enter it in the **Spicrawl API Key** field, or store it in a [global variable](/configuration-global-variables) named `SPICRAWL_API_KEY`.
+**Spicrawl Crawl** needs a key with the `batch` scope.
+The other components need the `scrape` scope.
+
+Spicrawl loads every page on its own servers, so Langflow only sends requests to `api.spicrawl.com`.
+Requests use Spicrawl credits.
+
+When a component is used as a [tool](/agents-tools), the agent can set the URL.
+
+For more information, see the [Spicrawl documentation](https://docs.spicrawl.com).
+
+## Spicrawl Scrape
+
+This component scrapes one web page and returns it as markdown.
+
+It outputs a [`Data`](/data-types#json) object with the page's `url`, `final_url`, `status_code`, `markdown`, `truncated`, `credits`, and `warnings`.
+If the page cannot be fetched, or the site answers with an HTTP status of 400 or higher, the output has an `error` instead of page content.
+The error output includes the site's `status_code` when Spicrawl reports one.
+
+### Spicrawl Scrape parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Spicrawl API Key (`api_key`) | SecretString | Input parameter. Your Spicrawl API key. |
+| URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the page to scrape. |
+| Always Render JavaScript (`render_js`) | Boolean | Input parameter. Turn on for pages that build their content with JavaScript. When disabled, a browser is used only if the plain fetch fails or is blocked, so such pages can come back with content missing. Default: `false`. |
+| Main Content Only (`main_content_only`) | Boolean | Input parameter. Leave out navigation, footers, and sidebars. Default: `true`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Spicrawl to answer. Default: `120`. |
+
+## Spicrawl Map
+
+This component lists the URLs of a website without scraping their content.
+
+It returns a [`Table`](/data-types#table) with one row per URL, with the `url`, the `source` where it was found, and the sitemap's `lastmod` date when there is one.
+
+### Spicrawl Map parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Spicrawl API Key (`api_key`) | SecretString | Input parameter. Your Spicrawl API key. |
+| Website URL (`url`) | String | Input parameter. The `http://` or `https://` URL of the website to map. |
+| Max URLs (`limit`) | Integer | Input parameter. The most URLs to return, up to 10000. Default: `1000`. |
+| Include Paths (`include_paths`) | String | Input parameter. Optional. Only return URLs whose path matches these patterns, comma-separated, such as `/blog/*`. The website URL itself is always returned. |
+| Exclude Paths (`exclude_paths`) | String | Input parameter. Optional. Never return URLs whose path matches these patterns, comma-separated. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Spicrawl to answer. Default: `120`. |
+
+## Spicrawl Crawl
+
+This component crawls a website from a start URL and returns each page's content as markdown.
+
+It returns a [`Table`](/data-types#table) with one row per page, with the page's `url`, `title`, `markdown`, `status_code`, `depth`, and `crawl_id`.
+Pages that could not be fetched, and pages the site answered with an HTTP status of 400 or higher, are left out.
+
+The component waits up to **Max Wait** for the crawl to finish.
+A crawl still running then is cancelled, so it stops using credits, and the component returns the pages done by then.
+Starting the crawl and fetching the pages' content take extra time.
+
+### Spicrawl Crawl parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Spicrawl API Key (`api_key`) | SecretString | Input parameter. Your Spicrawl API key. |
+| Start URL (`url`) | String | Input parameter. The `http://` or `https://` URL to start crawling from. |
+| Max Pages (`max_pages`) | Integer | Input parameter. The most pages to crawl. Your Spicrawl plan sets the upper bound. Default: `10`. |
+| Max Depth (`max_depth`) | Integer | Input parameter. How many links deep to follow from the start URL, from 0 to 10. Default: `3`. |
+| Include Paths (`include_paths`) | String | Input parameter. Optional. Only crawl URLs whose path matches these patterns, comma-separated, such as `/blog/*`. The start URL is always crawled. |
+| Exclude Paths (`exclude_paths`) | String | Input parameter. Optional. Never crawl URLs whose path matches these patterns, comma-separated. |
+| Max Credits (`max_credits`) | Integer | Input parameter. Optional. Stop the crawl before it spends more than this. `0` means no cap. Default: `0`. |
+| Max Wait (seconds) (`wait_seconds`) | Float | Input parameter. How long to wait for the crawl to finish before cancelling it. Default: `300`. |
+
+## See also
+
+* [**Web Search** component](/web-search)

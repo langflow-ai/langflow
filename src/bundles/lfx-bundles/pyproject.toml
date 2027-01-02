@@ -98,6 +98,7 @@ scrapegraph = ["scrapegraph-py>=1.12.0"]
 searchapi = ["langchain-community>=0.4.1,<1.0.0"]
 serpapi = ["google-search-results>=2.4.1,<3.0.0", "langchain-community>=0.4.1,<1.0.0"]
 socialscrape = []
+spicrawl = []
 spider = ["spider-client>=0.0.27,<1.0.0"]
 supabase = ["supabase>=2.6.0,<3.0.0", "langchain-community>=0.4.1,<1.0.0"]
 tavily = []
@@ -175,6 +176,7 @@ all = [
     "lfx-bundles[searchapi]",
     "lfx-bundles[serpapi]",
     "lfx-bundles[socialscrape]",
+    "lfx-bundles[spicrawl]",
     "lfx-bundles[spider]",
     "lfx-bundles[supabase]",
     "lfx-bundles[tavily]",
@@ -251,6 +253,7 @@ all-no-torch = [
     "lfx-bundles[searchapi]",
     "lfx-bundles[serpapi]",
     "lfx-bundles[socialscrape]",
+    "lfx-bundles[spicrawl]",
     "lfx-bundles[spider]",
     "lfx-bundles[supabase]",
     "lfx-bundles[tavily]",
