@@ -13,6 +13,7 @@ import ja from "../ja.json";
 import ko from "../ko.json";
 import pt from "../pt.json";
 import tr from "../tr.json";
+import vi from "../vi.json";
 import zhHans from "../zh-Hans.json";
 
 const LOCALES: Record<string, Record<string, string>> = {
@@ -23,6 +24,7 @@ const LOCALES: Record<string, Record<string, string>> = {
   ko,
   pt,
   tr,
+  vi,
   "zh-Hans": zhHans,
 };
 

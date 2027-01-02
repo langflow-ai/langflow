@@ -12,6 +12,13 @@ describe("SUPPORTED_LANGUAGES", () => {
     expect(SUPPORTED_LANGUAGES).toContainEqual({ code: "tr", label: "Türkçe" });
   });
 
+  it("offers Vietnamese as Tiếng Việt", () => {
+    expect(SUPPORTED_LANGUAGES).toContainEqual({
+      code: "vi",
+      label: "Tiếng Việt",
+    });
+  });
+
   it("lists each language code once", () => {
     const codes = SUPPORTED_LANGUAGES.map((lang) => lang.code);
     expect(new Set(codes).size).toBe(codes.length);

@@ -11,6 +11,7 @@ const SUPPORTED_LANGUAGES = [
   "ko",
   "pt",
   "tr",
+  "vi",
   "zh-Hans",
 ] as const;
 
@@ -43,7 +44,7 @@ const normalizeLanguage = (lang?: string | null): string => {
 };
 
 export const detectedLang = normalizeLanguage(
-  localStorage.getItem("languagePreference") || "en",
+  localStorage.getItem("languagePreference") || navigator.language,
 );
 
 const i18n = i18next.createInstance();
