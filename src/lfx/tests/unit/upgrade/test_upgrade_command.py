@@ -1,6 +1,9 @@
 """CLI tests for `lfx upgrade`."""
 
 import json
+import stat
+import sys
+from pathlib import Path
 
 import pytest
 import typer
@@ -299,6 +302,48 @@ def test_strict_clean_exits_zero(clean_flow_file):
 def test_non_strict_pending_safe_exits_zero(flow_file):
     # Default (no --strict): pending safe upgrades do not fail the command.
     upgrade_command(flow_file, write=False, strict=False, registry=_registry())
+
+
+def test_upgrade_write_failure_leaves_the_flow_intact(flow_file, monkeypatch):
+    """A failed publish must not destroy the user's flow file.
+
+    The upgrade rewrites the flow in place, so a crash, a full disk or an
+    interrupt in the middle of the write used to leave the file truncated
+    (and the upgrade unrecoverable).  Publishing through a sibling file that
+    is swapped in with ``Path.replace`` means the original is untouched
+    unless the swap itself succeeds.
+    """
+    original = flow_file.read_text(encoding="utf-8")
+
+    def boom(_self, _target):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "replace", boom)
+
+    with pytest.raises(OSError, match="No space left on device"):
+        upgrade_command(flow_file, write=True, registry=_registry())
+
+    assert flow_file.read_text(encoding="utf-8") == original
+
+
+def test_upgrade_write_preserves_the_flow_permissions(flow_file):
+    flow_file.chmod(0o640)
+
+    upgrade_command(flow_file, write=True, registry=_registry())
+
+    assert stat.S_IMODE(flow_file.stat().st_mode) == 0o640
+    assert json.loads(flow_file.read_text())["nodes"][0]["data"]["node"]["template"]["code"]["value"] == REGISTRY_CODE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_upgrade_write_follows_a_symlink_to_its_target(flow_file, tmp_path):
+    link = tmp_path / "flow-link.json"
+    link.symlink_to(flow_file)
+
+    upgrade_command(link, write=True, registry=_registry())
+
+    assert link.is_symlink()
+    assert json.loads(flow_file.read_text())["nodes"][0]["data"]["node"]["template"]["code"]["value"] == REGISTRY_CODE
 
 
 @pytest.mark.parametrize("write", [False, True])

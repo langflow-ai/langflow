@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +58,27 @@ def _print_report(report: CompatibilityReport) -> None:
         typer.echo(line)
 
 
+def _publish_flow(flow_path: Path, payload: str) -> None:
+    """Publish *payload* over the existing flow at *flow_path* atomically.
+
+    Writing through a sibling temporary file keeps the original flow intact if the
+    write or the swap fails.  ``flow_path`` is resolved first so a symlinked flow
+    keeps pointing at its target, and the target's permissions are preserved on
+    the replacement (``mkstemp`` creates it privately as 0600).
+    """
+    target = flow_path.resolve()
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+            os.fchmod(handle.fileno(), mode)
+        Path(tmp).replace(target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def upgrade_command(
     flow_path: Path,
     *,
@@ -95,7 +119,8 @@ def upgrade_command(
         )
         # Preserve the on-disk shape: keep the envelope (with metadata) when present, else stay flat.
         output = merge_flow_envelope(outer_envelope, updated_inner, wrap_bare=False)
-        flow_path.write_text(json.dumps(output, indent=2, ensure_ascii=False), encoding="utf-8")
+        payload = json.dumps(output, indent=2, ensure_ascii=False)
+        _publish_flow(flow_path, payload)
         typer.echo(f"Wrote {count} safe upgrade(s) to {flow_path}")
         wrote_safe = True
 
