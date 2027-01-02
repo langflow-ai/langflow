@@ -9,6 +9,7 @@ The SDK module is replaced wholesale with MagicMock so only the export logic
 from __future__ import annotations
 
 import json
+import stat
 import sys
 from io import StringIO
 from unittest.mock import MagicMock, patch
@@ -749,3 +750,25 @@ def test_in_place_write_failure_leaves_the_source_flow_intact(tmp_path, monkeypa
         _write_flow({}, sdk=sdk, output=None, in_place=True, source_path=source, indent=2)
 
     assert source.read_text(encoding="utf-8") == '{"original": true}'
+
+
+def test_in_place_write_preserves_permissions_and_symlinks(tmp_path):
+    from lfx.cli.export import _write_flow
+
+    sdk = MagicMock()
+    sdk.flow_to_json.return_value = '{"changed": true}'
+    source = tmp_path / "flow.json"
+    source.write_text('{"original": true}', encoding="utf-8")
+    source.chmod(0o640)
+
+    _write_flow({}, sdk=sdk, output=None, in_place=True, source_path=source, indent=2)
+    assert stat.S_IMODE(source.stat().st_mode) == 0o640
+
+    sdk.flow_to_json.return_value = '{"changed": "again"}'
+    if sys.platform != "win32":
+        target = tmp_path / "flow-target.json"
+        source.rename(target)
+        source.symlink_to(target)
+        _write_flow({}, sdk=sdk, output=None, in_place=True, source_path=source, indent=2)
+        assert source.is_symlink()
+        assert target.read_text(encoding="utf-8") == '{"changed": "again"}'

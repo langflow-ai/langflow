@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -55,13 +56,18 @@ def _publish(path: Path, content: str) -> None:
     flow.  Writing in place means a crash, a full disk or an interrupt leaves
     it truncated.  Publish through a sibling created with
     ``tempfile.mkstemp`` (0600) and swap it in with ``Path.replace``, so the
-    original is untouched unless the swap succeeds.
+    original is untouched unless the swap succeeds.  The destination is resolved
+    first so a symlink keeps pointing at its target, and the target's existing
+    permissions are preserved (``mkstemp`` creates the replacement as 0600).
     """
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    target = path.resolve()
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
+        if target.exists():
+            os.fchmod(fd, stat.S_IMODE(target.stat().st_mode))
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
-        Path(tmp).replace(path)
+        Path(tmp).replace(target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -152,7 +158,7 @@ def export_command(
             dest_dir.mkdir(parents=True, exist_ok=True)
             safe_name = safe_filename(flow_obj.name)
             out_path = dest_dir / f"{safe_name}.json"
-            out_path.write_text(sdk.flow_to_json(normalized, indent=indent), encoding="utf-8")
+            _publish(out_path, sdk.flow_to_json(normalized, indent=indent))
             console.print(f"[green]Exported[/green] {flow_obj.name!r} → {out_path}")
             return
 
@@ -166,7 +172,7 @@ def export_command(
             normalized = sdk.normalize_flow(flow_obj.model_dump(mode="json"), **normalize_kwargs)
             safe_name = safe_filename(flow_obj.name)
             out_path = dest_dir / f"{safe_name}.json"
-            out_path.write_text(sdk.flow_to_json(normalized, indent=indent), encoding="utf-8")
+            _publish(out_path, sdk.flow_to_json(normalized, indent=indent))
             console.print(f"[green]Exported[/green] {flow_obj.name!r} → {out_path}")
             exported += 1
 
