@@ -24,6 +24,18 @@ def compute_resume_layer(graph: Graph) -> list[str]:
     """
     inactivated = graph.inactivated_vertices | graph.conditionally_excluded_vertices | graph._orphaned_tool_vertex_ids()  # noqa: SLF001
     built_ids = {vertex.id for vertex in graph.vertices if vertex.built}
+    # A paused Human Input already released its successors when it requested a decision.
+    # Re-arm those dependencies for the rerun, otherwise a parallel input finishing
+    # first can schedule both branches before the decision disables one of them.
+    manager = graph.run_manager
+    for source in graph.checkpoint_restored_built_ids - built_ids - inactivated:
+        for target in manager.run_map.get(source, []):
+            if target in built_ids or target in inactivated:
+                continue
+            pending = manager.run_predecessors[target]
+            if source not in pending:
+                pending.append(source)
+
     layer = [
         vertex.id
         for vertex in graph.vertices
