@@ -107,3 +107,63 @@ describe("Vietnamese locale", () => {
     }
   });
 });
+
+describe("language detection", () => {
+  const originalNavigatorLanguage = Object.getOwnPropertyDescriptor(
+    window.navigator,
+    "language",
+  );
+
+  const setNavigatorLanguage = (language: string) => {
+    Object.defineProperty(window.navigator, "language", {
+      configurable: true,
+      value: language,
+    });
+  };
+
+  afterEach(() => {
+    localStorage.removeItem("languagePreference");
+    if (originalNavigatorLanguage) {
+      Object.defineProperty(
+        window.navigator,
+        "language",
+        originalNavigatorLanguage,
+      );
+    } else {
+      Reflect.deleteProperty(window.navigator, "language");
+    }
+  });
+
+  it.each([
+    ["vi", "vi"],
+    ["vi-VN", "vi"],
+  ])(
+    "uses browser language %s when no preference is saved",
+    (browserLanguage, expected) => {
+      localStorage.removeItem("languagePreference");
+      setNavigatorLanguage(browserLanguage);
+      jest.isolateModules(() => {
+        const { detectedLang } = require("./i18n");
+        expect(detectedLang).toBe(expected);
+      });
+    },
+  );
+
+  it("prefers a saved preference over the browser language", () => {
+    localStorage.setItem("languagePreference", "tr-TR");
+    setNavigatorLanguage("vi-VN");
+    jest.isolateModules(() => {
+      const { detectedLang } = require("./i18n");
+      expect(detectedLang).toBe("tr");
+    });
+  });
+
+  it("falls back to English for an unsupported language", () => {
+    localStorage.removeItem("languagePreference");
+    setNavigatorLanguage("xx-YY");
+    jest.isolateModules(() => {
+      const { detectedLang } = require("./i18n");
+      expect(detectedLang).toBe("en");
+    });
+  });
+});
