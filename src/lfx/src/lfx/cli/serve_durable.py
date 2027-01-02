@@ -305,6 +305,10 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
                 DurableJobStatus.FAILED,
                 owner=owner,
                 error={"error": "Paused run has no recoverable checkpoint."},
+                event=[
+                    ("error", {"error": "Paused run has no recoverable checkpoint.", "code": "checkpoint_missing"}),
+                    ("end", {}),
+                ],
             )
             raise _not_resumable(job_id)
 
@@ -412,6 +416,10 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
                 DurableJobStatus.FAILED,
                 owner=owner,
                 error={"error": str(exc), "type": type(exc).__name__},
+                event=[
+                    ("error", {"error": str(exc), "type": type(exc).__name__}),
+                    ("end", {}),
+                ],
             )
         else:
             await self._complete(job_id, graph, owner=owner)
