@@ -2528,6 +2528,68 @@ async def test_a2a_client_reply_carries_returned_context_id():
     assert await _reply_and_context_or_raise(message_reply) == ("the answer", "ctx-from-message")
 
 
+async def test_a2a_second_call_sends_returned_context_id_with_fresh_message_id(monkeypatch):
+    """The second outbound message carries the first reply's contextId (#17454 review).
+
+    The component-level test replaces ``_call_a2a_agent``, so dropping the
+    ``context_id`` assignment from the outgoing message would still pass it while
+    the SDK sent the follow-up with no contextId. Drive the real component and
+    ``_call_a2a_agent`` with a stubbed SDK client and inspect both requests.
+    """
+    from types import SimpleNamespace
+
+    from a2a.client import client_factory
+    from a2a.helpers.proto_helpers import new_text_part
+    from a2a.types import a2a_pb2 as pb
+    from lfx.components.models_and_agents import a2a_agent as a2a_module
+    from lfx.components.models_and_agents.a2a_agent import A2AAgentComponent
+
+    requests = []
+
+    class _FakeSdkClient:
+        async def send_message(self, request):
+            requests.append(request)
+            yield pb.StreamResponse(
+                task=pb.Task(
+                    id="t",
+                    context_id="notebook-1",
+                    status=pb.TaskStatus(state=pb.TaskState.TASK_STATE_COMPLETED),
+                    artifacts=[pb.Artifact(parts=[new_text_part("mango")])],
+                )
+            )
+
+    async def fake_create_client(_card, **_kwargs):
+        return _FakeSdkClient()
+
+    async def fake_resolve_card(_client, _url):
+        return SimpleNamespace(name="stub-agent")
+
+    class _FakeHttpClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(a2a_module, "validate_and_resolve_connector_url", lambda url: (url, []))
+    monkeypatch.setattr(a2a_module, "build_a2a_client", lambda *_args, **_kwargs: _FakeHttpClient())
+    monkeypatch.setattr(a2a_module, "_resolve_card_bounded", fake_resolve_card)
+    monkeypatch.setattr(client_factory, "create_client", fake_create_client)
+
+    component = A2AAgentComponent(mode="External", agent_url="http://agent.example", input_value="remember mango")
+    await component.send_to_agent()
+    component.input_value = "what did I ask you to remember?"
+    await component.send_to_agent()
+
+    assert len(requests) == 2
+    first, second = (request.message for request in requests)
+    assert first.context_id == ""
+    assert second.context_id == "notebook-1"
+    assert first.message_id
+    assert second.message_id
+    assert second.message_id != first.message_id
+
+
 # --- durable task store ----------------------------------------------------
 
 
