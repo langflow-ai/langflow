@@ -393,6 +393,9 @@ class A2AAgentComponent(Component):
     documentation: str = "https://docs.langflow.org/a2a-server"
     icon = "bot"
     name = "A2AAgent"
+    # Tool invocations run on a deepcopy of this component; share the contextId
+    # store with those copies so a second tool call continues the conversation.
+    _shared_tool_state_attrs = ("_external_context_ids",)
 
     inputs = [
         TabInput(
@@ -755,8 +758,10 @@ class A2AAgentComponent(Component):
         # credential) so a different session, a different agent, or a different api key never
         # inherits another conversation's context. Instance state only: a new component
         # (a new run) starts a new context.
-        context_ids: dict[tuple[str, str, str], str] = getattr(self, "_external_context_ids", None) or {}
-        self._external_context_ids = context_ids
+        context_ids: dict[tuple[str, str, str], str] | None = getattr(self, "_external_context_ids", None)
+        if context_ids is None:
+            context_ids = {}
+            self._external_context_ids = context_ids
         session_id = getattr(getattr(self, "graph", None), "session_id", None) or ""
         credential = hashlib.sha256(str(self.api_key or "").encode()).hexdigest() if self.api_key else ""
         context_key = (str(session_id), agent_url, credential)
