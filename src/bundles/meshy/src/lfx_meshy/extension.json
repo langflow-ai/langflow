@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schemas.langflow.org/extension/v1.json",
+  "id": "lfx-meshy",
+  "version": "0.1.0",
+  "name": "Meshy",
+  "description": "Generate 3D models and check Meshy task status or credits.",
+  "lfx": { "compat": ["1"] },
+  "bundles": [{ "name": "meshy", "path": "components/meshy" }]
+}
