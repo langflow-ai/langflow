@@ -393,6 +393,11 @@ async def stream_workflow_frames(
                     event_manager=event_manager,
                     user_id=user_id,
                 )
+            # Component threads schedule queue writes with call_soon_threadsafe.
+            # Let those callbacks enqueue their events before we enqueue the end.
+            events_enqueued = asyncio.Event()
+            asyncio.get_running_loop().call_soon(events_enqueued.set)
+            await events_enqueued.wait()
             # lfx's async_start does not emit a terminal ``end`` event (the
             # langflow build loop does). Emit one so the adapter closes the run
             # cleanly: the agui adapter rides RUN_FINISHED on translating ``end``,
@@ -446,6 +451,7 @@ def create_workflow_router(
     developer_api_guard: bool = True,
     auto_register_job_routes: bool = True,
     responses: dict | None = None,
+    extra_dependencies: list | None = None,
 ) -> APIRouter:
     """Build the v2 workflow router bound to ``host``.
 
@@ -475,8 +481,15 @@ def create_workflow_router(
     ``/workflows`` surface never carried a developer-API gate (byte-identical to
     today's behavior). Bare ``lfx serve`` also has no settings service to read,
     so the guard could not run there anyway.
+
+    ``extra_dependencies`` are appended to the router's dependency list, so each
+    runs on every route the factory registers. Host-independent on purpose: the
+    langflow backend injects its legacy-header reject guard here (so sync, stream
+    and background all reject through the one shared run endpoint) while bare
+    ``lfx serve`` passes nothing and its surface stays byte-identical.
     """
     dependencies = [Depends(check_developer_api_enabled)] if developer_api_guard else []
+    dependencies += list(extra_dependencies or [])
     router = APIRouter(prefix=prefix, tags=list(tags), dependencies=dependencies)
 
     @router.post(

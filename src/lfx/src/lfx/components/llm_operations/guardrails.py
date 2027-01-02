@@ -1,3 +1,4 @@
+import math
 import re
 from typing import Any
 
@@ -12,6 +13,7 @@ from lfx.field_typing.range_spec import RangeSpec
 from lfx.io import BoolInput, ModelInput, MultilineInput, MultiselectInput, Output, SecretStrInput, SliderInput
 from lfx.schema import Data, Message
 from lfx.schema.token_usage import accumulate_usage, extract_usage_from_message
+from lfx.services.tracing.base import callback_invocation_scope
 
 guardrail_descriptions = {
     "PII": (
@@ -33,6 +35,9 @@ guardrail_descriptions = {
         "the AI's behavior through embedded instructions"
     ),
 }
+
+
+_DEFAULT_HEURISTIC_THRESHOLD = 0.7
 
 
 class GuardrailsComponent(Component):
@@ -218,8 +223,7 @@ class GuardrailsComponent(Component):
             heuristic_result = self._heuristic_jailbreak_check(input_text)
             if heuristic_result:
                 score, _matched_patterns = heuristic_result
-                threshold = float(getattr(self, "heuristic_threshold", "0.7") or "0.7")
-                if score >= threshold:
+                if score >= self._heuristic_threshold():
                     return False, "Matched jailbreak or prompt injection pattern."
 
         # Create more specific prompts for different check types to reduce false positives
@@ -329,7 +333,9 @@ Now analyze the user input above and respond according to the instructions:"""
         try:
             # Use the LLM to check
             if hasattr(llm, "invoke"):
-                response = llm.invoke(prompt)
+                callbacks = self.get_langchain_callbacks()
+                with callback_invocation_scope(callbacks):
+                    response = llm.invoke(prompt, config={"callbacks": callbacks})
                 self._token_usage = accumulate_usage(self._token_usage, extract_usage_from_message(response))
                 # Gemini 3 returns content as a list of blocks. The text accessor joins
                 # only text blocks, so model reasoning never reaches the YES/NO parser.
@@ -465,6 +471,18 @@ Now analyze the user input above and respond according to the instructions:"""
             "Custom Guardrail": ("The input failed the custom guardrail validation based on the specified criteria."),
         }
         return justifications.get(check_name, f"The input failed the {check_name} validation check.")
+
+    def _heuristic_threshold(self) -> float:
+        """The score at which the jailbreak heuristic fails the input.
+
+        0.0 is the strictest setting, so it is kept rather than read as unset. A missing, non-numeric,
+        non-finite, or out-of-range value uses the default of 0.7.
+        """
+        try:
+            threshold = float(getattr(self, "heuristic_threshold", _DEFAULT_HEURISTIC_THRESHOLD))
+        except (TypeError, ValueError):
+            return _DEFAULT_HEURISTIC_THRESHOLD
+        return threshold if math.isfinite(threshold) and 0 <= threshold <= 1 else _DEFAULT_HEURISTIC_THRESHOLD
 
     def _heuristic_jailbreak_check(self, input_text: str) -> tuple[float, list[str]] | None:
         """Check input for jailbreak/prompt injection patterns using weighted scoring.

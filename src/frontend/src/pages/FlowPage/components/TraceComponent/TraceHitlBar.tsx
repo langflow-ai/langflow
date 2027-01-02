@@ -62,14 +62,13 @@ export function TraceHitlBar({
     queryClient.invalidateQueries({ queryKey: ["useGetTracesQuery"] });
     queryClient.invalidateQueries({ queryKey: ["useGetPendingWorkflows"] });
     queryClient.invalidateQueries({ queryKey: ["useGetTraceQuery"] });
+    queryClient.invalidateQueries({ queryKey: ["useGetMessagesQuery"] });
     onResolved?.();
   };
 
   const decide = (actionId: string) => {
     if (isPending || resuming) return;
     setResuming(true);
-    onDecision?.(actionId);
-    markHumanInputSubmitted(pending.request_id, actionId);
     resume(
       {
         jobId: pending.job_id,
@@ -77,7 +76,11 @@ export function TraceHitlBar({
         decision: { action_id: actionId, values: {} },
       },
       {
-        onSuccess: reattachAndResolve,
+        onSuccess: () => {
+          onDecision?.(actionId);
+          markHumanInputSubmitted(pending.request_id, actionId);
+          reattachAndResolve();
+        },
         onError: (err: Error) => {
           const status = (err as { response?: { status?: number } })?.response
             ?.status;

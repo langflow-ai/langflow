@@ -1,0 +1,996 @@
+{
+  "accepted": {
+    "activated_branch": "LanguageModelComponent-d3E4f",
+    "applied_threshold": 0.6,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": null,
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": {
+      "candidate_id": "LanguageModelComponent-d3E4f",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "Context 128000 tokens; $0.15 per 1M prompt tokens; $0.6 per 1M completion tokens; Input: text, image; Output: text",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "Context 200000 tokens; $3 per 1M prompt tokens; $15 per 1M completion tokens; Input: text, image; Output: text",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "accepted",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.18,
+        "LanguageModelComponent-d3E4f": 0.82
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "decision",
+    "top_outcome": "LanguageModelComponent-d3E4f"
+  },
+  "below_minimum_probability_stopped": {
+    "activated_branch": null,
+    "applied_threshold": 0.6,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "uncertain",
+      "message": "The decision model wasn't sure enough to choose a model: the most likely, claude-sonnet-4, has probability 0.55, below the Minimum Probability of 0.6. Lower Minimum Probability, or set Selection Failure Action to Use fallback model.",
+      "stage": "judgment"
+    },
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": null,
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "below_minimum_probability",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.45,
+        "LanguageModelComponent-d3E4f": 0.55
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": null,
+    "top_outcome": "LanguageModelComponent-d3E4f"
+  },
+  "below_minimum_probability_used_fallback": {
+    "activated_branch": "LanguageModelComponent-a1B2c",
+    "applied_threshold": 0.6,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": null,
+    "error_action": "Use fallback model",
+    "fallback_candidate": "LanguageModelComponent-a1B2c",
+    "generation": {
+      "candidate_id": "LanguageModelComponent-a1B2c",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "below_minimum_probability",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.45,
+        "LanguageModelComponent-d3E4f": 0.55
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "fallback",
+    "top_outcome": "LanguageModelComponent-d3E4f"
+  },
+  "candidate_blocked_by_policy": {
+    "activated_branch": null,
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "blocked",
+        "status_reason": "model_provider_policy"
+      }
+    ],
+    "error": {
+      "category": "permission_denied",
+      "message": "The requested model is not available: 'claude-sonnet-4' (anthropic) is blocked by the current model provider policy. Ask an administrator to enable it.",
+      "stage": "eligibility"
+    },
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": null,
+    "judgment": null,
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "permission_denied",
+    "result": null,
+    "route_thresholds": {},
+    "selection_source": null,
+    "top_outcome": null
+  },
+  "fallback_not_connected": {
+    "activated_branch": null,
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "configuration_error",
+      "message": "Connect a Fallback Model, or set Selection Failure Action to Stop with error.",
+      "stage": "eligibility"
+    },
+    "error_action": "Use fallback model",
+    "fallback_candidate": null,
+    "generation": null,
+    "judgment": null,
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "configuration_error",
+    "result": null,
+    "route_thresholds": {},
+    "selection_source": null,
+    "top_outcome": null
+  },
+  "generation_error_after_accepted": {
+    "activated_branch": "LanguageModelComponent-d3E4f",
+    "applied_threshold": 0.6,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "generation_error",
+      "message": "The selected model claude-sonnet-4 failed to answer: the provider is down. The decision model chose it with probability 0.82.",
+      "stage": "generation"
+    },
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": {
+      "candidate_id": "LanguageModelComponent-d3E4f",
+      "duration_ms": 1830,
+      "error": {
+        "category": "generation_error",
+        "message": "The selected model claude-sonnet-4 failed to answer: the provider is down. The decision model chose it with probability 0.82.",
+        "stage": "generation"
+      },
+      "status": "error",
+      "usage": null
+    },
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "accepted",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.18,
+        "LanguageModelComponent-d3E4f": 0.82
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "decision",
+    "top_outcome": "LanguageModelComponent-d3E4f"
+  },
+  "generation_error_after_fallback": {
+    "activated_branch": "LanguageModelComponent-a1B2c",
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "generation_error",
+      "message": "The fallback model gpt-4o-mini failed to answer: the provider is down. It was used because the decision model failed.",
+      "stage": "generation"
+    },
+    "error_action": "Use fallback model",
+    "fallback_candidate": "LanguageModelComponent-a1B2c",
+    "generation": {
+      "candidate_id": "LanguageModelComponent-a1B2c",
+      "duration_ms": 1830,
+      "error": {
+        "category": "generation_error",
+        "message": "The fallback model gpt-4o-mini failed to answer: the provider is down. It was used because the decision model failed.",
+        "stage": "generation"
+      },
+      "status": "error",
+      "usage": null
+    },
+    "judgment": {
+      "duration_ms": 60000,
+      "error": {
+        "category": "timeout",
+        "message": "TypeSafe didn't answer in time. Try again.",
+        "stage": "judgment"
+      },
+      "usage": null
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "evaluation_error",
+    "result": null,
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "fallback",
+    "top_outcome": null
+  },
+  "invalid_response_stopped": {
+    "activated_branch": null,
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "invalid_response",
+      "message": "TypeSafe sent an answer Langflow couldn't use: Selected outcome disagrees with the probability distribution. Try again; if it keeps happening, contact TypeSafe.",
+      "stage": "judgment"
+    },
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": null,
+    "judgment": {
+      "duration_ms": 412,
+      "error": {
+        "category": "invalid_response",
+        "message": "TypeSafe sent an answer Langflow couldn't use: Selected outcome disagrees with the probability distribution. Try again; if it keeps happening, contact TypeSafe.",
+        "stage": "judgment"
+      },
+      "usage": null
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "evaluation_error",
+    "result": null,
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": null,
+    "top_outcome": null
+  },
+  "only_eligible_candidate": {
+    "activated_branch": "LanguageModelComponent-a1B2c",
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "unavailable",
+        "status_reason": "excluded"
+      }
+    ],
+    "error": null,
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": {
+      "candidate_id": "LanguageModelComponent-a1B2c",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": null,
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "only_eligible_candidate",
+    "result": null,
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6
+    },
+    "selection_source": "only_candidate",
+    "top_outcome": null
+  },
+  "permission_denied": {
+    "activated_branch": null,
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "permission_denied",
+      "message": "TypeSafe didn't accept the API key (HTTP 401). Check the TypeSafe API key in Model Providers.",
+      "stage": "judgment"
+    },
+    "error_action": "Use fallback model",
+    "fallback_candidate": "LanguageModelComponent-a1B2c",
+    "generation": null,
+    "judgment": {
+      "duration_ms": 412,
+      "error": {
+        "category": "permission_denied",
+        "message": "TypeSafe didn't accept the API key (HTTP 401). Check the TypeSafe API key in Model Providers.",
+        "stage": "judgment"
+      },
+      "usage": null
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "permission_denied",
+    "result": null,
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": null,
+    "top_outcome": null
+  },
+  "refusal_used_fallback": {
+    "activated_branch": "LanguageModelComponent-a1B2c",
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": null,
+    "error_action": "Use fallback model",
+    "fallback_candidate": "LanguageModelComponent-a1B2c",
+    "generation": {
+      "candidate_id": "LanguageModelComponent-a1B2c",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 118,
+        "output_tokens": 0,
+        "total_tokens": 118
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "refusal",
+    "result": {
+      "kind": "choice",
+      "model": "gpt-6-luna",
+      "model_source": "response",
+      "provider": "OpenAI",
+      "refusal": "I can't evaluate this request.",
+      "status": "refusal",
+      "usage": {
+        "input_tokens": 118,
+        "output_tokens": 0,
+        "total_tokens": 118
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "fallback",
+    "top_outcome": null
+  },
+  "tied_top_probability_stopped": {
+    "activated_branch": null,
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "uncertain",
+      "message": "The decision model rated two or more models equally likely (0.50), so no model was chosen. A tie never selects a model. Set Selection Failure Action to Use fallback model, or connect models that differ more.",
+      "stage": "judgment"
+    },
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": null,
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "tied_top_probability",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.5,
+        "LanguageModelComponent-d3E4f": 0.5
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": null,
+    "top_outcome": null
+  },
+  "timeout_used_fallback": {
+    "activated_branch": "LanguageModelComponent-a1B2c",
+    "applied_threshold": null,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      }
+    ],
+    "error": {
+      "category": "timeout",
+      "message": "TypeSafe didn't answer in time. Try again.",
+      "stage": "judgment"
+    },
+    "error_action": "Use fallback model",
+    "fallback_candidate": "LanguageModelComponent-a1B2c",
+    "generation": {
+      "candidate_id": "LanguageModelComponent-a1B2c",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": {
+      "duration_ms": 60000,
+      "error": {
+        "category": "timeout",
+        "message": "TypeSafe didn't answer in time. Try again.",
+        "stage": "judgment"
+      },
+      "usage": null
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "evaluation_error",
+    "result": null,
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "fallback",
+    "top_outcome": null
+  },
+  "unavailable_candidate": {
+    "activated_branch": "LanguageModelComponent-d3E4f",
+    "applied_threshold": 0.6,
+    "candidates": [
+      {
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini",
+        "model": "gpt-4o-mini",
+        "provider": "openai",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4",
+        "model": "claude-sonnet-4",
+        "provider": "anthropic",
+        "status": "eligible",
+        "status_reason": null
+      },
+      {
+        "id": "LanguageModelComponent-x9Y8z",
+        "label": "llama3",
+        "model": "llama3",
+        "provider": "ollama",
+        "status": "unavailable",
+        "status_reason": "excluded"
+      }
+    ],
+    "error": null,
+    "error_action": "Stop with error",
+    "fallback_candidate": null,
+    "generation": {
+      "candidate_id": "LanguageModelComponent-d3E4f",
+      "duration_ms": 1830,
+      "error": null,
+      "status": "success",
+      "usage": {
+        "input_tokens": 5,
+        "output_tokens": 7,
+        "total_tokens": 12
+      }
+    },
+    "judgment": {
+      "duration_ms": 412,
+      "error": null,
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "kind": "choice",
+    "minimum_probability": 0.6,
+    "options": [
+      {
+        "description": "",
+        "id": "LanguageModelComponent-a1B2c",
+        "label": "gpt-4o-mini"
+      },
+      {
+        "description": "",
+        "id": "LanguageModelComponent-d3E4f",
+        "label": "claude-sonnet-4"
+      }
+    ],
+    "producer": "llm_selector",
+    "question": "Which model should answer this input? Prefer a balance of quality, speed, and cost.",
+    "reason": "accepted",
+    "result": {
+      "kind": "choice",
+      "model": "jev-1.13.0",
+      "model_source": "response",
+      "probabilities": {
+        "LanguageModelComponent-a1B2c": 0.18,
+        "LanguageModelComponent-d3E4f": 0.82
+      },
+      "provider": "TypeSafe",
+      "status": "success",
+      "usage": {
+        "input_tokens": 120,
+        "output_tokens": 1,
+        "total_tokens": 121
+      }
+    },
+    "route_thresholds": {
+      "LanguageModelComponent-a1B2c": 0.6,
+      "LanguageModelComponent-d3E4f": 0.6
+    },
+    "selection_source": "decision",
+    "top_outcome": "LanguageModelComponent-d3E4f"
+  }
+}

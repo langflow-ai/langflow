@@ -16,6 +16,10 @@ class VariablesSettings(BaseModel):
     store_environment_variables: bool = True
     """Whether to store environment variables as Global Variables in the database."""
 
+    deployment_typed_variables_enabled: bool = False
+    """Emit v7 deployment variable declarations. Enable only after deployment readers
+    enforce the declared kind and refuse activation when a kind is unresolved."""
+
     # Agentic Experience
     agentic_experience: bool = True
     """Whether the Langflow Assistant is available. On by default: it is the primary way into
@@ -41,12 +45,21 @@ class VariablesSettings(BaseModel):
     with it, which is why it is capped at all.
     """
 
+    # Voice assistant
+    voice_controll: bool = False
+    """Whether the voice assistant, which controls the Langflow UI by voice, is available.
+
+    Set with ``LANGFLOW_VOICE_CONTROLL``. While it is off, the voice models are left out of Model
+    Providers and every ``/api/v1/voice-control`` route answers 404. While it is on, a user sees the
+    assistant once they turn a voice model on in Model Providers."""
+
     variables_to_get_from_environment: list[str] = VARIABLES_TO_GET_FROM_ENVIRONMENT
     """List of environment variables to get from the environment and store in the database."""
 
     # Developer API
-    developer_api_enabled: bool = False
-    """If set to True, Langflow will enable developer API endpoints for advanced debugging and introspection."""
+    developer_api_enabled: bool = True
+    """Gates the v2 Workflow API. Enabled by default (the API is GA); set to False to disable it
+    so callers get a 403 and new users cannot reach ``/api/v2/workflows``."""
 
     @field_validator("variables_to_get_from_environment", mode="before")
     @classmethod

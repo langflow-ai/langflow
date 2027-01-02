@@ -90,6 +90,11 @@ FILES = {"bucket": "acme", "prefix": "files", "access_key_id": "AKIAEXAMPLE", "s
 @pytest.fixture(autouse=True)
 def migration_enabled(monkeypatch: pytest.MonkeyPatch):
     """Turn the feature on. The flag is read when the routes are mounted, so mount them for this test."""
+
+    async def skip_flow_sync() -> None:
+        """Keep the app's periodic flow sync from adding unrelated writes to a pause response."""
+
+    monkeypatch.setattr("langflow.main.sync_flows_from_fs", skip_flow_sync)
     monkeypatch.setattr(api_router_module.FEATURE_FLAGS, "instance_migration", True)
     routes = api_router_module.router_v1.routes
     mounted = len(routes)
@@ -294,6 +299,7 @@ async def test_only_a_superuser_can_open_the_migration(client, logged_in_headers
 async def test_the_page_describes_this_instance_and_its_steps(client, logged_in_headers_super_user, config_dir):
     migration = await _migration(client, logged_in_headers_super_user)
 
+    assert migration["destination_secrets_available"] is True
     instance = migration["instance"]
     assert instance["version"] == VERSION
     assert instance["database"] == {"type": "sqlite", "path": str(get_db_service().database_url).split("///")[1]}
@@ -328,6 +334,65 @@ def _checked(config_dir: Path, checks: list[dict], status: str = "done", **later
             **later,
         },
     )
+
+
+async def test_the_page_reports_lost_destination_secrets_before_a_copy_and_recovers_after_reentry(
+    client, logged_in_headers_super_user, config_dir, monkeypatch
+):
+    headers = logged_in_headers_super_user
+    _checked(config_dir, [PASSING], **PREPARED)
+    address = f"postgresql://migrator:{DB_PASSWORD}@db.internal:5432/langflow"
+    database = PREPARED["destinations"]["database"]
+    monkeypatch.setattr(migration_module, "_secrets", {"database_url": address, "for": {"database": database}})
+    before = await _migration(client, headers)
+    assert before["destination_secrets_available"] is True
+
+    # A source restart loses only worker memory. The record and completed steps still count.
+    monkeypatch.setattr(migration_module, "_secrets", {"for": {}})
+    restarted = await _migration(client, headers)
+
+    assert restarted["destination_secrets_available"] is False
+    assert restarted["record"] == before["record"]
+    assert restarted["steps"] == before["steps"]
+    assert DB_PASSWORD not in json.dumps(before)
+    assert "destination_secrets_available" not in (config_dir / "migrations" / "migration.json").read_text()
+
+    # The connectivity probe is separate from whether this worker holds what the admin re-enters.
+    monkeypatch.setattr(migration_module, "probe_database", lambda *_: {"ok": True})
+    reentered = await _connect(client, headers, database_url=address)
+
+    assert reentered["destination_secrets_available"] is True
+    assert (await _migration(client, headers))["destination_secrets_available"] is True
+    assert DB_PASSWORD not in json.dumps(reentered)
+
+
+@pytest.mark.parametrize(
+    ("destination", "secrets", "available"),
+    [
+        ({}, {"for": {}}, True),
+        ({"vectors": {"kind": "pgvector"}}, {"for": {}}, True),
+        ({"database": {"location": "db/a"}}, {"for": {}}, False),
+        ({"database": {"location": "db/a"}}, {"for": {"database": {"location": "db/a"}}}, False),
+        (
+            {"database": {"location": "db/a"}},
+            {"database_url": "postgresql://db/b", "for": {"database": {"location": "db/b"}}},
+            False,
+        ),
+        (
+            {"database": {"location": "db/a"}},
+            {"database_url": "postgresql://db/a", "for": {"database": {"location": "db/a"}}},
+            True,
+        ),
+        ({"files": {"bucket": "saved"}}, {"files": {}, "for": {"files": {"bucket": "earlier"}}}, False),
+        ({"files": {"bucket": "saved"}}, {"files": {}, "for": {"files": {"bucket": "saved"}}}, True),
+    ],
+)
+def test_destination_secret_availability_requires_the_saved_destination_and_held_secret(
+    destination, secrets, available, monkeypatch
+):
+    monkeypatch.setattr(migration_module, "_secrets", secrets)
+
+    assert migration_module._destination_secrets_available(destination) is available
 
 
 async def test_after_the_check_the_next_needed_step_is_current_and_the_rest_wait(
@@ -405,6 +470,52 @@ async def test_only_knowledge_bases_stored_here_keep_the_copy_step(
     assert steps["copy_knowledge_bases"] == (
         ("locked", "earlier_step") if local else ("skipped", "no_local_knowledge_bases")
     )
+
+
+async def test_remote_knowledge_bases_list_their_variable_names_and_never_a_value(
+    client, logged_in_headers_super_user, active_super_user, monkeypatch
+):
+    # The connection string is in the environment here; only its variable name may leave.
+    uri = "mongodb+srv://lf:atlas-pass-7f3a@cluster0.example.mongodb.net/"  # pragma: allowlist secret
+    monkeypatch.setenv("MONGODB_ATLAS_URI", uri)
+    async with session_scope() as session:
+        for name, backend_type, backend_config in (
+            ("atlas_default", "mongodb", {}),
+            ("atlas_custom", "mongodb", {"uri_variable": "TEAM_ATLAS_URI", "similarity": "dotProduct"}),
+            ("search", "opensearch", {"url_variable": "SEARCH_CLUSTER"}),
+        ):
+            session.add(
+                KnowledgeBaseRecord(
+                    user_id=active_super_user.id, name=name, backend_type=backend_type, backend_config=backend_config
+                )
+            )
+        await session.commit()
+
+    migration = await _migration(client, logged_in_headers_super_user)
+
+    assert migration["instance"]["knowledge_bases"]["environment_variables"] == [
+        "MONGODB_ATLAS_DB_NAME",
+        "MONGODB_ATLAS_URI",
+        "OPENSEARCH_PASSWORD",
+        "OPENSEARCH_USERNAME",
+        "SEARCH_CLUSTER",
+    ]  # not TEAM_ATLAS_URI: a custom MongoDB name is a Langflow variable, never read from the env
+    assert migration["instance"]["knowledge_bases"]["local"] is False  # Atlas is remote: nothing to copy
+    assert "atlas-pass-7f3a" not in json.dumps(migration)
+
+
+async def test_mongodb_atlas_is_listed_before_its_first_knowledge_base(
+    client, logged_in_headers_super_user, monkeypatch
+):
+    """With no other store set up, the new instance would refuse to start in production without it."""
+    monkeypatch.setenv("MONGODB_ATLAS_URI", "mongodb://db.example.com")
+
+    migration = await _migration(client, logged_in_headers_super_user)
+
+    assert migration["instance"]["knowledge_bases"]["environment_variables"] == [
+        "MONGODB_ATLAS_DB_NAME",
+        "MONGODB_ATLAS_URI",
+    ]
 
 
 async def test_files_stored_here_keep_the_copy_step(client, logged_in_headers_super_user, active_super_user):
@@ -692,14 +803,14 @@ async def test_a_record_that_fails_to_save_does_not_leave_the_child_running(
     with pytest.raises(RuntimeError, match="response already started"):
         await _run_and_hang_up(client, logged_in_headers_super_user, break_the_record)
 
-    # Killed before the record was read, so the child is gone at once instead of finishing its checks.
+    # Killed and reaped before the record was read, so the child is gone at once instead of finishing its checks.
     status = subprocess.run(  # noqa: ASYNC221, S603
         ["ps", "-o", "stat=", "-p", str(pids[0])],  # noqa: S607
         capture_output=True,
         text=True,
         check=False,
     )
-    assert status.stdout.strip() in {"", "Z"}
+    assert status.stdout.strip() == ""
 
 
 async def test_an_unreadable_record_says_where_it_is(client, logged_in_headers_super_user, config_dir):
@@ -1292,13 +1403,17 @@ async def test_a_run_that_a_webhook_left_running_stops_the_pause(
     headers, flow_id = logged_in_headers_super_user, uuid4()
     _checked(config_dir, [PASSING], **PREPARED)
     monkeypatch.setattr(migration_module, "_DRAIN_SECONDS", 0.2)
-    await _add(Flow(id=flow_id, name="on a webhook", data={"nodes": [], "edges": []}, user_id=active_super_user.id))
-    # A webhook that asks for no key runs as the owner of its flow.
+    webhook_data = {"nodes": [{"id": "Webhook-1", "data": {"type": "Webhook"}}], "edges": []}
+    await _add(Flow(id=flow_id, name="on a webhook", data=webhook_data, user_id=active_super_user.id))
     monkeypatch.setattr(get_settings_service().auth_settings, "WEBHOOK_AUTH_ENABLE", False)
+    key = await client.post("api/v1/api_key/", json={"name": "migration-webhook"}, headers=headers)
+    assert key.status_code == 200, key.text
     arrived, release = await _held_before_it_is_a_job(monkeypatch, endpoints, "apply_global_variable_defaults")
 
     # The webhook answers at once and leaves its run going in a task of its own.
-    answered = await client.post(f"api/v1/webhook/{flow_id}", json={"any": "payload"})
+    answered = await client.post(
+        f"api/v1/webhook/{flow_id}", headers={"x-api-key": key.json()["api_key"]}, json={"any": "payload"}
+    )
     assert answered.status_code == 202, answered.text
 
     detail = await _refused_over_work_left_running(client, headers, arrived, release)

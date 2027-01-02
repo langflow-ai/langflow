@@ -60,8 +60,10 @@ jest.mock(
   () => ({ updateMessage: (...args: unknown[]) => updateMessageMock(...args) }),
 );
 
+import { handleMessageEvent } from "@/components/core/playgroundComponent/chat-view/utils/message-event-handler";
 import { queryClient } from "@/contexts";
 import { consumeBackgroundEvents } from "@/controllers/API/agui/run-flow-bridge";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 
 function sseStream(frames: string[]): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
@@ -286,5 +288,101 @@ describe("consumeBackgroundEvents", () => {
     expect(setIsBuilding).toHaveBeenLastCalledWith(false);
     expect(setAwaitingInput).toHaveBeenLastCalledWith(false);
     expect(setBuildInfo).toHaveBeenCalledWith({ success: true });
+  });
+
+  it("keys the card and run messages by messageFlowId when the chat view reads another id", async () => {
+    // The shareable playground reads messages under a per-visitor flow id, not the real one.
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      body: sseStream([
+        JSON.stringify({ type: "RUN_STARTED", runId: "job-5" }),
+        JSON.stringify({
+          type: "CUSTOM",
+          name: "langflow.event",
+          value: {
+            event_type: "add_message",
+            data: {
+              id: "m1",
+              flow_id: "real-flow",
+              sender: "User",
+              text: "hi",
+            },
+          },
+        }),
+        JSON.stringify({
+          type: "CUSTOM",
+          name: "langflow.event",
+          value: {
+            event_type: "end",
+            data: { id: "m2", flow_id: "real-flow", sender: "Machine" },
+          },
+        }),
+        JSON.stringify({
+          type: "CUSTOM",
+          name: "langflow.human_input_required",
+          value: {
+            request_id: "HI:job-5",
+            kind: "node_input",
+            prompt: "Approve?",
+            options: [{ action_id: "approve", label: "Approve" }],
+            schema: [],
+            allowed_decisions: ["approve"],
+          },
+        }),
+      ]),
+    }) as unknown as typeof fetch;
+
+    await consumeBackgroundEvents("job-5", {
+      flowId: "real-flow",
+      threadId: "s1",
+      messageFlowId: "visitor-flow",
+    });
+
+    expect(handleMessageEvent).toHaveBeenCalledWith(
+      "add_message",
+      expect.objectContaining({ id: "m1", flow_id: "visitor-flow" }),
+    );
+    expect(handleMessageEvent).toHaveBeenCalledWith(
+      "end",
+      expect.objectContaining({ id: "m2", flow_id: "visitor-flow" }),
+    );
+    expect(updateMessageMock.mock.calls[0][0].flow_id).toBe("visitor-flow");
+  });
+
+  it("tells the run inspector which run the canvas is following", async () => {
+    useRunInspectionStore.setState({ flowId: "f1", liveRun: null });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      body: sseStream([
+        JSON.stringify({ type: "RUN_STARTED", runId: "job-7" }),
+        JSON.stringify({ type: "RUN_FINISHED", runId: "job-7" }),
+      ]),
+    }) as unknown as typeof fetch;
+
+    await consumeBackgroundEvents("job-7", { flowId: "f1", threadId: "s1" });
+
+    expect(useRunInspectionStore.getState().liveRun).toEqual({
+      runId: "job-7",
+      settledAt: null,
+    });
+  });
+
+  it("leaves the run inspector alone for shareable-playground runs", async () => {
+    useRunInspectionStore.setState({ flowId: "f1", liveRun: null });
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      body: sseStream([
+        JSON.stringify({ type: "RUN_STARTED", runId: "job-8" }),
+        JSON.stringify({ type: "RUN_FINISHED", runId: "job-8" }),
+      ]),
+    }) as unknown as typeof fetch;
+
+    await consumeBackgroundEvents("job-8", {
+      flowId: "f1",
+      threadId: "s1",
+      usePublicEndpoint: true,
+    });
+
+    expect(useRunInspectionStore.getState().liveRun).toBeNull();
   });
 });

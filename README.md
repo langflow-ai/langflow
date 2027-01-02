@@ -9,7 +9,7 @@
 [![PyPI - License](https://img.shields.io/badge/license-MIT-orange)](https://opensource.org/licenses/MIT)
 [![PyPI - Downloads](https://img.shields.io/pypi/dm/langflow?style=flat-square)](https://pypistats.org/packages/langflow)
 [![Twitter](https://img.shields.io/twitter/url/https/twitter.com/langflow-ai.svg?style=social&label=Follow%20%40Langflow)](https://twitter.com/langflow_ai)
-[![YouTube Channel](https://img.shields.io/youtube/channel/subscribers/UCn2bInQrjdDYKEEmbpwblLQ?label=Subscribe)](https://www.youtube.com/@Langflow)
+[![YouTube Channel](https://img.shields.io/badge/Subscribe-red?logo=youtube&logoColor=white)](https://www.youtube.com/@Langflow)
 [![Discord Server](https://img.shields.io/discord/1116803230643527710?logo=discord&style=social&label=Join)](https://discord.gg/EqksyE2EX9)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/langflow-ai/langflow)
 
@@ -37,7 +37,9 @@ Available for Windows and macOS.
 
 ### Install locally (recommended)
 
-Requires Python 3.10–3.14 (3.15 support is in preview) and [uv](https://docs.astral.sh/uv/getting-started/installation/) (recommended package manager).
+Requires Python 3.11 through 3.14 for stable support and [uv](https://docs.astral.sh/uv/getting-started/installation/) (recommended package manager).
+
+> **Experimental Python 3.15 preview:** `langflow`, `langflow-base`, `lfx`, and provider bundles also install on Python 3.15 (`>=3.11,<3.16`) with preview CI coverage on Linux x64, macOS ARM64, and Windows x64. Official Docker images remain on stable Python, and some optional integrations are not yet available on Python 3.15 (`cleanlab-tlm` due to its pandas 2 pin, `URL` component `Markdown` output via `markitdown`, local Docling RapidOCR via `onnxruntime`, and Windows x64 `faiss-cpu` prebuilt wheels; Windows x64 Python 3.15 installs may also compile native extensions such as `lz4` or `cassandra-driver` from source).
 
 #### Install
 

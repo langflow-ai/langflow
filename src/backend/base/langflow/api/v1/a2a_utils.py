@@ -18,6 +18,7 @@ from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from langflow.helpers.flow import json_schema_from_flow
+from langflow.schema.project_auth import stored_project_auth_type
 from langflow.services.database.models import Folder
 from langflow.services.database.models.flow.model import Flow
 from langflow.utils.version import get_version_info
@@ -142,13 +143,15 @@ async def folder_auth_type(flow: Flow, session: AsyncSession) -> str:
 
     The single source of truth for what the card advertises (resolve_card_security)
     and what the JSON-RPC route enforces, so the two can't drift. Plaintext read,
-    no decrypt. No folder / missing folder -> ``"none"`` (public).
+    no decrypt. Legacy folderless agents stay public. For a project, only
+    an explicit choice of ``"none"`` grants anonymous access.
     """
     if flow.folder_id is None:
         return "none"
     # Query the folder explicitly; lazy-loading flow.folder would raise in async.
     folder = (await session.exec(select(Folder).where(Folder.id == flow.folder_id))).first()
-    return (folder.auth_settings or {}).get("auth_type", "none") if folder else "none"
+    auth_type = stored_project_auth_type(folder.auth_settings) if folder else None
+    return "apikey" if auth_type is None else auth_type
 
 
 async def resolve_card_security(
@@ -173,7 +176,7 @@ async def resolve_card_security(
         )
         return {A2A_APIKEY_SCHEME_NAME: scheme}, [{A2A_APIKEY_SCHEME_NAME: []}]
 
-    # "none" / missing -> advertise no security (public agent).
+    # Public agents have no key requirement.
     return None, None
 
 

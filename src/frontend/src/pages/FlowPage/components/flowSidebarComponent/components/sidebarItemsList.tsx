@@ -1,14 +1,21 @@
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { isBlockedByCatalogPolicy } from "@/CustomNodes/helpers/check-code-validity";
 import ShadTooltip from "@/components/common/shadTooltipComponent";
 import useFlowStore from "@/stores/flowStore";
 import { useUtilityStore } from "@/stores/utilityStore";
-import { getPresentComponentTypes } from "@/utils/componentConstraints";
+import {
+  getPresentComponentTypes,
+  placementKeysOf,
+} from "@/utils/componentConstraints";
+import { isTriggerComponent } from "@/utils/trigger-component";
 import { removeCountFromString } from "@/utils/utils";
 import { TOOLTIP_MESSAGES } from "../helpers/constants";
 import { disableItem } from "../helpers/disable-item";
 import { getBundleComponentLabel } from "../helpers/get-bundle-component-label";
+import { getConnectionHint } from "../helpers/get-connection-hint";
 import { getDisabledTooltip } from "../helpers/get-disabled-tooltip";
+import { useSidebarIntegrationAvailability } from "../hooks/useSidebarIntegrationAvailability";
 import SidebarDraggableComponent from "./sidebarDraggableComponent";
 
 const SidebarItemsList = ({
@@ -25,6 +32,10 @@ const SidebarItemsList = ({
   const blockedComponentTypes = useUtilityStore(
     (state) => state.blockedComponentTypes,
   );
+  const { t } = useTranslation();
+  // Every list shares one catalog read, so a builder sees which components
+  // still need a connection without opening each one.
+  const { available } = useSidebarIntegrationAvailability();
 
   return (
     <div className="flex flex-col gap-1 py-1">
@@ -58,8 +69,19 @@ const SidebarItemsList = ({
           if (SBItemName === "MCPTools") {
             return null;
           }
+          const hint = getConnectionHint(currentItem, available);
+          const connectionHint = hint
+            ? t("sidebar.integration.needsConnection", {
+                provider: hint.providerName,
+              })
+            : undefined;
 
-          if (SBItemName === "ChatInput" || SBItemName === "Webhook") {
+          // Constrained placement: these read the canvas to disable themselves.
+          if (
+            SBItemName === "ChatInput" ||
+            SBItemName === "Webhook" ||
+            isTriggerComponent(currentItem)
+          ) {
             return (
               <UniqueInputsDraggableComponent
                 key={SBItemName}
@@ -69,6 +91,8 @@ const SidebarItemsList = ({
                 onDragStart={onDragStart}
                 nodeColors={nodeColors}
                 blockedComponentTypes={blockedComponentTypes}
+                paletteLabel={paletteLabel}
+                connectionHint={connectionHint}
               />
             );
           }
@@ -105,6 +129,7 @@ const SidebarItemsList = ({
                 disabledTooltip={
                   isBlocked ? TOOLTIP_MESSAGES.BLOCKED_BY_CATALOG_POLICY : ""
                 }
+                connectionHint={isBlocked ? undefined : connectionHint}
               />
             </ShadTooltip>
           );
@@ -122,6 +147,8 @@ const UniqueInputsDraggableComponent = ({
   onDragStart,
   nodeColors,
   blockedComponentTypes,
+  paletteLabel,
+  connectionHint,
 }) => {
   const nodes = useFlowStore((state) => state.nodes);
   const presentComponentTypes = useMemo(
@@ -135,6 +162,9 @@ const UniqueInputsDraggableComponent = ({
     blockedComponentTypes,
     removeCountFromString(SBItemName),
   );
+  const candidate = placementKeysOf(SBItemName, currentItem);
+  const isPlacementBlocked = disableItem(candidate, presentComponentTypes);
+  const isDisabled = isBlocked || isPlacementBlocked;
 
   return (
     <ShadTooltip
@@ -156,15 +186,20 @@ const UniqueInputsDraggableComponent = ({
         itemName={SBItemName}
         error={!!currentItem.error}
         display_name={currentItem.display_name}
+        paletteLabel={paletteLabel}
         official={currentItem.official !== false}
         beta={currentItem.beta ?? false}
         legacy={currentItem.legacy ?? false}
-        disabled={isBlocked || disableItem(SBItemName, presentComponentTypes)}
+        disabled={isDisabled}
         disabledTooltip={
           isBlocked
             ? TOOLTIP_MESSAGES.BLOCKED_BY_CATALOG_POLICY
-            : getDisabledTooltip(SBItemName, presentComponentTypes)
+            : getDisabledTooltip(candidate, presentComponentTypes)
         }
+        // A trigger keeps its lightning marker as its only trigger indicator;
+        // the connection hint is a separate note and yields to any reason the
+        // row cannot be added at all.
+        connectionHint={isDisabled ? undefined : connectionHint}
       />
     </ShadTooltip>
   );

@@ -92,9 +92,9 @@ def test_component_scopes_include_trusted_public_source_flow():
     component._vertex.graph.source_flow_id = "public-source-flow-id"
 
     assert component_file_access_scopes(component) == (
-        "public-owner-id",
-        "visitor-virtual-flow-id",
-        "public-source-flow-id",
+        "user-public-owner-id",
+        "flow-visitor-virtual-flow-id",
+        "flow-public-source-flow-id",
     )
 
 
@@ -276,13 +276,61 @@ def test_upload_named_like_secret_in_flow_subdir_allowed(tmp_path):
         assert enforce_local_file_access(str(upload), scope_ids=["flow-id"]) == Path(str(upload))
 
 
-def _component(user_id=None, flow_id=None, source_flow_id=None):
+def test_stamped_extra_scope_admits_the_deployers_local_folder(tmp_path):
+    """The stamped ``user-<owner>`` scope opens the owner's raw folder for a run by another user, and only that."""
+    report = tmp_path / "owner-id" / "report.csv"
+    report.parent.mkdir(parents=True)
+    report.write_text("x")
+    other = tmp_path / "someone-else" / "report.csv"
+    other.parent.mkdir(parents=True)
+    other.write_text("x")
+    component = _component(user_id="runner-id", authorized_extra_file_scopes={"user-owner-id"})
+    with mock_settings(restricted=True, config_dir=str(tmp_path)):
+        scopes = component_file_access_scopes(component)
+        assert "user-owner-id" in scopes
+        assert enforce_local_file_access(str(report), scope_ids=scopes) == report.resolve()
+        with pytest.raises(LocalFileAccessError):
+            enforce_local_file_access(str(other), scope_ids=scopes)
+
+
+@pytest.mark.parametrize("restricted", [True, False])
+def test_stamped_extra_scope_denies_mcp_credential_files(tmp_path, restricted):
+    credential_file = tmp_path / "owner-id" / "_mcp_servers.json"
+    credential_file.parent.mkdir()
+    credential_file.write_text("{}")
+    component = _component(user_id="runner-id", authorized_extra_file_scopes={"user-owner-id"})
+    scopes = component_file_access_scopes(component)
+    with (
+        mock_settings(restricted=restricted, config_dir=str(tmp_path)),
+        pytest.raises(LocalFileAccessError, match="MCP credential files"),
+    ):
+        enforce_local_file_access(credential_file, scope_ids=scopes)
+
+
+def test_scope_denies_symlink_to_mcp_credential_file(tmp_path):
+    credential_file = tmp_path / "owner-id" / "_mcp_servers_owner-id.json"
+    credential_file.parent.mkdir()
+    credential_file.write_text("{}")
+    alias = credential_file.with_name("ordinary.json")
+    alias.symlink_to(credential_file)
+    with (
+        mock_settings(restricted=True, config_dir=str(tmp_path)),
+        pytest.raises(LocalFileAccessError, match="MCP credential files"),
+    ):
+        enforce_local_file_access(alias, scope_ids=["user-owner-id"])
+
+
+def _component(
+    user_id=None, flow_id=None, source_flow_id=None, authorized_legacy_flow_ids=(), authorized_extra_file_scopes=()
+):
     """Build a component stub whose graph carries the given storage scopes."""
     component = MagicMock()
     component._user_id = user_id
     component._vertex.graph.user_id = None
     component._vertex.graph.flow_id = flow_id
     component._vertex.graph.source_flow_id = source_flow_id
+    component._vertex.graph.authorized_legacy_flow_ids = frozenset(authorized_legacy_flow_ids)
+    component._vertex.graph.authorized_extra_file_scopes = frozenset(authorized_extra_file_scopes)
     return component
 
 
@@ -298,14 +346,64 @@ class TestValidateStorageKey:
         component = _component(user_id="owner-id")
         assert validate_storage_key(component, "owner-id/report.csv") == ("owner-id", "report.csv")
 
+    def test_own_typed_user_namespace_allowed(self):
+        component = _component(user_id="owner-id")
+        assert validate_storage_key(component, "user-owner-id/report.csv") == ("user-owner-id", "report.csv")
+
     def test_executing_flow_namespace_allowed(self):
-        """Legacy per-flow uploads live under the flow id rather than the user id."""
+        """Typed per-flow uploads cannot alias a user's raw UUID namespace."""
         component = _component(user_id="owner-id", flow_id="flow-id")
-        assert validate_storage_key(component, "flow-id/report.csv") == ("flow-id", "report.csv")
+        assert validate_storage_key(component, "flow-flow-id/report.csv") == ("flow-flow-id", "report.csv")
+
+    def test_server_authorized_legacy_flow_namespace_allowed(self):
+        component = _component(
+            user_id="owner-id",
+            flow_id="legacy-flow-id",
+            authorized_legacy_flow_ids={"legacy-flow-id"},
+        )
+        assert validate_storage_key(component, "legacy-flow-id/report.csv") == ("legacy-flow-id", "report.csv")
+
+    def test_server_stamped_extra_scope_namespace_allowed(self):
+        """A run user may address a namespace the server stamped on its graph (a deployer's folder)."""
+        component = _component(user_id="runner-id", authorized_extra_file_scopes={"user-owner-id"})
+        assert validate_storage_key(component, "owner-id/report.csv") == ("owner-id", "report.csv")
+        assert validate_storage_key(component, "user-owner-id/report.csv") == ("user-owner-id", "report.csv")
+
+    @pytest.mark.parametrize("namespace", ["owner-id", "user-owner-id"])
+    def test_server_stamped_extra_scope_denies_mcp_credential_keys(self, namespace):
+        component = _component(user_id="runner-id", authorized_extra_file_scopes={"user-owner-id"})
+        with pytest.raises(StorageNamespaceError, match="MCP credential files"):
+            validate_storage_key(component, f"{namespace}/_MCP_SERVERS_owner-id.json")
+
+    def test_unstamped_run_cannot_address_another_users_namespace(self):
+        component = _component(user_id="runner-id")
+        with pytest.raises(StorageNamespaceError):
+            validate_storage_key(component, "owner-id/report.csv")
+
+    def test_extra_scope_does_not_open_a_third_namespace(self):
+        component = _component(user_id="runner-id", authorized_extra_file_scopes={"user-owner-id"})
+        with pytest.raises(StorageNamespaceError):
+            validate_storage_key(component, "someone-else/report.csv")
+
+    def test_non_frozenset_extra_scope_is_ignored(self):
+        """Only a server-built frozenset counts; a stray mock or list never widens access."""
+        component = _component(user_id="runner-id")
+        component._vertex.graph.authorized_extra_file_scopes = ["user-owner-id"]
+        with pytest.raises(StorageNamespaceError):
+            validate_storage_key(component, "owner-id/report.csv")
 
     def test_public_source_flow_namespace_allowed(self):
         component = _component(user_id="owner-id", flow_id="virtual-id", source_flow_id="public-flow-id")
-        assert validate_storage_key(component, "public-flow-id/report.csv") == ("public-flow-id", "report.csv")
+        assert validate_storage_key(component, "flow-public-flow-id/report.csv") == (
+            "flow-public-flow-id",
+            "report.csv",
+        )
+
+    def test_legacy_flow_id_cannot_address_a_user_namespace(self):
+        """Untyped flow scopes must not turn a colliding user ID into an allowed flow key."""
+        component = _component(user_id="attacker-id", flow_id="victim-id")
+        with pytest.raises(StorageNamespaceError, match="outside the authenticated user's"):
+            validate_storage_key(component, "victim-id/secret.txt")
 
     def test_other_user_namespace_denied(self):
         """The reported issue: addressing another user's upload namespace by storage key."""

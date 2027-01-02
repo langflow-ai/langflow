@@ -4,10 +4,19 @@ from __future__ import annotations
 
 import contextlib
 import os
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from lfx.base.embeddings.embeddings_class import EmbeddingsWithModels
-from lfx.base.models.model_utils import _to_str, inject_custom_enabled_models, replace_with_live_models
+from lfx.base.models.model_utils import (
+    OPENAI_DEFAULT_BASE_URL,
+    _to_str,
+    ensure_foundry_credential_endpoint_allowed,
+    ensure_watsonx_credential_endpoint_allowed,
+    inject_custom_enabled_models,
+    replace_with_live_models,
+)
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.log.logger import logger
 from lfx.services.variable.request_scope import is_env_fallback_disabled
 from lfx.utils.async_helpers import run_until_complete
@@ -496,6 +505,32 @@ def get_llm(
     ):
         connection_url_param = "base_url"
 
+    if model_class_name == "ChatOpenAI":
+        endpoint = kwargs.get("base_url") if "base_url" in kwargs else kwargs.get("openai_api_base")
+        endpoint = _to_str(endpoint) or os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL")
+        if endpoint:
+            kwargs["base_url"] = endpoint
+            connection_url_param = "base_url"
+        ensure_credential_endpoint_allowed(
+            kwargs.get("api_key", kwargs.get("openai_api_key")),
+            endpoint,
+            default_url=model_provider_metadata.get(provider, {}).get("base_url") or "https://api.openai.com/v1",
+            sdk_env_fallback="OPENAI_API_KEY",
+        )
+    elif model_class_name == "AzureAIOpenAIApiChatModel":
+        endpoint = kwargs.get("endpoint")
+        if not endpoint or kwargs.get("project_endpoint"):
+            msg = "Azure AI Foundry requires a direct model endpoint"
+            raise ValueError(msg)
+        if any(kwargs.get(alias) not in (None, endpoint) for alias in ("base_url", "openai_api_base")):
+            msg = "Azure AI Foundry endpoint and base URL must agree"
+            raise ValueError(msg)
+        ensure_foundry_credential_endpoint_allowed(
+            kwargs.get("credential") or kwargs.get("api_key", kwargs.get("openai_api_key")), endpoint
+        )
+    elif model_class_name == "ChatWatsonx" and kwargs.get("url"):
+        ensure_watsonx_credential_endpoint_allowed(kwargs.get("api_key", kwargs.get("apikey")), kwargs["url"])
+
     _protect_model_connection(
         kwargs,
         model_class_name=model_class_name,
@@ -846,6 +881,28 @@ def _compose_embedding_kwargs(
         connection_url_param = param_mapping["api_base"]
         kwargs[connection_url_param] = normalize_azure_ai_foundry_endpoint(endpoint_value)
 
+    if provider == "Azure AI Foundry":
+        ensure_foundry_credential_endpoint_allowed(kwargs.get("api_key"), kwargs["base_url"])
+    elif embedding_class_name == "OpenAIEmbeddings":
+        # Check the final URL after component overrides and registered provider settings.
+        endpoint = _to_str(kwargs.get("base_url") or kwargs.get("openai_api_base"))
+        default_url = model_provider_metadata.get(provider, {}).get("base_url") or OPENAI_DEFAULT_BASE_URL
+        endpoint = endpoint or _env_if_allowed("OPENAI_API_BASE") or _env_if_allowed("OPENAI_BASE_URL")
+        if not endpoint and is_env_fallback_disabled():
+            # An omitted base URL lets the SDK read the process environment on its own.
+            endpoint = default_url
+        if endpoint:
+            connection_url_param = "openai_api_base" if "openai_api_base" in kwargs else "base_url"
+            kwargs[connection_url_param] = endpoint
+        ensure_credential_endpoint_allowed(
+            kwargs.get("api_key", kwargs.get("openai_api_key")),
+            endpoint,
+            default_url=default_url,
+            sdk_env_fallback="OPENAI_API_KEY",
+        )
+    elif embedding_class_name == "WatsonxEmbeddings" and kwargs.get("url"):
+        ensure_watsonx_credential_endpoint_allowed(kwargs.get("api_key", kwargs.get("apikey")), kwargs["url"])
+
     _protect_model_connection(
         kwargs,
         model_class_name=embedding_class_name,
@@ -891,32 +948,32 @@ def _build_available_embedding_models(
             if not provider_policy.allows_model(provider, model_name, model_type="embeddings"):
                 continue
 
-            composed = _compose_embedding_kwargs(
-                provider,
-                model_name,
-                user_id,
-                unified_models_module,
-                selected_provider=selected_provider,
-                metadata=provider_metadata,
-                component_api_key=component_api_key,
-                api_base=api_base,
-                dimensions=dimensions,
-                chunk_size=chunk_size,
-                request_timeout=request_timeout,
-                max_retries=max_retries,
-                show_progress_bar=show_progress_bar,
-                model_kwargs=model_kwargs,
-                watsonx_url=watsonx_url,
-                watsonx_project_id=watsonx_project_id,
-                watsonx_truncate_input_tokens=watsonx_truncate_input_tokens,
-                watsonx_input_text=watsonx_input_text,
-                ollama_base_url=ollama_base_url,
-            )
-            if composed is None:
-                continue
-
-            embedding_class, model_kwargs_dict = composed
             try:
+                composed = _compose_embedding_kwargs(
+                    provider,
+                    model_name,
+                    user_id,
+                    unified_models_module,
+                    selected_provider=selected_provider,
+                    metadata=provider_metadata,
+                    component_api_key=component_api_key,
+                    api_base=api_base,
+                    dimensions=dimensions,
+                    chunk_size=chunk_size,
+                    request_timeout=request_timeout,
+                    max_retries=max_retries,
+                    show_progress_bar=show_progress_bar,
+                    model_kwargs=model_kwargs,
+                    watsonx_url=watsonx_url,
+                    watsonx_project_id=watsonx_project_id,
+                    watsonx_truncate_input_tokens=watsonx_truncate_input_tokens,
+                    watsonx_input_text=watsonx_input_text,
+                    ollama_base_url=ollama_base_url,
+                )
+                if composed is None:
+                    continue
+
+                embedding_class, model_kwargs_dict = composed
                 available_models[model_name] = embedding_class(**model_kwargs_dict)
             except Exception:  # noqa: BLE001
                 logger.debug(
@@ -1008,6 +1065,20 @@ def get_embeddings(
     provider_is_known = canonical_provider is not None
     provider = canonical_provider or provider
 
+    param_mapping = (
+        EMBEDDING_PARAM_MAPPINGS.get(provider, {})
+        if provider_is_known
+        else (metadata or {}).get("param_mapping") or EMBEDDING_PARAM_MAPPINGS.get(provider, {})
+    )
+    # Check the identities the SDK can put in the request as well as the selection.
+    if "model_kwargs" in param_mapping and isinstance(model_kwargs, Mapping):
+        for overrides in (model_kwargs, model_kwargs.get("extra_body")):
+            if isinstance(overrides, Mapping):
+                for key in ("model", "model_name", "model_id"):
+                    override = overrides.get(key)
+                    if isinstance(override, str) and override:
+                        provider_policy.require_model(provider, override, model_type="embeddings")
+
     # --- resolve API key for the selected provider ---------------------------
     api_key = unified_models_module.get_api_key_for_provider(user_id, provider, api_key)
     from lfx.base.models.provider_registry import is_api_key_optional
@@ -1064,11 +1135,6 @@ def get_embeddings(
             )
             raise ValueError(msg)
         unified_models_module.get_embedding_class(embedding_class_name)
-        param_mapping = (
-            EMBEDDING_PARAM_MAPPINGS.get(provider, {})
-            if provider_is_known
-            else metadata.get("param_mapping") or EMBEDDING_PARAM_MAPPINGS.get(provider, {})
-        )
         if not param_mapping:
             msg = (
                 f"Parameter mapping not found in metadata for model '{model_name}' (provider: {provider}). "

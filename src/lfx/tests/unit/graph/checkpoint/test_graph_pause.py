@@ -70,9 +70,16 @@ async def test_probe_cancel_raises_cancelled_error():
 
 async def test_checkpointing_disabled_ignores_pause_request():
     graph = _graph(store=None, probe=None)
-    graph.request_pause(reason="human_input_required")
+    graph.request_pause()
     result = await graph.process(fallback_to_env_vars=False)
     assert result is graph
+
+
+def test_human_input_requires_a_resumable_run():
+    graph = _graph()
+    with pytest.raises(ValueError, match="cannot pause for Human Input"):
+        graph.request_pause(reason="human_input_required")
+    assert not graph.pause_requested
 
 
 async def test_request_pause_sets_flag_and_info():

@@ -16,6 +16,28 @@ if TYPE_CHECKING:
     from lfx.schema.message import Message
 
 
+def dataframe_to_records(df: pd.DataFrame) -> list[dict]:
+    """Convert DataFrame rows to dicts while preserving None for missing string cells across pandas 2 and 3."""
+    target: pd.DataFrame = df
+    string_cols = [idx for idx, dtype in enumerate(target.dtypes) if isinstance(dtype, pd.StringDtype)]
+    if string_cols:
+        target = pd.DataFrame(df, copy=True)
+        for idx in string_cols:
+            col = target.iloc[:, idx]
+            if col.isna().any():
+                target.isetitem(idx, col.astype(object).where(col.notna(), None))
+    return target.to_dict(orient="records")
+
+
+def _normalize_explicit_columns(kwargs: dict) -> None:
+    if "columns" in kwargs and kwargs["columns"] is not None and not isinstance(kwargs["columns"], pd.Index):
+        explicit_cols = list(kwargs["columns"])
+        if any(col is None for col in explicit_cols):
+            kwargs["columns"] = pd.Index(explicit_cols, dtype=object)
+        else:
+            kwargs["columns"] = explicit_cols
+
+
 class Table(pandas_DataFrame):
     """A pandas DataFrame subclass specialized for handling collections of JSON objects.
 
@@ -45,6 +67,8 @@ class Table(pandas_DataFrame):
         >>> dataset = Table({"name": ["John", "Jane"], "age": [30, 25]})
     """
 
+    _metadata = ["_text_key", "_default_value"]
+
     def __init__(
         self,
         data: list[dict] | list[Data] | pd.DataFrame | None = None,
@@ -52,6 +76,10 @@ class Table(pandas_DataFrame):
         default_value: str = "",
         **kwargs,
     ):
+        # Normalize explicit column lists before DataFrame construction so pandas 3
+        # string inference does not coerce None column labels into NaN.
+        _normalize_explicit_columns(kwargs)
+
         # Initialize pandas DataFrame first without data
         super().__init__(**kwargs)  # Removed data parameter
 
@@ -74,8 +102,28 @@ class Table(pandas_DataFrame):
 
     def _update(self, data, **kwargs):
         """Helper method to update Table with new data."""
+        preserve_none_cols: pd.Index | None = None
+        if "columns" in kwargs and kwargs["columns"] is not None:
+            _normalize_explicit_columns(kwargs)
+        elif kwargs.get("columns") is None:
+            if isinstance(data, dict):
+                raw_cols = list(data.keys())
+                if any(col is None for col in raw_cols):
+                    preserve_none_cols = pd.Index(raw_cols, dtype=object)
+            elif isinstance(data, list) and data and any(None in row for row in data if isinstance(row, dict)):
+                raw_cols = list(dict.fromkeys(col for row in data if isinstance(row, dict) for col in row))
+                preserve_none_cols = pd.Index(raw_cols, dtype=object)
+            elif isinstance(data, pd.DataFrame) and any(col is None for col in data.columns):
+                preserve_none_cols = pd.Index(list(data.columns), dtype=object)
+
         new_df = pd.DataFrame(data, **kwargs)
+        if preserve_none_cols is not None and len(new_df.columns) == len(preserve_none_cols):
+            new_df.columns = preserve_none_cols
         self._update_inplace(new_df)
+
+    def _to_records(self) -> list[dict]:
+        """Convert rows to dictionaries while preserving None for missing string cells across pandas 2 and 3."""
+        return dataframe_to_records(self)
 
     # Update property accessors
     @property
@@ -99,7 +147,7 @@ class Table(pandas_DataFrame):
 
     def to_data_list(self) -> list[Data]:
         """Converts the Table back to a list of Data objects."""
-        list_of_dicts = self.to_dict(orient="records")
+        list_of_dicts = self._to_records()
         # suggested change: [Data(**row) for row in list_of_dicts]
         return [Data(data=row) for row in list_of_dicts]
 
@@ -193,14 +241,18 @@ class Table(pandas_DataFrame):
         if self.empty:
             return self
 
-        content_cols = [c for c in self.columns if isinstance(c, str) and c.lower() in self._CONTENT_COLUMNS]
-        system_cols = [
-            c for c in self.columns if isinstance(c, str) and (c.lower() in self._SYSTEM_COLUMNS or c.startswith("_"))
-        ]
-        regular_cols = [c for c in self.columns if c not in content_cols and c not in system_cols]
+        content_idx: list[int] = []
+        system_idx: list[int] = []
+        regular_idx: list[int] = []
+        for idx, col in enumerate(self.columns):
+            if isinstance(col, str) and col.lower() in self._CONTENT_COLUMNS:
+                content_idx.append(idx)
+            elif isinstance(col, str) and (col.lower() in self._SYSTEM_COLUMNS or col.startswith("_")):
+                system_idx.append(idx)
+            else:
+                regular_idx.append(idx)
 
-        new_order = content_cols + regular_cols + system_cols
-        return self[new_order]
+        return self.iloc[:, content_idx + regular_idx + system_idx]
 
     def to_lc_documents(self) -> list[Document]:
         """Converts the Table to a list of Documents.
@@ -208,7 +260,7 @@ class Table(pandas_DataFrame):
         Returns:
             list[Document]: The converted list of Documents.
         """
-        list_of_dicts = self.to_dict(orient="records")
+        list_of_dicts = self._to_records()
         documents = []
         for row in list_of_dicts:
             data_copy = row.copy()
@@ -246,7 +298,7 @@ class Table(pandas_DataFrame):
         Returns:
             Data: A Data object containing the Table records under 'results' key.
         """
-        dict_list = self.to_dict(orient="records")
+        dict_list = self._to_records()
         return Data(data={"results": dict_list})
 
     def to_message(self) -> "Message":

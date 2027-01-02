@@ -13,6 +13,9 @@ entry-point.  After install, restart your Langflow server; the bundle's
 components will appear in the palette under the `valkey` group with
 the namespaced IDs `ext:valkey:<Class>@official`.
 
+The Valkey Vector Store requires Linux or macOS because its GLIDE driver has no
+Windows wheel. Valkey Chat Memory is available on all platforms.
+
 ## Develop
 
 ```bash

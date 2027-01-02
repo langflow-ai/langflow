@@ -72,7 +72,7 @@ async def instance_on(client, monkeypatch):  # noqa: ARG001
 
         yield start
         if database := manager.services.get(ServiceType.DATABASE_SERVICE):
-            await database.engine.dispose()
+            await database.teardown()
 
 
 def _check(report, name):
@@ -827,13 +827,14 @@ class TestSecretKeyFile:
 
         config_dir = tmp_path / "config"
         config_dir.mkdir()
-        monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(config_dir))
         manager = get_service_manager()
-        monkeypatch.setattr(manager, "services", {})
-        yield config_dir
-        # Not a service teardown: the database's would tear down the superuser.
-        if database := manager.services.get(ServiceType.DATABASE_SERVICE):
-            await database.engine.dispose()
+        # A context, so that the client's own services are back when the client shuts them down.
+        with monkeypatch.context() as patch:
+            patch.setenv("LANGFLOW_CONFIG_DIR", str(config_dir))
+            patch.setattr(manager, "services", {})
+            yield config_dir
+            if database := manager.services.get(ServiceType.DATABASE_SERVICE):
+                await database.teardown()
 
     async def test_a_different_key_in_the_environment_leaves_the_key_file_as_it_was(self, config_dir, monkeypatch):
         from langflow.__main__ import _check_integrity
@@ -903,3 +904,28 @@ class TestOutput:
             ("report", None),
         ]
         assert "Logger set up" in result.stderr
+
+
+@pytest.mark.parametrize("command", [["check-integrity"], ["migration-preflight", "--target-version", "1.14.0"]])
+def test_readonly_cli_preserves_a_future_revision_sqlite_database(tmp_path, command):
+    import os
+    import subprocess
+    import sys
+
+    database = tmp_path / "future.db"
+    with sqlite3.connect(database) as connection:
+        connection.execute("CREATE TABLE alembic_version (version_num TEXT PRIMARY KEY)")
+        connection.execute("INSERT INTO alembic_version VALUES ('zz_future_revision')")
+    before = database.read_bytes()
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "langflow", *command, "--json"],
+        env={**os.environ, "LANGFLOW_DATABASE_URL": f"sqlite:///{database}", "LANGFLOW_CONFIG_DIR": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=300,
+    )
+    assert result.returncode == 1, result.stderr
+    assert "zz_future_revision" in result.stdout
+    assert database.read_bytes() == before
+    assert not list(tmp_path.glob("future.db-*"))

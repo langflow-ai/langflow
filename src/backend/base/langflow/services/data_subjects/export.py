@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any
 
+from lfx.utils.file_path_security import user_storage_scope_for_path
 from sqlmodel import col, select
 
 from langflow.services.data_subjects.batching import BATCH_SIZE
@@ -100,7 +101,9 @@ async def _builder_files(session: AsyncSession, archive: _Archive, user: User) -
     storage = get_storage_service()
     for stored in files:
         try:
-            data = await storage.get_file(str(user.id), PurePosixPath(stored.path).name)
+            data = await storage.get_file(
+                user_storage_scope_for_path(stored.path, user.id), PurePosixPath(stored.path).name
+            )
         except FileNotFoundError:
             continue
         archive.write_bytes(f"files/{stored.id}_{_safe_member(stored.name)}", data)
@@ -152,10 +155,8 @@ async def export_end_user(
     session: AsyncSession, keys: EndUserKeys, scope: tuple[UUID, ...], actor_id: UUID | None
 ) -> tempfile.SpooledTemporaryFile:
     archive = _Archive()
-    message_stmt = select(MessageTable).where(
-        MessageTable.user_id == keys.message_owner_id,
-        col(MessageTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE),
-    )
+    # Owner id only, as the erase step matches: a renamed session no longer carries the end user's prefix.
+    message_stmt = select(MessageTable).where(MessageTable.user_id == keys.message_owner_id)
     trace_stmt = select(TraceTable).where(
         col(TraceTable.session_id).like(keys.session_like_pattern, escape=LIKE_ESCAPE)
     )

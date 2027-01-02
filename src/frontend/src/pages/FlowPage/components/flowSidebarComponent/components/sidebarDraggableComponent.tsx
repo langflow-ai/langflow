@@ -1,4 +1,10 @@
-import { type DragEventHandler, forwardRef, useRef, useState } from "react";
+import {
+  type DragEventHandler,
+  forwardRef,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { useTranslation } from "react-i18next";
 import IconComponent, {
   ForwardedIconComponent,
@@ -28,6 +34,7 @@ import {
   downloadNode,
   getNodeId,
 } from "@/utils/reactflowUtils";
+import { isTriggerComponent } from "@/utils/trigger-component";
 import { cn, removeCountFromString } from "@/utils/utils";
 
 export const SidebarDraggableComponent = forwardRef(
@@ -48,6 +55,7 @@ export const SidebarDraggableComponent = forwardRef(
       legacy,
       disabled,
       disabledTooltip,
+      connectionHint,
     }: {
       sectionName: string;
       apiClass: APIClassType;
@@ -64,6 +72,11 @@ export const SidebarDraggableComponent = forwardRef(
       legacy: boolean;
       disabled?: boolean;
       disabledTooltip?: string;
+      /**
+       * Why the component will not run yet, for example that it needs a
+       * connection. A note only: the row stays enabled.
+       */
+      connectionHint?: string;
     },
     ref,
   ) => {
@@ -91,6 +104,18 @@ export const SidebarDraggableComponent = forwardRef(
       : isPermissionPending
         ? t("sidebar.permissionsPending")
         : t("sidebar.permissionDenied");
+    // An unavailable row explains only why it cannot be added; a connection
+    // hint would describe a next step the builder cannot take from here.
+    const showConnectionHint = Boolean(connectionHint) && !isUnavailable;
+    const rowReason = isUnavailable
+      ? unavailableTooltip
+      : showConnectionHint
+        ? connectionHint
+        : undefined;
+    // The tooltip is attached to the outer row, which is not focusable, so the
+    // focusable button points at its own copy of the reason. A screen reader
+    // then announces the reason on focus, not only a mouse user on hover.
+    const reasonId = useId();
 
     const version = useDarkStore((state) => state.version);
     const [cursorPos, setCursorPos] = useState({ x: 0, y: 0 });
@@ -162,10 +187,7 @@ export const SidebarDraggableComponent = forwardRef(
         open={open}
         key={itemName}
       >
-        <ShadTooltip
-          content={isUnavailable ? unavailableTooltip : null}
-          styleClasses="z-50"
-        >
+        <ShadTooltip content={rowReason || null} styleClasses="z-50">
           <div
             onPointerDown={handlePointerDown}
             onContextMenuCapture={(e) => {
@@ -188,6 +210,8 @@ export const SidebarDraggableComponent = forwardRef(
               id={sectionName + display_name}
               role="button"
               aria-label={addToCanvasLabel}
+              aria-describedby={rowReason ? reasonId : undefined}
+              aria-disabled={isUnavailable || undefined}
               tabIndex={0}
               onKeyDown={handleKeyDown}
               className={cn(
@@ -223,7 +247,24 @@ export const SidebarDraggableComponent = forwardRef(
                 className="h-[18px] w-[18px] shrink-0"
               />
               <div className="flex flex-1 items-center overflow-hidden">
-                <ShadTooltip content={display_name} styleClasses="z-50">
+                {isTriggerComponent(apiClass) && (
+                  <ForwardedIconComponent
+                    name="Zap"
+                    className="mr-1 h-3.5 w-3.5 shrink-0"
+                    dataTestId="sidebar-trigger-icon"
+                  />
+                )}
+                {showConnectionHint && (
+                  <ForwardedIconComponent
+                    name="Plug"
+                    className="mr-1 h-3.5 w-3.5 shrink-0"
+                    dataTestId="sidebar-connection-hint-icon"
+                  />
+                )}
+                <ShadTooltip
+                  content={isUnavailable ? null : display_name}
+                  styleClasses="z-50"
+                >
                   <span
                     data-testid="display-name"
                     className="truncate text-sm font-normal"
@@ -251,6 +292,11 @@ export const SidebarDraggableComponent = forwardRef(
                 )}
               </div>
             </div>
+            {rowReason && (
+              <span id={reasonId} className="sr-only">
+                {rowReason}
+              </span>
+            )}
             <div className="flex shrink-0 items-center gap-1">
               {!disabled && (
                 <Button
@@ -272,10 +318,6 @@ export const SidebarDraggableComponent = forwardRef(
                 </Button>
               )}
               <div ref={popoverRef}>
-                <ForwardedIconComponent
-                  name="GripVertical"
-                  className="h-4 w-4 shrink-0 text-muted-foreground group-hover/draggable:text-primary"
-                />
                 <SelectTrigger
                   variant="plain"
                   tabIndex={-1}

@@ -12,6 +12,7 @@ import { applyBasePath } from "@/customization/utils/urls";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { isGroupedBlock } from "@/types/chat";
+import { ChatStreamingContext } from "@/utils/markdownMathPlugins";
 import Robot from "../../../../../assets/robot.png";
 import IconComponent, {
   ForwardedIconComponent,
@@ -218,7 +219,14 @@ export default function ChatMessage({
   }
 
   return (
-    <>
+    <ChatStreamingContext.Provider
+      value={
+        isStreaming ||
+        Boolean(
+          isBuilding && lastMessage && chat.properties?.state === "partial",
+        )
+      }
+    >
       <div className="w-full py-4 word-break-break-word">
         <div
           className={cn(
@@ -454,6 +462,6 @@ export default function ChatMessage({
         </div>
       </div>
       <div id={lastMessage ? "last-chat-message" : undefined} />
-    </>
+    </ChatStreamingContext.Provider>
   );
 }

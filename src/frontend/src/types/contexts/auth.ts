@@ -3,7 +3,7 @@ import type { Users } from "../api";
 export type AuthContextType = {
   accessToken: string | null;
   login: (
-    accessToken: string,
+    accessToken: string | null,
     autoLogin: string,
     refreshToken?: string,
   ) => void;

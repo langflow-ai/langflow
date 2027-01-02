@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from lfx.services.base import Service
+from lfx.services.deps import get_service
 from lfx.services.manager import NoFactoryRegisteredError, ServiceManager
 from lfx.services.model_provider_policy import (
     BaseModelProviderPolicyService,
@@ -16,6 +17,7 @@ from lfx.services.storage.local import LocalStorageService
 from lfx.services.telemetry.service import TelemetryService
 from lfx.services.tracing.service import TracingService
 from lfx.services.variable.service import VariableService
+from structlog.testing import CapturingLogger
 
 from .conftest import MockSessionService
 
@@ -36,10 +38,12 @@ class DenyAllModelProviderPolicyService(BaseModelProviderPolicyService):
 
 
 @pytest.fixture
-def service_manager():
+def service_manager(tmp_path, monkeypatch):
     """Create a fresh ServiceManager for each test."""
     import asyncio
 
+    # The default folder belongs to the Langflow that this machine really uses.
+    monkeypatch.setenv("LANGFLOW_CONFIG_DIR", str(tmp_path))
     manager = ServiceManager()
     manager.register_service_class(ServiceType.SESSION_SERVICE, MockSessionService, override=True)
     yield manager
@@ -186,6 +190,41 @@ policy_bundle_service = "nonexistent.module:MissingPolicyBundleService"
 
         with pytest.raises(RuntimeError, match="Configured policy bundle service could not be loaded"):
             service_manager.discover_plugins(temp_config_dir)
+
+    @pytest.mark.parametrize(
+        ("service_path", "error"),
+        [
+            ("nonexistent.module:MissingAuthorizationService", "could not be loaded"),
+            ("lfx.services.authorization.base:MissingAuthorizationService", "could not be loaded"),
+            ("lfx.services.storage.local:LocalStorageService", "must subclass BaseAuthorizationService"),
+        ],
+    )
+    def test_invalid_explicit_authorization_fails_closed(self, service_manager, temp_config_dir, service_path, error):
+        (temp_config_dir / "lfx.toml").write_text(f'[services]\nauthorization_service = "{service_path}"\n')
+
+        with pytest.raises(RuntimeError, match=error):
+            service_manager.discover_plugins(temp_config_dir)
+
+    def test_absent_authorization_configuration_preserves_default(self, service_manager, temp_config_dir):
+        from lfx.services.authorization.service import AuthorizationService
+
+        service_manager.register_service_class(ServiceType.AUTHORIZATION_SERVICE, AuthorizationService)
+        (temp_config_dir / "lfx.toml").write_text("[services]\n")
+
+        service_manager.discover_plugins(temp_config_dir)
+
+        assert service_manager.service_classes[ServiceType.AUTHORIZATION_SERVICE] is AuthorizationService
+
+    def test_valid_explicit_authorization_is_registered(self, service_manager, temp_config_dir):
+        from lfx.services.authorization.service import AuthorizationService
+
+        (temp_config_dir / "lfx.toml").write_text(
+            '[services]\nauthorization_service = "lfx.services.authorization.service:AuthorizationService"\n'
+        )
+
+        service_manager.discover_plugins(temp_config_dir)
+
+        assert service_manager.service_classes[ServiceType.AUTHORIZATION_SERVICE] is AuthorizationService
 
     def test_discover_multiple_services_from_config(self, service_manager, temp_config_dir):
         """Test discovering multiple real services from config."""
@@ -403,6 +442,39 @@ class TestServiceCreation:
         # Should fail since there's no factory either
         with pytest.raises(NoFactoryRegisteredError):
             service_manager.get(ServiceType.STORAGE_SERVICE)
+
+
+class TestServiceLogging:
+    """Distinguish an optional service from a broken registration."""
+
+    @pytest.fixture
+    def service_log(self, service_manager, monkeypatch):
+        service_manager._plugins_discovered = True
+        service_manager.set_factory_registered()
+        monkeypatch.setattr("lfx.services.manager.get_service_manager", lambda: service_manager)
+        logger = CapturingLogger()
+        monkeypatch.setattr("lfx.services.deps.logger", logger)
+        return logger
+
+    @pytest.mark.parametrize(
+        "service_type",
+        [
+            ServiceType.TRACING_SERVICE,
+            ServiceType.CHAT_SERVICE,
+            ServiceType.DATABASE_SERVICE,
+            ServiceType.TRANSACTION_SERVICE,
+        ],
+    )
+    def test_missing_optional_service_logs_at_most_debug(self, service_log, service_type):
+        assert get_service(service_type) is None
+        assert all(call.method_name == "debug" and not call.kwargs.get("exc_info") for call in service_log.calls)
+
+    def test_missing_dependency_of_registered_service_still_logs_exception(self, service_manager, service_log):
+        service_manager.service_classes.pop(ServiceType.SESSION_SERVICE)
+        service_manager.register_service_class(ServiceType.STORAGE_SERVICE, LocalStorageService)
+
+        assert get_service(ServiceType.STORAGE_SERVICE) is None
+        assert any(call.method_name == "exception" for call in service_log.calls)
 
 
 class TestConflictResolution:

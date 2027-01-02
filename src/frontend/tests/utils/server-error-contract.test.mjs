@@ -310,6 +310,40 @@ test("tracks API operations but not teardown-prone profile image assets", () => 
   );
 });
 
+test("does not track the timer polls for agent activity", () => {
+  for (const path of [
+    "events/finished?since=1767000000.5",
+    "events/finished",
+    "events/navigation",
+    "0b1c2d3e-0000-4000-8000-000000000000/events?since=1",
+  ]) {
+    assert.equal(
+      shouldTrackApiRequest(
+        `http://localhost:7860/api/v1/flows/${path}`,
+        "GET",
+      ),
+      false,
+      path,
+    );
+  }
+  for (const [method, path] of [
+    ["POST", "events/navigation"],
+    ["POST", "events/navigation/request-id/claim"],
+    ["POST", "0b1c2d3e-0000-4000-8000-000000000000/events"],
+    ["GET", "0b1c2d3e-0000-4000-8000-000000000000"],
+    ["GET", "0b1c2d3e-0000-4000-8000-000000000000/versions"],
+  ]) {
+    assert.equal(
+      shouldTrackApiRequest(
+        `http://localhost:7860/api/v1/flows/${path}`,
+        method,
+      ),
+      true,
+      `${method} ${path}`,
+    );
+  }
+});
+
 test("settles only genuine long-lived API streams when headers arrive", () => {
   assert.equal(
     shouldSettleApiRequestOnResponse(

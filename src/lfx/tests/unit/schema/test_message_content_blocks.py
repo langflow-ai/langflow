@@ -545,6 +545,40 @@ class TestBackwardsCompatibility:
         assert error_content.reason == f"**{exc}**\n - **Code: policy_blocked**\n"
         assert "ModelProviderPolicyError" not in error_content.reason
 
+    def test_error_message_renders_a_typed_http_error_body_as_text(self):
+        """An HTTP error with a typed body shows its message, hint and code, not the dict's repr."""
+        from fastapi import HTTPException
+
+        body = {
+            "error_code": "policy-blocked",
+            "message": "The 'github' integration is not available: it is outside the approved integration set.",
+            "hint": "Ask an administrator to approve the integration or unblock the action.",
+            "provider": "github",
+            "retryable": False,
+        }
+
+        err_msg = ErrorMessage(exception=HTTPException(status_code=403, detail=body))
+
+        assert err_msg.text == body["message"] + "\n"
+        [error_block] = [block for block in err_msg.content_blocks if isinstance(block, ContentBlock)]
+        [error_content] = [content for content in error_block.contents if isinstance(content, ErrorContent)]
+        assert error_content.reason == f"**{body['message']}**\n - **Code: policy-blocked**\n"
+        assert error_content.solution == body["hint"]
+        assert error_content.code == "policy-blocked"
+        assert "error_code" not in err_msg.model_dump_json()
+
+    def test_error_message_keeps_a_plain_http_error_detail(self):
+        """A string ``detail`` is not a typed body, so it renders as before."""
+        from fastapi import HTTPException
+
+        err_msg = ErrorMessage(exception=HTTPException(status_code=404, detail="Flow not found"))
+
+        assert err_msg.text == "Flow not found\n"
+        [error_block] = [block for block in err_msg.content_blocks if isinstance(block, ContentBlock)]
+        [error_content] = [content for content in error_block.contents if isinstance(content, ErrorContent)]
+        assert error_content.solution is None
+        assert error_content.code is None
+
     def test_error_message_keeps_code_only_rendering_for_messageless_coded_errors(self):
         class CodedError(Exception):
             code = "rate_limited"

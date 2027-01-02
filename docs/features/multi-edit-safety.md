@@ -74,7 +74,8 @@ Presence. Nobody is warned *before* a conflict happens — two people can work u
 |---|---|
 | Only a write that changes `data` rotates the token. | `graph_changed` in `_patch_flow` / `_update_existing_flow` |
 | At most one of N racing writers with the same precondition may win. | `claim_version_token` — conditional UPDATE, not read-compare |
-| A NULL token is never a precondition failure. | `ensure_version_precondition` — legacy rows stay writable |
+| Every flow is created with a token. | `Flow.version_token` `default_factory=uuid4`; `2c593df76d97` stamped rows from before it |
+| A NULL token is never a precondition failure. | `ensure_version_precondition` — a row an older release wrote during an upgrade stays writable |
 | A client cannot choose its own token. | `version_token` absent from `_UPDATABLE_FLOW_FIELDS` |
 | An overwrite requires the token it reviewed. | `overwrite_flow` returns 428 without `If-Match` |
 | The version an update replaces is recoverable. | `create_flow_version_entry` before the write |
@@ -271,6 +272,7 @@ None. The refusal is unconditional — it is the guarantee.
 | Revision | Phase | Reversible |
 |---|---|---|
 | `439697865628` | EXPAND | Yes — two nullable columns and one index, no backfill |
+| `2c593df76d97` | MIGRATE | No-op downgrade — stamps a token on every flow without one; nothing records which rows were NULL |
 
 ### Rollback plan
 1. Deploy the previous release. Older services never read `version_token`, and a NULL token is treated as "no precondition", so a mixed fleet degrades to today's behaviour rather than breaking.

@@ -8,13 +8,14 @@ the real ledger, and the real unique index.
 
 from __future__ import annotations
 
+import base64
 import json
 import time
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 import pytest
-from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
+from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerSubscription
 from langflow.services.deps import session_scope
 from langflow.services.triggers.ingress.verifiers import sign_webhook_payload
 from sqlmodel import select
@@ -72,6 +73,73 @@ def _webhook_headers(body: bytes, *, secret: str = WEBHOOK_SECRET) -> dict[str, 
 # --------------------------------------------------------------------------- #
 
 
+async def test_webhook_switches_routes_without_replacing_the_node(client, logged_in_headers, created_api_key):
+    from copy import deepcopy
+
+    from langflow.api.v2.workflow import _parse_persisted_workflow_request
+    from langflow.services.database.models.flow.model import FlowCreate
+    from langflow.services.triggers.dispatcher import build_submit_request
+    from lfx.components.input_output import WebhookComponent
+    from lfx.graph import Graph
+    from lfx.processing.process import process_tweaks
+
+    webhook = WebhookComponent()
+    flow = FlowCreate(**Graph(start=webhook, end=webhook).dump(name="Webhook modes"))
+    created = await client.post("api/v1/flows/", json=flow.model_dump(), headers=logged_in_headers)
+    assert created.status_code == 201, created.text
+    flow_id = created.json()["id"]
+    triggers_url = f"api/v1/triggers?flow_id={flow_id}"
+    assert (await client.get(triggers_url, headers=logged_in_headers)).json() == []
+    graph = created.json()["data"]
+    template = graph["nodes"][0]["data"]["node"]["template"]
+    template["share_session"]["value"] = True
+    template["payload_schema"]["value"] = '{"type":"object"}'
+
+    async def set_signed(*, value: bool) -> dict:
+        template["signed_requests"]["value"] = value
+        saved = await client.patch(f"api/v1/flows/{flow_id}", json={"data": graph}, headers=logged_in_headers)
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["webhook"] is not value
+        (trigger,) = (await client.get(triggers_url, headers=logged_in_headers)).json()
+        return trigger
+
+    trigger = await set_signed(value=True)
+    assert trigger["name"] == "Webhook"
+    assert trigger["state"] == "pending"
+    assert trigger["kind"] == "inbound_webhook"
+    assert trigger["node_id"] == webhook.get_id()
+    assert trigger["config"] == {"share_session": True, "payload_schema": {"type": "object"}}
+    trigger_url = f"api/v1/triggers/{trigger['id']}"
+    minted = await client.post(f"{trigger_url}/signing-secret", headers=logged_in_headers)
+    assert minted.status_code == 200, minted.text
+    url = minted.json()["ingress_url"]
+    assert (await client.post(f"{trigger_url}/enable", headers=logged_in_headers)).status_code == 200
+    body = b'{"order":42}'
+    signed_headers = _webhook_headers(body, secret=minted.json()["signing_secret"])
+    flow_url = f"api/v1/webhook/{flow_id}"
+    api_headers = {"x-api-key": created_api_key.api_key}
+    assert (await client.post(flow_url, content=body, headers=api_headers)).status_code == 404
+    assert (await client.post(url, content=body, headers=signed_headers)).status_code == 202
+    (event,) = await _events(trigger["id"])
+    async with session_scope() as session:
+        row = await session.get(Trigger, UUID(trigger["id"]))
+        request = build_submit_request(trigger=row, event=event, binding_data=None)
+    parsed = _parse_persisted_workflow_request(request)
+    delivered = process_tweaks(deepcopy(graph), parsed.tweaks, stream=False)
+    fields = delivered["nodes"][0]["data"]["node"]["template"]
+    component = WebhookComponent()
+    component.set_attributes({name: field.get("value") for name, field in fields.items() if isinstance(field, dict)})
+    assert component.build_data().data == {"order": 42}
+
+    assert (await set_signed(value=False))["state"] == "paused"
+    assert (await client.post(url, content=body, headers=signed_headers)).status_code == 404
+    assert (await client.post(f"{trigger_url}/enable", headers=logged_in_headers)).status_code == 409
+    restored = await set_signed(value=True)
+    assert restored["id"] == trigger["id"]
+    assert restored["state"] == "paused"
+    assert len(await _events(trigger["id"])) == 1
+
+
 async def test_a_signed_webhook_delivery_becomes_a_ledger_row(
     client: AsyncClient, logged_in_headers: dict[str, str], flow
 ) -> None:
@@ -106,6 +174,49 @@ async def test_a_signed_webhook_delivery_becomes_a_ledger_row(
     rows = await _events(trigger_id)
     assert len(rows) == 1
     assert rows[0].payload["delivery"] == {"order": 42}
+
+
+@pytest.mark.parametrize("history_id", [4216989, "4216989"])
+async def test_gmail_pubsub_retry_records_one_normalized_hint(client, active_user, flow, monkeypatch, history_id):
+    from google.oauth2 import id_token
+
+    monkeypatch.setattr(
+        id_token,
+        "verify_oauth2_token",
+        lambda *_args: {"email": "push@example.iam.gserviceaccount.com", "email_verified": True},
+    )
+    public_id = uuid4().hex
+    url = f"api/v1/triggers/ingress/google/{public_id}"
+    trigger = await _arm_trigger(
+        flow.id,
+        active_user.id,
+        kind="google.gmail",
+        provider="google",
+        public_id=public_id,
+    )
+    async with session_scope() as session:
+        session.add(
+            TriggerSubscription(
+                trigger_id=trigger.id,
+                provider="google",
+                provider_subscription_id="gmail-watch",
+                state="active",
+                provider_state={"pubsub_service_account": "push@example.iam.gserviceaccount.com", "audience": url},
+            )
+        )
+    data = base64.b64encode(
+        json.dumps({"emailAddress": "owner@example.com", "historyId": history_id}).encode()
+    ).decode()
+    for _ in range(2):
+        response = await client.post(
+            url,
+            json={"message": {"messageId": "delivery-1", "data": data}},
+            headers={"Authorization": "Bearer signed-id-token"},
+        )
+        assert response.status_code == 202, response.text
+    rows = await _events(trigger.id)
+    assert len(rows) == 1
+    assert rows[0].payload == {"provider": "google", "delivery": {"history_id": "4216989"}, "_source_hint": True}
 
 
 async def test_rotating_the_secret_invalidates_the_old_one_immediately(

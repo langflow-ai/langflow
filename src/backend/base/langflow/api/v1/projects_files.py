@@ -17,14 +17,16 @@ from pydantic import ValidationError
 from sqlmodel import select
 
 from langflow.api.utils import (
+    EMPTY_FILE_DETAIL,
     CurrentActiveUser,
     DbSession,
     build_content_disposition,
-    normalize_code_for_import,
     normalize_flow_for_export,
     strip_flow_secrets,
 )
 from langflow.api.utils.zip_utils import extract_flows_from_zip
+from langflow.api.v1.auth_helpers import get_default_project_auth_settings
+from langflow.api.v1.flow_validation import flow_validation_error
 from langflow.api.v1.flows import create_flows
 from langflow.api.v1.flows_helpers import _export_variable_names, _sanitize_flow_filename
 from langflow.api.v1.schemas import FlowListCreate
@@ -41,7 +43,7 @@ from langflow.services.creation_hooks import (
     enforce_pre_creation,
 )
 from langflow.services.database.models.base import orjson_dumps
-from langflow.services.database.models.flow.model import Flow, FlowCreate, FlowRead
+from langflow.services.database.models.flow.model import Flow, FlowRead
 from langflow.services.database.models.folder.model import (
     Folder,
     FolderCreate,
@@ -137,7 +139,7 @@ async def upload_project_flows(
     contents = await file.read()
 
     if not contents:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty")
+        raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
 
     # Detect ZIP files and extract flow data
     if zipfile.is_zipfile(io.BytesIO(contents)):
@@ -178,6 +180,11 @@ async def upload_project_flows(
             status_code=400,
             detail=f"Missing required field(s): {', '.join(missing_keys)}",
         )
+    try:
+        flow_list = FlowListCreate.model_validate({"flows": data["flows"]})
+    except ValidationError as e:
+        raise flow_validation_error(e) from e
+
     project_name = await generate_unique_folder_name(data["folder_name"], current_user.id, session)
 
     data["folder_name"] = project_name
@@ -201,17 +208,15 @@ async def upload_project_flows(
     )
 
     new_project = Folder.model_validate(project, from_attributes=True)
-    new_project.id = None
     new_project.user_id = current_user.id
 
     settings_service = get_settings_service()
 
-    # If AUTO_LOGIN is false, automatically enable API key authentication
-    if not settings_service.auth_settings.AUTO_LOGIN and not new_project.auth_settings:
-        default_auth = {"auth_type": "apikey"}
+    default_auth = get_default_project_auth_settings(settings_service.auth_settings, current_user)
+    if default_auth["auth_type"] == "apikey" and not new_project.auth_settings:
         new_project.auth_settings = encrypt_auth_settings(default_auth)
         await logger.adebug(
-            "Auto-enabled API key authentication for uploaded project %s (%s) due to AUTO_LOGIN=false",
+            "Auto-enabled API key authentication for uploaded project %s (%s) to match MCP authentication requirements",
             new_project.name,
             new_project.id,
         )
@@ -222,12 +227,6 @@ async def upload_project_flows(
     del data["folder_name"]
     data.pop("folder_description", None)
 
-    if "flows" in data:
-        # Normalise code fields: if exported with code-as-lines format, rejoin to
-        # strings before creating Pydantic models so the DB always stores strings.
-        flow_list = FlowListCreate(flows=[FlowCreate(**normalize_code_for_import(flow)) for flow in data["flows"]])
-    else:
-        raise HTTPException(status_code=400, detail="No flows found in the data")
     # Generate unique names, tracking names already assigned within this batch
     # to avoid collisions when multiple flows would get the same generated name
     used_names_in_batch: set[str] = set()

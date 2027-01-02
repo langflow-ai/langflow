@@ -6,6 +6,7 @@ from typing import Any
 from astrapy import DataAPIClient, Database
 from langchain_astradb.utils.astradb import _AstraDBCollectionEnvironment
 
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.custom.custom_component.component import Component
 from lfx.io import (
     BoolInput,
@@ -18,7 +19,7 @@ from lfx.log.logger import logger
 from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
 
 
-def validate_api_endpoint(api_endpoint: str | None) -> str | None:
+def validate_api_endpoint(api_endpoint: str | None, *, token: str | None = None) -> str | None:
     """SSRF-validate a tenant-controlled Astra/HCD Data API endpoint before it is dialed.
 
     ``api_endpoint`` (and a ``https://``-prefixed ``database_name``) are free-form fields any flow
@@ -34,6 +35,13 @@ def validate_api_endpoint(api_endpoint: str | None) -> str | None:
         SSRFProtectionError: If the endpoint is set and its host is blocked by connector policy.
     """
     if api_endpoint:
+        # Managed Astra endpoints include the database ID and region.
+        managed = re.fullmatch(
+            r"https://[a-z0-9-]+\.apps\.astra(?:-dev|-test)?\.datastax\.com(?::443)?/?",
+            api_endpoint,
+            flags=re.ASCII | re.IGNORECASE,
+        )
+        ensure_credential_endpoint_allowed(token, api_endpoint, default_url=api_endpoint if managed else None)
         validate_connector_url_for_ssrf(api_endpoint)
     return api_endpoint
 
@@ -248,7 +256,7 @@ class AstraDBBaseComponent(Component):
     @classmethod
     def get_vectorize_providers(cls, token: str, environment: str | None = None, api_endpoint: str | None = None):
         # Fed a build_config value; validate before the blanket except below can swallow the error.
-        validate_api_endpoint(api_endpoint)
+        validate_api_endpoint(api_endpoint, token=token)
         try:
             # Get the admin object
             client = DataAPIClient(environment=cls.get_environment(environment))
@@ -322,7 +330,7 @@ class AstraDBBaseComponent(Component):
         embedding_generation_model: str | None = None,
     ):
         # Fed a build_config value; validate before the endpoint is dialed with the token.
-        validate_api_endpoint(api_endpoint)
+        validate_api_endpoint(api_endpoint, token=token)
 
         # Build vectorize options, if needed
         vectorize_options = None
@@ -428,11 +436,11 @@ class AstraDBBaseComponent(Component):
         # If the api_endpoint is set, return it. Both this and the url-shaped database_name below
         # are tenant-controlled, so SSRF-validate them before any caller dials them with the token.
         if api_endpoint:
-            return validate_api_endpoint(api_endpoint)
+            return validate_api_endpoint(api_endpoint, token=token)
 
         # Check if the database_name is like a url
-        if database_name and database_name.startswith("https://"):
-            return validate_api_endpoint(database_name)
+        if database_name and database_name.lower().startswith("https://"):
+            return validate_api_endpoint(database_name, token=token)
 
         # If the database is not set, nothing we can do.
         if not database_name:
@@ -479,7 +487,7 @@ class AstraDBBaseComponent(Component):
         # Resolve (and SSRF-validate) the endpoint OUTSIDE the try below: callers pass build_config
         # values straight through, and the blanket handler would otherwise remap the SSRF error
         # into a generic ValueError after the client had already been constructed.
-        resolved_endpoint = validate_api_endpoint(api_endpoint) or self.get_api_endpoint()
+        resolved_endpoint = validate_api_endpoint(api_endpoint, token=self.token) or self.get_api_endpoint()
         try:
             client = DataAPIClient(environment=self.environment)
 

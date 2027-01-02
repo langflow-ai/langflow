@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from langchain_classic.callbacks.base import BaseCallbackHandler
+from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.outputs import ChatGeneration
 from lfx.base.models.llm_callback_utils import detect_provider_from_model, extract_llm_model_name
 
 if TYPE_CHECKING:
@@ -36,18 +38,28 @@ class NativeCallbackHandler(BaseCallbackHandler):
     - Retriever operations
     """
 
-    def __init__(self, tracer: NativeTracer, parent_span_id: UUID | None = None) -> None:
+    def __init__(
+        self,
+        tracer: NativeTracer,
+        parent_span_id: UUID | None = None,
+        *,
+        component_span_id: str | None = None,
+        runs: dict[UUID, dict[str, Any]] | None = None,
+    ) -> None:
         """Initialize the callback handler.
 
         Args:
             tracer: The NativeTracer instance to report spans to.
             parent_span_id: Optional parent span ID for nested operations.
+            component_span_id: Component build that owns this callback.
+            runs: Runs in progress, shared by the handlers of one trace.
         """
         super().__init__()
         self.tracer = tracer
         self.parent_span_id = parent_span_id
+        self.component_span_id = component_span_id
         # Keyed by LangChain run_id so on_*_end callbacks can look up the matching on_*_start data.
-        self._spans: dict[UUID, dict[str, Any]] = {}
+        self._spans: dict[UUID, dict[str, Any]] = {} if runs is None else runs
 
     def _resolve_parent_span_id(self, parent_run_id: UUID | None) -> UUID | None:
         """Return the correct parent span ID so nested LangChain calls form a proper tree."""
@@ -57,15 +69,14 @@ class NativeCallbackHandler(BaseCallbackHandler):
 
     def _get_span_id(self, run_id: UUID) -> UUID:
         """Return a stable span ID for a run, creating one on first access so on_*_end always finds it."""
-        if run_id not in self._spans:
-            self._spans[run_id] = {"span_id": uuid4(), "start_time": datetime.now(timezone.utc)}
-        return self._spans[run_id]["span_id"]
+        # In one operation, because LangChain can call the handlers that share the runs from two threads at once.
+        run = self._spans.setdefault(run_id, {"span_id": uuid4(), "start_time": datetime.now(timezone.utc)})
+        return run["span_id"]
 
     def _get_start_time(self, run_id: UUID) -> datetime:
         """Return the recorded start time for latency calculation, falling back to now if the run is unknown."""
-        if run_id in self._spans:
-            return self._spans[run_id]["start_time"]
-        return datetime.now(timezone.utc)
+        run = self._spans.get(run_id)
+        return run["start_time"] if run else datetime.now(timezone.utc)
 
     def _calculate_latency(self, run_id: UUID) -> int:
         """Compute wall-clock latency in milliseconds so spans have accurate duration data."""
@@ -114,9 +125,12 @@ class NativeCallbackHandler(BaseCallbackHandler):
         """
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
+        # Some exceptions have no message, and a span without an error text counts as a success. A CancelledError
+        # isn't an Exception and keeps its empty text: a run that someone stopped didn't fail.
+        fallback = type(error).__name__ if isinstance(error, Exception) else ""
         self.tracer.end_langchain_span(
             span_id=span_id,
-            error=None if self._is_graph_interrupt(error) else str(error),
+            error=None if self._is_graph_interrupt(error) else str(error) or fallback,
             latency_ms=latency_ms,
         )
         self._cleanup_run(run_id)
@@ -171,6 +185,13 @@ class NativeCallbackHandler(BaseCallbackHandler):
         formatted_messages = [
             [{"type": m.type, "content": m.content} for m in message_list] for message_list in messages
         ]
+        # The tool calls whose results the model gets. on_llm_end needs them.
+        self._spans[run_id].setdefault("tool_results", set()).update(
+            (self.component_span_id, m.tool_call_id)
+            for message_list in messages
+            for m in message_list
+            if isinstance(m, ToolMessage)
+        )
 
         self.tracer.add_langchain_span(
             span_id=span_id,
@@ -196,6 +217,10 @@ class NativeCallbackHandler(BaseCallbackHandler):
 
         prompt_tokens, completion_tokens, total_tokens = self._extract_token_usage(response)
         outputs = self._extract_generations(response)
+        match response.generations:
+            # An agent's final answer is a text without a tool call. A broken tool call isn't an answer either.
+            case [[ChatGeneration(text=text, message=AIMessage(tool_calls=[], invalid_tool_calls=[]))]] if text.strip():
+                self.tracer.answered_tool_calls.update(self._spans.get(run_id, {}).get("tool_results", ()))
 
         self.tracer.end_langchain_span(
             span_id=span_id,
@@ -204,6 +229,7 @@ class NativeCallbackHandler(BaseCallbackHandler):
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            component_span_id=self.component_span_id,
         )
         self._cleanup_run(run_id)
 
@@ -311,10 +337,12 @@ class NativeCallbackHandler(BaseCallbackHandler):
         tags: list[str] | None = None,  # noqa: ARG002
         metadata: dict[str, Any] | None = None,  # noqa: ARG002
         inputs: dict[str, Any] | None = None,
+        tool_call_id: str | None = None,
         **kwargs: Any,  # noqa: ARG002
     ) -> None:
         """Called when tool starts running."""
         span_id = self._get_span_id(run_id)
+        self.tracer.tool_calls.setdefault(str(span_id), set()).add((self.component_span_id, tool_call_id))
         name = self._extract_name(serialized, "Tool")
 
         self.tracer.add_langchain_span(
@@ -336,10 +364,14 @@ class NativeCallbackHandler(BaseCallbackHandler):
         """Called when tool ends running."""
         span_id = self._get_span_id(run_id)
         latency_ms = self._calculate_latency(run_id)
+        # A tool built with handle_tool_error reports its failure here, as a ToolMessage with status "error".
+        failed = isinstance(output, ToolMessage) and output.status == "error"
+        error = str(output.content or "Tool error") if failed else None
 
         self.tracer.end_langchain_span(
             span_id=span_id,
             outputs={"output": str(output) if not isinstance(output, dict) else output},
+            error=error,
             latency_ms=latency_ms,
         )
         self._cleanup_run(run_id)

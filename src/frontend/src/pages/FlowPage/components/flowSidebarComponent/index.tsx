@@ -41,17 +41,24 @@ import SidebarSegmentedNav from "./components/sidebarSegmentedNav";
 import { useSearchContext } from "./context/SearchContext";
 import { applyFeatureFlagFilters } from "./helpers/apply-feature-flag-filters";
 import { computeSectionVisibility } from "./helpers/compute-section-visibility";
+import {
+  getCategoriesToOpen,
+  getRestrictedIntegrationsView,
+  isFilteringByPort,
+} from "./helpers/get-restricted-integrations-view";
 import { getSidebarContentFlags } from "./helpers/get-sidebar-content-flags";
 import sensitiveSort from "./helpers/sensitive-sort";
 import { useDebouncedSearch } from "./hooks/useDebouncedSearch";
 import { useSegmentedSidebarPanel } from "./hooks/useSegmentedSidebarPanel";
 import { useSidebarFilters } from "./hooks/useSidebarFilters";
 import { useSidebarHotkeys } from "./hooks/useSidebarHotkeys";
+import { useSidebarRestrictedProviders } from "./hooks/useSidebarRestrictedProviders";
 import {
   MCP_COMPONENT_CATEGORY,
   type SidebarSearchItem,
   useSidebarSearch,
 } from "./hooks/useSidebarSearch";
+import { useVersionHistoryLink } from "./hooks/useVersionHistoryLink";
 
 const CATEGORIES = SIDEBAR_CATEGORIES;
 const BUNDLES = SIDEBAR_BUNDLES;
@@ -249,6 +256,18 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     showLegacy,
   });
 
+  // Integrations an administrator turned off never reach the palette. Listing
+  // them, and matching them to a search, tells the builder why one is missing.
+  const restrictedProviders = useSidebarRestrictedProviders({
+    search: debouncedSearch,
+    isFilteringByPort: isFilteringByPort({
+      filterType,
+      filterComponent: getFilterComponent,
+      filterEdge: getFilterEdge,
+    }),
+  });
+  const hasRestrictedProviders = restrictedProviders.length > 0;
+
   const isCatalogPolicyEmpty = useMemo(
     () =>
       catalogGovernanceEnabled &&
@@ -292,10 +311,12 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
       getFilterEdge.length > 0 ||
       getFilterComponent !== ""
     ) {
-      const newOpenCategories = Object.keys(finalFilteredData).filter(
-        (cat) => Object.keys(finalFilteredData[cat]).length > 0,
+      setOpenCategories(
+        getCategoriesToOpen(finalFilteredData, {
+          search: debouncedSearch,
+          hasRestrictedProviders,
+        }),
       );
-      setOpenCategories(newOpenCategories);
     }
   }, [
     finalFilteredData,
@@ -304,6 +325,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     getFilterEdge,
     setFilterComponent,
     getFilterComponent,
+    hasRestrictedProviders,
   ]);
 
   useEffect(() => {
@@ -356,6 +378,15 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     filterType !== undefined ||
     getFilterComponent !== "";
 
+  const { hasSidebarResults, hasBundleContent } = getRestrictedIntegrationsView(
+    {
+      hasRestrictedProviders,
+      hasResults,
+      hasBundleItems,
+      hasSearchInput,
+    },
+  );
+
   const {
     showComponents,
     showBundles,
@@ -368,18 +399,26 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
     hasSearchInput,
     hasCoreComponents,
     hasMcpComponents,
-    hasBundleItems,
+    // The turned-off integrations are listed at the end of Bundles.
+    hasBundleItems: hasBundleContent,
   });
   const showVersions =
     ENABLE_NEW_SIDEBAR && activeSection === "versions" && sidebarOpen;
 
   const currentFlowForVersions = useFlowStore((state) => state.currentFlow);
+  const { requestedVersionId, consumeVersionLink } = useVersionHistoryLink(
+    currentFlowForVersions?.id,
+    ENABLE_NEW_SIDEBAR,
+  );
 
   const showTraces = ENABLE_NEW_SIDEBAR && activeSection === "traces";
   const showMemories = ENABLE_NEW_SIDEBAR && activeSection === "memories";
   const showAgent = ENABLE_NEW_SIDEBAR && activeSection === "agent";
+  const showEvents =
+    ENABLE_NEW_SIDEBAR && ENABLE_TRIGGERS && activeSection === "events";
 
-  const isFeatureSection = showTraces || showMemories || showAgent;
+  const isFeatureSection =
+    showTraces || showMemories || showAgent || showEvents;
   const previousSidebarOpenRef = useRef(sidebarOpen);
   const isFullSidebarPanelHidden = ENABLE_NEW_SIDEBAR && !sidebarOpen;
 
@@ -453,7 +492,12 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
           )}
         >
           {showVersions && currentFlowForVersions?.id ? (
-            <FlowVersionSidebarContent flowId={currentFlowForVersions.id} />
+            <FlowVersionSidebarContent
+              key={currentFlowForVersions.id}
+              flowId={currentFlowForVersions.id}
+              requestedVersionId={requestedVersionId}
+              onVersionLinkConsumed={consumeVersionLink}
+            />
           ) : (
             <>
               {isFullSidebarPanelMounted && (
@@ -492,7 +536,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
                   </div>
                 ) : (
                   <>
-                    {hasResults ? (
+                    {hasSidebarResults ? (
                       <>
                         {showComponents && !isMcpTabActive && (
                           <CategoryGroup
@@ -550,6 +594,7 @@ export function FlowSidebarComponent({ isLoading }: FlowSidebarComponentProps) {
                             }
                             showConfig={showConfig}
                             setShowConfig={setShowConfig}
+                            restrictedProviders={restrictedProviders}
                           />
                         )}
                         {showDiscoverMore && (

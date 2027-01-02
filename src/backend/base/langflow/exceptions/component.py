@@ -1,13 +1,8 @@
-# Create an exception class that receives the message and the formatted traceback
+from lfx.exceptions import component as _component
 
 from langflow.schema.properties import Source
 
-
-class ComponentBuildError(Exception):
-    def __init__(self, message: str, formatted_traceback: str):
-        self.message = message
-        self.formatted_traceback = formatted_traceback
-        super().__init__(message)
+ComponentBuildError = _component.ComponentBuildError
 
 
 class StreamingError(Exception):

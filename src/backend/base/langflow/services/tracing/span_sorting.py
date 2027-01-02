@@ -3,17 +3,31 @@
 Provides UUID resolution and topological sorting so that parent spans are
 always inserted before their children — a requirement for PostgreSQL's
 immediate foreign-key enforcement on ``span.parent_span_id → span.id``.
+Also leaves out the messages that a step of an agent repeats from the step before it.
 """
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timedelta, timezone
 from typing import Any
 from uuid import UUID, uuid5
 
 from lfx.log.logger import logger
 
+from langflow.services.database.models.traces.model import SpanType
+
 # Deterministic namespace for generating span UUIDs from non-UUID string IDs.
 LANGFLOW_SPAN_NAMESPACE = UUID("a3e1c2d4-5b6f-7890-abcd-ef1234567890")
+
+
+def resolve_span_uuid(span_id: str | UUID, trace_id: UUID) -> UUID:
+    if isinstance(span_id, UUID):
+        return span_id
+    try:
+        return UUID(span_id)
+    except (ValueError, TypeError):
+        return uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{span_id}")
 
 
 def resolve_span_uuids(
@@ -32,22 +46,9 @@ def resolve_span_uuids(
     """
     resolved: list[tuple[dict[str, Any], UUID, UUID | None]] = []
     for span_data in completed_spans:
-        try:
-            span_uuid = UUID(span_data["id"])
-        except (ValueError, TypeError):
-            span_uuid = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{span_data['id']}")
-
-        parent_uuid: UUID | None = None
-        if span_data.get("parent_span_id"):
-            parent_id = span_data["parent_span_id"]
-            if isinstance(parent_id, UUID):
-                parent_uuid = parent_id
-            else:
-                try:
-                    parent_uuid = UUID(str(parent_id))
-                except (ValueError, TypeError):
-                    parent_uuid = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{trace_id}-{parent_id}")
-
+        span_uuid = resolve_span_uuid(span_data["id"], trace_id)
+        parent_id = span_data.get("parent_span_id")
+        parent_uuid = resolve_span_uuid(parent_id, trace_id) if parent_id else None
         resolved.append((span_data, span_uuid, parent_uuid))
     return resolved
 
@@ -118,3 +119,49 @@ def topological_sort_spans(
         remaining = next_round
 
     return sorted_spans
+
+
+def leave_out_repeated_messages(
+    resolved: list[tuple[dict[str, Any], UUID, UUID | None]],
+) -> list[tuple[dict[str, Any], UUID, UUID | None]]:
+    """Leave out the messages that a step of an agent repeats from the step before it.
+
+    LangChain runs an agent as a graph, which has one span and a child span for each step. Most steps get the whole
+    conversation as input, and the agent's log has that input once more. If a step's messages start with all the
+    messages of the step before it in the same graph, the step keeps only the ones after them, and
+    ``messages_in_earlier_steps`` says how many it left out. A step that already has a key with this name is saved
+    whole. Steps that started at the same time are moved one microsecond apart.
+    """
+    langchain_ids = {span_uuid for span, span_uuid, _ in resolved if span.get("span_source") == "langchain"}
+    last_messages: dict[UUID | tuple[UUID, str], list[str]] = {}
+
+    def shorten(inputs: Any, graph: UUID | tuple[UUID, str]) -> Any:
+        match inputs:
+            case {"messages": list(messages)}:
+                # Compare the JSON that is saved, because 1 == True in Python.
+                saved = [json.dumps(message) for message in messages]
+                earlier = last_messages.get(graph)
+                last_messages[graph] = saved
+                if earlier and saved[: len(earlier)] == earlier and "messages_in_earlier_steps" not in inputs:
+                    return {"messages_in_earlier_steps": len(earlier), **inputs, "messages": messages[len(earlier) :]}
+        return inputs
+
+    def shorten_log(entry: Any, component: UUID) -> Any:
+        match entry:
+            case {"message": {"type": "chain_start", "parent_run_id": str(graph), "inputs": inputs} as message}:
+                return {**entry, "message": {**message, "inputs": shorten(inputs, (component, graph))}}
+        return entry
+
+    # Shorten copies, because the tracer still holds the original spans.
+    rows = [(dict(span), span_uuid, parent_uuid) for span, span_uuid, parent_uuid in resolved]
+    last_start = datetime.min.replace(tzinfo=timezone.utc)
+    for span, span_uuid, parent_uuid in sorted(rows, key=lambda row: row[0]["start_time"]):
+        if span["span_type"] == SpanType.CHAIN and parent_uuid is not None and parent_uuid in langchain_ids:
+            # A reader finds the step before by its start time, so no two steps may have the same one.
+            span["start_time"] = last_start = max(span["start_time"], last_start + timedelta(microseconds=1))
+            span["end_time"] = max(span["end_time"], last_start)
+            span["inputs"] = shorten(span["inputs"], parent_uuid)
+        match span["outputs"]:
+            case {"logs": list(logs)}:
+                span["outputs"] = {**span["outputs"], "logs": [shorten_log(entry, span_uuid) for entry in logs]}
+    return rows

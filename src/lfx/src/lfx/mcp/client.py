@@ -16,6 +16,7 @@ import httpx
 from starlette.status import HTTP_204_NO_CONTENT
 
 from lfx.log.logger import logger
+from lfx.utils.ssrf_transport import SSRFProtectedTransport
 
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
@@ -27,6 +28,42 @@ if TYPE_CHECKING:
 GLOBAL_VAR_ENV_PREFIX = "X-LANGFLOW-GLOBAL-VAR-"
 _HEADER_NAME = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 _HEADER_VALUE = re.compile(r"[\x21-\x7e](?:[\x20-\x7e\t]*[\x21-\x7e])?")
+_API_ROOT = "/api/"
+_MAX_ERROR_DETAIL_CHARS = 500
+
+
+class LangflowAPIError(RuntimeError):
+    """A Langflow REST call answered with an error status; keeps the status and the server's detail."""
+
+    def __init__(self, message: str, *, status_code: int, detail: str | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.detail = detail
+
+
+def _api_error(path: str, exc: httpx.HTTPStatusError) -> LangflowAPIError:
+    response = exc.response
+    try:
+        body = response.json()
+    except ValueError:
+        detail = response.text.strip() or None
+    else:
+        detail = body.get("detail") if isinstance(body, dict) else body
+        if detail is not None and not isinstance(detail, str):
+            detail = json.dumps(detail, default=str)
+    if detail:
+        detail = detail[:_MAX_ERROR_DETAIL_CHARS]
+    message = f"{exc.request.method} {path} failed ({response.status_code})"
+    return LangflowAPIError(message, status_code=response.status_code, detail=detail)
+
+
+def _no_answer(server_url: str, exc: httpx.TransportError) -> str:
+    """Name the address that did not answer, so the agent can tell the person what to check."""
+    address = httpx.URL(server_url).copy_with(username=None, password=None, query=None, fragment=None)
+    return (
+        f"Langflow at {address} did not answer ({str(exc) or type(exc).__name__}). "
+        "Check that the server is running and that LANGFLOW_SERVER_URL is its address."
+    )
 
 
 def _global_var_headers() -> dict[str, str]:
@@ -68,27 +105,46 @@ class LangflowClient:
         access_token: str | None = None,
         *,
         use_env_api_key: bool = True,
+        use_env_global_vars: bool = True,
+        use_env_proxies: bool = True,
+        pinned_ips: dict[str, list[str]] | None = None,
+        auth_headers: dict[str, str] | None = None,
+        post_events: bool = True,
     ):
         self.server_url = (server_url or os.environ.get("LANGFLOW_SERVER_URL", "http://localhost:7860")).rstrip("/")
         # HTTP mounts must not substitute process credentials for their caller.
         self.api_key = api_key or (os.environ.get("LANGFLOW_API_KEY") if use_env_api_key else None)
         self.access_token = access_token
+        self._auth_headers = dict(auth_headers or {})
         # Keep environment-based configuration consistent for this client's lifetime.
-        self.global_var_headers = _global_var_headers()
+        self.global_var_headers = _global_var_headers() if use_env_global_vars else {}
+        self._use_env_proxies = use_env_proxies
+        self._pinned_ips = {host: list(addresses) for host, addresses in (pinned_ips or {}).items()}
         self._http: httpx.AsyncClient | None = None
         self._lock = asyncio.Lock()
+        # Flow events tell an open canvas that an outside agent is editing; a person's own action sends none.
+        self._post_events = post_events
 
     async def _client(self) -> httpx.AsyncClient:
         async with self._lock:
             if self._http is None or self._http.is_closed:
+                transport = (
+                    SSRFProtectedTransport(pinned_ips=self._pinned_ips)
+                    if self._pinned_ips
+                    else None
+                    if self._use_env_proxies
+                    else httpx.AsyncHTTPTransport()
+                )
                 self._http = httpx.AsyncClient(
-                    follow_redirects=True, event_hooks={"request": [self._check_request_origin]}
+                    follow_redirects=True,
+                    event_hooks={"request": [self._check_request_origin]},
+                    **({"transport": transport} if transport is not None else {}),
                 )
             return self._http
 
     async def _check_request_origin(self, request: httpx.Request) -> None:
         """Keep environment overrides on the configured server's origin."""
-        if not self.global_var_headers:
+        if not self.global_var_headers and not self._pinned_ips and not self._auth_headers:
             return
         server = httpx.URL(self.server_url)
         defaults = {"http": 80, "https": 443}
@@ -97,14 +153,17 @@ class LangflowClient:
         if request_origin != server_origin:
             # HTTPX strips Authorization across origins, but retains custom
             # headers, including global variables containing provider keys.
-            msg = "Refusing to forward global variable overrides outside the Langflow server origin"
+            msg = "Refusing to forward credentials outside the Langflow server origin"
             raise RuntimeError(msg)
 
-    async def close(self) -> None:
+    async def aclose(self) -> None:
         """Close the underlying HTTP client."""
         if self._http is not None and not self._http.is_closed:
             await self._http.aclose()
             self._http = None
+
+    async def close(self) -> None:
+        await self.aclose()
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -115,37 +174,51 @@ class LangflowClient:
         # The prefix is the whole allowlist, so this cannot collide with the auth
         # headers above or leak anything else out of the environment.
         headers.update(self.global_var_headers)
+        headers.update(self._auth_headers)
         return headers
 
     def _url(self, path: str) -> str:
+        if path.startswith(_API_ROOT):
+            return f"{self.server_url}{path}"
         return f"{self.server_url}/api/v1{path}"
 
-    async def get(self, path: str, **kwargs: Any) -> Any:
+    def _merged_headers(self, extra: dict[str, str] | None) -> dict[str, str]:
+        return {**self._headers(), **(extra or {})}
+
+    async def get(self, path: str, *, headers: dict[str, str] | None = None, **kwargs: Any) -> Any:
         url = self._url(path)
         try:
             client = await self._client()
-            resp = await client.get(url, headers=self._headers(), timeout=30.0, **kwargs)
+            resp = await client.get(url, headers=self._merged_headers(headers), timeout=30.0, **kwargs)
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPStatusError as exc:
-            msg = f"GET {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
+            raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"GET {path} failed: {exc}"
+            msg = f"GET {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
-    async def post(self, path: str, json_data: Any = None, timeout: float = 30.0, **kwargs: Any) -> Any:
+    async def post(
+        self,
+        path: str,
+        json_data: Any = None,
+        timeout: float = 30.0,
+        *,
+        headers: dict[str, str] | None = None,
+        **kwargs: Any,
+    ) -> Any:
         url = self._url(path)
         try:
             client = await self._client()
-            resp = await client.post(url, headers=self._headers(), json=json_data, timeout=timeout, **kwargs)
+            resp = await client.post(
+                url, headers=self._merged_headers(headers), json=json_data, timeout=timeout, **kwargs
+            )
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPStatusError as exc:
-            msg = f"POST {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
+            raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"POST {path} failed: {exc}"
+            msg = f"POST {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def stream_post(
@@ -171,18 +244,21 @@ class LangflowClient:
                     logger.debug("stream_post: skipping non-JSON SSE line: %s", line[:200])
                     continue
 
-    async def patch(self, path: str, json_data: Any = None, **kwargs: Any) -> Any:
+    async def patch(
+        self, path: str, json_data: Any = None, *, headers: dict[str, str] | None = None, **kwargs: Any
+    ) -> Any:
         url = self._url(path)
         try:
             client = await self._client()
-            resp = await client.patch(url, headers=self._headers(), json=json_data, timeout=30.0, **kwargs)
+            resp = await client.patch(
+                url, headers=self._merged_headers(headers), json=json_data, timeout=30.0, **kwargs
+            )
             resp.raise_for_status()
             return resp.json()
         except httpx.HTTPStatusError as exc:
-            msg = f"PATCH {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
+            raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"PATCH {path} failed: {exc}"
+            msg = f"PATCH {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def delete(self, path: str, **kwargs: Any) -> Any:
@@ -195,10 +271,57 @@ class LangflowClient:
                 return {}
             return resp.json()
         except httpx.HTTPStatusError as exc:
-            msg = f"DELETE {path} failed ({exc.response.status_code})"
-            raise RuntimeError(msg) from exc
+            raise _api_error(path, exc) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"DELETE {path} failed: {exc}"
+            msg = f"DELETE {path} failed: {_no_answer(self.server_url, exc)}"
+            raise RuntimeError(msg) from exc
+
+    async def get_bytes(self, path: str, *, max_bytes: int) -> tuple[bytes, str, bool]:
+        """Stream at most ``max_bytes`` of a raw body; returns (body, content type, truncated)."""
+        url = self._url(path)
+        try:
+            client = await self._client()
+            async with client.stream("GET", url, headers=self._headers(), timeout=60.0) as resp:
+                if resp.is_error:
+                    await resp.aread()
+                resp.raise_for_status()
+                chunks: list[bytes] = []
+                size = 0
+                truncated = False
+                async for chunk in resp.aiter_bytes():
+                    room = max_bytes - size
+                    if len(chunk) > room:
+                        chunks.append(chunk[:room])
+                        truncated = True
+                        break
+                    chunks.append(chunk)
+                    size += len(chunk)
+                return b"".join(chunks), resp.headers.get("content-type", ""), truncated
+        except httpx.HTTPStatusError as exc:
+            raise _api_error(path, exc) from exc
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+            msg = f"GET {path} failed: {_no_answer(self.server_url, exc)}"
+            raise RuntimeError(msg) from exc
+
+    async def post_files(
+        self,
+        path: str,
+        files: list[tuple[str, tuple[str, bytes, str]]],
+        data: dict[str, str] | None = None,
+        timeout: float = 120.0,
+    ) -> Any:
+        """POST a multipart form. httpx sets the multipart Content-Type, so the JSON one is dropped."""
+        url = self._url(path)
+        headers = {name: value for name, value in self._headers().items() if name.lower() != "content-type"}
+        try:
+            client = await self._client()
+            resp = await client.post(url, headers=headers, files=files, data=data, timeout=timeout)
+            resp.raise_for_status()
+            return resp.json()
+        except httpx.HTTPStatusError as exc:
+            raise _api_error(path, exc) from exc
+        except (httpx.ConnectError, httpx.TimeoutException) as exc:
+            msg = f"POST {path} failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
 
     async def login(self, username: str, password: str) -> str:
@@ -240,12 +363,14 @@ class LangflowClient:
             msg = f"Login failed ({exc.response.status_code})"
             raise RuntimeError(msg) from exc
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
-            msg = f"Login failed: {exc}"
+            msg = f"Login failed: {_no_answer(self.server_url, exc)}"
             raise RuntimeError(msg) from exc
         return self.api_key
 
     async def post_event(self, flow_id: str, event_type: str, summary: str = "") -> None:
         """Post an event to the flow events queue. Best-effort -- does not raise on failure."""
+        if not self._post_events:
+            return
         try:
             await self.post(f"/flows/{flow_id}/events", json_data={"type": event_type, "summary": summary})
         except Exception:  # noqa: BLE001

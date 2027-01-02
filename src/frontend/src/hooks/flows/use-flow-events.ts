@@ -73,7 +73,12 @@ export function useFlowEvents(flowId: string | undefined): UseFlowEventsReturn {
     try {
       const response = await api.get<FlowEventsResponse>(
         `${getURL("FLOWS")}/${flowId}/events`,
-        { params: { since: cursorRef.current } },
+        {
+          params: {
+            since: cursorRef.current,
+            visible: document.visibilityState === "visible",
+          },
+        },
       );
 
       if (!mountedRef.current) return;

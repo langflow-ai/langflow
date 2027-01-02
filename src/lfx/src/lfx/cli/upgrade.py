@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ import typer
 from lfx.upgrade.applier import apply_safe_upgrades
 from lfx.upgrade.checker import CompatibilityReport, build_registry_lookup, check_flow_compatibility
 from lfx.upgrade.registry import UpgradeRegistryError, load_upgrade_registry
+from lfx.upgrade.retired import replacement_label
 from lfx.utils.flow_envelope import merge_flow_envelope, split_flow_envelope
 
 # ASCII status markers (no Unicode glyphs) so output is safe on Windows cp1252 consoles,
@@ -22,6 +24,8 @@ _STATUS_MARKERS = {
     "outdated_safe": "[SAFE]",
     "outdated_breaking": "[BREAKING]",
     "blocked": "[BLOCKED]",
+    "retired": "[RETIRED]",
+    "customized": "[CUSTOMIZED]",
 }
 
 
@@ -47,7 +51,32 @@ def _print_report(report: CompatibilityReport) -> None:
 
     for n in report.nodes:
         marker = _STATUS_MARKERS.get(n.status, "[?]")
-        typer.echo(f"  {marker} {n.display_name} ({n.component_type}) - id: {n.node_id}")
+        line = f"  {marker} {n.display_name} ({n.component_type}) - id: {n.node_id}"
+        if n.status == "retired":
+            replacement = ", ".join(map(replacement_label, n.replacement)) if n.replacement else "no direct replacement"
+            line += f" - retired in {n.retired_in}, replace with: {replacement}"
+        typer.echo(line)
+
+
+def _publish_flow(flow_path: Path, payload: str) -> None:
+    """Publish *payload* over the existing flow at *flow_path* atomically.
+
+    Writing through a sibling temporary file keeps the original flow intact if the
+    write or the swap fails.  ``flow_path`` is resolved first so a symlinked flow
+    keeps pointing at its target, and the target's permissions are preserved on
+    the replacement (``mkstemp`` creates it privately as 0600).
+    """
+    target = flow_path.resolve()
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        if target.exists():
+            os.fchmod(fd, stat.S_IMODE(target.stat().st_mode))
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(payload)
+        Path(tmp).replace(target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def upgrade_command(
@@ -91,21 +120,11 @@ def upgrade_command(
         # Preserve the on-disk shape: keep the envelope (with metadata) when present, else stay flat.
         output = merge_flow_envelope(outer_envelope, updated_inner, wrap_bare=False)
         payload = json.dumps(output, indent=2, ensure_ascii=False)
-        # Publish atomically: a crash, a full disk or an interrupt mid-write must
-        # not leave the user's flow file truncated.  mkstemp() gives us a sibling
-        # file with 0600 permissions, and Path.replace() swaps it in one step.
-        fd, tmp = tempfile.mkstemp(dir=flow_path.parent, prefix=f".{flow_path.name}.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(payload)
-            Path(tmp).replace(flow_path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        _publish_flow(flow_path, payload)
         typer.echo(f"Wrote {count} safe upgrade(s) to {flow_path}")
         wrote_safe = True
 
-    if report.has_blocked or report.has_breaking:
+    if report.has_blocked or report.has_breaking or report.has_retired:
         raise typer.Exit(1)
 
     # --strict: any component left not up to date is drift. Safe upgrades that were just
@@ -115,4 +134,9 @@ def upgrade_command(
             "Error: --strict: flow has pending safe upgrades. Re-run with --write to apply them.",
             err=True,
         )
+        raise typer.Exit(1)
+
+    # --write leaves customized components as they are, so they stay drift even after it.
+    if strict and report.has_customized:
+        typer.echo("Error: --strict: flow has customized components, which --write leaves unchanged.", err=True)
         raise typer.Exit(1)

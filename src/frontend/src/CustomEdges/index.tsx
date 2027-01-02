@@ -1,19 +1,29 @@
 import {
   BaseEdge,
+  EdgeLabelRenderer,
   type EdgeProps,
   getBezierPath,
   Position,
 } from "@xyflow/react";
-import { memo } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import IconComponent from "@/components/common/genericIconComponent";
+import EdgeFieldMappingLabel from "@/components/core/fieldMapping/EdgeFieldMappingLabel";
+import { resolveEdgeFieldMapping } from "@/components/core/fieldMapping/resolve-field-mapping";
+import {
+  useFieldMappingDetails,
+  useIsCanvasLocked,
+} from "@/components/core/fieldMapping/use-field-mapping-details";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { withFieldMapping } from "@/utils/field-mapping";
 import { scapeJSONParse } from "@/utils/reactflowUtils";
 
 const UNRECOGNIZED_DOM_PROPS = [
@@ -43,6 +53,34 @@ export const DefaultEdge = memo(function DefaultEdge({
 
   const targetHandleObject = scapeJSONParse(targetHandleId!);
 
+  const edge = useFlowStore(
+    useCallback(
+      (state) => state.edges.find((candidate) => candidate.id === props.id),
+      [props.id],
+    ),
+  );
+  const mappingDetails = useFieldMappingDetails(edge);
+  // An unmapped edge from a JSON or Table output into an input that can take
+  // one field offers "Map a field" too.
+  const canMapField = useMemo(
+    () =>
+      !!edge &&
+      !mappingDetails &&
+      !edge.data?.fieldMapping &&
+      resolveEdgeFieldMapping(
+        edge,
+        [sourceNode, targetNode].filter(
+          (node): node is NonNullable<typeof node> => node !== undefined,
+        ),
+      ) !== null,
+    [edge, mappingDetails, sourceNode, targetNode],
+  );
+  const isLocked = useIsCanvasLocked();
+  const openFieldMapping = useFieldMappingStore(
+    (state) => state.openFieldMapping,
+  );
+  const takeSnapshot = useFlowsManagerStore((state) => state.takeSnapshot);
+
   const sourceXNew =
     (sourceNode?.position.x ?? 0) + (sourceNode?.measured?.width ?? 0) + 7;
   const targetXNew = (targetNode?.position.x ?? 0) - 7;
@@ -70,7 +108,7 @@ export const DefaultEdge = memo(function DefaultEdge({
 
   const edgePathLoop = `M ${sourceXNew} ${sourceYNew} C ${sourceXNew + distance} ${sourceYNew + sourceDistanceY}, ${targetXNew - distance} ${targetYNew + distanceY}, ${targetXNew} ${targetYNew}`;
 
-  const [edgePath] = getBezierPath({
+  const [edgePath, labelX, labelY] = getBezierPath({
     sourceX: sourceXNew,
     sourceY: sourceYNew,
     sourcePosition: Position.Right,
@@ -112,6 +150,44 @@ export const DefaultEdge = memo(function DefaultEdge({
           />
         </ContextMenuTrigger>
         <ContextMenuContent>
+          {!isLocked && (mappingDetails || canMapField) && (
+            <ContextMenuItem
+              onClick={() =>
+                openFieldMapping({ mode: "edit", edgeId: props.id })
+              }
+              data-testid="context-menu-item-field-mapping"
+            >
+              <IconComponent name="Braces" className="size-3.5 text-inherit" />
+              <span className="text-xs">
+                {mappingDetails
+                  ? t("fieldMapping.action.edit")
+                  : t("fieldMapping.action.mapField")}
+              </span>
+            </ContextMenuItem>
+          )}
+          {!isLocked && mappingDetails?.typesMatch && (
+            <ContextMenuItem
+              onClick={() => {
+                takeSnapshot();
+                setEdges(
+                  edges.map((candidate) =>
+                    candidate.id === props.id
+                      ? withFieldMapping(candidate, null)
+                      : candidate,
+                  ),
+                );
+              }}
+              data-testid="context-menu-item-whole-output"
+            >
+              <IconComponent
+                name="Workflow"
+                className="size-3.5 text-inherit"
+              />
+              <span className="text-xs">
+                {t("fieldMapping.action.wholeOutput")}
+              </span>
+            </ContextMenuItem>
+          )}
           <ContextMenuItem
             variant="destructive"
             onClick={() => {
@@ -125,6 +201,17 @@ export const DefaultEdge = memo(function DefaultEdge({
           </ContextMenuItem>
         </ContextMenuContent>
       </ContextMenu>
+      {mappingDetails && (
+        <EdgeLabelRenderer>
+          <EdgeFieldMappingLabel
+            edgeId={props.id}
+            details={mappingDetails}
+            isLocked={isLocked}
+            x={labelX}
+            y={labelY}
+          />
+        </EdgeLabelRenderer>
+      )}
     </>
   );
 });

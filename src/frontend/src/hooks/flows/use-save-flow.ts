@@ -10,6 +10,7 @@ import useFlowConflictStore, {
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import type { AllNodeType, EdgeType, FlowType } from "@/types/flow";
+import { extractApiErrorMessages } from "@/utils/apiError";
 import { customStringify } from "@/utils/reactflowUtils";
 import {
   attachTheirFlow,
@@ -26,24 +27,30 @@ import { buildFlowUpdatePayload, type FlowUpdatePayload } from "./save-payload";
  * response carries their graph and their token. Taking those as the baseline
  * would let the next autosave send this canvas under their token, and the
  * server would accept it as current: their work overwritten, nobody told. The
- * graph and the token stay the ones this client built on, so that next save is
- * refused and the change is surfaced as the conflict it is.
+ * graph and the token stay the client's baseline as it stands when the response
+ * lands, so that next save is refused and the change is surfaced as the
+ * conflict it is. Read then, not when the save started: one of this client's
+ * own graph saves may have landed in between, and putting its old token back
+ * would make that save look like somebody else's.
  */
 const keepBuiltOnGraph = (
   response: FlowType,
   payload: FlowUpdatePayload,
-  builtOn: FlowType | undefined,
+  baseline: FlowType | undefined,
 ): FlowType => {
-  if ("data" in payload || builtOn?.id !== response.id) return response;
+  if ("data" in payload || baseline?.id !== response.id) return response;
   return {
     ...response,
-    data: builtOn.data,
-    version_token: builtOn.version_token,
+    data: baseline.data,
+    version_token: baseline.version_token,
   };
 };
 
 // Opt-out for callers that recover from a save failure themselves.
-export type SaveFlowOptions = { suppressErrorToast?: boolean };
+export type SaveFlowOptions = {
+  suppressErrorToast?: boolean;
+  metadataOnly?: boolean;
+};
 
 /**
  * Applies a save's persisted settings to an editor whose graph moved on while
@@ -153,9 +160,9 @@ const useSaveFlow = () => {
       return;
     }
 
-    const reportSaveError = (detail: string) => {
+    const reportSaveError = (list: string[]) => {
       if (options?.suppressErrorToast) return;
-      setErrorData({ title: t("errors.failedToSaveFlow"), list: [detail] });
+      setErrorData({ title: t("errors.failedToSaveFlow"), list });
     };
 
     if (customStringify(requestedFlow) !== customStringify(currentSavedFlow)) {
@@ -184,7 +191,7 @@ const useSaveFlow = () => {
         }
 
         if (flow) {
-          if (!flow?.data) {
+          if (!flow?.data && !options?.metadataOnly) {
             getFlow(
               { id: flow!.id },
               {
@@ -201,14 +208,22 @@ const useSaveFlow = () => {
           const { id } = flow;
           // The baseline is the last applied server response, never the canvas,
           // which can hold a token from a response this save has not adopted.
-          const updatePayload = buildFlowUpdatePayload({
-            flow,
-            persisted:
-              currentSavedFlow?.id === id ? currentSavedFlow : undefined,
-            flows: useFlowsManagerStore.getState().flows,
-            live: currentFlow?.id === id ? { nodes, edges } : undefined,
-            userEdited: useFlowStore.getState().userEditedSinceLoad,
-          });
+          const updatePayload: FlowUpdatePayload = options?.metadataOnly
+            ? {
+                id,
+                name: flow.name,
+                description: flow.description,
+                locked: flow.locked,
+                versionToken: null,
+              }
+            : buildFlowUpdatePayload({
+                flow,
+                persisted:
+                  currentSavedFlow?.id === id ? currentSavedFlow : undefined,
+                flows: useFlowsManagerStore.getState().flows,
+                live: currentFlow?.id === id ? { nodes, edges } : undefined,
+                userEdited: useFlowStore.getState().userEditedSinceLoad,
+              });
           // biome-ignore lint/suspicious/noExplicitAny: legacy
           const handleError = (e: any) => {
             const detail = e.response?.data?.detail;
@@ -223,7 +238,7 @@ const useSaveFlow = () => {
               reject(e);
               return;
             }
-            reportSaveError(detail || e.message || "Unknown error");
+            reportSaveError(extractApiErrorMessages(e));
             setSaveLoading(false);
             reject(e);
           };
@@ -232,7 +247,7 @@ const useSaveFlow = () => {
               const updatedFlow = keepBuiltOnGraph(
                 response,
                 updatePayload,
-                currentSavedFlow,
+                useFlowsManagerStore.getState().currentFlow,
               );
               const flows = useFlowsManagerStore.getState().flows;
               setSaveLoading(false);
@@ -263,7 +278,12 @@ const useSaveFlow = () => {
                 const liveFlow = liveState.currentFlow;
                 const graphUnchanged =
                   liveState.nodes === nodes && liveState.edges === edges;
-                if (liveState.onFlowPage && graphUnchanged) {
+                if (
+                  liveState.onFlowPage &&
+                  liveFlow?.id === updatedFlow.id &&
+                  graphUnchanged &&
+                  "data" in updatePayload
+                ) {
                   setCurrentFlow(updatedFlow);
                 } else if (
                   liveState.onFlowPage &&
@@ -276,7 +296,7 @@ const useSaveFlow = () => {
                 }
                 resolve();
               } else {
-                reportSaveError(t("errors.flowsVariableUndefined"));
+                reportSaveError([t("errors.flowsVariableUndefined")]);
                 reject(new Error("Flows variable undefined"));
               }
             }, handleError);
@@ -290,7 +310,7 @@ const useSaveFlow = () => {
             persistFlow();
           }
         } else {
-          reportSaveError(t("errors.flowNotFound"));
+          reportSaveError([t("errors.flowNotFound")]);
           reject(new Error("Flow not found"));
         }
       });

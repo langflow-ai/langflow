@@ -13,6 +13,7 @@ from langflow.services.telemetry.schema import (
     VersionPayload,
 )
 from langflow.services.telemetry.service import TelemetryService
+from lfx.services.telemetry.transport import SegmentTransport
 
 
 class TestExceptionTelemetryIntegration:
@@ -23,15 +24,16 @@ class TestExceptionTelemetryIntegration:
         """Integration test verifying the exact HTTP request sent to Segment."""
         # Create service
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://api.segment.test/v1/track"
-        telemetry_service.segment_write_key = "segment-test-key"
-        telemetry_service.anonymous_id = "test-installation"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://api.segment.test/v1/track"
+        telemetry_service.transport.write_key = "segment-test-key"
+        telemetry_service.transport.anonymous_id = "test-installation"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.common_telemetry_fields = {
-            "langflow_version": "1.0.0",
-            "platform": "python_package",
-            "os": "darwin",
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
+            "productVersion": "1.0.0",
+            "osName": "darwin",
         }
 
         # Mock successful response
@@ -39,7 +41,7 @@ class TestExceptionTelemetryIntegration:
         mock_response.status_code = 200
         mock_client = AsyncMock()
         mock_client.post.return_value = mock_response
-        telemetry_service.client = mock_client
+        telemetry_service.transport.client = mock_client
 
         # Create a real exception to get realistic stack trace
         try:
@@ -53,9 +55,8 @@ class TestExceptionTelemetryIntegration:
             real_exc = exc
 
         # Mock _queue_event to directly call send_telemetry_data
-        async def mock_queue_event(event_tuple):
-            func, payload, path = event_tuple
-            await func(payload, path)
+        async def mock_queue_event(payload, path):
+            await telemetry_service.send_telemetry_data(payload, path)
 
         telemetry_service._queue_event = mock_queue_event
 
@@ -75,9 +76,9 @@ class TestExceptionTelemetryIntegration:
         assert body["anonymousId"] == "test-installation"
         assert body["event"] == "Ended Process"
         assert body["messageId"]
-        assert body["properties"]["exceptionType"] == "ValueError"
+        assert body["properties"]["objectType"] == "ValueError"
         assert "exceptionMessage" not in body["properties"]
-        assert body["properties"]["exceptionContext"] == "lifespan"
+        assert body["properties"]["category"] == "lifespan"
         assert len(body["properties"]["stackTraceHash"]) == 16
         assert "timestamp" in body
 
@@ -86,17 +87,18 @@ class TestExceptionTelemetryIntegration:
         """Integration test for exception telemetry service without FastAPI."""
         # Create service with mocked dependencies
         telemetry_service = TelemetryService.__new__(TelemetryService)
-        telemetry_service.base_url = "https://mock-telemetry.example.com"
-        telemetry_service.do_not_track = False
+        telemetry_service.transport = SegmentTransport.__new__(SegmentTransport)
+        telemetry_service.transport.base_url = "https://mock-telemetry.example.com"
+        telemetry_service.transport.do_not_track = False
         telemetry_service.client_type = "oss"
-        telemetry_service.common_telemetry_fields = {
-            "langflow_version": "1.0.0",
-            "platform": "python_package",
-            "os": "darwin",
+        telemetry_service.transport.edition = "opensource"
+        telemetry_service.transport.common_fields = {
+            "productVersion": "1.0.0",
+            "osName": "darwin",
         }
 
         # Mock the async queue and HTTP client
-        telemetry_service.telemetry_queue = asyncio.Queue()
+        telemetry_service.transport.queue = asyncio.Queue()
 
         # Track actual calls
         http_calls = []
@@ -104,15 +106,14 @@ class TestExceptionTelemetryIntegration:
         async def mock_send_data(payload, path):
             http_calls.append(
                 {
-                    "url": f"{telemetry_service.base_url}/{path}",
+                    "url": f"{telemetry_service.transport.base_url}/{path}",
                     "payload": payload.model_dump(by_alias=True),
                     "path": path,
                 }
             )
 
         # Mock _queue_event to call our mock directly
-        async def mock_queue_event(event_tuple):
-            _func, payload, path = event_tuple
+        async def mock_queue_event(payload, path):
             await mock_send_data(payload, path)
 
         telemetry_service._queue_event = mock_queue_event
@@ -127,9 +128,9 @@ class TestExceptionTelemetryIntegration:
 
         assert call["url"] == "https://mock-telemetry.example.com/exception"
         assert call["path"] == "exception"
-        assert call["payload"]["exceptionType"] == "RuntimeError"
+        assert call["payload"]["objectType"] == "RuntimeError"
         assert call["payload"]["exceptionMessage"] == "Service integration test"
-        assert call["payload"]["exceptionContext"] == "handler"
+        assert call["payload"]["category"] == "handler"
         assert "stackTraceHash" in call["payload"]
 
 
@@ -185,7 +186,7 @@ class TestTelemetryPayloadValidation:
             "componentSeconds": 42,
             "componentSuccess": True,
             "componentErrorMessage": "Test error",
-            "clientType": "oss",
+            "subProductTitle": "oss",
             "componentRunId": None,
         }
         assert serialized == expected
@@ -235,7 +236,7 @@ class TestTelemetryPayloadValidation:
             "componentId": "OpenAIModel-xyz789",
             "componentName": "OpenAIModel",
             "componentInputs": {"temperature": 0.7, "model": "gpt-4"},
-            "clientType": None,
+            "subProductTitle": None,
             "chunkIndex": None,
             "totalChunks": None,
         }
@@ -263,7 +264,7 @@ class TestTelemetryPayloadValidation:
             "playgroundComponentCount": 8,
             "playgroundSuccess": True,
             "playgroundErrorMessage": "",
-            "clientType": "desktop",
+            "subProductTitle": "desktop",
             "playgroundRunId": None,
         }
         assert serialized == expected
@@ -287,9 +288,9 @@ class TestTelemetryPayloadValidation:
         expected = {
             "runIsWebhook": True,
             "runSeconds": 300,
-            "runSuccess": False,
+            "successFlag": False,
             "runErrorMessage": "Connection timeout",
-            "clientType": "oss",
+            "subProductTitle": "oss",
             "runId": None,
         }
         assert serialized == expected
@@ -338,7 +339,7 @@ class TestTelemetryPayloadValidation:
             "cacheType": "redis",
             "backendOnly": True,
             "databaseDialect": "postgresql",
-            "clientType": "oss",
+            "subProductTitle": "oss",
         }
         assert serialized == expected
 
@@ -350,7 +351,7 @@ class TestTelemetryPayloadValidation:
         assert payload.client_type == "desktop"
 
         serialized = payload.model_dump(by_alias=True)
-        expected = {"timeRunning": 3600, "clientType": "desktop"}
+        expected = {"timeRunning": 3600, "subProductTitle": "desktop"}
         assert serialized == expected
 
     def test_exception_payload_creation_and_serialization(self):
@@ -370,11 +371,11 @@ class TestTelemetryPayloadValidation:
 
         serialized = payload.model_dump(by_alias=True)
         expected = {
-            "exceptionType": "ValueError",
+            "objectType": "ValueError",
             "exceptionMessage": "Invalid input parameter",
-            "exceptionContext": "handler",
+            "category": "handler",
             "stackTraceHash": "abc123def456",  # pragma: allowlist secret
-            "clientType": "oss",
+            "subProductTitle": "oss",
         }
         assert serialized == expected
 
@@ -390,9 +391,9 @@ class TestTelemetryPayloadValidation:
         # Test serialization excludes None values
         serialized = payload.model_dump(by_alias=True, exclude_none=True)
         expected = {
-            "exceptionType": "RuntimeError",
+            "objectType": "RuntimeError",
             "exceptionMessage": "Service unavailable",
-            "exceptionContext": "lifespan",
+            "category": "lifespan",
         }
         assert serialized == expected
 
@@ -428,7 +429,7 @@ class TestTelemetryPayloadValidation:
 
             # Should serialize with alias
             serialized = payload.model_dump(by_alias=True, include={"client_type"})
-            assert serialized.get("clientType") == "test_client"
+            assert serialized.get("subProductTitle") == "test_client"
 
     def test_payload_serialization_exclude_unset_fields(self):
         """Test that payloads can exclude unset fields during serialization."""
@@ -448,11 +449,11 @@ class TestTelemetryPayloadValidation:
         # Exclude unset should only include explicitly set fields
         exclude_unset = payload.model_dump(by_alias=True, exclude_unset=True)
         assert "runSeconds" in exclude_unset
-        assert "runSuccess" in exclude_unset
+        assert "successFlag" in exclude_unset
         # These have defaults but weren't set explicitly, so they're excluded
         assert "runIsWebhook" not in exclude_unset
         assert "runErrorMessage" not in exclude_unset
-        assert "clientType" not in exclude_unset
+        assert "subProductTitle" not in exclude_unset
 
 
 class TestComponentInputTelemetry:

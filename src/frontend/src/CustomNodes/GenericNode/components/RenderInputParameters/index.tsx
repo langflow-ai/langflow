@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useUpdateNodeInternals } from "@xyflow/react";
+import { useEffect, useMemo, useRef } from "react";
 import { getNodeInputColors } from "@/CustomNodes/helpers/get-node-input-colors";
 import { getNodeInputColorsName } from "@/CustomNodes/helpers/get-node-input-colors-name";
 import {
@@ -21,6 +22,7 @@ const RenderInputParameters = ({
   showHiddenOutputs,
 }) => {
   const edges = useFlowStore((state) => state.edges);
+  const updateNodeInternals = useUpdateNodeInternals();
 
   const templateFields = useMemo(() => {
     return Object.keys(data.node?.template || {})
@@ -108,6 +110,17 @@ const RenderInputParameters = ({
       ),
     [shownTemplateFields, displayHandleMap],
   );
+
+  // A field without its own handle gains one while a field mapping edge
+  // targets it. Its node doesn't always change size then, so measure the
+  // handles again for React Flow to find the new one and draw the edge.
+  const handleFieldsKey = handleFields.join("\n");
+  const measuredHandleFieldsKey = useRef(handleFieldsKey);
+  useEffect(() => {
+    if (measuredHandleFieldsKey.current === handleFieldsKey) return;
+    measuredHandleFieldsKey.current = handleFieldsKey;
+    updateNodeInternals(data.id);
+  }, [handleFieldsKey, data.id, updateNodeInternals]);
 
   const renderInputParameter = shownTemplateFields.map(
     (templateField: string, idx: number) => {

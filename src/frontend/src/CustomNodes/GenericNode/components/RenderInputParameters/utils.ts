@@ -5,6 +5,7 @@ import { scapedJSONStringfy } from "@/utils/reactflowUtils";
 
 export type DisplayHandleTemplate = {
   type?: string;
+  model_type?: string;
   input_types?: string[];
   refresh_button?: boolean;
   tool_mode?: boolean;
@@ -21,9 +22,18 @@ export type FindPrimaryInputResult = {
   primaryInputFieldName: string | null;
 };
 
+/**
+ * Whether an input field shows a connection handle.
+ *
+ * `hasMappingEdge` is true while an edge that passes one mapped field targets
+ * the field. A text, number, or true or false field has no handle of its own,
+ * so it shows one for as long as that edge exists, which lets the canvas draw
+ * the edge.
+ */
 export const computeDisplayHandle = (
   template: DisplayHandleTemplate,
   isToolMode: boolean,
+  hasMappingEdge = false,
 ): boolean => {
   const type = template.type;
   const optionalHandle = template.input_types;
@@ -40,8 +50,14 @@ export const computeDisplayHandle = (
     return false;
   }
 
-  // Always show handle for model inputs
+  // Model inputs always get a handle, except decision models, which take no
+  // connections (the backend sends no input types for them).
   if (isModelInput) {
+    return template.model_type !== "decision";
+  }
+
+  // An agent fills a tool-mode field, so a mapping edge can't reach it there.
+  if (hasMappingEdge && !(isToolMode && template.tool_mode)) {
     return true;
   }
 
@@ -51,6 +67,23 @@ export const computeDisplayHandle = (
     !(isToolMode && template.tool_mode) &&
     !hasRefreshButton
   );
+};
+
+/** Names of the node's fields that an edge passing one mapped field targets. */
+export const getMappedFieldNames = (
+  nodeId: string,
+  edges: Edge[],
+): Set<string> => {
+  const names = new Set<string>();
+  for (const edge of edges) {
+    if (edge.target !== nodeId || edge.data?.fieldMapping === undefined) {
+      continue;
+    }
+    const fieldName = (edge.data?.targetHandle as { fieldName?: unknown })
+      ?.fieldName;
+    if (typeof fieldName === "string") names.add(fieldName);
+  }
+  return names;
 };
 
 export const findPrimaryInput = (
@@ -63,6 +96,7 @@ export const findPrimaryInput = (
   const handleMap = new Map<string, boolean>();
   let primaryField: string | null = null;
   let firstHandleField: string | null = null;
+  const mappedFields = getMappedFieldNames(nodeId, edges);
 
   for (const templateField of shownTemplateFields) {
     const template = templates[templateField];
@@ -71,6 +105,7 @@ export const findPrimaryInput = (
     const hasHandle = computeDisplayHandle(
       template,
       isToolMode && !!template.tool_mode,
+      mappedFields.has(templateField),
     );
     handleMap.set(templateField, hasHandle);
 

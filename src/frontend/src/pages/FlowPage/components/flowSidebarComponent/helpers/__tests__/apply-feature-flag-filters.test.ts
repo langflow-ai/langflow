@@ -52,6 +52,37 @@ const buildRawData = (): APIDataType => ({
 });
 
 describe("applyFeatureFlagFilters", () => {
+  it.each([true, false])(
+    "only hides the old webhook when signing is available (%s)",
+    (supported) => {
+      const webhook = component(
+        "Webhook",
+        supported ? { signed_requests: { value: false } } : {},
+      );
+      const inbound = trigger("Inbound Webhook", "inbound_webhook");
+      const rawData = {
+        input_output: { Webhook: webhook },
+        triggers: {
+          InboundWebhookTrigger: inbound,
+          ScheduleTrigger: trigger("Schedule", "schedule"),
+        },
+      };
+      const result = applyFeatureFlagFilters(rawData, {
+        enableKnowledgeBases: true,
+        enableIntegrations: true,
+        enableTriggers: true,
+      });
+      expect(result.input_output.Webhook).toBe(webhook);
+      expect(result.triggers.ScheduleTrigger).toBe(
+        rawData.triggers.ScheduleTrigger,
+      );
+      expect(result.triggers.InboundWebhookTrigger).toBe(
+        supported ? undefined : inbound,
+      );
+      expect(rawData.triggers.InboundWebhookTrigger).toBe(inbound);
+    },
+  );
+
   it("returns the store data untouched when every feature is enabled", () => {
     const rawData = buildRawData();
 

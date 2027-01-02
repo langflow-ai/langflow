@@ -47,7 +47,7 @@ export default function SuccessAlert({
               aria-hidden="true"
             />
           </div>
-          <div className="ml-3">
+          <div className="ml-3 min-w-0 flex-1">
             <p className="success-alert-message line-clamp-3">{title}</p>
           </div>
           <button
@@ -57,7 +57,7 @@ export default function SuccessAlert({
               handleDismiss();
             }}
             aria-label={t("alerts.dismissAlert")}
-            className="ml-auto flex-shrink-0 self-start"
+            className="ml-3 flex h-5 flex-shrink-0 items-center"
           >
             <IconComponent name="X" className="h-4 w-4" aria-hidden="true" />
           </button>

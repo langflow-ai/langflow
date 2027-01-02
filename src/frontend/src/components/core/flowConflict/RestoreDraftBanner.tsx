@@ -6,11 +6,13 @@ import { raiseConflictForStaleWork } from "@/hooks/flows/use-check-flow-version"
 import useAuthStore from "@/stores/authStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import useFlowStore from "@/stores/flowStore";
+import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import useVersionPreviewStore from "@/stores/versionPreviewStore";
 import {
   type ConflictDraft,
   clearConflictDraft,
   readConflictDraft,
+  restoreDraftSecrets,
 } from "@/utils/conflict-draft";
 import { CanvasBanner } from "./CanvasBanner";
 
@@ -46,17 +48,21 @@ export function RestoreDraftBanner({ flowId }: { flowId: string }) {
   });
 
   const restore = async () => {
+    const { data, baseData } = restoreDraftSecrets(
+      draft,
+      useFlowsManagerStore.getState().currentFlow,
+    );
     // Applied without saving: it was refused once already, and saving now would
     // overwrite the very person the refusal protected.
-    setNodes(draft.data?.nodes ?? [], { autoSave: false });
-    setEdges(draft.data?.edges ?? [], { autoSave: false });
+    setNodes(data?.nodes ?? [], { autoSave: false });
+    setEdges(data?.edges ?? [], { autoSave: false });
     // But it *is* unsaved work of the user's. Without saying so, nothing treats
     // it as theirs — and a later run would adopt the server's version straight
     // over the top of what was just restored.
     useFlowStore.setState({ userEditedSinceLoad: true });
     // Before the stale check: the conflict it raises re-saves the draft and
     // feeds the dialog, and both must compare against what the work was built on.
-    reinstateDraftBaseline(draft);
+    reinstateDraftBaseline({ ...draft, baseData });
     setDraft(null);
 
     // The stored copy is dropped only when the restored work is no longer at

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import { ReactNode } from "react";
 import { useMcpServer } from "../useMcpServer";
 
@@ -36,12 +36,19 @@ jest.mock("@/controllers/API/queries/mcp/use-patch-install-mcp", () => ({
   usePatchInstallMCP: () => ({ mutate: mockPatchInstallMCP }),
 }));
 
+const mockSetSuccessData = jest.fn();
+const mockSetErrorData = jest.fn();
+
 jest.mock("@/stores/alertStore", () => ({
   __esModule: true,
-  default: () => ({
-    setSuccessData: jest.fn(),
-    setErrorData: jest.fn(),
-  }),
+  // The hook reads the store through selectors, so apply them here.
+  default: (selector?: (state: Record<string, unknown>) => unknown) => {
+    const state = {
+      setSuccessData: mockSetSuccessData,
+      setErrorData: mockSetErrorData,
+    };
+    return selector ? selector(state) : state;
+  },
 }));
 
 jest.mock("@/stores/authStore", () => ({
@@ -235,5 +242,136 @@ describe("useMcpServer hook", () => {
     });
 
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith("test content");
+  });
+
+  describe("handleOnNewValue error toast", () => {
+    const renderAndSave = () => {
+      const { result } = renderHook(
+        () =>
+          useMcpServer({
+            projectId: "test-project",
+            folderName: "test-folder",
+            selectedPlatform: "macoslinux",
+          }),
+        { wrapper: createWrapper() },
+      );
+      act(() => {
+        result.current.handleOnNewValue({
+          value: [
+            { id: "flow-1", name: "tool", description: "d", status: true },
+          ],
+        });
+      });
+    };
+
+    it("shows the server's detail when saving tools fails", () => {
+      mockPatchFlowsMCP.mockImplementation((_body, options) => {
+        options?.onError?.({
+          response: { data: { detail: "MCP server refused the update" } },
+        });
+      });
+
+      renderAndSave();
+
+      expect(mockPatchFlowsMCP).toHaveBeenCalledTimes(1);
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: expect.any(String),
+        list: ["MCP server refused the update"],
+      });
+    });
+
+    it("falls back to the error message when there is no string detail", () => {
+      mockPatchFlowsMCP.mockImplementation((_body, options) => {
+        options?.onError?.({
+          response: { data: { detail: [{ msg: "bad" }] } },
+          message: "Request failed with status code 422",
+        });
+      });
+
+      renderAndSave();
+
+      expect(mockSetErrorData).toHaveBeenCalledWith({
+        title: expect.any(String),
+        list: ["Request failed with status code 422"],
+      });
+    });
+
+    it("shows no error toast when saving tools succeeds", () => {
+      mockPatchFlowsMCP.mockImplementation(() => {});
+
+      renderAndSave();
+
+      expect(mockPatchFlowsMCP).toHaveBeenCalledTimes(1);
+      expect(mockSetErrorData).not.toHaveBeenCalled();
+    });
+
+    it("does not send auth settings with a tool edit", () => {
+      mockPatchFlowsMCP.mockImplementation(() => {});
+
+      renderAndSave();
+
+      expect(mockPatchFlowsMCP.mock.calls[0][0]).not.toHaveProperty(
+        "auth_settings",
+      );
+    });
+  });
+
+  it("shows an error and stops waiting when saving auth fails", () => {
+    mockPatchFlowsMCP.mockImplementation((_body, options) => {
+      options?.onError?.({
+        response: { data: { detail: "Auth update refused" } },
+      });
+    });
+    const { result } = renderHook(
+      () =>
+        useMcpServer({
+          projectId: "test-project",
+          folderName: "test-folder",
+          selectedPlatform: "macoslinux",
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.handleAuthSave({ auth_type: "oauth" });
+    });
+
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: expect.any(String),
+      list: ["Auth update refused"],
+    });
+    expect(result.current.isWaitingForComposer).toBe(false);
+  });
+
+  it("does not show a server error's own text", () => {
+    mockPatchFlowsMCP.mockImplementation((_body, options) => {
+      options?.onError?.({
+        message: "Request failed with status code 500",
+        response: {
+          status: 500,
+          data: {
+            detail: 'connection to server at "10.0.0.9" failed [SQL: …]',
+          },
+        },
+      });
+    });
+    const { result } = renderHook(
+      () =>
+        useMcpServer({
+          projectId: "test-project",
+          folderName: "test-folder",
+          selectedPlatform: "macoslinux",
+        }),
+      { wrapper: createWrapper() },
+    );
+
+    act(() => {
+      result.current.handleAuthSave({ auth_type: "none" });
+    });
+
+    expect(mockSetErrorData).toHaveBeenCalledWith({
+      title: expect.any(String),
+      list: ["Request failed with status code 500"],
+    });
   });
 });

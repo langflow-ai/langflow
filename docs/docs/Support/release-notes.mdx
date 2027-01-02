@@ -13,6 +13,11 @@ Due to strict SemVer requirements, Langflow Desktop can have different patch ver
 
 ## Prepare to upgrade
 
+For an existing 1.11.x Python installation, follow [Upgrade from Langflow 1.11.x](/get-started-installation#upgrade-from-langflow-111).
+An in-place package upgrade can retain incompatible optional providers from the old full installation.
+The procedure uses a new environment with the `bundles` extra and preserves the instance's database, encryption key, files, and knowledge storage.
+Keep backups taken before the first new-version startup so you can restore them if needed.
+
 :::warning
 Whenever possible, the Langflow team recommends installing new Langflow versions in a new virtual environment or VM before upgrading your primary installation.
 This allows you to [import flows](/concepts-flows-import#import-a-flow) from your existing installation and test them in the new version without disrupting your existing installation.
@@ -46,71 +51,83 @@ To avoid the impact of potential breaking changes and test new versions, the Lan
 
     If you made changes to your flows in the isolated installation, you might want to export and import those flows back to your upgraded primary installation so you don't have to repeat the component upgrade process.
 
-## 1.13.x
+## 1.15.x
+
+### Breaking changes
+
+- Flows can no longer read `MONGODB_ATLAS_URI` from the server's environment
+
+    This name is now reserved for MongoDB Atlas knowledge bases, so a flow field that gets its value from that environment variable, such as **MongoDB Atlas Cluster URI** in the **MongoDB Atlas** component, is now empty. Create a [global variable](/configuration-global-variables) with another name, such as `MY_ATLAS_URI`, and then select it in the field. A flow that uses a global variable named `MONGODB_ATLAS_URI`, rather than the environment variable, keeps working.
+
+    If `MONGODB_ATLAS_URI` is set and Postgres pgvector and OpenSearch aren't, new knowledge bases and memory bases use MongoDB Atlas by default instead of SQLite. To keep SQLite as the default, unset `MONGODB_ATLAS_URI`.
+
+## 1.14.x
 
 Highlights of this release include the following changes. For all changes, see the [Changelog](https://github.com/langflow-ai/langflow/releases/latest).
 
 ### Breaking changes
 
-- Official packages require authentication by default
+- Python 3.10 support is discontinued
 
-    Official Python packages, tagged source archives, and Docker images now set `LANGFLOW_AUTO_LOGIN=false`.
-    For a new installation, set `LANGFLOW_SUPERUSER_PASSWORD` before starting Langflow, then sign in with the username `langflow` (or your configured `LANGFLOW_SUPERUSER`).
-    Setting `LANGFLOW_SUPERUSER_PASSWORD` does not replace an existing account's non-legacy password. If you are upgrading an auto-login installation, [prepare that account for password sign-in](/api-keys-and-authentication#upgrade-from-auto-login) before you upgrade.
-    Development branches and local builds from those branches still default to automatic login.
-    For trusted local development with a release package or Docker image, set `LANGFLOW_AUTO_LOGIN=true`.
-    The `langflow api-key` CLI command works only with automatic login enabled. With the new default, [create API keys](/api-keys-and-authentication#create-a-langflow-api-key) in Langflow **Settings** or with the Langflow API.
+    Python 3.10 is end of life, and Langflow 1.14 no longer supports it.
+    Install Langflow with Python 3.11 through 3.14.
+    The Langflow and Langflow Base packages do not install on Python 3.15.
+    The LFX and bundle packages allow Python 3.15, but that support is experimental.
 
-    For more information, see [API keys and authentication](/api-keys-and-authentication#langflow-auto-login).
+    For installation requirements, see [Install Langflow](/get-started-installation#install-and-run-the-langflow-oss-python-package).
 
-- Chroma components are removed
+- Workflow API requests
 
-    Langflow 1.13 stores local Knowledge and Memory in SQLite, instead of a local Chroma database.
-    The [**Chroma**](/bundles-chroma) and [**Local DB**](/components-bundle-components#vector-stores-bundle) bundle components are removed.
+    `X-LANGFLOW-GLOBAL-VAR-*` headers are no longer accepted.
+    Request-level variables are moved to the body `globals` field, which is accepted only in `sync` mode. A `stream` or `background` request that includes `globals` returns `422`.
+    Flows that contain a Human Input component no longer run in `sync` or `stream` mode, and require `background` mode.
 
-    Replace **Chroma** and **Local DB** with a [knowledge base](/knowledge#knowledge-bases), or with a supported remote vector store.
-    At startup, Langflow copies supported local Chroma stores into SQLite.
+    For more information, see [Pass request-level global variables](./workflow-api#request-level-global-variables) and [Resume a suspended run](./workflow-api#resume-a-suspended-run).
 
-    Back up the application database and the knowledge-base directory before you upgrade.
+- Parser: templates only support top-level fields
 
-    For more information, see [Upgrade Knowledge and Memory storage](./knowledge-storage-upgrade).
+    A **Parser** template that reads a nested value, such as `{customer[name]}`, or an attribute, such as `{text.upper}`, now fails with the error `Parser templates only support top-level field names`.
 
-- The ALTK component is removed
-
-    The [**ALTK**](/bundles-altk) component is removed.
-
-    Replace **ALTK** with the [**Agent**](/components-agents) component.
-
-- Seven MrScraper components are removed
-
-    The [**MrScraper**](../Components/bundles-mrscraper.mdx) bundle now provides three components: **Account**, **Scraper API**, and **Web Search**.
-    The **AI Agent Scraper**, **Batch Scrape URLs**, **Crawl Website**, **Get Result Detail**, **Get Results**, **Run AI Scraper**, and **Run Manual Scraper** components are removed, and Langflow does not convert them automatically.
-    In saved flows, these nodes fail when the flow builds or runs.
-    Replace each removed node with **Scraper API** or **Web Search**, and then update downstream parsing.
-
-    **Fetch Rendered HTML** is renamed **Scraper API**. In saved flows, [update the component](/concepts-components#update-component-versions) when Langflow prompts you.
-
-    For more information, see [Updating existing flows](../Components/bundles-mrscraper.mdx#updating-existing-flows).
+    For more information, see [Parser](./parser).
 
 ### New features
 
+- Workflow API is generally available
+
+    The Workflow API is generally available in Langflow 1.14, and is no longer in beta.
+
+    For more information, see the [Workflow API](./workflow-api) and the [Workflow API quickstart](./workflow-api-quickstart).
+
 - Connections
 
-    Langflow stores Google Workspace, Microsoft 365, and Slack accounts as connections.
-
+    Langflow 1.14 includes new persistent connections to Jira Cloud, GitHub, GitLab, Confluence Cloud, ServiceNow, Telegram, and WhatsApp Business accounts.
     For more information, see [Connections](./connections).
 
-- Concurrent editing
+- Secret-key audit and rotation CLI
 
-    Langflow now protects a flow that is open in more than one place.
-    When another save has already updated the flow, your changes remain in place until you review.
-    You can select **Update Current Flow**, **Duplicate Flow**, or **Load Latest**.
+    The Langflow CLI command `langflow secrets audit` reads stored encrypted values, and `langflow secrets rotate` rewraps the secret values under a new root key.
+    For more information, see [`langflow secrets audit`](./configuration-cli#langflow-secrets-audit) and [`langflow secrets rotate`](./configuration-cli#langflow-secrets-rotate).
 
-    For more information, see [Concurrent editing](./concurrent-editing).
+- Evaluations
+
+    Langflow 1.14 can run a flow against a dataset of test cases and return a score for every answer.
+    The feature is on by default. To turn it off, set `LANGFLOW_FEATURE_EVALS=false`.
+    For more information, see [Evaluate flows](./evaluations).
+
+- Decision models
+
+    A decision model answers one fixed question about text and returns probabilities instead of generated text.
+    The **Smart Router** component can call the same decision models in **Decision Model** mode, and uses the probabilities to choose a route.
+
+    For more information, see [Decision Model](./decision-model) and [Decision Model mode](./smart-router#decision-model-mode).
+
+## 1.13.x
+
+For 1.13.x release notes, see the [1.13.x documentation](https://docs.langflow.org/1.13.0/release-notes).
 
 ## 1.12.x
 
-For 1.12.x release notes, see the [1.12.x documentation](@site/versioned_docs/version-1.12.0/Support/release-notes.mdx).
+For 1.12.x release notes, see the [1.12.x documentation](https://docs.langflow.org/1.12.0/release-notes).
 
 ## 1.11.x
 
@@ -119,14 +136,6 @@ For 1.11.x release notes, see the [1.11.x documentation](https://docs.langflow.o
 ## 1.10.x
 
 For 1.10.x release notes, see the [1.10.x documentation](https://docs.langflow.org/1.10.0/release-notes).
-
-## 1.9.x
-
-For 1.9.x release notes, see the [1.9.x documentation](https://docs.langflow.org/1.9.0/release-notes).
-
-## 1.8.x
-
-For 1.8.x release notes, see the [1.8.x documentation](https://docs.langflow.org/1.8.0/release-notes).
 
 ## Earlier releases
 

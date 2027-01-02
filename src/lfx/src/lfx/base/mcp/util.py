@@ -1,12 +1,14 @@
 import asyncio
 import builtins
 import contextlib
+import hashlib
 import inspect
 import json
 import os
 import re
 import shlex
 import shutil
+import sys
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import ArgsSchema, StructuredTool
 from mcp import ClientSession
 from mcp.shared.exceptions import McpError
+from mcp.types import CancelledNotification, CancelledNotificationParams, ClientNotification, PaginatedRequestParams
 from pydantic import AliasChoices, BaseModel, SkipValidation
 
 from lfx.base.agents.utils import maybe_unflatten_dict
@@ -38,13 +41,18 @@ from lfx.base.mcp.security import (
     AGENTIC_USER_ID_ENV_VAR,
     validate_mcp_stdio_config,
 )
+from lfx.base.mcp.source_policy import CMD_TOKEN_TRANSFORM_CHARS
+from lfx.base.models.provider_ssrf import ensure_credential_endpoint_allowed
 from lfx.log.logger import logger
 from lfx.observability import outbound_call_span
 from lfx.schema.data import Data
 from lfx.schema.json_schema import create_input_schema_from_json_schema
 from lfx.services.deps import get_settings_service
+from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.async_helpers import run_until_complete
-from lfx.utils.ssrf_protection import validate_connector_url_for_ssrf
+from lfx.utils.ssrf_httpx import validate_strict_url_for_ssrf_or_raise
+from lfx.utils.ssrf_protection import is_connector_ssrf_validation_enabled, validate_and_resolve_url
+from lfx.utils.ssrf_transport import SSRFProtectedTransport, pin_host_for_url
 from lfx.utils.url_redaction import redact_urls_in_text, sanitize_url_for_display
 
 MCP_TOOL_SPAN_NAME = "mcp.tool.call"
@@ -70,6 +78,8 @@ _SESSION_VALIDATION_TIMEOUT_FLOOR = 10.0
 # Mirrors the McpSettings.mcp_server_timeout default. Only used when the settings object lacks
 # the field or carries a non-positive value, so a misconfiguration cannot resurrect a shorter cap.
 _SESSION_INIT_TIMEOUT_FALLBACK = 60.0
+_CANCEL_NOTIFICATION_TIMEOUT = 5.0
+_REQUEST_CAPTURE_LOCK_ATTR = "_lfx_tool_request_capture_lock"
 
 
 def _validate_mcp_stdio_env(env: dict[str, str] | None) -> dict[str, str]:
@@ -182,6 +192,7 @@ def create_mcp_http_client_with_ssl_option(
     auth: httpx.Auth | None = None,
     *,
     verify_ssl: bool = True,
+    pinned_ips: dict[str, list[str]] | None = None,
 ) -> httpx.AsyncClient:
     """Create an httpx AsyncClient with configurable SSL verification.
 
@@ -197,6 +208,7 @@ def create_mcp_http_client_with_ssl_option(
         timeout: Request timeout as httpx.Timeout object.
         auth: Optional authentication handler.
         verify_ssl: Whether to verify SSL certificates (default: True).
+        pinned_ips: Validated addresses for this MCP server, when protection is enabled.
 
     Returns:
         Configured httpx.AsyncClient instance.
@@ -205,6 +217,10 @@ def create_mcp_http_client_with_ssl_option(
         "follow_redirects": False,
         "verify": verify_ssl,
     }
+
+    if pinned_ips:
+        kwargs["transport"] = SSRFProtectedTransport(pinned_ips=pinned_ips, verify=verify_ssl)
+        kwargs["trust_env"] = False
 
     if timeout is None:
         kwargs["timeout"] = httpx.Timeout(30.0)
@@ -876,19 +892,29 @@ def _is_valid_key_value_item(item: Any) -> bool:
     return isinstance(item, dict) and "key" in item and "value" in item
 
 
-def _process_headers(headers: Any, request_variables: dict[str, str] | None = None) -> dict:
+def _process_headers(
+    headers: Any,
+    request_variables: dict[str, str] | None = None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
+) -> dict:
     """Process the headers input into a valid dictionary and resolve global variables.
 
     Args:
         headers: The headers to process, can be dict, str, or list
         request_variables: Optional dict of global variables to resolve header values
+        credential_url: Final HTTP destination for credentials referenced by these headers.
+        strict_variables: Refuse placeholders missing from the authoritative account map
     Returns:
         Processed and validated dictionary with resolved global variable values
     """
     if headers is None:
         return {}
     if isinstance(headers, dict):
-        resolved_headers = _resolve_global_variables_in_headers(headers, request_variables)
+        resolved_headers = _resolve_global_variables_in_headers(
+            headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
+        )
         return validate_headers(resolved_headers)
     if isinstance(headers, list):
         processed_headers = {}
@@ -901,7 +927,9 @@ def _process_headers(headers: Any, request_variables: dict[str, str] | None = No
                 processed_headers[key] = value
         except (KeyError, TypeError, ValueError):
             return {}  # Return empty dictionary instead of None
-        resolved_headers = _resolve_global_variables_in_headers(processed_headers, request_variables)
+        resolved_headers = _resolve_global_variables_in_headers(
+            processed_headers, request_variables, strict_variables=strict_variables, credential_url=credential_url
+        )
         return validate_headers(resolved_headers)
     return {}
 
@@ -963,27 +991,40 @@ def _exception_group_types() -> tuple[type[BaseException], ...]:
 _EXCEPTION_GROUP_TYPES = _exception_group_types()
 
 
-def _substitute_global_variables(value: str, request_variables: dict[str, str] | None) -> str:
+def _substitute_global_variables(
+    value: str, request_variables: dict[str, str] | None, *, strict_variables: bool = False
+) -> str:
     """Resolve a whole-value variable name, or ``{{NAME}}`` placeholders inside a value.
 
-    Whole-value matching alone cannot compose a value, so a base URL could not be varied
-    per environment while keeping a project id. An unknown placeholder is left verbatim:
-    blanking it would build a URL that looks valid and points somewhere else.
+    Explicit placeholders must exist before a connection can be opened. Strict account
+    resolution also rejects absent generated MCP names. Resolved values remain opaque.
     """
-    if not request_variables or not value:
+    if not value:
         return value
+    request_variables = request_variables or {}
     if value in request_variables:
         return request_variables[value]
+    missing = {
+        match.group(1) for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value)
+    } - request_variables.keys()
+    if strict_variables and value.startswith("MCP_"):
+        msg = "A deployment MCP variable is unavailable"
+        raise RuntimeVariableError(msg, reason="absent")
+    if missing:
+        msg = f"MCP variables are unavailable ({', '.join(sorted(missing))})"
+        raise RuntimeVariableError(msg, reason="absent")
     return GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.sub(
         lambda match: request_variables.get(match.group(1), match.group(0)), value
     )
 
 
-def resolve_global_variables_in_url(url: str, request_variables: dict[str, str] | None) -> str:
+def resolve_global_variables_in_url(
+    url: str, request_variables: dict[str, str] | None, *, strict_variables: bool = False
+) -> str:
     """Resolve global variables in a server URL, matching how headers are resolved."""
     if not isinstance(url, str):
         return url
-    return _substitute_global_variables(url, request_variables)
+    return _substitute_global_variables(url, request_variables, strict_variables=strict_variables)
 
 
 def config_uses_global_variables(server_config: dict | None) -> bool:
@@ -1076,21 +1117,38 @@ def describe_mcp_connection_failure(server_name: str, url: str, error: BaseExcep
     return f"MCP server '{server_name}' at {target} failed: {cause}"
 
 
-def _resolve_global_variables_in_headers(headers: dict, request_variables: dict[str, str] | None) -> dict:
+def _resolve_global_variables_in_headers(
+    headers: dict,
+    request_variables: dict[str, str] | None,
+    *,
+    strict_variables: bool = False,
+    credential_url: str | None = None,
+) -> dict:
     """Resolve global variable names in header values to their actual values.
 
     Args:
         headers: Dictionary of headers where values might be global variable names
         request_variables: Dictionary of global variables from request context
+        credential_url: Final HTTP destination for credentials referenced by these headers.
+        strict_variables: Refuse placeholders missing from the authoritative account map
 
     Returns:
         Dictionary with resolved header values
     """
-    if not request_variables:
-        return headers
-
+    # Authorize the individual variables before combining them with a header prefix.
+    if credential_url and request_variables:
+        for value in headers.values():
+            if not isinstance(value, str):
+                continue
+            if value in request_variables:
+                ensure_credential_endpoint_allowed(request_variables[value], credential_url)
+            else:
+                for match in GLOBAL_VARIABLE_PLACEHOLDER_PATTERN.finditer(value):
+                    ensure_credential_endpoint_allowed(request_variables.get(match.group(1)), credential_url)
     return {
-        key: _substitute_global_variables(value, request_variables) if isinstance(value, str) else value
+        key: _substitute_global_variables(value, request_variables, strict_variables=strict_variables)
+        if isinstance(value, str)
+        else value
         for key, value in headers.items()
     }
 
@@ -1217,6 +1275,16 @@ def _is_mcp_session_bust_error(exc: BaseException) -> bool:
 # (``lfx.base.mcp.pinned``) needs ``serverInfo`` to compare the server it reached
 # against the one its bundle pinned.
 _INITIALIZE_RESULT_ATTR = "_lf_initialize_result"
+_HTTP_CONNECTION_ATTR = "_lf_http_connection"
+
+
+@dataclass(frozen=True, slots=True)
+class _MCPHTTPConnection:
+    """Validated destination and HTTP configuration retained for session cleanup."""
+
+    url: str
+    headers: dict[str, str]
+    client_factory: Callable[..., httpx.AsyncClient]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1244,6 +1312,113 @@ def server_info_from_session(session: Any) -> MCPServerInfo | None:
     name = getattr(info, "name", None)
     version = getattr(info, "version", None)
     return MCPServerInfo(name=str(name) if name is not None else None, version=str(version) if version else None)
+
+
+def _request_capture_lock(session: Any) -> asyncio.Lock | None:
+    """Return a per-event-loop lock on ``session`` to serialize request-ID capture."""
+    loop = asyncio.get_running_loop()
+    cached = getattr(session, _REQUEST_CAPTURE_LOCK_ATTR, None)
+    match cached:
+        case (cached_loop, cached_lock) if cached_loop is loop and isinstance(cached_lock, asyncio.Lock):
+            return cached_lock
+    lock = asyncio.Lock()
+    try:
+        setattr(session, _REQUEST_CAPTURE_LOCK_ATTR, (loop, lock))
+    except (AttributeError, TypeError):
+        return None
+    return lock
+
+
+def _extract_new_request_id(streams: dict[Any, Any], before: set[Any]) -> int | None:
+    """Return the newly registered integer JSON-RPC request ID, if unambiguous."""
+    new_ids = set(streams) - before
+    if not new_ids:
+        return None
+    int_ids = [key for key in new_ids if isinstance(key, int) and not isinstance(key, bool)]
+    if len(int_ids) == len(new_ids):
+        return max(int_ids)
+    return None
+
+
+async def _send_cancelled_notification(session: Any, request_id: int | None, reason: str) -> None:
+    """Send a bounded best-effort MCP ``notifications/cancelled`` notification."""
+    if request_id is None:
+        return
+    send_notification = getattr(session, "send_notification", None)
+    if send_notification is None:
+        return
+
+    current = asyncio.current_task()
+    cancelling_before = current.cancelling() if current is not None else 0
+    notification = ClientNotification(
+        CancelledNotification(params=CancelledNotificationParams(requestId=request_id, reason=reason))
+    )
+    try:
+        send_task = asyncio.ensure_future(send_notification(notification))
+        await asyncio.wait_for(send_task, timeout=_CANCEL_NOTIFICATION_TIMEOUT)
+        # On Python 3.11, asyncio.wait_for can return send_task's result instead of
+        # raising CancelledError if caller cancellation lands in the same tick that
+        # send_task completes.
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError
+    except TimeoutError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from None
+        logger.warning(f"Timed out sending MCP notifications/cancelled for request {request_id} ({reason})")
+    except asyncio.CancelledError:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise
+        logger.warning(f"Cancelled sending MCP notifications/cancelled for request {request_id} ({reason})")
+    except Exception as e:
+        if current is not None and current.cancelling() > cancelling_before:
+            raise asyncio.CancelledError from e
+        logger.warning(f"Failed to send MCP notifications/cancelled for request {request_id} ({reason}): {e}")
+
+
+async def _call_tool_with_cancellation(
+    session: ClientSession,
+    tool_name: str,
+    arguments: dict[str, Any],
+    timeout: float | None,  # noqa: ASYNC109
+) -> Any:
+    """Invoke ``session.call_tool`` with a timeout and send ``notifications/cancelled`` on abort."""
+    if timeout is not None and timeout <= 0:
+        raise TimeoutError
+    streams_attr = getattr(session, "_response_streams", None)
+    streams: dict[Any, Any] | None = streams_attr if isinstance(streams_attr, dict) else None
+    request_id: int | None = None
+    task: asyncio.Future[Any] | None = None
+    before: set[Any] = set()
+
+    try:
+        if streams is not None:
+            lock = _request_capture_lock(session)
+            async with lock if lock is not None else contextlib.nullcontext():
+                before = set(streams)
+                task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+                # Yield once so BaseSession.send_request allocates _request_id and populates
+                # _response_streams synchronously before its first await.
+                await asyncio.sleep(0)
+                if not task.done():
+                    request_id = _extract_new_request_id(streams, before)
+        else:
+            task = asyncio.ensure_future(session.call_tool(tool_name, arguments=arguments))
+
+        return await asyncio.wait_for(task, timeout=timeout)
+    except TimeoutError:
+        if task is not None and not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await _send_cancelled_notification(session, request_id, "Tool call timed out")
+        raise
+    except asyncio.CancelledError:
+        if task is not None and not task.done():
+            if request_id is None and streams is not None:
+                request_id = _extract_new_request_id(streams, before)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        await _send_cancelled_notification(session, request_id, "Tool call cancelled by caller")
+        raise
 
 
 class _ServerLockEntry(TypedDict):
@@ -1459,14 +1634,15 @@ class MCPSessionManager:
         elif transport_type == "streamable_http" and (
             isinstance(connection_params, dict) and "url" in connection_params
         ):
-            # Include URL and headers for uniqueness
-            url = connection_params["url"]
-            headers = str(sorted((connection_params.get("headers", {})).items()))
-            key_input = f"{url}|{headers}"
-            if not connection_params.get("allow_sse_fallback", True):
-                # A pinned caller must never inherit a discovery caller's live SSE session.
-                key_input += "|streamable_http_only"
-            return f"streamable_http_{hash(key_input)}"
+            # A live HTTP session carries server state beyond the request headers.
+            identity = (
+                connection_params.get("session_owner"),
+                connection_params["url"],
+                sorted(connection_params.get("headers", {}).items()),
+                connection_params.get("allow_sse_fallback", True),
+            )
+            digest = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+            return f"streamable_http_{digest}"
 
         # Fallback to a generic key
         return f"{transport_type}_{hash(str(connection_params))}"
@@ -1541,7 +1717,7 @@ class MCPSessionManager:
         """Get or create a session with improved reuse strategy.
 
         The key insight is that we should reuse sessions based on the server
-        identity (command + args for stdio, URL for Streamable HTTP) rather than the context_id.
+        identity within a caller account rather than the context_id.
         This prevents creating a new subprocess for each unique context.
 
         Concurrent callers for the same server are serialized via a per-server
@@ -1668,13 +1844,11 @@ class MCPSessionManager:
             if not owned:
                 self._context_to_session.pop(context_id, None)
 
-    def _abort_session_task(self, task: asyncio.Task[Any]) -> None:
-        """Cancel and reap a transport task when session creation is interrupted."""
+    def _reap_session_task(self, task: asyncio.Task[Any]) -> None:
+        """Reap an in-flight transport task outside a cancelled caller."""
         if task.done():
             self._background_tasks.discard(task)
             return
-
-        task.cancel()
 
         async def reap_task() -> None:
             with contextlib.suppress(asyncio.CancelledError, Exception):
@@ -1685,6 +1859,15 @@ class MCPSessionManager:
         reaper = asyncio.create_task(reap_task())
         self._background_tasks.add(reaper)
         reaper.add_done_callback(self._background_tasks.discard)
+
+    def _abort_session_task(self, task: asyncio.Task[Any]) -> None:
+        """Cancel and reap a transport task when session creation is interrupted."""
+        if task.done():
+            self._background_tasks.discard(task)
+            return
+
+        task.cancel()
+        self._reap_session_task(task)
 
     async def _create_stdio_session(self, session_id: str, connection_params):
         """Create a new stdio session as a background task to avoid context issues."""
@@ -1766,6 +1949,12 @@ class MCPSessionManager:
         sse_preference_locked: list[bool] = [False]
 
         verify_ssl = connection_params.get("verify_ssl", True)
+        url = connection_params["url"]
+        pinned_ips = None
+        if is_connector_ssrf_validation_enabled():
+            url, resolved_ips = await asyncio.to_thread(validate_and_resolve_url, url)
+            if resolved_ips:
+                pinned_ips = {pin_host_for_url(url): resolved_ips}
         # A pinned preset pins the transport as well as the tools: an endpoint that
         # answers on a transport the pin does not name is drift, not a fallback
         # opportunity, and a misleading SSE connection error would mask it.
@@ -1779,8 +1968,10 @@ class MCPSessionManager:
             auth: httpx.Auth | None = None,
         ) -> httpx.AsyncClient:
             return create_mcp_http_client_with_ssl_option(
-                headers=headers, timeout=timeout, auth=auth, verify_ssl=verify_ssl
+                headers=headers, timeout=timeout, auth=auth, verify_ssl=verify_ssl, pinned_ips=pinned_ips
             )
+
+        http_connection = _MCPHTTPConnection(url, dict(connection_params["headers"]), custom_httpx_factory)
 
         async def session_task():
             """Background task that keeps the session alive."""
@@ -1794,7 +1985,7 @@ class MCPSessionManager:
                             f"(attempt {attempt + 1}/{STREAMABLE_HTTP_CONNECT_ATTEMPTS})"
                         )
                         async with streamablehttp_client(
-                            url=connection_params["url"],
+                            url=url,
                             headers=connection_params["headers"],
                             timeout=connection_params["timeout_seconds"],
                             httpx_client_factory=custom_httpx_factory,
@@ -1803,6 +1994,8 @@ class MCPSessionManager:
                             async with session:
                                 initialize_result = await asyncio.wait_for(session.initialize(), timeout=2.0)
                                 _remember_initialize_result(session, initialize_result)
+                                with contextlib.suppress(AttributeError, TypeError):
+                                    session.__dict__[_HTTP_CONNECTION_ATTR] = http_connection
                                 used_transport.append("streamable_http")
                                 await logger.ainfo(f"Session {session_id} connected via Streamable HTTP")
                                 session_future.set_result(session)
@@ -1867,7 +2060,7 @@ class MCPSessionManager:
                 sse_read_timeout = connection_params.get("sse_read_timeout_seconds", 30)
 
                 async with sse_client(
-                    connection_params["url"],
+                    url,
                     connection_params["headers"],
                     connection_params["timeout_seconds"],
                     sse_read_timeout,
@@ -1877,6 +2070,8 @@ class MCPSessionManager:
                     async with session:
                         initialize_result = await session.initialize()
                         _remember_initialize_result(session, initialize_result)
+                        with contextlib.suppress(AttributeError, TypeError):
+                            session.__dict__[_HTTP_CONNECTION_ATTR] = http_connection
                         used_transport.append("sse")
                         sse_preference_locked[0] = True
                         fallback_msg = " (fallback)" if streamable_error else " (preferred)"
@@ -1959,6 +2154,11 @@ class MCPSessionManager:
         if session_info is None:
             return
 
+        task = session_info.get("task")
+        task_cancel_requested = False
+        current = asyncio.current_task()
+        cancelling_before = current.cancelling() if current is not None else 0
+
         try:
             # First try to properly close the session if it exists
             if "session" in session_info:
@@ -1995,20 +2195,31 @@ class MCPSessionManager:
                         await logger.adebug("Error closing session %s with close(): %s", session_id, e)
 
             # Cancel the background task which will properly close the session
-            if "task" in session_info:
-                task = session_info["task"]
-                if not task.done():
-                    task.cancel()
-                    try:
-                        await task
-                    except asyncio.CancelledError:
-                        await logger.ainfo(f"Cancelled task for session {session_id}")
+            if task is not None and not task.done():
+                task_cancel_requested = True
+                task.cancel()
+                try:
+                    await (asyncio.shield(task) if isinstance(task, asyncio.Future) else task)
+                except asyncio.CancelledError:
+                    if current is not None and current.cancelling() > cancelling_before:
+                        raise
+                    await logger.ainfo(f"Cancelled task for session {session_id}")
+        except asyncio.CancelledError:
+            raise
         except Exception as e:  # noqa: BLE001
             # Teardown is load-bearing: MCP transports (stdio subprocess, SSE,
             # streamable HTTP) all raise their own exception hierarchies on
             # shutdown, and a leak on cleanup is far worse than a swallowed
             # error. Log and continue rather than propagating.
             await logger.awarning(f"Error cleaning up session {session_id}: {e}")
+        finally:
+            if task is not None and not task.done():
+                if not task_cancel_requested:
+                    with contextlib.suppress(Exception):
+                        self._abort_session_task(task)
+                else:
+                    with contextlib.suppress(Exception):
+                        self._reap_session_task(task)
 
     async def cleanup_all(self):
         """Clean up all sessions."""
@@ -2074,6 +2285,31 @@ class MCPSessionManager:
                 await self._release_reference((server_key, session_id))
 
 
+MAX_TOOL_LIST_PAGES = 100
+
+
+async def _list_all_tools(session: ClientSession) -> list:
+    """Return every tool the server lists, following ``nextCursor`` for up to ``MAX_TOOL_LIST_PAGES`` pages."""
+    tools: list = []
+    cursor: str | None = None
+    seen_cursors: set[str] = set()
+    for _ in range(MAX_TOOL_LIST_PAGES):
+        if cursor:
+            result = await session.list_tools(params=PaginatedRequestParams(cursor=cursor))
+        else:
+            result = await session.list_tools()
+        tools.extend(result.tools)
+        cursor = getattr(result, "nextCursor", None)
+        if not isinstance(cursor, str) or not cursor:
+            return tools
+        if cursor in seen_cursors:
+            msg = "MCP server repeated a tools/list cursor; stopped listing tools"
+            raise ValueError(msg)
+        seen_cursors.add(cursor)
+    msg = f"MCP server returned more than {MAX_TOOL_LIST_PAGES} pages of tools; stopped listing tools"
+    raise ValueError(msg)
+
+
 class _PooledSessionClient:
     """Pooled-session handling shared by the stdio and Streamable HTTP clients.
 
@@ -2124,14 +2360,14 @@ class _PooledSessionClient:
         """List the server's tools, starting a new session once if the pooled one is dead."""
         session = await self._get_or_create_session()
         try:
-            return (await session.list_tools()).tools
+            return await _list_all_tools(session)
         except Exception as e:
             if not _is_mcp_session_bust_error(e):
                 raise
             await logger.awarning(f"MCP session for {self._TRANSPORT} server is closed; starting a new one: {e!r}")
             await self._discard_dead_session(session)
         session = await self._get_or_create_session()
-        return (await session.list_tools()).tools
+        return await _list_all_tools(session)
 
     def _use_generated_context(self, prefix: str) -> None:
         if not self._session_context:
@@ -2148,6 +2384,14 @@ class _PooledSessionClient:
     async def _release_replaced_contexts(self, session_manager: "MCPSessionManager") -> None:
         while self._replaced_contexts:
             await session_manager._cleanup_session(self._replaced_contexts.pop())
+
+    def _reset_connection_state(self) -> None:
+        """Clear local connection state once disconnect has initiated teardown."""
+        self.session = None
+        self._connection_params = None
+        self._connected = False
+        self._session_context = None
+        self._generated_context = None
 
 
 class MCPStdioClient(_PooledSessionClient):
@@ -2171,27 +2415,11 @@ class MCPStdioClient(_PooledSessionClient):
         current_user_id: str | UUID | None = None,
         headers: dict[str, str] | None = None,
     ) -> list[StructuredTool]:
-        """Connect to MCP server using stdio transport (SDK style).
+        """Connect to an MCP stdio server after validating its command and arguments.
 
-        The server process is launched **without a shell** (``shell=False``
-        semantics): ``command_str`` is tokenized with :func:`shlex.split` and
-        the resulting executable + arguments are passed to
-        :class:`~mcp.StdioServerParameters` directly.  The MCP SDK then execs
-        the process via ``anyio.open_process`` on POSIX and
-        ``create_windows_process`` on Windows -- the latter resolving ``.cmd`` /
-        ``.bat`` / ``.exe`` wrappers (e.g. ``npx.cmd``) through ``shutil.which``
-        -- so no ``bash -c`` / ``cmd /c`` wrapper is required on any platform.
-
-        Removing the shell wrapper structurally eliminates the entire class of
-        injection vectors that depend on a shell interpreter starting up:
-        shell metacharacters, ``IFS`` word-splitting, ``CDPATH`` redirection,
-        ``BASH_ENV`` / ``ENV`` / ``BASH_FUNC_*`` startup injection, and
-        ``PS4`` / ``SHELLOPTS`` xtrace abuse.  None of those can fire because no
-        shell is ever spawned.  The :func:`_validate_mcp_stdio_env` backstop
-        still rejects loader and interpreter env vars (``LD_PRELOAD``,
-        ``DYLD_*``, ``GCONV_PATH``, ``PYTHONPATH``, ``NODE_OPTIONS``, ...) which
-        remain dangerous regardless of the shell because they are honored by the
-        dynamic linker or the target interpreter itself.
+        Native executables receive structured arguments directly through the MCP SDK.
+        Explicit shell wrappers and Windows batch scripts also require validation after
+        HTTP headers are inserted, because HTTP-valid punctuation can become shell syntax.
         """
         from mcp import StdioServerParameters
 
@@ -2206,11 +2434,31 @@ class MCPStdioClient(_PooledSessionClient):
         # directly, and no unvalidated argv or tenant-controlled environment may reach
         # StdioServerParameters.
         validate_mcp_stdio_config(command, args, env)
-        # Component headers are validated as HTTP data and appended as structured
-        # argv only after command policy succeeds. Cookie/signature values may
-        # legitimately contain shell-looking punctuation, which is inert because
-        # the process is launched without a shell.
-        final_args = _inject_mcp_stdio_headers(args, _process_headers(headers))
+        # Preserve opaque HTTP values for direct executables, but apply the shell
+        # policy to the assembled argv when a wrapper will interpret those values.
+        # Variables were resolved before transport selection. Treat their values as opaque.
+        final_args = _inject_mcp_stdio_headers(args, validate_headers(headers))
+        is_windows_batch = False
+        if sys.platform == "win32":
+            from mcp.os.win32.utilities import get_windows_executable_command
+
+            # Windows can invoke cmd.exe for a batch script even with shell=False.
+            # Use the SDK's resolver and pin the script whose arguments we check.
+            resolved_command = get_windows_executable_command(command)
+            if resolved_command.lower().endswith((".cmd", ".bat")):
+                is_windows_batch = True
+                command = resolved_command
+        base_command = mcp_security.extract_base_command(command)
+        if is_windows_batch or base_command in mcp_security.SHELL_WRAPPERS:
+            # The original arguments already passed command-specific policy.
+            # Header values need shell syntax checks without keyword restrictions.
+            shell_chars = mcp_security.DANGEROUS_SHELL_CHARS
+            if is_windows_batch or base_command == "cmd":
+                shell_chars |= CMD_TOKEN_TRANSFORM_CHARS
+            if any(char in arg for arg in final_args for char in shell_chars):
+                # Header values may contain credentials, so omit the offending argument.
+                msg = "MCP stdio arguments are unsafe for a shell wrapper; use a direct executable instead"
+                raise mcp_security.MCPStdioSecurityError(msg)
         safe_env = _validate_mcp_stdio_env(env)
         if AGENTIC_MCP_MODULE in command or any(AGENTIC_MCP_MODULE in arg for arg in args):
             if not current_user_id:
@@ -2221,10 +2469,7 @@ class MCPStdioClient(_PooledSessionClient):
             safe_env = {**safe_env, AGENTIC_USER_ID_ENV_VAR: str(current_user_id)}
         env_data: dict[str, str] = {"DEBUG": "true", "PATH": os.environ["PATH"], **safe_env}
 
-        # shell=False: exec the binary directly with structured args. The MCP SDK
-        # abstracts the platform differences (POSIX exec vs. Windows executable
-        # resolution), so identical parameters work on every OS and no shell
-        # interpreter is ever interposed between Langflow and the server process.
+        # Pass the validated command and assembled arguments to the MCP SDK.
         server_params = StdioServerParameters(
             command=command,
             args=final_args,
@@ -2349,9 +2594,11 @@ class MCPStdioClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
+                result = await _call_tool_with_cancellation(
+                    session,
+                    tool_name,
+                    arguments,
+                    effective_timeout,
                 )
             except Exception as e:
                 last_error = e
@@ -2434,16 +2681,12 @@ class MCPStdioClient(_PooledSessionClient):
 
         # Clean up local session using the session manager
         session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+        try:
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self
@@ -2458,6 +2701,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     def __init__(self, component_cache=None, tool_execution_timeout: float | None = None):
         self.session: ClientSession | None = None
         self._connection_params = None
+        self._private_session_owner = uuid4().hex
         self._connected = False
         self._session_context: str | None = None
         self._generated_context: str | None = None
@@ -2501,39 +2745,35 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP transport with SSE fallback (SDK style).
 
         ``preferred_transport="sse"`` connects over legacy SSE directly, without a Streamable HTTP probe.
         """
-        # Validate and sanitize headers early
-        validated_headers = _process_headers(headers)
+        # Sanitize resolved headers without expanding placeholder text inside credentials.
+        validated_headers = validate_headers(headers)
 
         if url is None:
             msg = "URL is required for StreamableHTTP or SSE mode"
             raise ValueError(msg)
 
-        # Only validate URL if we don't have a cached session
-        # This avoids expensive HTTP validation calls when reusing sessions
-        if not self._connected or not self._connection_params:
-            is_valid, error_msg = await self.validate_url(url)
-            if not is_valid:
-                msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
-                raise ValueError(msg)
-            # Store connection parameters for later use in run_tool
-            # Include SSE read timeout for fallback and SSL verification option
-            self._connection_params = {
-                "url": url,
-                "headers": validated_headers,
-                "timeout_seconds": timeout_seconds,
-                "sse_read_timeout_seconds": sse_read_timeout_seconds,
-                "verify_ssl": verify_ssl,
-            }
-        elif headers:
-            self._connection_params["headers"] = validated_headers
-        # Session reuse must respect the caller's transport policy.
-        self._connection_params["allow_sse_fallback"] = allow_sse_fallback
-        self._connection_params["preferred_transport"] = preferred_transport
+        is_valid, error_msg = await self.validate_url(url)
+        if not is_valid:
+            msg = f"Invalid Streamable HTTP or SSE URL ({url}): {error_msg}"
+            raise ValueError(msg)
+
+        # A reused client must replace its previous credentials and owner together.
+        self._connection_params = {
+            "url": url,
+            "headers": validated_headers,
+            "timeout_seconds": timeout_seconds,
+            "sse_read_timeout_seconds": sse_read_timeout_seconds,
+            "verify_ssl": verify_ssl,
+            "allow_sse_fallback": allow_sse_fallback,
+            "preferred_transport": preferred_transport,
+            "session_owner": session_owner or self._private_session_owner,
+        }
 
         self._use_generated_context("default_http")
 
@@ -2556,6 +2796,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
         verify_ssl: bool = True,
         allow_sse_fallback: bool = True,
         preferred_transport: str | None = None,
+        session_owner: str | None = None,
     ) -> list[StructuredTool]:
         """Connect to MCP server using Streamable HTTP with SSE fallback transport (SDK style)."""
         return await asyncio.wait_for(
@@ -2566,6 +2807,7 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 verify_ssl=verify_ssl,
                 allow_sse_fallback=allow_sse_fallback,
                 preferred_transport=preferred_transport,
+                session_owner=session_owner,
             ),
             timeout=get_settings_service().settings.mcp_server_timeout,
         )
@@ -2592,11 +2834,12 @@ class MCPStreamableHttpClient(_PooledSessionClient):
 
     async def _terminate_remote_session(self) -> None:
         """Attempt to explicitly terminate the remote MCP session via HTTP DELETE (best-effort)."""
-        # Only relevant for Streamable HTTP or SSE transport
-        if not self._connection_params or "url" not in self._connection_params:
+        # A rejected connection has no validated session and must not send credentials during cleanup.
+        http_connection = getattr(self.session, "__dict__", {}).get(_HTTP_CONNECTION_ATTR)
+        if not isinstance(http_connection, _MCPHTTPConnection):
             return
 
-        url: str = self._connection_params["url"]
+        url = http_connection.url
 
         # Retrieve session id from the underlying SDK if exposed
         session_id = None
@@ -2604,12 +2847,12 @@ class MCPStreamableHttpClient(_PooledSessionClient):
             # Common attributes in MCP python SDK: `session_id` or `id`
             session_id = getattr(self.session, "session_id", None) or getattr(self.session, "id", None)
 
-        headers: dict[str, str] = dict(self._connection_params.get("headers", {}))
+        headers = dict(http_connection.headers)
         if session_id:
             headers["Mcp-Session-Id"] = str(session_id)
 
         try:
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            async with http_connection.client_factory(timeout=httpx.Timeout(5.0)) as client:
                 await client.delete(url, headers=headers)
         except Exception as e:  # noqa: BLE001
             # DELETE is advisory—log and continue
@@ -2684,9 +2927,11 @@ class MCPStreamableHttpClient(_PooledSessionClient):
                 # Get or create persistent session
                 session = await self._get_or_create_session()
 
-                result = await asyncio.wait_for(
-                    session.call_tool(tool_name, arguments=arguments),
-                    timeout=effective_timeout,
+                result = await _call_tool_with_cancellation(
+                    session,
+                    tool_name,
+                    arguments,
+                    effective_timeout,
                 )
             except Exception as e:
                 last_error = e
@@ -2751,20 +2996,16 @@ class MCPStreamableHttpClient(_PooledSessionClient):
     async def disconnect(self):
         """Properly close the connection and clean up resources."""
         # Attempt best-effort remote session termination first
-        await self._terminate_remote_session()
+        try:
+            await self._terminate_remote_session()
 
-        # Clean up local session using the session manager
-        session_manager = self._get_session_manager()
-        await self._release_replaced_contexts(session_manager)
-        if self._session_context:
-            await session_manager._cleanup_session(self._session_context)
-
-        # Reset local state
-        self.session = None
-        self._connection_params = None
-        self._connected = False
-        self._session_context = None
-        self._generated_context = None
+            # Clean up local session using the session manager
+            session_manager = self._get_session_manager()
+            await self._release_replaced_contexts(session_manager)
+            if self._session_context:
+                await session_manager._cleanup_session(self._session_context)
+        finally:
+            self._reset_connection_state()
 
     async def __aenter__(self):
         return self
@@ -2849,6 +3090,8 @@ async def update_tools(
     url_variables: dict[str, str] | None = None,
     pinned_spec: PinnedServerSpec | None = None,
     pinned_provider: str | None = None,
+    *,
+    strict_variables: bool = False,
 ) -> tuple[str, list[StructuredTool], dict[str, StructuredTool]]:
     """Fetch server config and update available tools.
 
@@ -2875,6 +3118,7 @@ async def update_tools(
             receive it. None / feature-off means no header is appended (BC).
         pinned_spec: Optional contract checked against raw discovery before schema conversion.
         pinned_provider: Provider identifier attached to pinned-contract errors.
+        strict_variables: Refuse unresolved placeholders for an authoritative deployment account.
     """
     if server_config is None:
         server_config = {}
@@ -2911,9 +3155,16 @@ async def update_tools(
         mode = "Stdio" if "command" in server_config else "Streamable_HTTP" if "url" in server_config else ""
 
     command = server_config.get("command", "")
-    url = resolve_global_variables_in_url(server_config.get("url", ""), url_variables)
+    url = resolve_global_variables_in_url(
+        server_config.get("url", ""), url_variables, strict_variables=strict_variables
+    )
     tools = []
-    headers = _process_headers(server_config.get("headers", {}), request_variables)
+    headers = _process_headers(
+        server_config.get("headers", {}),
+        request_variables,
+        strict_variables=strict_variables,
+        credential_url=url if mode in {"Streamable_HTTP", "SSE"} else None,
+    )
 
     try:
         await _validate_connection_params(mode, command, url)
@@ -2928,7 +3179,9 @@ async def update_tools(
         # Resolved from the database set only, never from request_variables: env is handed
         # to a spawned process, so a caller-populated value is a worse hand-off than a URL.
         # Left literal, the reference the scrub writes would reach the subprocess as its key.
-        env = _resolve_global_variables_in_headers(server_config.get("env", {}) or {}, url_variables)
+        env = _resolve_global_variables_in_headers(
+            server_config.get("env", {}) or {}, url_variables, strict_variables=strict_variables
+        )
         # SECURITY: A tenant-built flow can embed this stdio config directly in the
         # MCPTools component value, bypassing REST-layer model validation. Enforce the
         # shared policy here, then enforce it again at the final process-spawn boundary.
@@ -2960,7 +3213,7 @@ async def update_tools(
         # SECURITY: a tenant-embedded MCP HTTP config could point at an internal service or
         # the cloud-metadata endpoint. Guard the URL with the same SSRF posture as other
         # outbound fetches (no-op when SSRF protection is disabled / host is allowlisted).
-        validate_connector_url_for_ssrf(url)
+        await asyncio.to_thread(validate_strict_url_for_ssrf_or_raise, url)
         # Serving-plane: forward the end-user identity to a SIBLING project (an operator-
         # allowlisted internal host) so it attributes the run to the same end user. Fail-closed —
         # external hosts never receive the PII header; no-op when the feature is off / no end user.
@@ -2969,6 +3222,9 @@ async def update_tools(
         try:
             # Explicit SSE mode skips the Streamable HTTP probe; legacy servers reject it with HTTP 400.
             transport_kwargs = {"preferred_transport": "sse"} if mode == "SSE" else {}
+            if current_user_id:
+                # Local pool metadata only. The remote server never receives the account ID.
+                transport_kwargs["session_owner"] = json.dumps([str(current_user_id), end_user_id])
             tools = await mcp_streamable_http_client.connect_to_server(
                 url,
                 headers=headers,

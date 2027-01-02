@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 
 import pytest
 from langflow.services.database.models.auth import AuthzAuditLog
-from langflow.services.database.models.trigger.model import Trigger
+from langflow.services.database.models.trigger.model import Trigger, TriggerEvent
 from langflow.services.database.models.trigger.schemas import TriggerBulkRequest
 from langflow.services.deps import get_settings_service, get_trigger_service, session_scope
 from langflow.services.triggers import operator
@@ -50,6 +50,67 @@ async def test_owner_action_refreshes_state_after_an_operator_change(
         assert row.admin_paused_at is None
         result = await operator.bulk_resume(session, service, request=request, actor_id=trigger_owner)
         assert result.unchanged == [trigger_id], "an owner's pause must never be re-armed by the operator"
+
+
+async def test_a_kind_selects_the_core_triggers_that_have_no_provider(make_trigger, trigger_owner) -> None:
+    schedule_id = await make_trigger(config=SCHEDULE)
+    webhook_id = await make_trigger(kind="inbound_webhook", config={})
+    async with session_scope() as session:
+        result = await operator.bulk_pause(
+            session, get_trigger_service(), request=TriggerBulkRequest(kind="schedule"), actor_id=trigger_owner
+        )
+    assert schedule_id in result.changed
+    assert webhook_id not in {*result.changed, *result.unchanged}
+
+
+async def test_pause_leaves_a_run_once_schedule_that_already_ran(make_trigger, trigger_owner) -> None:
+    """Nothing is left to stop, and the resume that follows could not arm it again."""
+    passed = {"run_at": "2020-01-01T08:00", "timezone": "UTC"}
+    ran = await make_trigger(config=passed, next_fire_at=None)
+    due = await make_trigger(config=passed, next_fire_at=datetime(2020, 1, 1, 8, tzinfo=timezone.utc))
+    upcoming = await make_trigger(config={"run_at": "2999-01-01T08:00", "timezone": "UTC"}, next_fire_at=None)
+    queued = await make_trigger(config=passed, next_fire_at=None)
+    claimed = await make_trigger(config=passed, next_fire_at=None)
+    async with session_scope() as session:
+        for trigger_id, state in ((ran, "completed"), (queued, "pending"), (claimed, "claimed")):
+            session.add(TriggerEvent(trigger_id=trigger_id, dedupe_key="tick", state=state, attempt=0))
+    async with session_scope() as session:
+        result = await operator.bulk_pause(
+            session,
+            get_trigger_service(),
+            request=TriggerBulkRequest(trigger_ids=[ran, due, upcoming, queued, claimed]),
+            actor_id=trigger_owner,
+        )
+    assert result.unchanged == [ran]
+    assert set(result.changed) == {due, upcoming, queued, claimed}
+    assert result.failed == []
+
+
+async def test_resume_leaves_an_owner_pause_unchanged_after_its_connection_is_removed(make_trigger, trigger_owner):
+    trigger_id = await make_trigger(
+        kind="github.issue",
+        provider="github",
+        config={"connection": "github/removed"},
+        connection_id=None,
+        state="paused",
+        admin_paused_at=None,
+        last_error="owner-selected-pause",
+    )
+    async with session_scope() as session:
+        result = await operator.bulk_resume(
+            session,
+            get_trigger_service(),
+            request=TriggerBulkRequest(trigger_ids=[trigger_id]),
+            actor_id=trigger_owner,
+        )
+        assert result.matched == 1
+        assert result.unchanged == [trigger_id]
+        assert result.failed == []
+        assert result.changed == []
+    async with session_scope() as session:
+        row = await session.get(Trigger, trigger_id)
+        assert (row.state, row.admin_paused_at, row.last_error) == ("paused", None, "owner-selected-pause")
+        assert not (await session.exec(select(AuthzAuditLog).where(AuthzAuditLog.resource_id == trigger_id))).all()
 
 
 @pytest.mark.parametrize(("enabled", "durable"), [(False, False), (True, False), (True, True)])
