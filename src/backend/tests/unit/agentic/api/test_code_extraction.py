@@ -147,6 +147,108 @@ And here's the component:
         assert "class HelloWorldComponent" in result
         assert result.strip() != other_code
 
+    def test_skips_helper_class_that_only_mentions_component(self):
+        """A comment mentioning Component should not make a helper class a component."""
+        helper_code = "class Settings:\n    # Used by the Component below.\n    limit = 5"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{VALID_COMPONENT_CODE}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == VALID_COMPONENT_CODE.strip()
+
+    def test_finds_component_inheriting_from_lc_embeddings_model(self):
+        """Should recognize Langflow base classes without 'Component' in their name."""
+        helper_code = "class Settings:\n    limit = 5"
+        embeddings_code = """from lfx.base.embeddings.model import LCEmbeddingsModel
+
+
+class MyEmbeddings(LCEmbeddingsModel):
+    display_name = "My Embeddings"
+"""
+        text = f"```python\n{helper_code}\n```\n\n```python\n{embeddings_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == embeddings_code.strip()
+
+    def test_finds_malformed_lc_component_after_helper_class(self):
+        """A syntax error should not hide the component, so the retry gets the right code."""
+        helper_code = "class Settings:\n    limit = 5"
+        broken_code = "class MyEmbeddingsComponent(LCEmbeddingsModel)\n    x = 1"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{broken_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == broken_code
+
+    @pytest.mark.parametrize(
+        "helper_code",
+        [
+            "class Helper(SQLConnection):\n    pass",
+            "class Helper(LCDPanel):\n    pass",
+            "class Helper(dict[str, Component]):\n    pass",
+            "class Helper(\n    Base,  # not a Component\n):\n    pass",
+            'example = """\nclass Example(LCEmbeddingsModel):\n    pass\n"""',
+            'example = """\nclass Example(Component):\n    pass\n"""',
+            "class Helper(LCDPanel)\n    pass",
+            "class Helper(Base\n    # Used by the Component below.\n    x = f()",
+        ],
+        ids=[
+            "embedded-lc",
+            "lc-acronym",
+            "type-argument",
+            "comment-in-bases",
+            "lc-class-in-string",
+            "component-class-in-string",
+            "malformed-lc-acronym",
+            "malformed-comment",
+        ],
+    )
+    def test_skips_block_without_component_base(self, helper_code):
+        """Only a real component base should make a block a component."""
+        component_code = "class Real(Component):\n    x = 1"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{component_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == component_code
+
+    @pytest.mark.parametrize(
+        "component_code",
+        [
+            "class Real(LCEmbeddingsModel):\n    x = 1",
+            "class Real(LCModelComponent):\n    x = 1",
+            "class Real(custom.Component):\n    x = 1",
+            "class Real(SQLConnection, Component):\n    x = 1",
+            "class Real(Component, SQLConnection):\n    x = 1",
+            "class Real(\n    Mixin,\n    LCEmbeddingsModel,\n)\n    x = 1",
+            "class Real(Component",
+            "class Real(LCEmbeddingsModel",
+            "class Real(\n    Mixin,\n    Component",
+            "class Real(Component:\n    x = 1",
+        ],
+        ids=[
+            "lc-base",
+            "lc-component-base",
+            "dotted-base",
+            "component-last",
+            "component-first",
+            "malformed-multiline",
+            "truncated",
+            "truncated-lc",
+            "truncated-multiline",
+            "unclosed-bases-with-body",
+        ],
+    )
+    def test_finds_component_after_helper_class(self, component_code):
+        """Valid, malformed and truncated components should all be selected."""
+        helper_code = "class Settings:\n    limit = 5"
+        text = f"```python\n{helper_code}\n```\n\n```python\n{component_code}\n```"
+
+        result = extract_python_code(text)
+
+        assert result == component_code
+
     def test_should_return_first_block_when_no_component_code(self):
         """Should return first code block when none contain Component class."""
         text = "```python\nprint('hello')\n```\n\n```python\nx = 42\n```"
@@ -470,10 +572,6 @@ class TestBugsAndEdgeCases:
         assert result is not None
         assert '```"' in result
 
-    @pytest.mark.xfail(
-        reason="BUG: L90 'Component' in match matches ComponentFactory, not just inheritance",
-        strict=True,
-    )
     def test_find_component_code_false_positive_substring(self):
         """_find_component_code should not match non-Component classes."""
         non_component = "class ComponentFactory:\n    pass"
