@@ -499,6 +499,8 @@ export const lazyIconsMapping = {
     import("@/icons/SharePoint").then((mod) => ({
       default: mod.SharePointIcon,
     })),
+  Sidehop: () =>
+    import("@/icons/Sidehop").then((mod) => ({ default: mod.SidehopIcon })),
   Slack: () =>
     import("@/icons/Slack/SlackIcon").then((mod) => ({ default: mod.default })),
   SlackComposio: () =>

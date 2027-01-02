@@ -642,6 +642,7 @@ module.exports = {
             "Components/bundles-serpingapi",
             "Components/bundles-serply",
             "Components/bundles-servicenow",
+            "Components/bundles-sidehop",
             "Components/bundles-slack",
             "Components/bundles-socialscrape",
             "Components/bundles-supabase",

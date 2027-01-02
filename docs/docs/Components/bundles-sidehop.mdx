@@ -1,0 +1,43 @@
+---
+title: Sidehop
+slug: /bundles-sidehop
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Sidehop** bundle.
+
+To configure Sidehop once for all flows, you can also use the [**OpenAI Compatible**](./bundles-openai-compatible) model provider with the base URL `https://api.sidehop.com/v1`.
+
+For more information about Sidehop features and functionality used by Sidehop components, see the [Sidehop documentation](https://sidehop.com/docs/).
+
+## Sidehop text generation
+
+This component generates text with open models, including uncensored models, through [Sidehop's](https://sidehop.com) OpenAI-compatible API.
+
+It can output either a **Model Response** ([`Message`](/data-types#message)) or a **Language Model** ([`LanguageModel`](/data-types#languagemodel)).
+
+Use the **Language Model** output when you want to use a Sidehop model as the LLM for another LLM-driven component, such as an **Agent** or **Smart Transform** component.
+Some Sidehop models don't support tool calling. For an **Agent** component, select a model that does.
+
+For more information, see [Language model components](/components-models).
+
+### Sidehop text generation parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| api_key | SecretString | Input parameter. Your Sidehop API key for authentication. Defaults to the `SIDEHOP_API_KEY` global variable. |
+| model_name | Dropdown | Input parameter. The model to use for text generation. To load the current options from the Sidehop model catalog, click <Icon name="RefreshCw" aria-hidden="true" /> **Refresh**. For model details and prices, see [Sidehop pricing](https://sidehop.com/pricing/). |
+| input_value | String | Input parameter. The input text to send to the model. |
+| system_message | String | Input parameter. A system message that helps set the behavior of the model. |
+| stream | Boolean | Input parameter. Whether to stream the response. Default: `false`. |
+| temperature | Float | Input parameter. Controls randomness in the output. Range: `[0.0, 2.0]`. Default: `0.7`. |
+| max_tokens | Integer | Input parameter. The maximum number of tokens to generate. |

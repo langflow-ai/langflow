@@ -536,6 +536,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Serping API", name: "serpingapi", icon: "Search" },
   { display_name: "Serply", name: "serply", icon: "Search" },
   { display_name: "ServiceNow", name: "servicenow", icon: "ServiceNow" },
+  { display_name: "Sidehop", name: "sidehop", icon: "Sidehop" },
   { display_name: "Slack", name: "slack", icon: "Slack" },
   { display_name: "SocialScrape", name: "socialscrape", icon: "Share2" },
   { display_name: "Spider", name: "spider", icon: "Spider" },
