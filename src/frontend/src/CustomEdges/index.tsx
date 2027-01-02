@@ -5,7 +5,7 @@ import {
   getBezierPath,
   Position,
 } from "@xyflow/react";
-import { memo, useCallback, useMemo } from "react";
+import { type CSSProperties, memo, useCallback, useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import IconComponent from "@/components/common/genericIconComponent";
 import EdgeFieldMappingLabel from "@/components/core/fieldMapping/EdgeFieldMappingLabel";
@@ -20,9 +20,11 @@ import {
   ContextMenuItem,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { useEdgeChange } from "@/hooks/use-history-changes";
 import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
 import useFlowsManagerStore from "@/stores/flowsManagerStore";
+import { authorColor } from "@/utils/author-color";
 import { withFieldMapping } from "@/utils/field-mapping";
 import { scapeJSONParse } from "@/utils/reactflowUtils";
 
@@ -47,6 +49,8 @@ export const DefaultEdge = memo(function DefaultEdge({
   const getNode = useFlowStore((state) => state.getNode);
   const edges = useFlowStore((state) => state.edges);
   const setEdges = useFlowStore((state) => state.setEdges);
+  // Who added this edge, while a point in history is previewed.
+  const addedBy = useEdgeChange(props.id);
 
   const sourceNode = getNode(source);
   const targetNode = getNode(target);
@@ -132,6 +136,13 @@ export const DefaultEdge = memo(function DefaultEdge({
         path={targetHandleObject.output_types ? edgePathLoop : edgePath}
         strokeDasharray={targetHandleObject.output_types ? "5 5" : "0"}
         {...domSafeProps}
+        {...(addedBy && {
+          className: "history-changed",
+          style: {
+            ...domSafeProps.style,
+            "--history-author": authorColor(addedBy.id),
+          } as CSSProperties,
+        })}
         data-animated={animated ? "true" : "false"}
         data-selectable={selectable ? "true" : "false"}
         data-deletable={deletable ? "true" : "false"}

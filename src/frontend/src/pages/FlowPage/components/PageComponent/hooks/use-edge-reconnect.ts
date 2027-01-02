@@ -4,7 +4,11 @@ import { fieldMappingAfterReconnect } from "@/components/core/fieldMapping/resol
 import { useFieldMappingStore } from "@/stores/fieldMappingStore";
 import useFlowStore from "@/stores/flowStore";
 import type { EdgeType } from "@/types/flow";
-import { isValidConnection, scapeJSONParse } from "@/utils/reactflowUtils";
+import {
+  isValidConnection,
+  newEdgeId,
+  scapeJSONParse,
+} from "@/utils/reactflowUtils";
 
 /**
  * Handlers for dragging an end of an edge to another handle.
@@ -53,7 +57,12 @@ export function useEdgeReconnect() {
         sourceHandle: scapeJSONParse(newConnection.sourceHandle!),
         ...(mapping.fieldMapping && { fieldMapping: mapping.fieldMapping }),
       };
-      setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
+      setEdges((els) =>
+        reconnectEdge(oldEdge, newConnection, els, {
+          shouldReplaceId: true,
+          getEdgeId: newEdgeId,
+        }),
+      );
     },
     [setEdges, openFieldMapping],
   );
