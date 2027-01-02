@@ -76,12 +76,12 @@ def _publish_flow(out_path: Path, content: str) -> None:
     preserved (``mkstemp`` creates the replacement privately as 0600).
     """
     target = out_path.resolve()
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
     try:
-        if target.exists():
-            os.fchmod(fd, stat.S_IMODE(target.stat().st_mode))
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
             handle.write(content)
+            os.fchmod(handle.fileno(), mode)
         Path(tmp).replace(target)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
