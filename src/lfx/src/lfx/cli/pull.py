@@ -25,6 +25,9 @@ Pull to a custom directory::
 
 from __future__ import annotations
 
+import os
+import stat
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -64,6 +67,27 @@ class PullResult:
 # ---------------------------------------------------------------------------
 
 
+def _publish_flow(out_path: Path, content: str) -> None:
+    """Publish *content* at *out_path* atomically.
+
+    Writing through a sibling temporary file keeps an existing file intact if
+    the write or the swap fails.  ``out_path`` is resolved first so a symlinked
+    flow keeps pointing at its target, and the target's permissions are
+    preserved (``mkstemp`` creates the replacement privately as 0600).
+    """
+    target = out_path.resolve()
+    mode = stat.S_IMODE(target.stat().st_mode) if target.exists() else 0o600
+    fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(content)
+            os.fchmod(handle.fileno(), mode)
+        Path(tmp).replace(target)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
 def _write_flow(
     flow_obj: Any,
     *,
@@ -90,7 +114,7 @@ def _write_flow(
             status = "unchanged"
         else:
             status = "created" if not out_path.exists() else "updated"
-            out_path.write_text(new_content, encoding="utf-8")
+            _publish_flow(out_path, new_content)
         return PullResult(flow_id=flow_id, flow_name=flow_name, path=out_path, status=status)
     except Exception as exc:  # noqa: BLE001
         logger.debug("Failed to write flow %s", flow_id, exc_info=True)
