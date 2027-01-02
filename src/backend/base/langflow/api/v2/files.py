@@ -474,6 +474,46 @@ async def upload_user_file(
                 else:
                     raise HTTPException(status_code=403, detail="Existing file requires write permission")
 
+        # Claim the name in the database before writing any bytes. Two uploads of the same
+        # name can both pick it before either row exists; if the row were only inserted after
+        # the write, the upload that loses the insert (409) could still be the last to write,
+        # and the accepted row would point at the rejected upload's content. The claim is
+        # committed right away so it does not hold the database write lock during the upload.
+        reserved_file = None
+        if not ephemeral and not (append and existing_file):
+            reserved_file = UserFile(
+                id=uuid.uuid4(),
+                user_id=current_user.id,
+                name=root_filename,
+                path=f"{storage_namespace}/{unique_filename}",
+                size=0,
+            )
+            session.add(reserved_file)
+            try:
+                await session.commit()
+            except IntegrityError as db_err:
+                await session.rollback()
+                raise HTTPException(
+                    status_code=409,
+                    detail=f"Another upload named {unique_filename} finished first. Upload again to save a new copy.",
+                ) from db_err
+
+        async def discard_reservation() -> None:
+            # The claim was committed before the write, so a failed upload has to remove it,
+            # or the name stays taken by a row whose file was never stored.
+            if reserved_file is None:
+                return
+            try:
+                await session.rollback()
+                stmt = select(UserFile).where(UserFile.id == reserved_file.id, UserFile.size == 0)
+                pending = (await session.exec(stmt)).first()
+                if pending is not None:
+                    await session.delete(pending)
+                    await session.commit()
+            except Exception:  # noqa: BLE001
+                await session.rollback()
+                await logger.aerror(f"Failed to release the reserved file name {unique_filename}")
+
         # Read file content, save with unique filename, and compute file size in one routine
         try:
             file_id, stored_file_name = await save_file_routine(
@@ -490,13 +530,19 @@ async def upload_user_file(
             )
         except FileNotFoundError as e:
             # S3 bucket doesn't exist or file not found, or file was uploaded but can't be found
+            await discard_reservation()
             raise HTTPException(status_code=404, detail=str(e)) from e
         except PermissionError as e:
             # Access denied or invalid credentials - return 500 as this is a server config issue
+            await discard_reservation()
             raise HTTPException(status_code=500, detail="Error accessing storage") from e
+        except asyncio.CancelledError:
+            await asyncio.shield(discard_reservation())
+            raise
         except Exception as e:
             # The raw error can name the storage's address, which is no use to whoever uploaded.
             await logger.aexception("Error saving an upload to storage")
+            await discard_reservation()
             raise HTTPException(status_code=500, detail="Error accessing storage") from e
 
         if ephemeral:
@@ -511,6 +557,11 @@ async def upload_user_file(
             await session.commit()
             await session.refresh(existing_file)
             new_file = existing_file
+        elif reserved_file is not None:
+            # The row claimed the name before the write; record the stored size.
+            reserved_file.size = file_size
+            reserved_file.path = f"{storage_namespace}/{stored_file_name}"
+            new_file = reserved_file
         else:
             # Create a new file record
             new_file = UserFile(
@@ -526,8 +577,8 @@ async def upload_user_file(
             await session.flush()
             await session.refresh(new_file)
         except IntegrityError as db_err:
-            # Another upload of the same name finished first: both picked the name before either
-            # row existed, and the stored file is now that upload's, so it must stay.
+            # Another upload of the same name finished first, and the stored file is now that
+            # upload's, so it must stay.
             raise HTTPException(
                 status_code=409,
                 detail=f"Another upload named {unique_filename} finished first. Upload again to save a new copy.",
@@ -539,6 +590,7 @@ async def upload_user_file(
             except OSError as e:
                 #  If delete fails, just log the error
                 await logger.aerror(f"Failed to clean up uploaded file {stored_file_name}: {e}")
+            await discard_reservation()
 
             # The raw error carries the SQL and its parameters, the user's id and the file's path.
             await logger.aexception("Error recording an upload")
