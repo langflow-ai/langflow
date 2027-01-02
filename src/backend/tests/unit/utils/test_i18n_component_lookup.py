@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import langflow
-from langflow.utils.i18n import build_component_display_names, translate_component_node
+from langflow.utils.i18n import build_component_display_names, normalize_locale_tag, translate_component_node
 from langflow.utils.i18n_keys import component_field_key
 
 _LOCALES = Path(langflow.__file__).parent / "locales"
@@ -100,7 +100,7 @@ def test_every_schedule_option_is_translated_in_every_locale() -> None:
     from lfx.base.triggers.schedule import SCHEDULE_TYPES, WEEKDAYS
 
     expected = {("schedule_type", option) for option in SCHEDULE_TYPES} | {("days_of_week", day) for day in WEEKDAYS}
-    for code in ("de", "es", "fr", "ja", "ko", "pt", "zh-Hans"):
+    for code in ("de", "es", "fr", "ja", "ko", "pt", "zh-Hans", "zh-Hant"):
         locale = _locale(code)
         missing = [
             option
@@ -108,3 +108,12 @@ def test_every_schedule_option_is_translated_in_every_locale() -> None:
             if component_field_key("scheduletrigger", f"inputs.{field}.options", option) not in locale
         ]
         assert missing == [], f"{code} is missing {missing}"
+
+
+def test_normalize_locale_tag_maps_chinese_variants() -> None:
+    for tag in ("zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-TW", "zh-tw;q=0.9"):
+        assert normalize_locale_tag(tag) == "zh-Hant"
+    for tag in ("zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN"):
+        assert normalize_locale_tag(tag) == "zh-Hans"
+    assert normalize_locale_tag("fr-FR,fr;q=0.9") == "fr"
+    assert normalize_locale_tag("en-US") == "en"

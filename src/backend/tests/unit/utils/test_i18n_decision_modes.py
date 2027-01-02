@@ -10,7 +10,7 @@ from langflow.utils.i18n_keys import component_field_key
 from lfx.components.llm_operations.decision_model import DecisionModelComponent
 from lfx.components.llm_operations.llm_conditional_router import SmartRouterComponent
 
-LOCALES = ("de", "es", "fr", "ja", "ko", "pt", "zh-Hans")
+LOCALES = ("de", "es", "fr", "ja", "ko", "pt", "zh-Hans", "zh-Hant")
 LOCALES_DIR = Path(langflow.__file__).parent / "locales"
 
 
