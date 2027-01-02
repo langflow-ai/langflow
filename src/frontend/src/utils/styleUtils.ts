@@ -515,6 +515,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Ollama", name: "ollama", icon: "Ollama" },
   { display_name: "Olostep", name: "olostep", icon: "Olostep" },
   { display_name: "OpenAI", name: "openai", icon: "OpenAI" },
+  { display_name: "OpenDocKit", name: "opendockit", icon: "FileText" },
   { display_name: "OpenRouter", name: "openrouter", icon: "OpenRouter" },
   { display_name: "Oracle", name: "oracle", icon: "Oracle" },
   { display_name: "OrcaRouter", name: "orcarouter", icon: "OrcaRouter" },

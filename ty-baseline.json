@@ -16895,6 +16895,44 @@
         "lineCount": 4
       }
     ],
+    "src/bundles/lfx-bundles/src/lfx_bundles/opendockit/opendockit_document.py": [
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 25,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 22,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 26,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 39,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 24,
+        "lineCount": 1
+      },
+      {
+        "rule": "import-not-found",
+        "startColumn": 5,
+        "endColumn": 22,
+        "lineCount": 1
+      }
+    ],
     "src/bundles/lfx-bundles/src/lfx_bundles/openrouter/__init__.py": [
       {
         "rule": "missing-union-attribute",

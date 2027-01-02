@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"figranium", "keenable", "mrscraper", "olostep", "opendockit", "socialscrape"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -151,6 +151,8 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     "figranium": [],  # httpx REST only (lfx core); new in 1.13.0, never lived under lfx.components
     "keenable": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     "olostep": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
+    # new in 1.15.0, never lived under lfx.components; OpenDocKit needs Python 3.11.5 or later
+    "opendockit": ["opendockit>=0.4.4,<0.5.0; python_full_version >= '3.11.5'"],
     "socialscrape": [],  # httpx REST only (lfx core); new in 1.14.0, never lived under lfx.components
     # --- tranche 7: google family + agent SDKs (markers preserved from base) ---
     # "google" graduated to the standalone lfx-google bundle so Gemini is
