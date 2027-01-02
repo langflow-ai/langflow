@@ -268,7 +268,7 @@ impl WriteNode {
         if !matches!(self, Self::WalkObject(_)) {
             return Err(ApplyError::ExpectedObject);
         }
-        let Some(FlowValue::Object(updated)) =
+        let ApplyResult::Value(FlowValue::Object(updated)) =
             self.apply_to_value(Some(FlowValue::Object(base.clone())))?
         else {
             unreachable!("a successful WalkObject edit always returns an object")
@@ -297,13 +297,30 @@ pub(super) fn previous_value(
 ) -> Result<Option<FlowValue>, ApplyError> {
     match node {
         None => Ok(base.cloned()),
-        Some(node) => node.apply_to_value(base.cloned()),
+        Some(node) => match node.apply_to_value(base.cloned())? {
+            ApplyResult::Value(value) => Ok(Some(value)),
+            ApplyResult::Delete => Ok(None),
+        },
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ApplyResult {
+    Value(FlowValue),
+    Delete,
+}
+
+impl ApplyResult {
+    fn expect_value(self) -> FlowValue {
+        match self {
+            Self::Value(value) => value,
+            Self::Delete => unreachable!("deletions were handled before applying this edit"),
+        }
     }
 }
 
 impl WriteNode {
     /// Consume a standalone edit, moving its keys and values into the result.
-    /// Without a base, untouched list positions become null.
     pub(super) fn into_replacement(self) -> Option<FlowValue> {
         match self {
             Self::Delete => None,
@@ -327,10 +344,8 @@ impl WriteNode {
             Self::WalkList(list) => {
                 let len = list.len();
                 let mut edits = list.into_node();
-                let items = (0..len).filter_map(|index| match edits.remove_child(&index) {
-                    Some(child) => child.into_replacement(),
-                    None => Some(FlowValue::Null),
-                });
+                let items =
+                    (0..len).filter_map(|index| edits.remove_child(&index)?.into_replacement());
                 Some(items.collect())
             }
         }
@@ -378,21 +393,21 @@ impl WriteNode {
     /// Overwrite the parts of `base`
     /// which intersect with this tree
     /// with the writes in this tree.
-    fn apply_to_value(&self, base: Option<FlowValue>) -> Result<Option<FlowValue>, ApplyError> {
+    fn apply_to_value(&self, base: Option<FlowValue>) -> Result<ApplyResult, ApplyError> {
         match (self, base) {
             // A deletion (of some item in an object or list)
-            (Self::Delete, _) => Ok(None),
+            (Self::Delete, _) => Ok(ApplyResult::Delete),
             // A scalar.
-            (Self::SetScalar(value), _) => Ok(Some(value.clone())),
+            (Self::SetScalar(value), _) => Ok(ApplyResult::Value(value.clone())),
             // A new object.
             (Self::SetObject(fields), _) => {
                 let mut object = FlowObject::new();
                 for (key, child) in fields.iter_children() {
-                    if let Some(value) = child.apply_to_value(None)? {
+                    if let ApplyResult::Value(value) = child.apply_to_value(None)? {
                         object.insert(key.clone(), value);
                     }
                 }
-                Ok(Some(FlowValue::Object(object)))
+                Ok(ApplyResult::Value(FlowValue::Object(object)))
             }
             // Edits to an existing object.
             (Self::WalkObject(node), Some(FlowValue::Object(mut object))) => {
@@ -402,16 +417,15 @@ impl WriteNode {
                         continue;
                     }
                     if let Some(child_value) = object.get_mut(key) {
-                        if let Some(value) =
-                            child.apply_to_value(Some(std::mem::take(child_value)))?
-                        {
-                            *child_value = value;
-                        }
-                    } else if let Some(value) = child.apply_to_value(None)? {
+                        *child_value = child
+                            .apply_to_value(Some(std::mem::take(child_value)))?
+                            .expect_value();
+                    } else {
+                        let value = child.apply_to_value(None)?.expect_value();
                         object.insert(key.clone(), value);
                     }
                 }
-                Ok(Some(FlowValue::Object(object)))
+                Ok(ApplyResult::Value(FlowValue::Object(object)))
             }
             // Object edits at a missing path.
             (Self::WalkObject(_), None) => Err(ApplyError::MissingObject),
@@ -421,11 +435,11 @@ impl WriteNode {
             (Self::SetList(list), _) => {
                 let mut items = Vec::with_capacity(list.len());
                 for (_, child) in list.as_node().iter_children() {
-                    if let Some(value) = child.apply_to_value(None)? {
+                    if let ApplyResult::Value(value) = child.apply_to_value(None)? {
                         items.push(value);
                     }
                 }
-                Ok(Some(FlowValue::Array(Arc::new(items))))
+                Ok(ApplyResult::Value(FlowValue::Array(Arc::new(items))))
             }
             // Edits to an existing list.
             (Self::WalkList(list_node), Some(FlowValue::Array(mut array))) => {
@@ -436,12 +450,14 @@ impl WriteNode {
                 // Keep original indexes until every edit has been applied.
                 let mut deleted = HashSet::default();
                 for (&index, child) in node.iter_children() {
-                    let slot = &mut list[index];
-                    if let Some(value) = child.apply_to_value(Some(std::mem::take(slot)))? {
-                        *slot = value;
-                    } else {
+                    if matches!(child, Self::Delete) {
                         deleted.insert(index);
+                        continue;
                     }
+                    let slot = &mut list[index];
+                    *slot = child
+                        .apply_to_value(Some(std::mem::take(slot)))?
+                        .expect_value();
                 }
                 if !deleted.is_empty() {
                     let mut index = 0;
@@ -451,7 +467,7 @@ impl WriteNode {
                         keep
                     });
                 }
-                Ok(Some(FlowValue::Array(array)))
+                Ok(ApplyResult::Value(FlowValue::Array(array)))
             }
             // List edits at a missing path.
             (Self::WalkList(_), None) => Err(ApplyError::MissingList),
@@ -661,7 +677,7 @@ mod tests {
             .unwrap();
 
         let edited = object([("name", "new".into())]);
-        let sparse = vec![FlowValue::Null, edited.into()];
+        let sparse = vec![edited];
         let standalone = object([("rows", sparse.into()), ("added", FlowValue::Null)]);
         let node = root.get(&path[..1]).unwrap().clone();
         assert_eq!(FlowValue::from(node), FlowValue::from(standalone));
@@ -778,7 +794,7 @@ mod tests {
             assert_eq!(root.construct(&base, &at(2)), Ok(Some("C".into())));
             assert_eq!(root.construct(&base, &at(6)), Ok(Some("g".into())));
             if !replace {
-                let sparse = vec![FlowValue::Null, "C".into(), FlowValue::Null, "g".into()];
+                let sparse = vec!["C", "g"];
                 let pending = root.get(&rows).unwrap().clone();
                 assert_eq!(FlowValue::from(pending), FlowValue::from(sparse));
             }
