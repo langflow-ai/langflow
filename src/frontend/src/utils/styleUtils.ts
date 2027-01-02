@@ -447,6 +447,7 @@ export const SIDEBAR_BUNDLES = [
   { display_name: "Azure", name: "azure", icon: "Azure" },
   { display_name: "Baidu", name: "baidu", icon: "BaiduQianfan" },
   { display_name: "Bing", name: "bing", icon: "Bing" },
+  { display_name: "Bright Data", name: "brightdata", icon: "Brightdata" },
   { display_name: "Cassandra", name: "cassandra", icon: "Cassandra" },
   { display_name: "Chroma", name: "chroma", icon: "Chroma" },
   { display_name: "ClickHouse", name: "clickhouse", icon: "Clickhouse" },
