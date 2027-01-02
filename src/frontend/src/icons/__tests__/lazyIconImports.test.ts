@@ -4,6 +4,7 @@ const mockOpenRAGIcon = jest.fn();
 const mockFigraniumIcon = jest.fn();
 const mockKeenableIcon = jest.fn();
 const mockOlostepIcon = jest.fn();
+const mockNodecodeIcon = jest.fn();
 
 jest.mock("@/icons/IBM", () => ({
   IBMBobIcon: mockIBMBobIcon,
@@ -27,6 +28,10 @@ jest.mock("@/icons/Keenable", () => ({
 
 jest.mock("@/icons/Olostep", () => ({
   OlostepIcon: mockOlostepIcon,
+}));
+
+jest.mock("@/icons/Nodecode", () => ({
+  NodecodeIcon: mockNodecodeIcon,
 }));
 
 import { lazyIconsMapping } from "../lazyIconImports";
@@ -66,5 +71,11 @@ describe("lazyIconsMapping", () => {
     const { default: icon } = await lazyIconsMapping.Olostep();
 
     expect(icon).toBe(mockOlostepIcon);
+  });
+
+  it("loads the Nodecode bundle icon", async () => {
+    const { default: icon } = await lazyIconsMapping.Nodecode();
+
+    expect(icon).toBe(mockNodecodeIcon);
   });
 });
