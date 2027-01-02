@@ -1227,9 +1227,12 @@ def create_app():
         Result is available as request.state.locale in any endpoint.
         """
         nonlocal _supported_locales
-        if _supported_locales is None:
-            from langflow.utils.i18n import get_supported_locales, normalize_locale_tag
+        # Import unconditionally: a conditional import would make
+        # normalize_locale_tag a local that is unbound on later requests
+        # once _supported_locales is cached.
+        from langflow.utils.i18n import get_supported_locales, normalize_locale_tag
 
+        if _supported_locales is None:
             _supported_locales = frozenset(get_supported_locales())
 
         accept_lang = request.headers.get("Accept-Language", "en")
