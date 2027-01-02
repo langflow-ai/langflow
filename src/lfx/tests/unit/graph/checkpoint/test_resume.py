@@ -339,3 +339,21 @@ async def test_disabled_source_checkpoint_and_decision_resume_no_automatic_snaps
     assert resumed.snapshot_history_limit == 0
     assert resumed._snapshots == original._snapshots == []
     assert resumed._call_order == original._call_order == checkpoint.call_order
+
+
+@pytest.mark.parametrize("suffix", ["", ":interrupt-1"])
+async def test_resume_replays_only_deferred_pause_producers(suffix):
+    graph, _ = await _paused_checkpoint()
+    await graph.astep()
+    assert graph.get_vertex("chat_output").built
+    first = {"request_id": f"review:{graph.run_id}"}
+    other = {"request_id": f"chat_output:{graph.run_id}{suffix}"}
+    graph.request_pause(reason="human_input_required", data=first)
+    graph.request_pause(reason="human_input_required", data=other)
+    checkpoint = graph.build_checkpoint()
+
+    assert checkpoint.pause_context["data"] == first
+    resumed = Graph.resume_from_checkpoint(checkpoint)
+    assert resumed.get_vertex("chat_input").built
+    assert not resumed.get_vertex("chat_output").built
+    assert resumed.resume_first_layer() == ["chat_output"]

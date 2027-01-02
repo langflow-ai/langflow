@@ -579,6 +579,10 @@ async def create_flow_response(
     )
 
 
+def _human_input_pause_pending(graph: Graph) -> bool:
+    return graph.pause_requested and (graph.pause_info or {}).get("reason") == "human_input_required"
+
+
 async def _gather_vertex_tasks(tasks: list[asyncio.Task[None]]) -> None:
     """Propagate a pause only once all branches have stopped using the run slot."""
     try:
@@ -1059,6 +1063,10 @@ async def _generate_flow_events(
             event_manager: Manager for handling events
             vertex_timedeltas: Shared list to accumulate each vertex's timedelta
         """
+        # A sibling may still be building. Stop starting new work, but let the root
+        # gather drain every branch before saving the Human Input checkpoint.
+        if _human_input_pause_pending(graph):
+            return
         # Why: the background path never enters Graph.process(), so the pause boundary must live in this driver.
         await graph.check_and_handle_pause()
         try:
@@ -1175,6 +1183,8 @@ async def _generate_flow_events(
             if fail_on_component_error and build_error is not None:
                 vertex_id, error = build_error
                 raise error
+            if _human_input_pause_pending(graph):
+                await graph.check_and_handle_pause()
             # A failed component already explains the components after it; anything else unbuilt was never reached.
             if build_error is None and (never_built := never_built_terminal_ids(graph)):
                 vertex_id = never_built[0]
