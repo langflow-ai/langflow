@@ -1,4 +1,4 @@
-//! Trees for staging edits to flow values.
+//! A tree for representing edits inside JSON-shaped objects.
 
 mod error;
 mod list_node;

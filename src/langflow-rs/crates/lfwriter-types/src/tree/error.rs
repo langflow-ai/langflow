@@ -1,4 +1,4 @@
-//! Errors encountered while applying writes to a tree.
+//! Errors when recording edits in the tree or applying them to a JSON-shaped object.
 
 use super::{WriteNode, write::Write};
 use crate::types::FlowValue;

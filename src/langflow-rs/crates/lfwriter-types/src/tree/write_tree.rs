@@ -390,9 +390,10 @@ impl WriteNode {
         }
     }
 
-    /// Overwrite the parts of `base`
-    /// which intersect with this tree
-    /// with the writes in this tree.
+    /// Overwrite every part
+    /// of the `base` value
+    /// that is defined by this
+    /// tree's branches.
     fn apply_to_value(&self, base: Option<FlowValue>) -> Result<ApplyResult, ApplyError> {
         match (self, base) {
             // A deletion (of some item in an object or list)
