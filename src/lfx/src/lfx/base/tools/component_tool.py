@@ -190,6 +190,23 @@ def _resolve_local_method(component: Component, output_method: Callable, method_
     return function.__get__(component, type(component))
 
 
+def _share_tool_state(source: Component, copy: Component) -> None:
+    """Share opted-in mutable state between a component and its tool-invocation copy.
+
+    Each tool invocation runs on ``deepcopy(component)`` for isolation, so state a
+    component accumulates across calls (e.g. the A2A component's remote contextIds)
+    would be stored on the disposable copy and lost. A component opts in by naming
+    attributes in ``_shared_tool_state_attrs``; those objects are owned by the source
+    component (the tool/run scope) and shared by reference with each invocation copy,
+    so sequential calls to the same tool see each other's updates while independent
+    components and graph runs stay isolated.
+    """
+    for attr in getattr(source, "_shared_tool_state_attrs", ()) or ():
+        if not hasattr(source, attr):
+            setattr(source, attr, {})
+        setattr(copy, attr, getattr(source, attr))
+
+
 def _build_output_function(
     component: Component,
     output_method: Callable,
@@ -214,6 +231,7 @@ def _build_output_function(
         # Create an isolated copy to prevent race conditions when this
         # tool is invoked concurrently by an agent (GitHub issue #8791)
         comp = deepcopy(component)
+        _share_tool_state(component, comp)
         # Nothing patches send_message here. Silencing the shared component leaked across
         # overlapping calls: the second call recorded the first call's no-op as the method
         # to restore, and restored it once the first call had put the real one back.
@@ -281,6 +299,7 @@ def _build_output_async_function(
         # Create an isolated copy to prevent race conditions when this
         # tool is invoked concurrently by an agent (GitHub issue #8791)
         comp = deepcopy(component)
+        _share_tool_state(component, comp)
         # See _build_output_function: a tool call must not patch send_message anywhere.
         local_method = _resolve_local_method(comp, output_method, method_name)
         build_started = False
