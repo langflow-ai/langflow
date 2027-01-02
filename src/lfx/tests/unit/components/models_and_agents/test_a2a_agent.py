@@ -716,6 +716,46 @@ class TestExternalContextReuse:
             ("http://agent-a.example", None),
         ]
 
+    async def test_tool_invocations_reuse_returned_context_id(self, monkeypatch):
+        """An Agent calling the component as a tool twice continues the conversation.
+
+        Tool invocations run on ``deepcopy(component)``, so the contextId stored by
+        the first call must live on the source component and be shared with the
+        next invocation copy, not on the disposable copy (#17454 review).
+        """
+        from lfx.components.models_and_agents import a2a_agent as a2a_module
+
+        sent: list[tuple[str, str | None]] = []
+
+        class _FakeClient:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+        async def fake_call(agent_url, _message, *, context_id=None, **_kwargs):
+            sent.append((agent_url, context_id))
+            return "ok", "ctx-remote"
+
+        monkeypatch.setattr(a2a_module, "validate_and_resolve_connector_url", lambda url: (url, []))
+        monkeypatch.setattr(a2a_module, "build_a2a_client", lambda *_args, **_kwargs: _FakeClient())
+        monkeypatch.setattr(a2a_module, "_call_a2a_agent", fake_call)
+
+        component = A2AAgentComponent(mode="External", agent_url="http://agent-a.example", input_value="remember")
+        tools = await component.to_toolkit()
+        assert len(tools) == 1
+        await tools[0].ainvoke({"input_value": "remember RIVER-42"})
+        await tools[0].ainvoke({"input_value": "what did I ask you to remember?"})
+
+        assert sent == [("http://agent-a.example", None), ("http://agent-a.example", "ctx-remote")]
+
+        # A fresh component (a new run) does not inherit the context.
+        fresh = A2AAgentComponent(mode="External", agent_url="http://agent-a.example", input_value="remember")
+        fresh_tools = await fresh.to_toolkit()
+        await fresh_tools[0].ainvoke({"input_value": "what did I ask you to remember?"})
+        assert sent[-1] == ("http://agent-a.example", None)
+
 
 def test_agent_client_checks_operator_key_before_use(monkeypatch):
     key = "fixture-operator-key"  # pragma: allowlist secret
