@@ -1,6 +1,8 @@
 """CLI tests for `lfx upgrade`."""
 
 import json
+import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -322,6 +324,26 @@ def test_upgrade_write_failure_leaves_the_flow_intact(flow_file, monkeypatch):
         upgrade_command(flow_file, write=True, registry=_registry())
 
     assert flow_file.read_text(encoding="utf-8") == original
+
+
+def test_upgrade_write_preserves_the_flow_permissions(flow_file):
+    flow_file.chmod(0o640)
+
+    upgrade_command(flow_file, write=True, registry=_registry())
+
+    assert stat.S_IMODE(flow_file.stat().st_mode) == 0o640
+    assert json.loads(flow_file.read_text())["nodes"][0]["data"]["node"]["template"]["code"]["value"] == REGISTRY_CODE
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_upgrade_write_follows_a_symlink_to_its_target(flow_file, tmp_path):
+    link = tmp_path / "flow-link.json"
+    link.symlink_to(flow_file)
+
+    upgrade_command(link, write=True, registry=_registry())
+
+    assert link.is_symlink()
+    assert json.loads(flow_file.read_text())["nodes"][0]["data"]["node"]["template"]["code"]["value"] == REGISTRY_CODE
 
 
 @pytest.mark.parametrize("write", [False, True])
