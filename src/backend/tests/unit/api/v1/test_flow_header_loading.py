@@ -259,7 +259,15 @@ async def test_header_projection_preserves_authorization_and_secrets(header_stor
     else:
         assert "foreign_component" not in result
     assert result["component"]["data"]["nodes"][0]["data"]["node"]["template"]["api_key"]["value"] == "fixture-only"
-    assert len([statement for statement in sql if statement.lstrip().upper().startswith("SELECT")]) == 3
+    # The shared SQLite engine may also serve background workers during this request.
+    # Count only the endpoint tables so unrelated worker reads cannot make this flaky.
+    flow_and_folder_selects = [
+        statement
+        for statement in sql
+        if statement.lstrip().upper().startswith("SELECT")
+        and ("FROM FLOW" in statement.upper() or "FROM FOLDER" in statement.upper())
+    ]
+    assert len(flow_and_folder_selects) == 3, flow_and_folder_selects
     # The prefilter is authoritative, and owned fallback rows bypass enforce.
     assert not store.authz.requests
     async with AsyncSession(store.engine) as session:
