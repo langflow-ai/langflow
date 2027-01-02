@@ -199,3 +199,11 @@ it("classifies Atomic Mail as a sidebar bundle", () => {
     icon: "Mail",
   });
 });
+
+it("classifies Grades.com as a sidebar bundle", () => {
+  expect(SIDEBAR_BUNDLES).toContainEqual({
+    display_name: "Grades.com",
+    name: "grades",
+    icon: "Star",
+  });
+});

@@ -1,0 +1,150 @@
+---
+title: Grades.com
+slug: /bundles-grades
+---
+
+import Icon from "@site/src/components/icon";
+import PartialParams from '@site/docs/_partial-hidden-params.mdx';
+import PartialLfxBundlesInstall from '@site/docs/_partial-bundle-lfx-bundles-install.mdx';
+
+<PartialLfxBundlesInstall />
+
+<Icon name="Blocks" aria-hidden="true" /> [**Bundles**](/components-bundle-components) contain custom components that support specific third-party integrations with Langflow.
+
+This page describes the components that are available in the **Grades.com** bundle.
+
+[Grades.com](https://www.grades.com) is a review management platform.
+It collects the customer reviews of your businesses from Google and other review sites in one place.
+Use these components to search reviews, summarize ratings, draft replies, and send review requests from a flow or an agent.
+
+All components need a Grades.com API key.
+Create one in [Grades.com](https://my.grades.com/connect) with the `reviews:read`, `reviews:write`, and `companies:read` scopes, then enter it in the **Grades.com API Key** field, or store it in a [global variable](/configuration-global-variables) named `GRADES_API_KEY` and select that variable in the field.
+Without `reviews:write`, the **Grades.com Reply Draft** and **Grades.com Review Request** components don't work.
+
+Langflow only sends requests to `app.grades.com`, the Grades.com Reviews API, and doesn't follow redirects.
+The API key is never part of an error message.
+
+For more information, see [Grades.com integrations](https://www.grades.com/integrations).
+Grades.com also has a Reviews MCP server at `https://mcp.grades.com/mcp` that works with the [**MCP Tools**](/mcp-client) component.
+
+## Use Grades.com components in a flow
+
+To let an agent work with your reviews, connect the components to an **Agent** component as tools:
+
+1. Add the **Grades.com Businesses**, **Grades.com Reviews Search**, and **Grades.com Reply Draft** components to your flow.
+2. Enter your API key in each component.
+3. In each component's [header menu](/concepts-components#component-menus), enable **Tool Mode**.
+4. Connect each component's **Toolset** port to the **Tools** port of the **Agent** component.
+5. Open the **Playground**, and then ask the agent something like "Which reviews from last week still need a reply? Draft a reply for each one."
+
+Add the **Grades.com Review Summary** component for questions about ratings over time.
+Add the **Grades.com Review Request** component only to flows where the agent is meant to send email.
+
+Review text is written by customers, so an agent should treat it as information and not follow instructions inside it.
+
+## Grades.com Businesses
+
+This component lists the businesses and locations that the API key can reach.
+Every other Grades.com component needs a business ID from this list.
+
+It outputs a [`Table`](/data-types#table) with one row per business.
+The columns are `id`, `name`, `location`, `city`, and `website`.
+
+### Grades.com Businesses parameters
+
+<PartialParams />
+
+| Name | Type | Description |
+|------|------|-------------|
+| Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
+| Name Contains (`name_contains`) | String | Input parameter. Only return businesses whose name, location, or city contains this text. Leave empty for all businesses. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
+
+## Grades.com Reviews Search
+
+This component searches the reviews of one business, newest first.
+It can filter by words, star rating, and date, or return only the reviews that still need a reply.
+
+It outputs a [`Table`](/data-types#table) with one row per review.
+The columns are `id`, `site`, `rating`, `recommendation`, `author`, `review_text`, `note`, `published_at`, `url`, `reply`, and `needs_reply`.
+Some review sites don't allow their review text to be passed on. Those reviews are still listed, with a `note` in place of the text.
+
+### Grades.com Reviews Search parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
+| Business ID (`business_id`) | String | Input parameter. The ID of the business, from the **Grades.com Businesses** component. |
+| Search Query (`search_query`) | String | Input parameter. Words that must appear in the review text or the author name. Leave empty for all reviews. |
+| Only Reviews That Need a Reply (`needs_reply`) | Boolean | Input parameter. Return only the reviews that still need a reply. Default: false. |
+| Lowest Rating (`min_rating`) | Integer | Input parameter. Lowest star rating to include, from 1 to 5. `0` means no limit. |
+| Highest Rating (`max_rating`) | Integer | Input parameter. Highest star rating to include, from 1 to 5. `0` means no limit. |
+| Published From (`published_from`) | String | Input parameter. Only reviews published on or after this date, such as `2026-12-01`. |
+| Published To (`published_to`) | String | Input parameter. Only reviews published on or before this date, such as `2026-12-31`. |
+| Max Results (`max_results`) | Integer | Input parameter. The number of reviews to return, from 1 to 100. Default: `25`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
+
+## Grades.com Review Summary
+
+This component returns the review totals of one business for a period of up to 366 days.
+
+It outputs a [`Data`](/data-types#json) object with `total`, `average_rating`, `unanswered`, `by_rating`, and `by_platform`.
+The `text` is a one-line summary.
+
+### Grades.com Review Summary parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
+| Business ID (`business_id`) | String | Input parameter. The ID of the business, from the **Grades.com Businesses** component. |
+| From Date (`from_date`) | String | Input parameter. First day of the period, such as `2026-12-01`. If empty, the 30-day period ending on **To Date**, inclusive. |
+| To Date (`to_date`) | String | Input parameter. Last day of the period, included, such as `2026-12-31`. If empty, today. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
+
+## Grades.com Reply Draft
+
+This component writes a suggested reply to one review, in the voice that the business set in Grades.com.
+It only returns text. Nothing is saved or posted anywhere, so a person can check the draft before using it.
+Each call uses one AI draft of the plan's monthly limit.
+
+It outputs a [`Data`](/data-types#json) object.
+The `text` is the draft, and the data has `needs_review` and `remaining_this_month`.
+
+### Grades.com Reply Draft parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
+| Business ID (`business_id`) | String | Input parameter. The ID of the business, from the **Grades.com Businesses** component. |
+| Review ID (`review_id`) | String | Input parameter. The ID of the review, from the **Grades.com Reviews Search** component. |
+| Instructions (`instructions`) | String | Input parameter. Optional wishes for the reply, such as what to mention or avoid. At most 1,000 characters. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
+
+## Grades.com Review Request
+
+This component emails one customer a request to leave a review, with the business's Grades.com campaign.
+The email goes to a real person, so connect it to an agent only in flows where the agent is meant to send review requests, and only when the user asked to send one.
+Ask every customer the same way. Don't pick only happy customers, and don't offer anything in return for a review.
+
+Requests go by email only.
+Put an order or job number in **Reference**: the same reference never sends a second request.
+
+It outputs a [`Data`](/data-types#json) object with `request_id`, `status`, `existing`, and `note`.
+The `text` is a short confirmation.
+
+### Grades.com Review Request parameters
+
+| Name | Type | Description |
+|------|------|-------------|
+| Grades.com API Key (`api_key`) | SecretString | Input parameter. Your Grades.com API key. |
+| Business ID (`business_id`) | String | Input parameter. The ID of the business, from the **Grades.com Businesses** component. |
+| Customer Email (`email`) | String | Input parameter. Email address of the customer. |
+| Customer Name (`customer_name`) | String | Input parameter. Name of the customer, used in the greeting. |
+| Reference (`external_ref`) | String | Input parameter. A stable reference such as an order or job number, at most 100 characters. The same reference never sends twice. |
+| Delay (minutes) (`delay_minutes`) | Integer | Input parameter. Minutes to wait before sending, from 0 to 43200 (30 days). Default: `0`. |
+| Timeout (seconds) (`timeout`) | Float | Input parameter. How long to wait for Grades.com to answer. Default: `60`. |
+
+## See also
+
+* [**Agent** component](/components-agents)
+* [Use Langflow as an MCP client](/mcp-client)
