@@ -46,7 +46,7 @@ class LCCompressorComponent(Component):
     async def compress_documents(self) -> list[Data]:
         """Compresses the documents retrieved from the vector store."""
         compressor = self.build_compressor()
-        documents = compressor.compress_documents(
+        documents = await compressor.acompress_documents(
             query=self.search_query,
             documents=[passage.to_lc_document() for passage in self.search_results if isinstance(passage, Data)],
         )
