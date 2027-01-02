@@ -593,7 +593,6 @@ class TestAPIRequestSSRFProtection:
         ):
             await component.make_api_request()
 
-    @respx.mock
     async def test_ssrf_protection_allows_public_urls(self, component):
         """Test that SSRF protection allows legitimate public URLs."""
         public_urls = [
@@ -602,14 +601,24 @@ class TestAPIRequestSSRFProtection:
             "https://www.google.com",
         ]
 
-        with patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "true"}):
+        def mock_getaddrinfo(hostname, port, *args, **kwargs):
+            """Give every public test hostname a deterministic globally routable address."""
+            return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 0))]
+
+        mock_response = Response(200, json={"status": "ok"})
+        with (
+            patch.dict(os.environ, {"LANGFLOW_SSRF_PROTECTION_ENABLED": "true"}),
+            patch("socket.getaddrinfo", side_effect=mock_getaddrinfo),
+            patch("httpx.AsyncClient.request", return_value=mock_response) as mock_request,
+        ):
             for url in public_urls:
                 component.url_input = url
-                respx.get(url).mock(return_value=Response(200, json={"status": "ok"}))
 
                 result = await component.make_api_request()
                 assert isinstance(result, Data)
                 assert result.data["result"]["status"] == "ok"
+
+        assert mock_request.await_count == len(public_urls)
 
     async def test_ssrf_allowlist_hostname(self, component):
         """Test that allowlisted hostnames bypass SSRF protection."""
