@@ -50,7 +50,7 @@ MIGRATION_RELEASE = "1.11.0"
 # ``PROVIDER_DEPS`` so re-running the script keeps their extras managed, but the
 # move + migration-discovery steps are skipped for them.
 PRE_CONSOLIDATED_PROVIDERS: frozenset[str] = frozenset(
-    {"atomicmail", "figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
+    {"atomicmail", "farazsms", "figranium", "keenable", "mrscraper", "olostep", "socialscrape"}
 )
 
 # Shared spec for providers whose components go through langchain_community
@@ -69,6 +69,7 @@ PROVIDER_DEPS: dict[str, list[str]] = {
     # --- tranche 1: search/tools ---
     "tavily": [],  # talks to the Tavily API via httpx (an lfx core dep)
     "plivo": [],  # talks to the Plivo REST API via httpx (an lfx core dep)
+    "farazsms": [],  # talks to the Faraz SMS REST API via httpx (an lfx core dep)
     # "exa" graduated to the standalone lfx-exa bundle (src/bundles/exa) when
     # the component moved off the deprecated metaphor-python SDK onto exa-py.
     "wikipedia": ["wikipedia==1.4.0", _LC_COMMUNITY],

@@ -207,6 +207,8 @@ export const lazyIconsMapping = {
     import("@/icons/FacebookMessenger").then((mod) => ({
       default: mod.FBIcon,
     })),
+  FarazSMS: () =>
+    import("@/icons/FarazSMS").then((mod) => ({ default: mod.FarazSMSIcon })),
   Figranium: () =>
     import("@/icons/Figranium").then((mod) => ({ default: mod.FigraniumIcon })),
   Firecrawl: () =>

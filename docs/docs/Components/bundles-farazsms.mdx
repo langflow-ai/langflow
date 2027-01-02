@@ -1,0 +1,34 @@
+---
+title: Faraz SMS
+slug: /bundles-farazsms
+---
+
+[Faraz SMS](https://farazsms.com) is an SMS and one-time password API for Iran and the Middle East.
+
+Install the bundle with `pip install "lfx-bundles[farazsms]"`, or install all Langflow bundles.
+
+Enter your Faraz SMS API key in the **Faraz SMS API Key** field of each component.
+You can store this key in a secret [global variable](/configuration-global-variables).
+For more information, see the [Faraz SMS API documentation](https://docs.farazsms.com).
+
+## Faraz SMS Send SMS
+
+Sends a text message to one or more Iranian mobile numbers.
+Enter recipients separated by commas or new lines, such as `09120000000, +989120000002`.
+The component normalizes local and international Iranian mobile numbers to the `09XXXXXXXXX` format.
+
+The **Sender Line** defaults to `3000505`. You can enter another sender line available to your account.
+The optional **Number Format** setting renders digits as English or Persian numerals.
+
+## Faraz SMS Send Pattern
+
+Sends a message based on an approved pattern created in the Faraz SMS panel.
+Use this component for verification codes and other template messages.
+
+Enter one recipient, the **Pattern Code**, and a JSON object containing the pattern variables, for example `{"code": "123456"}`.
+
+## Faraz SMS Account
+
+Select **Balance** to retrieve the remaining account credit, or **Sender Lines** to list the sender lines accessible to the account.
+
+All components return the API response in Langflow's [`Data` type](/data-types). If validation or an API request fails, the output contains an `error` field.
