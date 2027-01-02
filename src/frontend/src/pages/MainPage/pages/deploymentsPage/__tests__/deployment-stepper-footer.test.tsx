@@ -72,4 +72,34 @@ describe("DeploymentStepperFooter", () => {
 
     expect(onClose).toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "marks the primary action as consequential only on the last step: %s",
+    (isFinalStep) => {
+      render(
+        <DeploymentStepperFooter
+          canGoNext={true}
+          currentStep={isFinalStep ? 4 : 2}
+          isCreatingAccount={false}
+          isDeployed={false}
+          isDeploying={false}
+          isInDeployPhase={false}
+          isFinalStep={isFinalStep}
+          minStep={1}
+          actionIcon="Rocket"
+          actionLabel="Deploy"
+          progressLabel="Deploying..."
+          onBack={jest.fn()}
+          onCancel={jest.fn()}
+          onClose={jest.fn()}
+          onPrimaryAction={jest.fn()}
+        />,
+      );
+
+      expect(screen.getByTestId("deployment-stepper-next")).toHaveAttribute(
+        "data-consequential",
+        String(isFinalStep),
+      );
+    },
+  );
 });

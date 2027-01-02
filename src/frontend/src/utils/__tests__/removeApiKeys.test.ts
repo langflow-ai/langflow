@@ -1,7 +1,9 @@
+import type { InputFieldType } from "@/types/api";
+import type { FlowType } from "@/types/flow";
 import { removeApiKeys } from "../reactflowUtils";
 
 describe("removeApiKeys", () => {
-  function makeFlow(template: Record<string, any>) {
+  function makeFlow(template: Record<string, Partial<InputFieldType>>) {
     return {
       data: {
         nodes: [
@@ -16,10 +18,10 @@ describe("removeApiKeys", () => {
         ],
         edges: [],
       },
-    } as any;
+    } as unknown as FlowType;
   }
 
-  it("preserves api_key when it is an env/global variable name", () => {
+  it("preserves api_key when it is a selected global variable", () => {
     const flow = makeFlow({
       api_key: {
         name: "api_key",
@@ -45,13 +47,16 @@ describe("removeApiKeys", () => {
     expect(template.openai_api_key.load_from_db).toBe(false);
   });
 
-  it("clears api_key when it contains a raw secret", () => {
+  it.each([
+    { value: "example-credential-42", load_from_db: false },
+    { value: "exampleCredential42", load_from_db: false },
+    { value: "EXAMPLE_CREDENTIAL" },
+  ])("clears a literal api_key ($value)", (field) => {
     const flow = makeFlow({
       api_key: {
         name: "api_key",
-        value: "sk-secret-123",
         password: true,
-        load_from_db: false,
+        ...field,
       },
     });
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+from copy import deepcopy
 from pathlib import Path
 
 import pytest
@@ -442,6 +443,17 @@ from langflow.io import MessageTextInput
 
 
 class TestGenerateRequirementsFromFlow:
+    def test_exported_code_lines_include_external_dependencies(self):
+        node = _make_node("ExternalComponent", "import qdrant_client\n")
+        node["data"]["node"]["template"]["code"]["value"] = ["import qdrant_client", ""]
+        flow = _make_flow(node)
+        original = deepcopy(flow)
+
+        result = generate_requirements_from_flow(flow, include_lfx=False, pin_versions=False)
+
+        assert result == ["qdrant-client"]
+        assert flow == original
+
     def test_empty_flow(self):
         flow = _make_flow()
         result = generate_requirements_from_flow(flow, pin_versions=False)
@@ -1138,6 +1150,29 @@ class TestFormatMissingModuleError:
         msg = format_missing_module_error("langchain_chroma")
         assert "--no-check-dependencies" not in msg
 
+    def test_database_driver_import_overrides_when_uninstalled(self, monkeypatch):
+        from types import MappingProxyType
+
+        monkeypatch.setattr("lfx.utils.flow_requirements._get_import_to_dist_map", lambda: MappingProxyType({}))
+        assert _import_to_package("MySQLdb") == "mysqlclient"
+        assert _import_to_package("psycopg2") == "psycopg2-binary"
+
+    @pytest.mark.parametrize("module_name", ["MySQLdb", "MySQLdb.cursors"])
+    def test_mysqldb_suggests_pymysql_and_url_scheme(self, module_name):
+        msg = format_missing_module_error(module_name)
+        assert f"No module named '{module_name}'" in msg
+        assert "pip install pymysql" in msg
+        assert "mysql+pymysql://" in msg
+        assert "pip install MySQLdb" not in msg
+
+    @pytest.mark.parametrize("module_name", ["psycopg2", "psycopg2.extras"])
+    def test_psycopg2_suggests_binary_wheel(self, module_name):
+        msg = format_missing_module_error(module_name)
+        assert f"No module named '{module_name}'" in msg
+        assert "pip install psycopg2-binary" in msg
+        assert "pip install psycopg2\n" not in msg
+        assert not msg.endswith("pip install psycopg2")
+
 
 # ===================================================================
 # Bundle-separation validation (Watsonx Orchestrate deployment)
@@ -1176,8 +1211,14 @@ class TestBundleSeparationOrchestrate:
         except ImportError:
             pytest.skip("MODEL_PROVIDER_METADATA not available")
 
+        from lfx.base.models.decision_constants import DECISION_ONLY_PROVIDERS
+
         empty: list[str] = []
         for provider in MODEL_PROVIDER_METADATA:
+            # Decision-only providers can't be picked in these components, and their decision models call
+            # the provider over httpx, which lfx already depends on: they need no package of their own.
+            if provider in DECISION_ONLY_PROVIDERS:
+                continue
             node = _make_node(
                 "LanguageModel",
                 "from lfx.base.models.model import LCModelComponent",

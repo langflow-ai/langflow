@@ -1,7 +1,7 @@
 from typing import Any
 
 from pydantic import ConfigDict, Field, field_validator
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 from lfx.helpers.base_model import BaseModel
 
@@ -28,9 +28,18 @@ class LoopTargetHandleDict(TypedDict):
     output_types: list[str]
 
 
+class FieldMappingDict(TypedDict, total=False):
+    """One field of the source output to pass to the target input. See ``lfx.graph.edge.field_mapping``."""
+
+    version: int
+    path: list[str | int]
+    onMissing: str
+
+
 class EdgeDataDetails(TypedDict):
     sourceHandle: SourceHandleDict
     targetHandle: TargetHandleDict | LoopTargetHandleDict
+    fieldMapping: NotRequired[FieldMappingDict]
 
 
 class EdgeData(TypedDict, total=False):

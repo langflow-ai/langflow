@@ -54,6 +54,7 @@ class GraphCheckpoint(BaseModel):
     inactivated_vertices: set[str] = Field(default_factory=set)
     branch_inactivation_sources: dict[str, set[str]] = Field(default_factory=dict)
     conditionally_excluded_vertices: set[str] = Field(default_factory=set)
+    conditional_exclusion_outputs: dict[str, set[str]] = Field(default_factory=dict)
     activated_vertices: list[str] = Field(default_factory=list)
     vertex_results: dict[str, VertexCheckpointData] = Field(default_factory=dict)
     pause_context: dict[str, Any] | None = None

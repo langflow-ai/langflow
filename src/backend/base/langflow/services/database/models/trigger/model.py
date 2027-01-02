@@ -19,6 +19,9 @@ without another schema change:
     One live listener per connection, for the TRG-3 listener process.
 ``trigger_subscription``
     Provider-side subscription/watch records for TRG-4 and TRG-6.
+
+Later tables sit beside these. ``trigger_capture`` records the windows in
+which a builder listens for one real event, and which event became the sample.
 """
 
 from __future__ import annotations
@@ -35,6 +38,8 @@ from sqlmodel import JSON, Column, DateTime, Field, SQLModel, func
 
 from langflow.services.database.models.trigger.schemas import (
     TriggerBindingTarget,
+    TriggerCaptureMode,
+    TriggerCaptureState,
     TriggerEventState,
     TriggerSessionPolicy,
     TriggerState,
@@ -210,6 +215,64 @@ class TriggerEvent(SQLModel, table=True):  # type: ignore[call-arg]
     )
 
 
+class TriggerCapture(SQLModel, table=True):  # type: ignore[call-arg]
+    """One window in which a builder listens for a real event on a trigger.
+
+    A table of its own rather than columns on ``trigger``: a canvas save
+    rewrites trigger rows, an attribute listener already watches
+    ``trigger.state``, and a sample pointer on ``trigger`` would make
+    ``trigger`` and ``trigger_event`` reference each other.
+
+    ``uq_trigger_capture_open`` is the one-open-capture guarantee, enforced by
+    the database the same way ``uq_trigger_flow_node`` is.
+    """
+
+    __tablename__ = "trigger_capture"
+    __table_args__ = (
+        CheckConstraint(f"mode IN ({_values(TriggerCaptureMode)})", name=conv("ck_trigger_capture_mode")),
+        CheckConstraint(f"state IN ({_values(TriggerCaptureState)})", name=conv("ck_trigger_capture_state")),
+        Index(
+            "uq_trigger_capture_open",
+            "trigger_id",
+            unique=True,
+            sqlite_where=sa.text("state = 'listening'"),
+            postgresql_where=sa.text("state = 'listening'"),
+        ),
+        Index("ix_trigger_capture_state_expires", "state", "expires_at"),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    trigger_id: UUID = Field(
+        sa_column=Column(sa.Uuid(), ForeignKey("trigger.id", ondelete="CASCADE"), nullable=False, index=True),
+    )
+    # Who started listening, for the audit trail and the "started by you" note.
+    # A collaborator with flow write may start one on the owner's trigger.
+    started_by_user_id: UUID | None = Field(
+        default=None,
+        sa_column=Column(sa.Uuid(), ForeignKey("user.id", ondelete="SET NULL"), nullable=True),
+    )
+    mode: str = Field(sa_column=Column(sa.String(16), nullable=False))
+    state: str = Field(
+        default=TriggerCaptureState.LISTENING.value,
+        sa_column=Column(sa.String(16), nullable=False, server_default=TriggerCaptureState.LISTENING.value),
+    )
+    started_at: datetime | None = Field(
+        default=None,
+        sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
+    )
+    expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    ended_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    # Sample-only captures: when the trigger went back to ``restore_state``.
+    disarmed_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    restore_state: str | None = Field(default=None, sa_column=Column(sa.String(24), nullable=True))
+    # The selected sample. A purged ledger row leaves the capture without one.
+    event_id: UUID | None = Field(
+        default=None,
+        sa_column=Column(sa.Uuid(), ForeignKey("trigger_event.id", ondelete="SET NULL"), nullable=True),
+    )
+    end_reason: str | None = Field(default=None, sa_column=Column(sa.String(64), nullable=True))
+
+
 class TriggerLease(SQLModel, table=True):  # type: ignore[call-arg]
     """A named singleton lease (``dispatcher``, ``scheduler``, ``purge``).
 
@@ -231,6 +294,32 @@ class TriggerLease(SQLModel, table=True):  # type: ignore[call-arg]
         sa_column=Column(DateTime(timezone=True), server_default=func.now(), nullable=False),
     )
     expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
+class TriggerRenewalObservation(SQLModel, table=True):  # type: ignore[call-arg]
+    """One fenced renewal result, retaining the old and new coverage boundary.
+
+    A subscription row changes its expiry on every renewal. These bounded,
+    credential-free observations preserve enough history to distinguish an
+    on-time renewal from recovery after an observed coverage gap.
+    """
+
+    __tablename__ = "trigger_renewal_observation"
+    __table_args__ = (
+        CheckConstraint("outcome IN ('renewed', 'failed')", name=conv("ck_trigger_renewal_outcome")),
+        CheckConstraint("gap_seconds >= 0", name=conv("ck_trigger_renewal_gap_nonnegative")),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    trigger_id: UUID = Field(
+        sa_column=Column(sa.Uuid(), ForeignKey("trigger.id", ondelete="CASCADE"), nullable=False, index=True)
+    )
+    subscription_id: UUID = Field(sa_column=Column(sa.Uuid(), nullable=False))
+    observed_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False, index=True))
+    previous_expires_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    expires_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    outcome: str = Field(sa_column=Column(sa.String(16), nullable=False))
+    gap_seconds: float = Field(default=0, sa_column=Column(sa.Float(), nullable=False))
 
 
 class TriggerListenerLease(SQLModel, table=True):  # type: ignore[call-arg]

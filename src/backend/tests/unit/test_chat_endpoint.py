@@ -1082,16 +1082,8 @@ async def test_build_events_cross_user_blocked(client, json_memory_chatbot_no_ll
     assert response.status_code == 404
 
 
-@pytest.mark.benchmark
-@pytest.mark.security
-async def test_build_flow_public_flow_accessible_by_other_user(
-    client, json_memory_chatbot_no_llm, logged_in_headers, user_two
-):
-    """A PUBLIC flow can be built by any authenticated user, not only the owner.
-
-    Verifies that the ownership check correctly allows access_type == PUBLIC flows
-    and does not over-restrict the multi-tenant sharing use case.
-    """
+@pytest.fixture
+async def public_build_visitor(client, json_memory_chatbot_no_llm, logged_in_headers, user_two):
     flow_id = await create_flow(client, json_memory_chatbot_no_llm, logged_in_headers)
     patch_response = await client.patch(
         f"api/v1/flows/{flow_id}",
@@ -1104,9 +1096,108 @@ async def test_build_flow_public_flow_accessible_by_other_user(
     response = await client.post("api/v1/login", data=login_data)
     assert response.status_code == 200
     other_headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    return flow_id, other_headers
 
-    response = await client.post(f"api/v1/build/{flow_id}/flow", json={}, headers=other_headers)
-    assert response.status_code == 200
+
+@pytest.mark.benchmark
+@pytest.mark.security
+@pytest.mark.parametrize("auto_login", [False, True])
+@pytest.mark.parametrize(("session_input", "session_suffix"), [({"session": "chat"}, ":chat"), ({}, "")])
+async def test_build_flow_public_flow_accessible_by_other_user(
+    client, public_build_visitor, logged_in_headers, user_two, monkeypatch, auto_login, session_input, session_suffix
+):
+    """The owner can't read visitor history, even when both routes use the same session name."""
+    from langflow.api.utils.flow_utils import compute_virtual_flow_id
+    from langflow.services.deps import get_job_service
+    from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
+
+    flow_id, other_headers = public_build_visitor
+    monkeypatch.setattr(get_settings_service().auth_settings, "AUTO_LOGIN", auto_login)
+    # Even identical cookie and user values must stay in separate identity domains.
+    client.cookies.set("client_id", str(user_two.id))
+    visitor_id = compute_virtual_flow_id(user_two.id, flow_id, principal_type="user")
+    client_id = compute_virtual_flow_id(str(user_two.id), flow_id, principal_type="client")
+    public_id = client_id if auto_login else visitor_id
+    request = {"inputs": {"input_value": "visitor question", **session_input}}
+    job = await build_flow(client, flow_id, other_headers, json=request)
+    events = await get_build_events(client, job["job_id"], other_headers)
+    await consume_and_assert_stream(events, job["job_id"])
+
+    # The public playground uses client history when auto-login is enabled.
+    public = await client.post(
+        f"api/v1/build_public_tmp/{flow_id}/flow",
+        json={"inputs": {"input_value": "follow-up", **session_input}},
+        headers=other_headers,
+    )
+    assert public.status_code == codes.OK, public.text
+    public_job_id = public.json()["job_id"]
+    public_events = await client.get(f"api/v1/build_public_tmp/{public_job_id}/events")
+    await consume_and_assert_stream(public_events, public_job_id)
+
+    public_jobs = await get_job_service().get_jobs_by_flow_id(public_id, PUBLIC_ANONYMOUS_ACTOR_ID)
+    assert [row.user_id for row in public_jobs] == [PUBLIC_ANONYMOUS_ACTOR_ID]
+
+    # Monitor filters by flow ID alone. Memory also requires a matching owner.
+    messages = await aget_messages(
+        flow_id=visitor_id, session_id=f"{visitor_id}{session_suffix}", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+    )
+    expected = ["visitor question"] if auto_login else ["visitor question", "follow-up"]
+    assert [message.text for message in messages if message.sender == "User"] == expected
+    client_messages = await aget_messages(
+        flow_id=client_id, session_id=f"{client_id}{session_suffix}", user_id=PUBLIC_ANONYMOUS_ACTOR_ID, order="ASC"
+    )
+    expected_client = ["follow-up"] if auto_login else []
+    assert [message.text for message in client_messages if message.sender == "User"] == expected_client
+
+    visitor_history = await client.get(
+        "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=other_headers
+    )
+    assert visitor_history.status_code == codes.OK
+    assert [m["text"] for m in visitor_history.json() if m["sender"] == "User"] == expected
+    assert {message["session_id"] for message in visitor_history.json()} == {f"{visitor_id}{session_suffix}"}
+
+    client.cookies.clear()
+    owner_history = await client.get(
+        "api/v1/monitor/messages", params={"flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    assert owner_history.status_code == codes.OK
+    assert owner_history.json() == []
+    owner_shared_history = await client.get(
+        "api/v1/monitor/messages/shared", params={"source_flow_id": str(flow_id)}, headers=logged_in_headers
+    )
+    assert owner_shared_history.status_code == codes.OK
+    assert owner_shared_history.json() == []
+
+
+@pytest.mark.security
+async def test_build_flow_public_pending_human_input(client, public_build_visitor, logged_in_headers, monkeypatch):
+    """A visitor can find a paused build by the saved flow ID without sharing the prompt."""
+    from langflow.services.deps import get_job_service
+    from lfx.graph.exceptions import GraphPausedException
+
+    flow_id, visitor_headers = public_build_visitor
+    jobs = get_job_service()
+
+    async def pause(job_id, _run, **_kwargs):
+        # Stop at the execution boundary, keeping the real job, event and pending lookup.
+        request = {"request_id": "approval", "prompt": "Continue?"}
+        await jobs.suspend_job(job_id, {}, event_payload=request)
+        raise GraphPausedException(checkpoint_id="checkpoint", reason="human_input", data=request)
+
+    monkeypatch.setattr(jobs, "execute_with_status", pause)
+    job = await build_flow(client, flow_id, visitor_headers)
+    events = await get_build_events(client, job["job_id"], visitor_headers)
+    assert "human_input_required" in events.text
+
+    url = f"api/v2/workflows/pending?flow_id={flow_id}"
+    visitor = await client.get(url, headers=visitor_headers)
+    assert visitor.status_code == codes.OK
+    assert [(r["flow_id"], r["request_id"]) for r in visitor.json()] == [(str(flow_id), "approval")]
+
+    client.cookies.clear()
+    owner = await client.get(url, headers=logged_in_headers)
+    assert owner.status_code == codes.OK
+    assert owner.json() == []
 
 
 @pytest.mark.benchmark
@@ -1245,8 +1336,11 @@ async def test_build_public_tmp_rejects_custom_component(client, json_memory_cha
         headers={"Content-Type": "application/json"},
     )
 
+    from lfx.utils.flow_validation import PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE
+
     assert response.status_code == codes.BAD_REQUEST
-    assert response.json()["detail"] == "This flow cannot be executed."
+    assert response.json()["detail"] == PUBLIC_CUSTOM_COMPONENTS_BLOCKED_MESSAGE
+    assert "Evil Custom" not in response.text
 
 
 @pytest.mark.benchmark
@@ -1337,8 +1431,16 @@ async def test_cancel_build_public_tmp_job_accessible_by_any_auth_user(
 
 @pytest.mark.asyncio
 @pytest.mark.security
-async def test_job_owner_cleaned_up_after_cleanup_job():
+@pytest.mark.parametrize("admission_delay", [0, 0.4])
+async def test_job_owner_cleaned_up_after_cleanup_job(monkeypatch, admission_delay):
     """JobQueueService.cleanup_job removes the _job_owners entry for the job."""
+    from langflow.api.utils import migration_pause
+
+    async def unpaused_database():
+        await asyncio.sleep(admission_delay)
+        return False
+
+    monkeypatch.setattr(migration_pause, "_database_pause_status", unpaused_database)
     service = JobQueueService()
     service.start()
 
@@ -1352,7 +1454,9 @@ async def test_job_owner_cleaned_up_after_cleanup_job():
             await asyncio.sleep(0)
 
         service.start_job(job_id, _noop())
-        await asyncio.sleep(0.05)
+        task = service._queues[job_id][2]
+        assert task is not None
+        await asyncio.wait_for(task, timeout=2.0)
         await service.register_job_owner(job_id, user_id)
 
         assert await service.get_job_owner(job_id) == user_id

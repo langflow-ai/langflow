@@ -57,22 +57,6 @@ def _slack_app(monkeypatch, listener_process):  # noqa: ARG001 - both are setup
     fx.use_registrations(monkeypatch)
 
 
-async def _wait_for_app_ids(trigger_ids, *, timeout: float = 5.0) -> None:
-    """Socket fan-out reaches another connection's trigger once its hello recorded the app."""
-    from langflow.services.triggers.providers.slack.socket_mode import PROVIDER_STATE_APP_ID
-
-    deadline = asyncio.get_running_loop().time() + timeout
-    while True:
-        async with session_scope() as session:
-            states = [(await session.get(Trigger, trigger_id)).provider_state for trigger_id in trigger_ids]
-        if all(state.get(PROVIDER_STATE_APP_ID) == fx.APP_ID for state in states):
-            return
-        if asyncio.get_running_loop().time() > deadline:
-            msg = "the sockets never recorded their app"
-            raise AssertionError(msg)
-        await asyncio.sleep(0.02)
-
-
 async def _canonical(trigger_id) -> list[tuple[str, str, str]]:
     """``(dedupe key, payload JSON, session id)`` for every row, in key order."""
     rows = await fx.events_for(trigger_id)
@@ -107,7 +91,7 @@ async def test_both_transports_produce_identical_data_for_every_recorded_event(
     try:
         await supervisor.reconcile()
         sockets = await slack.wait_for_sockets(2)
-        await _wait_for_app_ids([socket_mode for _events_api, socket_mode in arms.values()])
+        await fx.wait_for_socket_app_ids(*(socket_mode for _events_api, socket_mode in arms.values()))
 
         for index, name in enumerate(EVENT_FIXTURES):
             body = fx.raw(name)
@@ -162,6 +146,7 @@ async def test_an_event_seen_on_both_transports_runs_once(
     try:
         await supervisor.reconcile()
         [socket] = await slack.wait_for_sockets(1)
+        await fx.wait_for_socket_app_ids(trigger_id)
         await socket.deliver(fx.load("message_channel"), envelope_id="env-1")
         assert await socket.wait_for_ack("env-1")
     finally:
@@ -209,6 +194,9 @@ async def test_socket_mode_hears_every_workspace_the_app_is_in_and_the_events_ap
     try:
         await supervisor.reconcile()
         [socket] = await slack.wait_for_sockets(1)
+        # The first request to an app is slow enough to stall the event loop. Let the socket finish
+        # opening first, so that stall can't use up the time the handshake is given.
+        await fx.wait_for_socket_app_ids(socket_mode)
         body = fx.raw(OTHER_WORKSPACE)
         assert (await client.post(URL, content=body, headers=fx.sign(body))).status_code == 202
         await socket.deliver(fx.load(OTHER_WORKSPACE), envelope_id="env-other")

@@ -25,6 +25,7 @@ def mock_settings_service(mocker, tmp_path):
     settings.settings.segment_write_key = "segment-test-key"
     settings.settings.prometheus_enabled = False
     settings.settings.do_not_track = False
+    settings.settings.edition = "opensource"
     return settings
 
 
@@ -48,13 +49,13 @@ async def test_run_completion_is_recorded_before_tracking_consent(telemetry_serv
     from langflow.services.telemetry.run_event_store import pop_all
 
     pop_all()
-    telemetry_service.do_not_track = do_not_track
+    telemetry_service.transport.do_not_track = do_not_track
     payload = RunPayload(run_seconds=1, run_success=True)
     await telemetry_service.log_package_run(payload)
     events = pop_all()
     assert len(events) == 1
     assert events[0].run_completed_at is not None
-    assert telemetry_service.telemetry_queue.empty() is do_not_track
+    assert telemetry_service.transport.queue.empty() is do_not_track
 
 
 @pytest.mark.asyncio
@@ -66,8 +67,7 @@ async def test_log_package_deployment(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment"
     assert user_id is None
@@ -87,14 +87,14 @@ async def test_queue_captures_request_user_id(telemetry_service):
     finally:
         reset_current_telemetry_user(token)
 
-    _func, _queued_payload, _path, user_id = telemetry_service.telemetry_queue.get_nowait()
+    _queued_payload, _path, user_id = telemetry_service.transport.queue.get_nowait()
     assert user_id == get_installation_user_id(UUID(int=1), telemetry_service.anonymous_id)
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("do_not_track", [False, True])
 async def test_integration_action_uses_telemetry_queue(telemetry_service, do_not_track):
-    telemetry_service.do_not_track = do_not_track
+    telemetry_service.transport.do_not_track = do_not_track
     payload = IntegrationActionPayload(
         provider="google",
         capability="drive.read",
@@ -105,14 +105,13 @@ async def test_integration_action_uses_telemetry_queue(telemetry_service, do_not
     )
     await telemetry_service.log_integration_action(payload)
     if do_not_track:
-        assert telemetry_service.telemetry_queue.empty()
+        assert telemetry_service.transport.queue.empty()
     else:
-        send, queued, path, user_id = telemetry_service.telemetry_queue.get_nowait()
-        assert send == telemetry_service.send_telemetry_data
+        queued, path, user_id = telemetry_service.transport.queue.get_nowait()
         assert queued == payload
         assert path == "integration_action"
         assert user_id is None
-        telemetry_service.telemetry_queue.task_done()
+        telemetry_service.transport.queue.task_done()
 
 
 @pytest.mark.asyncio
@@ -124,8 +123,7 @@ async def test_log_package_deployment_provider(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment_provider(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment_provider"
     assert user_id is None
@@ -140,8 +138,7 @@ async def test_log_package_deployment_run(telemetry_service):
         deployment_success=True,
     )
     await telemetry_service.log_package_deployment_run(payload)
-    func, queued_payload, path, user_id = await telemetry_service.telemetry_queue.get()
-    assert func == telemetry_service.send_telemetry_data
+    queued_payload, path, user_id = await telemetry_service.transport.queue.get()
     assert queued_payload == payload
     assert path == "deployment_run"
     assert user_id is None
@@ -149,7 +146,7 @@ async def test_log_package_deployment_run(telemetry_service):
 
 @pytest.mark.asyncio
 async def test_log_package_deployment_do_not_track(telemetry_service):
-    telemetry_service.do_not_track = True
+    telemetry_service.transport.do_not_track = True
     payload = DeploymentPayload(
         deployment_action="deployment.create",
         deployment_provider="test_provider",
@@ -159,12 +156,12 @@ async def test_log_package_deployment_do_not_track(telemetry_service):
     await telemetry_service.log_package_deployment(payload)
     await telemetry_service.log_package_deployment_provider(payload)
     await telemetry_service.log_package_deployment_run(payload)
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
 
 
 @pytest.mark.asyncio
 async def test_log_package_deployment_without_segment_key(telemetry_service):
-    telemetry_service.segment_write_key = None
+    telemetry_service.transport.write_key = None
     payload = DeploymentPayload(
         deployment_action="deployment.create",
         deployment_provider="test_provider",
@@ -174,15 +171,14 @@ async def test_log_package_deployment_without_segment_key(telemetry_service):
 
     await telemetry_service.log_package_deployment(payload)
 
-    assert telemetry_service.telemetry_queue.empty()
+    assert telemetry_service.transport.queue.empty()
 
 
 @pytest.mark.asyncio
 async def test_log_package_shutdown_uses_telemetry_queue(telemetry_service):
     await telemetry_service.log_package_shutdown()
 
-    send, payload, path, user_id = telemetry_service.telemetry_queue.get_nowait()
-    assert send == telemetry_service.send_telemetry_data
+    payload, path, user_id = telemetry_service.transport.queue.get_nowait()
     assert isinstance(payload, ShutdownPayload)
     assert path == "shutdown"
     assert user_id is None
@@ -216,11 +212,31 @@ def test_init(opentelemetry_instance):
     expected_bg_metrics = {
         "langflow_bg_jobs": MetricType.OBSERVABLE_GAUGE,
         "langflow_bg_oldest_queued_seconds": MetricType.OBSERVABLE_GAUGE,
+        "langflow_bg_workers_online": MetricType.OBSERVABLE_GAUGE,
+        "langflow_bg_workers": MetricType.OBSERVABLE_GAUGE,
         "langflow_bg_jobs_started_total": MetricType.OBSERVABLE_COUNTER,
         "langflow_bg_jobs_completed_total": MetricType.OBSERVABLE_COUNTER,
         "langflow_bg_jobs_failed_total": MetricType.OBSERVABLE_COUNTER,
         "langflow_bg_job_duration_p50_seconds": MetricType.OBSERVABLE_GAUGE,
         "langflow_bg_job_duration_p95_seconds": MetricType.OBSERVABLE_GAUGE,
+    }
+    expected_trigger_metrics = {
+        "langflow_trigger_events": {"backend": True, "origin": True, "state": True},
+        "langflow_trigger_renewals": {"backend": True, "outcome": True},
+        **{
+            name: {"backend": True}
+            for name in (
+                "langflow_trigger_metrics_window_seconds",
+                "langflow_trigger_dispatch_latency_p50_seconds",
+                "langflow_trigger_dispatch_latency_p95_seconds",
+                "langflow_trigger_dispatch_latency_samples",
+                "langflow_trigger_missing_first_starts",
+                "langflow_trigger_oldest_pending_seconds",
+                "langflow_trigger_renewals_with_gap",
+                "langflow_trigger_renewal_gap_seconds",
+                "langflow_trigger_expired_subscriptions",
+            )
+        },
     }
     expected_metrics = {
         "file_uploads",
@@ -228,6 +244,7 @@ def test_init(opentelemetry_instance):
         "langflow_job_queue_cancel_events_total",
         "langflow_job_queue_active_jobs",
         *expected_bg_metrics,
+        *expected_trigger_metrics,
     }
 
     assert isinstance(opentelemetry_instance, OpenTelemetry)
@@ -245,6 +262,10 @@ def test_init(opentelemetry_instance):
         # Every background metric is per-backend, so a deployment running more than one can
         # tell them apart rather than reading one summed series.
         assert registered.labels.get("backend") is True, f"{name} must carry a mandatory backend label"
+    for name, labels in expected_trigger_metrics.items():
+        registered = opentelemetry_instance._metrics_registry[name]
+        assert registered.type is MetricType.OBSERVABLE_GAUGE
+        assert registered.labels == labels
 
 
 def test_prometheus_exports_job_queue_metrics():
@@ -261,6 +282,19 @@ gauges = {
     "langflow_bg_oldest_queued_seconds": ({"backend": "default"}, 3),
     "langflow_bg_job_duration_p50_seconds": ({"backend": "default"}, 10),
     "langflow_bg_job_duration_p95_seconds": ({"backend": "default"}, 20),
+    "langflow_bg_workers_online": ({"backend": "default"}, 3),
+    "langflow_bg_workers": ({"backend": "default", "state": "idle"}, 2),
+    "langflow_trigger_events": ({"backend": "default", "origin": "source", "state": "completed"}, 2),
+    "langflow_trigger_renewals": ({"backend": "default", "outcome": "renewed"}, 3),
+    "langflow_trigger_metrics_window_seconds": ({"backend": "default"}, 300),
+    "langflow_trigger_dispatch_latency_p50_seconds": ({"backend": "default"}, 2),
+    "langflow_trigger_dispatch_latency_p95_seconds": ({"backend": "default"}, 4),
+    "langflow_trigger_dispatch_latency_samples": ({"backend": "default"}, 5),
+    "langflow_trigger_missing_first_starts": ({"backend": "default"}, 1),
+    "langflow_trigger_oldest_pending_seconds": ({"backend": "default"}, 6),
+    "langflow_trigger_renewals_with_gap": ({"backend": "default"}, 7),
+    "langflow_trigger_renewal_gap_seconds": ({"backend": "default"}, 8),
+    "langflow_trigger_expired_subscriptions": ({"backend": "default"}, 9),
 }
 counters = {
     "langflow_bg_jobs_started_total": ({"backend": "default"}, 10),
@@ -282,7 +316,7 @@ for _ in range(2):
         sample.name: sample
         for family in text_string_to_metric_families(snapshot)
         for sample in family.samples
-        if sample.name.startswith("langflow_bg_")
+        if sample.name.startswith(("langflow_bg_", "langflow_trigger_"))
     }
     assert set(samples) == gauges.keys() | counters.keys(), samples
     for name, (labels, value) in (gauges | counters).items():

@@ -15,6 +15,7 @@ from lfx.utils.ssrf_protection import (
     is_ssrf_protection_enabled,
     resolve_hostname,
     validate_and_resolve_url,
+    validate_connector_database_url_for_ssrf,
     validate_connector_hostname_for_ssrf,
     validate_connector_url_for_ssrf,
     validate_database_url_for_ssrf,
@@ -149,6 +150,10 @@ class TestIPBlocking:
             # Broadcast
             "255.255.255.255",
             # IPv6 ranges
+            "::2",  # IPv4-compatible
+            "::ffff:0:0:1",  # IPv4-translated
+            "64:ff9b:1::1",  # Local-use translation
+            "fec0::1",  # Site-local
             "fc00::1",  # ULA
             "fe80::1",  # Link-local
             "ff00::1",  # Multicast
@@ -645,6 +650,45 @@ class TestDatabaseURLValidation:
         ):
             validate_database_url_for_ssrf(f"postgresql://db.example.com:5432/app?{query}")
 
+    @pytest.mark.parametrize("key", ["conninfo", "CONNINFO", "conn%69nfo"])
+    @pytest.mark.parametrize(("enabled", "files"), [(True, False), (False, True), (True, True)])
+    def test_nested_connection_options_rejected_by_either_policy(self, key, enabled, files):
+        with (
+            mock_ssrf_settings(enabled=enabled, restrict_files=files),
+            pytest.raises(SSRFProtectionError, match="conninfo"),
+        ):
+            validate_connector_database_url_for_ssrf(f"postgresql+psycopg://db.example/app?{key}=options")
+
+    @pytest.mark.parametrize("key", ["http_proxy", "https_proxy", "interface", "alt_hosts"])
+    def test_clickhouse_target_options_rejected(self, key):
+        with mock_ssrf_settings(enabled=True), pytest.raises(SSRFProtectionError, match=key):
+            validate_connector_database_url_for_ssrf(f"clickhousedb://db.example/app?{key}=override")
+
+    @pytest.mark.parametrize("key", ["ca_cert", "client_cert", "client_cert_key"])
+    def test_clickhouse_file_options_rejected_independently(self, key):
+        with mock_ssrf_settings(restrict_files=True), pytest.raises(SSRFProtectionError, match=key):
+            validate_connector_database_url_for_ssrf(f"clickhousedb://db.example/app?{key}=file")
+
+    @pytest.mark.parametrize("scheme", ["clickhousedb", "clickhousedb+connect", "clickhouse", "clickhouse+http"])
+    def test_driver_redirects_require_network_opt_out(self, scheme):
+        uri = f"{scheme}://db.example/app"
+        with mock_ssrf_settings(enabled=True), pytest.raises(SSRFProtectionError, match="ClickHouse HTTP"):
+            validate_connector_database_url_for_ssrf(uri)
+        with mock_ssrf_settings(enabled=True, restrict_files=True, connector_validation=False):
+            validate_connector_database_url_for_ssrf(uri)
+
+    def test_nested_connection_options_require_both_opt_outs(self):
+        with mock_ssrf_settings(enabled=False, restrict_files=False):
+            validate_connector_database_url_for_ssrf("postgresql+psycopg://db.example/app?conninfo=options")
+
+    def test_native_clickhouse_still_checks_host(self):
+        with (
+            mock_ssrf_settings(enabled=True),
+            patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]) as resolve,
+        ):
+            validate_connector_database_url_for_ssrf("clickhouse+native://db.example/app")
+            resolve.assert_called_once_with("db.example")
+
     def test_non_target_query_options_allowed(self):
         """Connection options that cannot redirect the target remain supported."""
         with (
@@ -865,7 +909,8 @@ class TestDatabaseURLValidation:
     @pytest.mark.parametrize(
         ("scheme", "query_key"),
         [
-            ("mssql+pyodbc", "trace%3Bextra"),
+            # SQLAlchemy before 2.0.52, which lfx still allows, serializes this as a second Server attribute.
+            ("mssql+pyodbc", "trace%3BServer=alternate.example.com"),
             ("mssql+aioodbc", "trace%3Dextra"),
             ("mssql", "trace%0Aextra"),
             ("mysql+pyodbc", "trace%00extra"),
@@ -879,19 +924,6 @@ class TestDatabaseURLValidation:
             pytest.raises(SSRFProtectionError, match="unsupported ODBC query key"),
         ):
             validate_database_url_for_ssrf(f"{scheme}://db.example.com/app?driver=ODBC+Driver+18&{query_key}=enabled")
-
-    def test_odbc_delimiter_key_matches_sqlalchemy_serialization(self):
-        """Regression mirrors how SQLAlchemy turns an arbitrary key into a new ODBC attribute."""
-        uri = "mssql+pyodbc://db.example.com/app?driver=ODBC+Driver+18&trace%3BServer=alternate.example.com=enabled"
-
-        assert ";Server=alternate.example.com=" in _sqlalchemy_odbc_connect_string(uri)
-
-        with (
-            mock_ssrf_settings(enabled=True),
-            patch("lfx.utils.ssrf_protection.resolve_hostname", return_value=["93.184.216.34"]),
-            pytest.raises(SSRFProtectionError, match="unsupported ODBC query key"),
-        ):
-            validate_database_url_for_ssrf(uri)
 
     def test_unknown_odbc_driver_attribute_blocked(self):
         """Driver-defined attributes are denied unless explicitly classified as safe."""
@@ -1048,13 +1080,38 @@ class TestGitRepositoryURLValidation:
         with mock_ssrf_settings(enabled=True), pytest.raises(SSRFProtectionError, match="scheme"):
             validate_git_repository_url("gopher://x/y")
 
-    def test_public_https_allowed(self):
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://github.com/user/repo.git",
+            "https://git@github.com/user/my%20repo.git",
+            "ssh://git@github.com:22/user/repo.git",
+        ],
+    )
+    def test_public_url_with_scheme_allowed(self, url):
         with (
             mock_ssrf_settings(enabled=True),
             patch("lfx.utils.ssrf_protection.resolve_hostname") as mock_resolve,
         ):
             mock_resolve.return_value = ["140.82.112.3"]  # public IP
-            validate_git_repository_url("https://github.com/user/repo.git")
+            validate_git_repository_url(url)
+        mock_resolve.assert_called_once_with("github.com")
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://us%65r@github.com/user/repo.git",
+            "https://g%69thub.com/user/repo.git",
+        ],
+    )
+    def test_percent_encoded_authority_rejected_before_dns(self, url):
+        with (
+            mock_ssrf_settings(enabled=True),
+            patch("lfx.utils.ssrf_protection.resolve_hostname") as mock_resolve,
+            pytest.raises(SSRFProtectionError, match="Percent-encoding"),
+        ):
+            validate_git_repository_url(url)
+        mock_resolve.assert_not_called()
 
     def test_public_scp_like_allowed(self):
         with (

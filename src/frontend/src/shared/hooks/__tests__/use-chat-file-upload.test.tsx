@@ -1,12 +1,12 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { AxiosError } from "axios";
+import type { ChangeEvent } from "react";
+import { useState } from "react";
 import {
   FS_ERROR_TEXT,
   SN_ERROR_TEXT,
 } from "@/constants/file-upload-constants";
 import { useChatFileUpload } from "@/shared/hooks/use-chat-file-upload";
-import { useState } from "react";
-import type { ChangeEvent } from "react";
 import type { FilePreviewType } from "@/types/components";
 
 const mutateMock = jest.fn();
@@ -27,16 +27,43 @@ jest.mock("@/stores/alertStore", () => ({
   ) => selector({ setErrorData: setErrorDataMock }),
 }));
 
+const fileSizeValidatorRouteMock = jest.fn();
+
 jest.mock("@/shared/hooks/use-file-size-validator", () => ({
   __esModule: true,
-  default: () => ({
-    validateFileSize: validateFileSizeMock,
-  }),
+  default: (isPublic?: boolean) => {
+    fileSizeValidatorRouteMock(isPublic);
+    return { validateFileSize: validateFileSizeMock };
+  },
 }));
 
 jest.mock("@/utils/file-validation", () => ({
   isAllowedChatAttachmentFile: (file: File) =>
     isAllowedChatAttachmentFileMock(file),
+}));
+
+let onSharedPlayground = false;
+let signedInUserId: string | undefined;
+const FLOW_OWNER_ID = "owner-1";
+
+jest.mock("@/stores/flowStore", () => ({
+  __esModule: true,
+  default: (selector: (state: { playgroundPage: boolean }) => unknown) =>
+    selector({ playgroundPage: onSharedPlayground }),
+}));
+
+jest.mock("@/stores/flowsManagerStore", () => ({
+  __esModule: true,
+  default: (
+    selector: (state: { currentFlow: { user_id: string } }) => unknown,
+  ) => selector({ currentFlow: { user_id: FLOW_OWNER_ID } }),
+}));
+
+jest.mock("@/stores/authStore", () => ({
+  __esModule: true,
+  default: (
+    selector: (state: { userData: { id: string } | null }) => unknown,
+  ) => selector({ userData: signedInUserId ? { id: signedInUserId } : null }),
 }));
 
 let enableFilesOnPlayground = true;
@@ -71,6 +98,9 @@ describe("useChatFileUpload", () => {
 
     isAllowedChatAttachmentFileMock.mockReturnValue(true);
     enableFilesOnPlayground = true;
+    onSharedPlayground = false;
+    signedInUserId = undefined;
+    fileSizeValidatorRouteMock.mockReset();
   });
 
   it("happy path: uploads and updates files state", async () => {
@@ -115,17 +145,14 @@ describe("useChatFileUpload", () => {
     });
   });
 
-  it("error path: when mutate fails it marks file errored and shows alert", async () => {
+  function renderWithUploadError(error: AxiosError<{ detail?: unknown }>) {
     mutateMock.mockImplementation(
       (
         _variables: unknown,
         options: {
-          onError: (error: AxiosError<{ detail?: string }>) => void;
+          onError: (error: AxiosError<{ detail?: unknown }>) => void;
         },
       ) => {
-        const error = {
-          response: { data: { detail: "upload failed" } },
-        } as unknown as AxiosError<{ detail?: string }>;
         options.onError(error);
       },
     );
@@ -140,31 +167,60 @@ describe("useChatFileUpload", () => {
     });
 
     act(() => {
-      result.current.handleFiles(makeFileList(new File(["x"], "a.png")));
+      result.current.handleFiles(makeFileList(new File([""], "notes.txt")));
     });
+
+    return result;
+  }
+
+  function expectErroredChip(files: FilePreviewType[]) {
+    expect(files).toHaveLength(1);
+    const entry = files[0] as { loading: boolean; error: boolean };
+    expect(entry.loading).toBe(false);
+    expect(entry.error).toBe(true);
+  }
+
+  it("should show the server detail and mark the chip errored when upload returns 400 with detail", async () => {
+    const result = renderWithUploadError({
+      response: { status: 400, data: { detail: "Empty file not allowed" } },
+    } as unknown as AxiosError<{ detail?: unknown }>);
 
     await waitFor(() => {
-      expect(result.current.files).toHaveLength(1);
-      const entry = result.current.files[0] as {
-        loading: boolean;
-        error: boolean;
-      };
-      expect(entry.loading).toBe(false);
-      expect(entry.error).toBe(true);
-      expect(setErrorDataMock).toHaveBeenCalled();
-
-      const [payload] = setErrorDataMock.mock.calls[0] as [
-        { title?: string; list?: unknown },
-      ];
-      expect(payload).toEqual(
-        expect.objectContaining({
-          title: "Error uploading file",
-          list: expect.any(Array),
-        }),
-      );
-      expect(payload.list as unknown[]).not.toHaveLength(0);
+      expectErroredChip(result.current.files);
+      expect(setErrorDataMock).toHaveBeenCalledWith({
+        title: "Error uploading file",
+        list: ["Empty file not allowed"],
+      });
     });
   });
+
+  it.each([
+    ["no response (network error)", { message: "Network Error" }],
+    ["500 without detail", { response: { status: 500, data: {} } }],
+    ["blank detail", { response: { status: 400, data: { detail: "  " } } }],
+    [
+      "non-string detail",
+      { response: { status: 422, data: { detail: [{ msg: "bad" }] } } },
+    ],
+  ])(
+    "should keep the extension text and mark the chip errored when error has %s",
+    async (_label, error) => {
+      const result = renderWithUploadError(
+        error as unknown as AxiosError<{ detail?: unknown }>,
+      );
+
+      await waitFor(() => {
+        expectErroredChip(result.current.files);
+        expect(setErrorDataMock).toHaveBeenCalledWith({
+          title: "Error uploading file",
+          list: [
+            "Please ensure your file has one of the following extensions:",
+            SN_ERROR_TEXT,
+          ],
+        });
+      });
+    },
+  );
 
   it("validation path: rejects disallowed file types before upload", () => {
     isAllowedChatAttachmentFileMock.mockReturnValue(false);
@@ -345,4 +401,36 @@ describe("useChatFileUpload", () => {
     expect(mutateMock).not.toHaveBeenCalled();
     expect(setErrorDataMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["the editor, as the owner", false, FLOW_OWNER_ID, false],
+    ["the shareable playground, signed out", true, undefined, true],
+    ["the shareable playground, as another user", true, "user-2", true],
+    ["the shareable playground, as the owner", true, FLOW_OWNER_ID, false],
+  ])(
+    "on %s, uploads through the public route: %p %p %p",
+    (_where, sharedPlayground, userId, isPublic) => {
+      onSharedPlayground = sharedPlayground;
+      signedInUserId = userId;
+
+      const { result } = renderHook(() => {
+        const [, setFiles] = useState<FilePreviewType[]>([]);
+        return useChatFileUpload({ currentFlowId: "flow123", setFiles });
+      });
+
+      act(() => {
+        result.current.handleFiles(
+          makeFileList(
+            new File(["notes"], "notes.txt", { type: "text/plain" }),
+          ),
+        );
+      });
+
+      expect(fileSizeValidatorRouteMock).toHaveBeenLastCalledWith(isPublic);
+      expect(mutateMock).toHaveBeenCalledWith(
+        expect.objectContaining({ id: "flow123", isPublic }),
+        expect.anything(),
+      );
+    },
+  );
 });

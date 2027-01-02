@@ -3,6 +3,7 @@ from enum import Enum
 
 from fastapi.encoders import jsonable_encoder
 from lfx.log.logger import logger
+from lfx.schema.dataframe import dataframe_to_records
 from pydantic import BaseModel
 
 from langflow.schema.data import Data
@@ -68,7 +69,7 @@ def post_process_raw(raw, artifact_type: str):
     if artifact_type == ArtifactType.STREAM.value:
         raw = ""
     elif artifact_type == ArtifactType.ARRAY.value:
-        raw = raw.to_dict(orient="records") if isinstance(raw, DataFrame) else _to_list_of_dicts(raw)
+        raw = dataframe_to_records(raw) if isinstance(raw, DataFrame) else _to_list_of_dicts(raw)
     elif artifact_type == ArtifactType.UNKNOWN.value and raw is not None:
         if isinstance(raw, BaseModel | dict):
             try:

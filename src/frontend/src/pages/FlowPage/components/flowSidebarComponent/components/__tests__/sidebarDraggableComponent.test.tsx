@@ -327,12 +327,39 @@ describe("SidebarDraggableComponent", () => {
       ).toBeInTheDocument();
     });
 
-    it("should display grip vertical icon", () => {
+    it("should not show a grip icon, which neither drags nor opens anything", () => {
       render(<SidebarDraggableComponent {...defaultProps} />);
 
       expect(
-        screen.getByTestId("forwarded-icon-GripVertical"),
-      ).toBeInTheDocument();
+        screen.queryByTestId("forwarded-icon-GripVertical"),
+      ).not.toBeInTheDocument();
+    });
+
+    it("should mark a trigger with a lightning icon before its name", () => {
+      // The server stamps triggers in metadata, which APIClassType's index
+      // signature does not admit.
+      const trigger = {
+        ...mockAPIClass,
+        metadata: { trigger_kind: "slack.message" },
+      } as unknown as typeof mockAPIClass;
+      render(
+        <SidebarDraggableComponent {...defaultProps} apiClass={trigger} />,
+      );
+
+      const lightning = screen.getByTestId("forwarded-icon-Zap");
+      const name = screen.getByText("Test Component");
+      expect(
+        lightning.compareDocumentPosition(name) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("should not mark an action with the lightning icon", () => {
+      render(<SidebarDraggableComponent {...defaultProps} />);
+
+      expect(
+        screen.queryByTestId("forwarded-icon-Zap"),
+      ).not.toBeInTheDocument();
     });
 
     it("should render add component button when not disabled", () => {
@@ -401,10 +428,12 @@ describe("SidebarDraggableComponent", () => {
 
       render(<SidebarDraggableComponent {...propsWithDisabled} />);
 
-      expect(screen.getAllByTestId("tooltip")[0]).toHaveAttribute(
-        "data-content",
-        "This component is disabled",
-      );
+      expect(
+        screen
+          .getAllByTestId("tooltip")
+          .map((tooltip) => tooltip.getAttribute("data-content"))
+          .filter(Boolean),
+      ).toEqual(["This component is disabled"]);
       expect(
         screen.queryByTestId("add-component-button-test-component"),
       ).not.toBeInTheDocument();
@@ -772,9 +801,6 @@ describe("SidebarDraggableComponent", () => {
       expect(screen.getByText("Test Component")).toBeInTheDocument();
       expect(
         screen.getByTestId("add-component-button-test-component"),
-      ).toBeInTheDocument();
-      expect(
-        screen.getByTestId("forwarded-icon-GripVertical"),
       ).toBeInTheDocument();
       expect(screen.getByTestId("select-content")).toBeInTheDocument();
     });
@@ -1221,6 +1247,180 @@ describe("SidebarDraggableComponent", () => {
         "data-content",
         "This component is disabled",
       );
+    });
+  });
+  describe("connection hint", () => {
+    const HINT =
+      "Needs a Slack connection. Add one from the component after you place it.";
+    // The focusable row content, not the hover-only "+" button next to it.
+    const addButton = () => screen.getByTestId(/testsectiontest component/i);
+
+    it("marks the row with a connection icon and keeps it addable", () => {
+      render(
+        <SidebarDraggableComponent {...defaultProps} connectionHint={HINT} />,
+      );
+
+      expect(screen.getByTestId("forwarded-icon-Plug")).toBeInTheDocument();
+      expect(screen.getAllByTestId("tooltip")[0]).toHaveAttribute(
+        "data-content",
+        HINT,
+      );
+      const content = screen.getByTestId(/testsectiontest component/i);
+      expect(content).toHaveAttribute("draggable", "true");
+      expect(content).not.toHaveAttribute("aria-disabled");
+      fireEvent.keyDown(content, { key: "Enter" });
+      expect(mockAddComponentFn).toHaveBeenCalledWith(
+        defaultProps.apiClass,
+        defaultProps.itemName,
+      );
+    });
+
+    it("gives a keyboard user the hint as the button's description", () => {
+      render(
+        <SidebarDraggableComponent {...defaultProps} connectionHint={HINT} />,
+      );
+
+      expect(addButton()).toHaveAccessibleDescription(HINT);
+    });
+
+    it("puts the connection icon after a trigger's lightning marker", () => {
+      // A trigger keeps one trigger indicator; the connection icon is a
+      // separate note in the same slot.
+      const trigger = {
+        ...mockAPIClass,
+        metadata: { trigger_kind: "slack.message" },
+      } as unknown as typeof mockAPIClass;
+      render(
+        <SidebarDraggableComponent
+          {...defaultProps}
+          apiClass={trigger}
+          connectionHint={HINT}
+        />,
+      );
+
+      const lightning = screen.getByTestId("forwarded-icon-Zap");
+      const plug = screen.getByTestId("forwarded-icon-Plug");
+      expect(screen.getAllByTestId("forwarded-icon-Zap")).toHaveLength(1);
+      expect(
+        lightning.compareDocumentPosition(plug) &
+          Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    });
+
+    it("does not mark a row that needs nothing", () => {
+      render(<SidebarDraggableComponent {...defaultProps} />);
+
+      expect(
+        screen.queryByTestId("forwarded-icon-Plug"),
+      ).not.toBeInTheDocument();
+      expect(addButton()).not.toHaveAttribute("aria-describedby");
+    });
+
+    it("yields to the reason a disabled row cannot be added", () => {
+      render(
+        <SidebarDraggableComponent
+          {...defaultProps}
+          connectionHint={HINT}
+          disabled
+          disabledTooltip="Blocked by your organization's catalog policy"
+        />,
+      );
+
+      expect(
+        screen.queryByTestId("forwarded-icon-Plug"),
+      ).not.toBeInTheDocument();
+      expect(addButton()).toHaveAccessibleDescription(
+        "Blocked by your organization's catalog policy",
+      );
+    });
+
+    it("yields to read-only access", () => {
+      mockPermissionDenied = true;
+
+      render(
+        <SidebarDraggableComponent {...defaultProps} connectionHint={HINT} />,
+      );
+
+      expect(
+        screen.queryByTestId("forwarded-icon-Plug"),
+      ).not.toBeInTheDocument();
+      expect(addButton()).toHaveAccessibleDescription("Read-only access");
+    });
+
+    it("should_have_no_axe_violations_with_a_hint", async () => {
+      const { container } = render(
+        <SidebarDraggableComponent {...defaultProps} connectionHint={HINT} />,
+      );
+
+      expect(await axe(container)).toHaveNoViolations();
+    });
+  });
+
+  describe("unavailable reason for assistive technology", () => {
+    // The tooltip hangs off the outer row, which is not focusable. The focused
+    // button must carry the reason itself, or a screen reader hears only
+    // "Add ... to canvas" and never why nothing happens.
+    // The focusable row content, not the hover-only "+" button next to it.
+    const addButton = () => screen.getByTestId(/testsectiontest component/i);
+
+    it("describes a catalog block on the focusable button", () => {
+      render(
+        <SidebarDraggableComponent
+          {...defaultProps}
+          disabled
+          disabledTooltip="Blocked by your organization's catalog policy"
+        />,
+      );
+
+      expect(addButton()).toHaveAccessibleDescription(
+        "Blocked by your organization's catalog policy",
+      );
+      expect(addButton()).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("describes a placement constraint on the focusable button", () => {
+      render(
+        <SidebarDraggableComponent
+          {...defaultProps}
+          disabled
+          disabledTooltip="Chat input already added"
+        />,
+      );
+
+      expect(addButton()).toHaveAccessibleDescription(
+        "Chat input already added",
+      );
+      expect(addButton()).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("describes a pending permission check", () => {
+      mockPermissionPending = true;
+
+      render(<SidebarDraggableComponent {...defaultProps} />);
+
+      expect(addButton()).toHaveAccessibleDescription(
+        "Checking permissions...",
+      );
+      expect(addButton()).toHaveAttribute("aria-disabled", "true");
+    });
+
+    it("leaves an available row without a description or aria-disabled", () => {
+      render(<SidebarDraggableComponent {...defaultProps} />);
+
+      expect(addButton()).not.toHaveAttribute("aria-describedby");
+      expect(addButton()).not.toHaveAttribute("aria-disabled");
+    });
+
+    it("should_have_no_axe_violations_when_disabled", async () => {
+      const { container } = render(
+        <SidebarDraggableComponent
+          {...defaultProps}
+          disabled
+          disabledTooltip="Blocked by your organization's catalog policy"
+        />,
+      );
+
+      expect(await axe(container)).toHaveNoViolations();
     });
   });
 });

@@ -268,3 +268,43 @@ async def test_should_keep_retrying_no_action_for_large_models():
         )
 
     assert call_count >= 2, f"Large models must keep the corrective retry; executor ran {call_count}x"
+
+
+@pytest.mark.asyncio
+async def test_should_finish_build_flow_once_when_the_agent_proposes_an_action():
+    """A proposal card is the action on a build turn: no retry, one card, a normal complete."""
+    from langflow.agentic.services.action_events import propose_action, reset_action_events
+
+    reset_action_events()
+    runs = 0
+
+    def streaming_factory(**_kw):
+        nonlocal runs
+        runs += 1
+
+        async def gen():
+            propose_action("create_flow", {"name": "Echo", "data": {"nodes": [], "edges": []}})
+            yield "token", "Proposed a new flow 'Echo'."
+            yield "end", {"result": "Proposed a new flow 'Echo'."}
+
+        return gen()
+
+    with (
+        patch(f"{MODULE}.classify_intent", new_callable=AsyncMock, return_value=_make_intent("build_flow")),
+        patch(f"{MODULE}.execute_flow_file_streaming", side_effect=streaming_factory),
+        patch(f"{MODULE}.drain_flow_events", return_value=[]),
+        patch("asyncio.sleep", new_callable=AsyncMock),
+    ):
+        events = await _collect(
+            execute_flow_with_validation_streaming(
+                flow_filename="TestFlow",
+                input_value="build another flow that echoes",
+                global_variables={},
+                max_retries=3,
+            )
+        )
+
+    assert runs == 1
+    assert sum('"action_proposal"' in e for e in events) == 1
+    assert not any('"event": "error"' in e for e in events)
+    assert any('"event": "complete"' in e for e in events)

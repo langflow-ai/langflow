@@ -14,6 +14,7 @@ import { runFlowAGUI } from "@/controllers/API/agui/run-flow-bridge";
 import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import { useMessagesStore } from "@/stores/messagesStore";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 import type { Message } from "@/types/messages";
 
 beforeAll(() => {
@@ -280,6 +281,125 @@ describe("runFlowAGUI end-to-end", () => {
     },
   );
 
+  it("adds the shared-playground hint only for a run on the public endpoint", async () => {
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+      { type: "RUN_ERROR", message: "boom" },
+    ];
+    useFlowStore.setState({ playgroundPage: true });
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({
+        flowId: "flow-1",
+        message: "hello",
+        usePublicEndpoint: false,
+      });
+
+      expect(useAlertStore.getState().errorData.list).toEqual(["boom"]);
+    } finally {
+      fetchSpy.mockRestore();
+      useFlowStore.setState({ playgroundPage: false });
+    }
+  });
+
+  it("tells a shared-playground visitor why a run can fail there", async () => {
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+      { type: "RUN_ERROR", message: "Workflow execution failed." },
+    ];
+    useFlowStore.setState({ playgroundPage: true });
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+
+      expect(useAlertStore.getState().errorData.list).toEqual([
+        "Workflow execution failed.",
+        "This shared playground can't use the flow owner's credentials or knowledge bases. If the flow needs them, ask its owner.",
+      ]);
+    } finally {
+      fetchSpy.mockRestore();
+      useFlowStore.setState({ playgroundPage: false });
+    }
+  });
+
+  it("tells the run inspector which run a canvas run started", async () => {
+    useRunInspectionStore.setState({ flowId: "flow-1", liveRun: null });
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-7" },
+      { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-7" },
+    ];
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({
+        flowId: "flow-1",
+        message: "hello",
+        usePublicEndpoint: false,
+      });
+
+      expect(useRunInspectionStore.getState().liveRun).toEqual({
+        runId: "run-7",
+        settledAt: null,
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
+  it("leaves the run inspector alone for a shared-playground run", async () => {
+    useRunInspectionStore.setState({ flowId: "flow-1", liveRun: null });
+    const events = [
+      { type: "RUN_STARTED", threadId: "thread-1", runId: "run-8" },
+      { type: "RUN_FINISHED", threadId: "thread-1", runId: "run-8" },
+    ];
+    useFlowStore.setState({ playgroundPage: true });
+    const fetchSpy = jest
+      .spyOn(global as { fetch: typeof fetch }, "fetch")
+      .mockImplementation((async () =>
+        sseResponse(events)) as unknown as typeof fetch);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+
+      expect(useRunInspectionStore.getState().liveRun).toBeNull();
+    } finally {
+      fetchSpy.mockRestore();
+      useFlowStore.setState({ playgroundPage: false });
+    }
+  });
+
+  it("shows the maintenance refusal without the HTTP or JSON wrapper", async () => {
+    const detail = "This instance is in maintenance mode.";
+    const fetchSpy = jest.spyOn(global, "fetch").mockResolvedValue({
+      ok: false,
+      status: 503,
+      headers: new Headers({ "content-type": "application/json" }),
+      text: async () => JSON.stringify({ detail }),
+    } as Response);
+
+    try {
+      await runFlowAGUI({ flowId: "flow-1", message: "hello" });
+      expect(useFlowStore.getState().buildInfo).toEqual({
+        error: [detail],
+        success: false,
+      });
+      expect(useAlertStore.getState().errorData.list).toEqual([detail]);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
+
   it("marks still-running nodes as ERROR when a run-level RUN_ERROR arrives", async () => {
     const events = [
       {
@@ -512,6 +632,80 @@ describe("runFlowAGUI end-to-end", () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  describe("logs of a node that stops with an error", () => {
+    // The backend attaches logs to an output only after that output finishes,
+    // so a failed node's final output has none. The streamed log events are
+    // the only copy the canvas gets.
+    const logEvent = (message: string) => ({
+      type: "CUSTOM",
+      name: "langflow.log",
+      value: {
+        component_id: "node-a",
+        output: "pass_result",
+        name: "Evidence",
+        message,
+        type: "object",
+      },
+    });
+    const nodeDelta = (status: "success" | "error", logs = {}) => ({
+      type: "STATE_DELTA",
+      delta: [
+        {
+          op: "add",
+          path: "/nodes/node-a",
+          value: { status, output: { results: {}, outputs: {}, logs } },
+        },
+      ],
+    });
+    const runWith = async (events: object[]) => {
+      const fetchSpy = jest
+        .spyOn(global as { fetch: typeof fetch }, "fetch")
+        .mockImplementation((async () =>
+          sseResponse([
+            { type: "RUN_STARTED", threadId: "thread-1", runId: "run-1" },
+            { type: "STATE_SNAPSHOT", snapshot: { nodes: {} } },
+            ...events,
+            { type: "RUN_ERROR", message: "boom" },
+          ])) as unknown as typeof fetch);
+      try {
+        await runFlowAGUI({ flowId: "flow-1", message: "hi" });
+      } finally {
+        fetchSpy.mockRestore();
+      }
+    };
+    const latestLogs = () =>
+      useFlowStore.getState().flowPool["node-a"].at(-1)?.data.logs;
+
+    it("keeps the logs streamed before the error", async () => {
+      await runWith([logEvent("asked"), nodeDelta("error")]);
+
+      expect(latestLogs()).toEqual({
+        pass_result: [{ name: "Evidence", message: "asked", type: "object" }],
+      });
+    });
+
+    it("does not show logs from an earlier run", async () => {
+      await runWith([logEvent("first run"), nodeDelta("error")]);
+      await runWith([nodeDelta("error")]);
+
+      expect(latestLogs()).toEqual({});
+    });
+
+    it("does not show logs from an earlier pass of a loop", async () => {
+      await runWith([
+        logEvent("first pass"),
+        nodeDelta("success", {
+          pass_result: [
+            { name: "Evidence", message: "first pass", type: "object" },
+          ],
+        }),
+        nodeDelta("error"),
+      ]);
+
+      expect(latestLogs()).toEqual({});
+    });
   });
 
   it("records a failure when the stream closes without RUN_FINISHED or RUN_ERROR", async () => {

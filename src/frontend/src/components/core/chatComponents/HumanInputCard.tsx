@@ -65,13 +65,14 @@ export default function HumanInputCard({
     const jobId = content.job_id;
     if (!jobId) {
       setErrorData({ title: t("humanInput.cannotResumeMissingJobId") });
-      setLocalChosen(null);
       return;
     }
     resume(
       { jobId, requestId: content.request_id, decision },
       {
         onSuccess: () => {
+          setLocalChosen(decision.action_id);
+          markHumanInputSubmitted(content.request_id, decision.action_id);
           const flowStore = useFlowStore.getState();
           flowStore.setAwaitingInput(false);
           // Resolve the canvas badge now — covers the reconnect path with no reattach.
@@ -98,12 +99,17 @@ export default function HumanInputCard({
           }
         },
         onError: (err: Error) => {
-          // 409 means the run was already resumed (single-use) — keep the card
-          // locked on the choice; only a genuine failure re-opens the buttons.
           const status = (err as { response?: { status?: number } })?.response
             ?.status;
-          if (status === 409) return;
-          setLocalChosen(null);
+          if (status === 409) {
+            void queryClient.invalidateQueries({
+              queryKey: ["useGetPendingWorkflows"],
+            });
+            void queryClient.invalidateQueries({
+              queryKey: ["useGetMessagesQuery"],
+            });
+            return;
+          }
           setErrorData({
             title: t("humanInput.resumeFailed"),
             list: [err.message],
@@ -115,11 +121,13 @@ export default function HumanInputCard({
 
   const handleDecision = (actionId: string) => {
     if (isSubmitted || isPending) return;
-    setLocalChosen(actionId);
-    markHumanInputSubmitted(content.request_id, actionId);
     const decision = { action_id: actionId, values };
-    if (onSubmit) onSubmit(decision);
-    else resumeRun(decision);
+    if (onSubmit) {
+      onSubmit(decision);
+      setLocalChosen(actionId);
+    } else {
+      resumeRun(decision);
+    }
   };
 
   return (
@@ -129,17 +137,21 @@ export default function HumanInputCard({
     >
       <div className="flex items-center gap-2 border-b border-border bg-muted px-4 py-3 text-base font-semibold text-primary">
         <ForwardedIconComponent
-          name={isSuperseded ? "CircleOff" : "Pause"}
+          name={isSuperseded ? "CircleOff" : isSubmitted ? "Check" : "Pause"}
           className={
             isSuperseded
               ? "h-5 w-5 text-muted-foreground"
-              : "h-5 w-5 text-accent-indigo-foreground"
+              : isSubmitted
+                ? "h-5 w-5 text-accent-emerald-foreground"
+                : "h-5 w-5 text-accent-indigo-foreground"
           }
         />
         <span>
           {isSuperseded
             ? t("humanInput.superseded")
-            : t("humanInput.waitingForInput")}
+            : isSubmitted
+              ? t("humanInput.submitted")
+              : t("humanInput.waitingForInput")}
         </span>
       </div>
 
@@ -162,7 +174,7 @@ export default function HumanInputCard({
                 </span>
                 <Input
                   data-testid={`human-input-field-${field.name}`}
-                  disabled={isSubmitted}
+                  disabled={isSubmitted || isPending}
                   value={values[field.name] ?? ""}
                   onChange={(e) =>
                     setValues((prev) => ({

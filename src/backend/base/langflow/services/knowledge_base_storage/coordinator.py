@@ -63,6 +63,7 @@ _tasks: set[asyncio.Task] = set()
 _inventory_complete = True
 _inventory_scanned = False
 _inventory_issue_count = 0
+_inventory_scan_failed = False
 _retry_requested = False
 _MAX_BINDING_BYTES = 4096
 _SOURCE_PATH_PARTS = 2
@@ -520,6 +521,10 @@ async def migrate_one(kb_id: UUID) -> None:
 
 async def fence_legacy_records() -> None:
     """Also catch rows adopted after Alembic, before starting any background writer."""
+    from langflow.api.utils.migration_pause import writes_paused
+
+    if await writes_paused():
+        return
     async with session_scope() as session:
         await session.execute(
             update(KnowledgeBaseRecord)
@@ -682,8 +687,9 @@ async def reconcile_legacy_inventory() -> None:
     folder name ties to an account is adopted only with a recorded base id and
     no sign that another account held that name.
     """
-    global _inventory_complete, _inventory_issue_count  # noqa: PLW0603 -- process-local readiness during inventory
+    global _inventory_complete, _inventory_issue_count, _inventory_scan_failed  # noqa: PLW0603 -- discovery status
     _inventory_complete = False
+    _inventory_scan_failed = False
     receipt_name = os.environ.get("LANGFLOW_KB_UPGRADE_RECEIPT")
     if receipt_name:
         database = get_sqlite_database_file_path(get_db_service().database_url)
@@ -738,29 +744,38 @@ async def reconcile_legacy_inventory() -> None:
             continue
         if relative in attribution.claims:
             if issue := _claimed_source_issue(attribution.claims[relative], relative, fingerprint, rows, runs):
-                issues.append(issue)
+                issues.append({**issue, "source": relative})
             continue
         # Nothing but its folder name ties the directory to an account.
         owner_id = attribution.holder(parts[0])
         adoption = attribution.adoption(relative, owner_id)
         if isinstance(adoption, str):
-            issues.append({"code": adoption, **({"owner_id": str(owner_id)} if owner_id else {})})
+            issues.append({"code": adoption, "source": relative, **({"owner_id": str(owner_id)} if owner_id else {})})
             continue
         if issue := await _adopt(relative, fingerprint, *adoption):
-            issues.append(issue)
+            issues.append({**issue, "source": relative})
     _inventory_issue_count = len(issues)
+    _write_inventory({"issues": issues})
+    _inventory_complete = not issues
+
+
+def _write_inventory(inventory: dict) -> None:
+    """Record the latest scan's issues, or that it did not finish, for administrator recovery."""
     directory = private_directory(storage_root() / ".migration")
     path = directory / "inventory.json"
     if path.is_symlink():
         msg = "Invalid upgrade inventory path"
         raise MaintenanceRequiredError(msg)
-    path.write_text(json.dumps({"issues": issues}), encoding="utf-8")
-    _inventory_complete = not issues
+    path.write_text(json.dumps(inventory), encoding="utf-8")
 
 
 def inventory_status() -> dict:
     """Report discovery completion and the number of unresolved source identities."""
-    return {"complete": _inventory_complete, "issues": _inventory_issue_count}
+    return {
+        "complete": _inventory_complete,
+        "issues": _inventory_issue_count,
+        **({"scan_failed": True} if _inventory_scan_failed else {}),
+    }
 
 
 def upgrade_in_progress() -> bool:
@@ -797,10 +812,11 @@ async def published_inventory_status() -> dict:
         value = json.loads(await _worker(read_regular_file, path, limit=4096))
         if (
             type(value) is not dict
-            or set(value) != {"complete", "issues"}
+            or set(value) not in ({"complete", "issues"}, {"complete", "issues", "scan_failed"})
             or type(value["complete"]) is not bool
             or type(value["issues"]) is not int
             or value["issues"] < 0
+            or type(value.get("scan_failed", False)) is not bool
         ):
             raise ValueError
     except (ValueError, MaintenanceRequiredError):
@@ -811,8 +827,14 @@ async def published_inventory_status() -> dict:
 
 async def run_pending() -> None:
     """Reconcile legacy inventory, resume eligible storage migrations, then drop a finished upgrade's backup."""
+    from langflow.api.utils.migration_pause import writes_paused
+
+    if await writes_paused():
+        return
     async with application_backup.upgrade_pass():
         await _resume_pending()
+        if await writes_paused():
+            return
         try:
             await application_backup.discard_if_finished(inventory_complete=_inventory_complete)
         except Exception as exc:  # noqa: BLE001 -- the next pass or erase retries; migrated data is unaffected
@@ -823,12 +845,19 @@ async def run_pending() -> None:
 
 async def _resume_pending() -> None:
     """Reconcile legacy inventory and resume eligible storage migrations."""
-    global _inventory_scanned, _inventory_issue_count  # noqa: PLW0603 -- process-local discovery status
+    global _inventory_scanned, _inventory_issue_count, _inventory_scan_failed  # noqa: PLW0603 -- discovery status
     try:
         await reconcile_legacy_inventory()
     except Exception:  # noqa: BLE001 -- still persist actionable errors on registered KBs
         _inventory_issue_count = max(1, _inventory_issue_count)
+        _inventory_scan_failed = True
         await logger.awarning("Legacy storage inventory requires administrator recovery")
+        if get_settings_service().settings.knowledge_bases_dir:
+            try:
+                # An earlier scan's folders may already be recovered, so stop naming them.
+                await _worker(_write_inventory, {"issues": [], "scan_failed": True})
+            except Exception:  # noqa: BLE001 -- the shared status independently withholds stale details
+                await logger.awarning("The unfinished legacy storage inventory could not be recorded")
     finally:
         if get_settings_service().settings.knowledge_bases_dir:
             try:
@@ -852,6 +881,10 @@ async def _resume_pending() -> None:
     shared = _pass_attribution.set([])
     try:
         for row in rows:
+            from langflow.api.utils.migration_pause import writes_paused
+
+            if await writes_paused():
+                return
             try:
                 await migrate_one(row.id)
             except StorageUnavailableError:
@@ -884,8 +917,31 @@ def schedule_upgrade(*, retry: bool = False) -> asyncio.Task:
     async def run_requested():
         """Replay accepted retries after the current batch, including earlier failures."""
         global _retry_requested  # noqa: PLW0603 -- same event-loop coordinator flag
+        from langflow.api.utils.migration_pause import writes_paused
+
         while True:
+            while await writes_paused():  # noqa: ASYNC110
+                await asyncio.sleep(0.1)
+            from langflow.api.utils import knowledge_base_service
+
+            # A failed adoption must not strand migrations of already registered bases.
+            steps = []
+            if get_settings_service().settings.kb_disk_reconcile_enabled:
+                steps.append(("disk adoption", knowledge_base_service.backfill_all_users_from_disk))
+            steps.extend(
+                [
+                    ("Memory Base adoption", knowledge_base_service.backfill_memory_base_rows),
+                    ("legacy record fencing", fence_legacy_records),
+                ]
+            )
+            for step, callback in steps:
+                try:
+                    await callback()
+                except Exception:  # noqa: BLE001 -- resume registered bases despite transient discovery failures
+                    await logger.awarning("Deferred storage %s failed. Resuming registered knowledge bases.", step)
             await run_pending()
+            if await writes_paused():
+                continue
             if not _retry_requested:
                 return
             _retry_requested = False

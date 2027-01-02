@@ -22,6 +22,8 @@ from langflow.services.database.models.traces.model import SpanStatus, SpanType
 from langflow.services.tracing.base import BaseTracer
 from langflow.services.tracing.span_sorting import (
     LANGFLOW_SPAN_NAMESPACE,
+    leave_out_repeated_messages,
+    resolve_span_uuid,
     resolve_span_uuids,
     topological_sort_spans,
 )
@@ -43,6 +45,37 @@ TYPE_MAP = {
     "parser": SpanType.PARSER,
     "agent": SpanType.AGENT,
 }
+
+# Component identity on component spans. The run inspector reads these to find one component's
+# record in a run. They stay clear of the ``gen_ai.*`` keys that token rollups read.
+COMPONENT_ID_ATTRIBUTE = "langflow.component.id"
+COMPONENT_EXECUTION_ATTRIBUTE = "langflow.component.execution"
+# The result keys, written when the component ends, so a reader can tell an output named ``error``
+# or ``logs`` from the error and logs merged into the same ``outputs`` blob.
+COMPONENT_OUTPUT_NAMES_ATTRIBUTE = "langflow.component.output_names"
+# Where a component span's logs go in the ``outputs`` blob when the component has an output named
+# ``logs``, so neither one overwrites the other.
+COMPONENT_LOGS_KEY = "langflow.component.logs"
+
+
+def native_tracing_enabled() -> bool:
+    """Whether the native tracer records runs, read from ``LANGFLOW_NATIVE_TRACING``.
+
+    Opt-out rather than opt-in so new deployments get tracing without extra config.
+    """
+    return os.getenv("LANGFLOW_NATIVE_TRACING", "true").lower() not in ("false", "0", "no")
+
+
+def component_execution_number(span_id: str, component_id: str) -> int:
+    """Return which build of ``component_id`` the span ``span_id`` records, counting from 1.
+
+    ``reserve_component_span`` names the first build after the vertex and later builds
+    ``<vertex_id>#2``, ``<vertex_id>#3``, and so on.
+    """
+    suffix = span_id.removeprefix(f"{component_id}#")
+    if suffix != span_id and suffix.isdigit():
+        return int(suffix)
+    return 1
 
 
 class NativeTracer(BaseTracer):
@@ -89,12 +122,24 @@ class NativeTracer(BaseTracer):
 
         # OrderedDict preserves insertion order so spans flush in execution order.
         self.spans: dict[str, dict[str, Any]] = OrderedDict()
+        self._component_build_counts: dict[str, int] = {}
+        self._component_start_times: dict[str, datetime] = {}
 
         # Collected at end_trace time; written to DB in a single batch on flush.
         self.completed_spans: list[dict[str, Any]] = []
 
         # Keyed by LangChain run_id so on_*_end can look up the matching on_*_start data.
         self.langchain_spans: dict[UUID, dict[str, Any]] = {}
+
+        # An agent inside another one has the callbacks of both. They share this, so that a run is one span: the
+        # first callback that ends the run closes the span, and end_langchain_span ignores the second one.
+        self._callback_runs: dict[UUID, dict[str, Any]] = {}
+
+        # The tool calls of each tool span, and the tool calls whose results an agent had for its final answer. A call
+        # is a component build and an id, because some models number their calls from zero in each response. If two
+        # agents share a tool, both of their components report its span.
+        self.tool_calls: dict[str, set[tuple[str | None, str | None]]] = {}
+        self.answered_tool_calls: set[tuple[str | None, str | None]] = set()
 
         # Needed so get_langchain_callback() can set the correct parent span ID.
         self._current_component_id: str | None = None
@@ -112,12 +157,21 @@ class NativeTracer(BaseTracer):
     @staticmethod
     def _is_enabled() -> bool:
         """Opt-out rather than opt-in so new deployments get tracing without extra config."""
-        return os.getenv("LANGFLOW_NATIVE_TRACING", "true").lower() not in ("false", "0", "no")
+        return native_tracing_enabled()
 
     @property
     def ready(self) -> bool:
         """Expose _ready so callers can skip tracing setup when the tracer is disabled."""
         return self._ready
+
+    def reserve_component_span(self, component_id: str) -> str:
+        # Assign the ID before the component can create LangChain callbacks.
+        build_number = self._component_build_counts.get(component_id, 0) + 1
+        self._component_build_counts[component_id] = build_number
+        # Keep the first-build ID so a resumed run updates its paused span.
+        span_id = component_id if build_number == 1 else f"{component_id}#{build_number}"
+        self._component_start_times[span_id] = datetime.now(tz=timezone.utc)
+        return span_id
 
     @override
     def add_trace(
@@ -142,10 +196,16 @@ class NativeTracer(BaseTracer):
         if not self._ready:
             return
 
-        start_time = datetime.now(tz=timezone.utc)
+        start_time = self._component_start_times.pop(trace_id, None) or datetime.now(tz=timezone.utc)
 
-        # Strip the component ID suffix so the UI shows a clean display name.
-        name = trace_name.removesuffix(f" ({trace_id})")
+        # Strip the original vertex ID, even when this build has a different span ID.
+        component_id = vertex.id if vertex else trace_id
+        name = trace_name.removesuffix(f" ({component_id})")
+        # Only vertex builds are components; event spans (such as a resolved HITL gate) have no vertex.
+        attributes: dict[str, Any] = {}
+        if vertex is not None:
+            attributes[COMPONENT_ID_ATTRIBUTE] = component_id
+            attributes[COMPONENT_EXECUTION_ATTRIBUTE] = component_execution_number(trace_id, component_id)
         self.spans[trace_id] = {
             "id": trace_id,
             "name": name,
@@ -153,6 +213,7 @@ class NativeTracer(BaseTracer):
             "inputs": serialize(inputs),
             "metadata": metadata or {},
             "start_time": start_time,
+            "attributes": attributes,
         }
 
         # Stored so get_langchain_callback() can attach LangChain child spans to this component.
@@ -188,20 +249,30 @@ class NativeTracer(BaseTracer):
         start_time = span_info["start_time"]
         latency_ms = int((end_time - start_time).total_seconds() * 1000)
 
+        attributes: dict[str, Any] = dict(span_info.get("attributes") or {})
+        is_component = COMPONENT_ID_ATTRIBUTE in attributes
+        output_names = [str(name) for name in outputs or {}]
+
         # Merge outputs, error, and logs into one dict so the DB stores a single JSON blob per span.
+        # On a component span, an output named ``error`` or ``logs`` keeps its key: the error is
+        # also in the span's ``error`` column, and the logs move to ``COMPONENT_LOGS_KEY``.
         output_data: dict[str, Any] = {}
         if outputs:
             output_data.update(outputs)
-        if error:
-            output_data["error"] = str(error)
+        # Some exceptions have no message, and a span without an error text counts as a success.
+        error_text = (str(error) or type(error).__name__) if error else None
+        if error_text and not (is_component and "error" in output_names):
+            output_data["error"] = error_text
         if logs:
-            output_data["logs"] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
+            logs_key = COMPONENT_LOGS_KEY if is_component and "logs" in output_names else "logs"
+            output_data[logs_key] = [log if isinstance(log, dict) else log.model_dump() for log in logs]
 
         # Pop so tokens aren't double-counted if end_trace is called more than once for the same component.
         tokens = self._component_tokens.pop(trace_id, {})
 
+        if is_component:
+            attributes[COMPONENT_OUTPUT_NAMES_ATTRIBUTE] = output_names
         # Use OTel GenAI conventions so observability tools can parse token usage uniformly across providers
-        attributes: dict[str, Any] = {}
         if tokens.get("gen_ai.usage.input_tokens"):
             attributes["gen_ai.usage.input_tokens"] = tokens["gen_ai.usage.input_tokens"]
         if tokens.get("gen_ai.usage.output_tokens"):
@@ -217,14 +288,14 @@ class NativeTracer(BaseTracer):
                 start_time=start_time,
                 end_time=end_time,
                 latency_ms=latency_ms,
-                error=str(error) if error else None,
+                error=error_text,
                 attributes=attributes,
                 span_source="component",
             )
         )
 
-        # Reset so the next component's LangChain spans don't inherit this component as parent.
-        self._current_component_id = None
+        if self._current_component_id == trace_id:
+            self._current_component_id = None
 
     @override
     def end(
@@ -292,7 +363,8 @@ class NativeTracer(BaseTracer):
                     end_time=end_time,
                     latency_ms=int((end_time - start_time).total_seconds() * 1000),
                     error=None,
-                    attributes={},
+                    # Identity only: no output names, because this component never reported a result.
+                    attributes=dict(span_info.get("attributes") or {}),
                     span_source="component",
                 )
             )
@@ -321,8 +393,13 @@ class NativeTracer(BaseTracer):
             end_time = datetime.now(tz=timezone.utc)
             total_latency_ms = int((end_time - self._start_time).total_seconds() * 1000)
 
-            # Propagate any child span error to the trace so the UI can filter by status.
-            has_span_errors = any(span.get("status") == SpanStatus.ERROR for span in self.completed_spans)
+            # Propagate any child span error to the trace so the UI can filter by status. A failed tool call doesn't
+            # count if the agent got its result and still gave a final answer.
+            has_span_errors = any(
+                span.get("status") == SpanStatus.ERROR
+                and self.answered_tool_calls.isdisjoint(self.tool_calls.get(span["id"], ()))
+                for span in self.completed_spans
+            )
             trace_status = SpanStatus.ERROR if (error or has_span_errors) else SpanStatus.OK
 
             # Only sum LangChain spans (component spans already aggregate their children's
@@ -354,6 +431,10 @@ class NativeTracer(BaseTracer):
                 # (required by PostgreSQL's immediate FK enforcement on span.parent_span_id → span.id).
                 resolved = resolve_span_uuids(self.completed_spans, self.trace_id)
                 resolved = topological_sort_spans(resolved)
+                try:
+                    resolved = leave_out_repeated_messages(resolved)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Could not leave out repeated messages")
 
                 for span_data, span_uuid, parent_uuid in resolved:
                     span = SpanTable(
@@ -392,18 +473,16 @@ class NativeTracer(BaseTracer):
         from langflow.services.tracing.native_callback import NativeCallbackHandler
         from langflow.services.tracing.service import component_context_var
 
-        # Component context is set before add_trace(), so it's available when components call
-        # get_langchain_callbacks() — checked here in case _current_component_id was None at creation.
-        parent_span_id = None
-        component_context = component_context_var.get(None)
-        if component_context:
-            component_id = component_context.trace_id
-            parent_span_id = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{self.trace_id}-{component_id}")
-        elif self._current_component_id:
-            # Fallback for edge cases where component context might not be set
-            parent_span_id = uuid5(LANGFLOW_SPAN_NAMESPACE, f"{self.trace_id}-{self._current_component_id}")
+        # The component task has its span ID even before the worker processes add_trace().
+        component_context = component_context_var.get()
+        component_span_id = self._current_component_id
+        if component_context is not None:
+            component_span_id = component_context.native_span_id or component_context.trace_id
+        parent_span_id = resolve_span_uuid(component_span_id, self.trace_id) if component_span_id else None
 
-        return NativeCallbackHandler(self, parent_span_id=parent_span_id)
+        return NativeCallbackHandler(
+            self, parent_span_id=parent_span_id, component_span_id=component_span_id, runs=self._callback_runs
+        )
 
     def add_langchain_span(
         self,
@@ -452,6 +531,8 @@ class NativeTracer(BaseTracer):
         prompt_tokens: int | None = None,
         completion_tokens: int | None = None,
         total_tokens: int | None = None,
+        *,
+        component_span_id: str | None = None,
     ) -> None:
         """End a LangChain span (called from NativeCallbackHandler).
 
@@ -463,6 +544,7 @@ class NativeTracer(BaseTracer):
             prompt_tokens: Number of prompt tokens
             completion_tokens: Number of completion tokens
             total_tokens: Total tokens used
+            component_span_id: Component build that owns the callback
         """
         if not self._ready:
             return
@@ -476,9 +558,10 @@ class NativeTracer(BaseTracer):
         actual_latency = int((end_time - start_time).total_seconds() * 1000)
 
         # Roll up into the component span so the UI shows per-component token totals.
-        if total_tokens and self._current_component_id:
+        component_span_id = component_span_id or self._current_component_id
+        if total_tokens and component_span_id:
             tokens = self._component_tokens.setdefault(
-                self._current_component_id,
+                component_span_id,
                 {
                     "gen_ai.usage.input_tokens": 0,
                     "gen_ai.usage.output_tokens": 0,

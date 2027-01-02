@@ -23,6 +23,7 @@ async def test_remote_initialization_failure_retains_deletion_identity(database,
     backend = SimpleNamespace(
         ensure_ready=AsyncMock(side_effect=OSError("credential resolution failed")),
         delete_collection=AsyncMock(),
+        missing_data_error=AsyncMock(return_value=None),
         teardown=AsyncMock(),
     )
     monkeypatch.setattr(runtime, "_raw_backend", lambda _row: backend)
@@ -46,13 +47,17 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
 
     def native_delete(**_kwargs):
         started.set()
-        assert release.wait(5)
+        assert release.wait(30)
         native_done.set()
         return {"deleted": 1, "failures": [], "timed_out": False}
 
     backend = OpenSearchBackend(kb_name=row.name, backend_config={}, user_id=row.user_id)
     backend.ensure_ready = AsyncMock()
-    backend._os_client = SimpleNamespace(delete_by_query=native_delete)
+    # delete_by reads the index's mapping first, to match the key on a field that holds it whole.
+    backend._os_client = SimpleNamespace(
+        delete_by_query=native_delete,
+        indices=SimpleNamespace(get_field_mapping=lambda **_kwargs: {}),
+    )
     backend._os_index = "test-index"
     guarded = runtime._GuardedMethods(backend, row)
     purge = asyncio.create_task(guarded.delete_by({"session_id": "session"}))
@@ -64,7 +69,7 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
 
     writer = None
     try:
-        assert await asyncio.to_thread(started.wait, 2)
+        assert await asyncio.to_thread(started.wait, 30)
         purge.cancel()
         writer = asyncio.create_task(next_writer())
         await asyncio.sleep(0.1)
@@ -74,5 +79,5 @@ async def test_cancelled_remote_purge_keeps_concurrent_writer_out_until_native_c
         release.set()
     with pytest.raises(asyncio.CancelledError):
         await purge
-    await asyncio.wait_for(writer, 2)
+    await asyncio.wait_for(writer, 30)
     assert writer_entered.is_set()

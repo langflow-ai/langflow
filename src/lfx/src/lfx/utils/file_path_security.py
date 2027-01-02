@@ -97,6 +97,12 @@ class StorageNamespaceError(LocalFileAccessError):
 _RESERVED_SECRET_FILENAMES = frozenset({"secret_key", "private_key.pem", "public_key.pem"})
 
 
+def is_mcp_credential_file(name: str | Path) -> bool:
+    """Identify legacy MCP configuration files, which may contain credentials."""
+    stem = Path(name).stem.casefold()
+    return stem == "_mcp_servers" or stem.startswith("_mcp_servers_")
+
+
 def is_local_file_access_restricted() -> bool:
     """Return True if local file access is restricted to the storage directory.
 
@@ -147,27 +153,75 @@ def _reserved_secret_paths(data_dir: Path) -> set[Path]:
     return reserved
 
 
+USER_STORAGE_SCOPE_PREFIX = "user-"
+FLOW_STORAGE_SCOPE_PREFIX = "flow-"
+
+
+def user_storage_scope(scope_id: object) -> str:
+    """Return the typed storage namespace for a user, safe on local filesystems and S3."""
+    return f"{USER_STORAGE_SCOPE_PREFIX}{str(scope_id).strip()}"
+
+
+def flow_storage_scope(scope_id: object) -> str:
+    """Return the typed storage namespace for a flow, safe on local filesystems and S3."""
+    return f"{FLOW_STORAGE_SCOPE_PREFIX}{str(scope_id).strip()}"
+
+
+def user_storage_scope_for_path(path: str, owner_id: object) -> str:
+    """Resolve a recorded user-file path to its typed or legacy raw storage namespace."""
+    typed_namespace = user_storage_scope(owner_id)
+    return typed_namespace if str(path).startswith(f"{typed_namespace}/") else str(owner_id)
+
+
+def storage_scope_id(scope: object) -> str:
+    """Return the principal ID from a typed scope, or an untyped legacy scope unchanged."""
+    value = str(scope)
+    for prefix in (USER_STORAGE_SCOPE_PREFIX, FLOW_STORAGE_SCOPE_PREFIX):
+        if value.startswith(prefix):
+            return value[len(prefix) :]
+    return value
+
+
 def component_authenticated_user_scope(component: object) -> str | None:
-    """Return the authenticated user's storage scope without requiring component properties."""
+    """Return the authenticated user's typed storage scope without requiring component properties."""
     graph = getattr(getattr(component, "_vertex", None), "graph", None)
     candidate = getattr(component, "_user_id", None) or getattr(graph, "user_id", None)
     if candidate is None:
         return None
     scope = str(candidate).strip()
-    return scope or None
+    return user_storage_scope(scope) if scope else None
+
+
+def authorized_extra_file_scopes(graph: object) -> tuple[str, ...]:
+    """Return the extra storage scopes the server stamped on a graph for its run user.
+
+    Only a ``frozenset`` counts, like ``authorized_legacy_flow_ids``: anything else (request data, a stray
+    object) never widens access. Empty unless a server-side provider answered for this run.
+    """
+    extra = getattr(graph, "authorized_extra_file_scopes", frozenset())
+    if not isinstance(extra, frozenset):
+        return ()
+    return tuple(sorted({str(scope).strip() for scope in extra if str(scope).strip()}))
 
 
 def component_file_access_scopes(component: object) -> tuple[str, ...]:
-    """Return authenticated user, execution-flow, and trusted source-flow storage scopes.
+    """Return typed scopes plus legacy flow IDs authorized by the server.
 
     Components are instantiated without a graph while metadata is built. Reading ``user_id`` or
     ``flow_id`` properties in that state raises, so this helper inspects their backing graph safely.
     """
     graph = getattr(getattr(component, "_vertex", None), "graph", None)
+    flow_id = getattr(graph, "flow_id", None)
+    source_flow_id = getattr(graph, "source_flow_id", None)
+    authorized_legacy = getattr(graph, "authorized_legacy_flow_ids", frozenset())
+    if not isinstance(authorized_legacy, frozenset):
+        authorized_legacy = frozenset()
     candidates = (
         component_authenticated_user_scope(component),
-        getattr(graph, "flow_id", None),
-        getattr(graph, "source_flow_id", None),
+        flow_storage_scope(flow_id) if flow_id is not None else None,
+        flow_storage_scope(source_flow_id) if source_flow_id is not None else None,
+        *sorted(str(candidate) for candidate in authorized_legacy),
+        *authorized_extra_file_scopes(graph),
     )
     scopes: list[str] = []
     for candidate in candidates:
@@ -181,24 +235,20 @@ def component_file_access_scopes(component: object) -> tuple[str, ...]:
 def enforce_storage_key_scope(path: str, scope_ids: Iterable[object] | None) -> tuple[str, str]:
     """Split a ``"<namespace>/<file_name>"`` storage key and verify the caller may address it.
 
-    Storage keys are the internal addressing scheme for uploaded files: ``<namespace>`` is the
-    uploading user's id (``/api/v2/files``) or a flow id (legacy per-flow uploads), and it selects
-    a per-principal directory under ``config_dir`` (local storage) or object prefix (S3). The value
-    arrives from a tenant-controlled component input field, so an unvalidated namespace lets one
-    tenant address another tenant's uploads — the *shape* of the path ends up deciding access.
+    New user and flow uploads use physically distinct ``user-<uuid>`` and ``flow-<uuid>``
+    namespaces. Untyped legacy keys are accepted as user namespaces when that user is in scope,
+    or as flow namespaces only when the server authorized a non-colliding legacy flow ID.
 
     Unlike :func:`enforce_local_file_access` this check is NOT gated on
     ``LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS``. Reading a local *server* file by absolute path is a
     documented single-tenant feature that the flag exists to turn off; addressing another
-    principal's storage namespace is never legitimate, so it is rejected unconditionally. This
-    mirrors the namespace check already applied to unauthenticated public builds by
-    ``langflow.api.utils.flow_utils.validate_public_files``.
+    principal's storage namespace is never legitimate, so it is rejected unconditionally.
 
     Args:
         path: The caller-supplied storage key.
         scope_ids: Storage namespaces the executing graph owns. An empty/None value means there is
             no tenant boundary to enforce (standalone ``lfx run``, scripted graphs), and the key is
-            accepted; served executions always carry at least the caller's user id or the flow id.
+            accepted; served executions always carry at least one typed user or flow scope.
 
     Returns:
         tuple[str, str]: The validated ``(namespace, file_name)`` pair.
@@ -212,9 +262,6 @@ def enforce_storage_key_scope(path: str, scope_ids: Iterable[object] | None) -> 
         msg = f"Invalid storage path '{path}'. Expected '<namespace>/<file_name>'."
         raise StorageNamespaceError(msg)
 
-    # Stored file names are single path segments (the storage backends reject separators on
-    # write), so anything else here is an attempt to climb out of the namespace directory —
-    # e.g. "<own_id>/../<victim_id>/secret.txt" would otherwise pass the scope check below.
     if ".." in file_name or any(char in file_name for char in ("/", "\\", "\x00")):
         msg = "Invalid storage file name: contains path separators or traversal sequences."
         raise StorageNamespaceError(msg)
@@ -226,7 +273,12 @@ def enforce_storage_key_scope(path: str, scope_ids: Iterable[object] | None) -> 
     if not scopes:
         return namespace, file_name
 
-    if namespace.casefold() not in scopes:
+    if is_mcp_credential_file(file_name):
+        msg = "Access to MCP credential files from a flow is not permitted."
+        raise StorageNamespaceError(msg)
+
+    legacy_user_scope = user_storage_scope(namespace).casefold()
+    if namespace.casefold() not in scopes and legacy_user_scope not in scopes:
         msg = (
             "Access to a storage namespace outside the authenticated user's or executing flow's scope is not permitted."
         )
@@ -243,6 +295,13 @@ def validate_storage_key(component: object, path: str) -> tuple[str, str]:
     return enforce_storage_key_scope(path, component_file_access_scopes(component))
 
 
+def is_valid_scope_name(candidate: str) -> bool:
+    """Whether ``candidate`` can name one storage folder: not empty, ``.``, ``..`` or a path."""
+    return (
+        bool(candidate) and candidate not in {".", ".."} and not any(char in candidate for char in ("/", "\\", "\x00"))
+    )
+
+
 def _scope_roots(
     data_dir: Path,
     scope_ids: Iterable[object] | None,
@@ -255,15 +314,19 @@ def _scope_roots(
     roots: list[Path] = []
     for raw_scope in scope_ids or ():
         scope = str(raw_scope).strip()
-        if not scope or scope in {".", ".."} or any(char in scope for char in ("/", "\\", "\x00")):
-            msg = "Invalid local-file access scope."
-            raise LocalFileAccessError(msg)
-        root = (data_dir / scope).resolve()
-        if not root.is_relative_to(data_dir):
-            msg = "Invalid local-file access scope."
-            raise LocalFileAccessError(msg)
-        if root not in roots:
-            roots.append(root)
+        scope_candidates = [scope]
+        if scope.startswith(USER_STORAGE_SCOPE_PREFIX):
+            scope_candidates.append(storage_scope_id(scope))
+        for candidate in scope_candidates:
+            if not is_valid_scope_name(candidate):
+                msg = "Invalid local-file access scope."
+                raise LocalFileAccessError(msg)
+            root = (data_dir / candidate).resolve()
+            if not root.is_relative_to(data_dir):
+                msg = "Invalid local-file access scope."
+                raise LocalFileAccessError(msg)
+            if root not in roots:
+                roots.append(root)
 
     if allow_storage_root and data_dir not in roots:
         roots.append(data_dir)
@@ -286,7 +349,8 @@ def enforce_local_file_access(
     """Ensure a local path is inside the current user/flow storage scope when restricted.
 
     Symlinks are resolved before the containment check so a symlink inside the storage dir
-    cannot point outside it. UNC/device paths are always denied before resolution.
+    cannot point outside it. UNC/device paths are always denied before resolution. Scoped reads
+    also reject MCP credential files, including symlinks to them.
 
     Args:
         resolved_path: A filesystem path. It is re-resolved here (``Path.resolve()``) so that
@@ -317,7 +381,19 @@ def enforce_local_file_access(
         raise LocalFileAccessError(msg)
 
     path = Path(resolved_path)
-    if not is_local_file_access_restricted():
+    restricted = is_local_file_access_restricted()
+    if not restricted and scope_ids is None:
+        return path
+    try:
+        candidate = path.resolve()
+    except OSError as e:
+        msg = f"Could not resolve file path '{resolved_path}': {e}"
+        raise LocalFileAccessError(msg) from e
+
+    if scope_ids is not None and (is_mcp_credential_file(path.name) or is_mcp_credential_file(candidate.name)):
+        msg = "Access to MCP credential files from a flow is not permitted."
+        raise LocalFileAccessError(msg)
+    if not restricted:
         return path
 
     # The restriction is in force, so an unreadable settings service must deny rather than
@@ -333,12 +409,6 @@ def enforce_local_file_access(
         )
         raise LocalFileAccessError(msg) from e
     allowed_roots = _scope_roots(data_dir, scope_ids, allow_storage_root=allow_storage_root)
-    try:
-        candidate = path.resolve()
-    except OSError as e:
-        msg = f"Could not resolve file path '{resolved_path}': {e}"
-        raise LocalFileAccessError(msg) from e
-
     if not any(candidate == root or candidate.is_relative_to(root) for root in allowed_roots):
         msg = (
             "Access to local file paths outside the authenticated user's storage scope is disabled "

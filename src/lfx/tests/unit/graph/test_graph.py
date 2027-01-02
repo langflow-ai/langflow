@@ -1,6 +1,7 @@
 import copy
 import json
 import pickle
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ from lfx.graph.graph.utils import (
     update_template,
 )
 from lfx.graph.vertex.base import Vertex
-from lfx.interface.components import component_cache
+from lfx.interface.components import ComponentCache, component_cache
 from lfx.services.catalog_policy import CatalogPolicySnapshot
 from lfx.utils.flow_validation import CatalogPolicyValidationError, CustomComponentValidationError
 
@@ -23,6 +24,31 @@ from lfx.utils.flow_validation import CatalogPolicyValidationError, CustomCompon
 
 # now we have three types of graph:
 # BASIC_EXAMPLE_PATH, COMPLEX_EXAMPLE_PATH, OPENAPI_EXAMPLE_PATH
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("wrapped", [False, True])
+async def test_from_payload_runs_exported_code_lines(wrapped):
+    flow_path = Path(__file__).parents[2] / "data" / "simple_chat_no_llm.json"
+    flow = json.loads(flow_path.read_text(encoding="utf-8"))
+    for node in flow["data"]["nodes"]:
+        template = node["data"]["node"]["template"]
+        for field in template.values():
+            if isinstance(field, dict) and field.get("type") == "code":
+                field["value"] = field["value"].split("\n")
+        if node["data"]["type"] == "ChatInput":
+            template["input_value"]["value"] = "Exported graph echo"
+        else:
+            output_id = node["id"]
+    payload = flow if wrapped else flow["data"]
+    original = copy.deepcopy(payload)
+
+    graph = Graph.from_payload(payload)
+    results = [result async for result in graph.async_start()]
+
+    assert len(results) == 3
+    assert graph.get_vertex(output_id).built_object["message"].text == "Exported graph echo"
+    assert payload == original
 
 
 @pytest.fixture
@@ -125,6 +151,37 @@ def test_graph_copy_and_pickle_preserve_source_flow_id():
     assert pickle.loads(pickle.dumps(graph)).source_flow_id == "source-flow"  # noqa: S301
 
 
+def test_graph_copy_and_pickle_preserve_authorized_legacy_flow_ids():
+    flow_id = "non-colliding-flow-id"
+    graph = Graph.from_payload(
+        {"nodes": [], "edges": []},
+        flow_id=flow_id,
+        authorized_legacy_flow_ids={flow_id},
+    )
+
+    assert graph.authorized_legacy_flow_ids == frozenset({flow_id})
+    assert copy.deepcopy(graph).authorized_legacy_flow_ids == frozenset({flow_id})
+    assert graph.copy_for_run(user_id="caller").authorized_legacy_flow_ids == frozenset({flow_id})
+    assert pickle.loads(pickle.dumps(graph)).authorized_legacy_flow_ids == frozenset({flow_id})  # noqa: S301
+
+
+def test_graph_carries_authorized_extra_file_scopes_but_a_run_copy_never_inherits_them():
+    graph = Graph.from_payload(
+        {"nodes": [], "edges": []},
+        flow_id="flow",
+        authorized_extra_file_scopes={"user-owner"},
+    )
+
+    assert graph.authorized_extra_file_scopes == frozenset({"user-owner"})
+    assert copy.deepcopy(graph).authorized_extra_file_scopes == frozenset({"user-owner"})
+    assert pickle.loads(pickle.dumps(graph)).authorized_extra_file_scopes == frozenset({"user-owner"})  # noqa: S301
+    # A run copy belongs to one run user: the template's stamp must not leak into it.
+    assert graph.copy_for_run(user_id="caller").authorized_extra_file_scopes == frozenset()
+    stamped = graph.copy_for_run(user_id="caller", authorized_extra_file_scopes={"user-other"})
+    assert stamped.authorized_extra_file_scopes == frozenset({"user-other"})
+    assert Graph.from_payload({"nodes": [], "edges": []}, flow_id="flow").authorized_extra_file_scopes == frozenset()
+
+
 def test_from_payload_blocks_custom_components_when_disabled(monkeypatch):
     monkeypatch.setattr(
         "lfx.services.deps.get_settings_service",
@@ -137,6 +194,20 @@ def test_from_payload_blocks_custom_components_when_disabled(monkeypatch):
         Graph.from_payload(_blocked_custom_flow())
 
 
+@pytest.fixture
+def loaded_registry_without_duckduckgo(monkeypatch):
+    """A loaded component registry that does not know the DuckDuckGo bundle.
+
+    Catalog policy refuses to decide until a registry is loaded. Leaving the bundle out means only
+    the extension migration can connect the legacy name to the blocked canonical key.
+    """
+    cache = ComponentCache()
+    cache.all_types_dict = {"input_output": {"ChatInput": {"display_name": "Chat Input", "template": {}}}}
+    cache.all_types_ready = True
+    monkeypatch.setattr("lfx.interface.components.component_cache", cache)
+
+
+@pytest.mark.usefixtures("loaded_registry_without_duckduckgo")
 @pytest.mark.parametrize(
     "blocked_key",
     [
@@ -181,6 +252,7 @@ def test_from_payload_checks_catalog_policy_before_and_after_extension_migration
     assert service.snapshot_calls == 1
 
 
+@pytest.mark.usefixtures("loaded_registry_without_duckduckgo")
 def test_from_payload_checks_canonical_policy_for_nested_legacy_component(monkeypatch):
     canonical_key = "ext:duckduckgo:DuckDuckGoSearchComponent@official"
     service = SimpleNamespace(

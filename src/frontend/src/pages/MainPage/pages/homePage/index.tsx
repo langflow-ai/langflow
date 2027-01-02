@@ -4,11 +4,11 @@ import { useLocation, useParams } from "react-router-dom";
 import PaginatorComponent from "@/components/common/paginatorComponent";
 import CardsWrapComponent from "@/components/core/cardsWrapComponent";
 import { useStartNewFlow } from "@/components/core/flowBuilderWelcome/hooks/use-start-new-flow";
-import { IS_MAC } from "@/constants/constants";
 import { PermissionsProvider } from "@/contexts/permissionsContext";
 import { useGetFolderQuery } from "@/controllers/API/queries/folders/use-get-folder";
 import { CustomBanner } from "@/customization/components/custom-banner";
 import { CustomMcpServerTab } from "@/customization/components/custom-McpServerTab";
+import CustomProjectHome from "@/customization/components/custom-project-home";
 import {
   ENABLE_DATASTAX_LANGFLOW,
   ENABLE_MCP,
@@ -90,9 +90,19 @@ const HomePage = ({ type }: { type: "flows" | "components" | "mcp" }) => {
   // route omits the id), so permission checks must scope to the same project.
   const permissionsFolderId = folderId ?? myCollectionId;
 
+  // Each project opens at its first page. The reset runs during render, not in
+  // an effect, and the render that notices the switch already asks for page 1,
+  // so the old project's page number is never requested for the new project.
+  const [pagedFolderId, setPagedFolderId] = useState(currentFolderId);
+  const projectChanged = pagedFolderId !== currentFolderId;
+  if (projectChanged) {
+    setPagedFolderId(currentFolderId);
+    setPageIndex(1);
+  }
+
   const { data: folderData, isLoading } = useGetFolderQuery({
     id: folderId ?? myCollectionId,
-    page: pageIndex,
+    page: projectChanged ? 1 : pageIndex,
     size: pageSize,
     is_component: flowType === "components",
     is_flow: flowType === "flows",
@@ -183,73 +193,15 @@ const HomePage = ({ type }: { type: "flows" | "components" | "mcp" }) => {
   const [lastSelectedIndex, setLastSelectedIndex] = useState<number | null>(
     null,
   );
-  const [isShiftPressed, setIsShiftPressed] = useState(false);
-  const [isCtrlPressed, setIsCtrlPressed] = useState(false);
-
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      // Only track these keys when we're in list/selection mode and not when a modal is open
-      // or when an input field is focused
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if (e.key === "Shift") {
-        setIsShiftPressed(true);
-      } else if ((!IS_MAC && e.key === "Control") || e.key === "Meta") {
-        setIsCtrlPressed(true);
-      }
-    };
-
-    const handleKeyUp = (e: KeyboardEvent) => {
-      if (
-        e.target instanceof HTMLInputElement ||
-        e.target instanceof HTMLTextAreaElement ||
-        (e.target instanceof HTMLElement && e.target.isContentEditable)
-      ) {
-        return;
-      }
-
-      if (e.key === "Shift") {
-        setIsShiftPressed(false);
-      } else if ((!IS_MAC && e.key === "Control") || e.key === "Meta") {
-        setIsCtrlPressed(false);
-      }
-    };
-
-    // Reset key states when window loses focus
-    const handleBlur = () => {
-      setIsShiftPressed(false);
-      setIsCtrlPressed(false);
-    };
-
-    // Only add listeners if we're in flows or components mode, not MCP mode
-    if (flowType === "flows" || flowType === "components") {
-      document.addEventListener("keydown", handleKeyDown);
-      document.addEventListener("keyup", handleKeyUp);
-      window.addEventListener("blur", handleBlur);
-    }
-
-    // Clean up event listeners when component unmounts
-    return () => {
-      document.removeEventListener("keydown", handleKeyDown);
-      document.removeEventListener("keyup", handleKeyUp);
-      window.removeEventListener("blur", handleBlur);
-
-      // Reset key states on unmount
-      setIsShiftPressed(false);
-      setIsCtrlPressed(false);
-    };
-  }, [flowType]);
-
   const setSelectedFlow = useCallback(
-    (selected: boolean, flowId: string, index: number) => {
+    (
+      selected: boolean,
+      flowId: string,
+      index: number,
+      extendRange: boolean,
+    ) => {
       setLastSelectedIndex(index);
-      if (isShiftPressed && lastSelectedIndex !== null) {
+      if (extendRange && lastSelectedIndex !== null) {
         // Find the indices of the last selected and current flow
         const flows = data.flows;
 
@@ -279,7 +231,7 @@ const HomePage = ({ type }: { type: "flows" | "components" | "mcp" }) => {
         }
       }
     },
-    [selectedFlows, lastSelectedIndex, data.flows, isShiftPressed],
+    [selectedFlows, lastSelectedIndex, data.flows],
   );
 
   useEffect(() => {
@@ -287,14 +239,6 @@ const HomePage = ({ type }: { type: "flows" | "components" | "mcp" }) => {
       old.filter((id) => data.flows.some((flow) => flow.id === id)),
     );
   }, [folderData?.flows?.items]);
-
-  // Reset key states when navigating away
-  useEffect(() => {
-    return () => {
-      setIsShiftPressed(false);
-      setIsCtrlPressed(false);
-    };
-  }, [folderId]);
 
   return (
     <CardsWrapComponent
@@ -305,118 +249,138 @@ const HomePage = ({ type }: { type: "flows" | "components" | "mcp" }) => {
           : t("home.dragFlowType", { flowType })
       }
     >
-      <div
-        className="flex h-full w-full flex-col overflow-y-auto"
-        data-testid="cards-wrapper"
+      <CustomProjectHome
+        description={data.description}
+        flowType={flowType}
+        flows={data.flows}
+        folderDisplayName={folderDisplayName}
+        folderName={folderName}
+        isLoading={isLoading}
+        onNewFlow={startNewFlow}
+        onSearch={onSearch}
+        setFlowType={setFlowType}
       >
-        <div className="flex h-full w-full flex-col 3xl:container">
-          {ENABLE_DATASTAX_LANGFLOW && <CustomBanner />}
-          <div className="flex flex-1 flex-col justify-start p-4">
-            <PermissionsProvider
-              resourceType="flow"
-              resourceIds={permissionGatedFlowIds}
-              domain={
-                permissionsFolderId
-                  ? `project:${permissionsFolderId}`
-                  : undefined
-              }
-            >
-              <div className="flex h-full flex-col justify-start">
-                <HeaderComponent
-                  folderName={folderDisplayName}
-                  flowType={flowType}
-                  setFlowType={setFlowType}
-                  view={view}
-                  setView={setView}
-                  setNewProjectModal={setNewProjectModal}
-                  onNewFlow={startNewFlow}
-                  setSearch={onSearch}
-                  isEmptyFolder={isEmptyFolder === true}
-                  selectedFlows={selectedFlows}
-                />
-                {isEmptyFolder === true ? (
-                  <EmptyFolder
-                    setOpenModal={setNewProjectModal}
+        <div
+          className="flex h-full w-full flex-col overflow-y-auto"
+          data-testid="cards-wrapper"
+        >
+          <div className="flex h-full w-full flex-col 3xl:container">
+            {ENABLE_DATASTAX_LANGFLOW && <CustomBanner />}
+            <div className="flex flex-1 flex-col justify-start p-4">
+              <PermissionsProvider
+                resourceType="flow"
+                resourceIds={permissionGatedFlowIds}
+                domain={
+                  permissionsFolderId
+                    ? `project:${permissionsFolderId}`
+                    : undefined
+                }
+              >
+                <div className="flex h-full flex-col justify-start">
+                  <HeaderComponent
+                    folderName={folderDisplayName}
+                    flowType={flowType}
+                    setFlowType={setFlowType}
+                    view={view}
+                    setView={setView}
+                    setNewProjectModal={setNewProjectModal}
                     onNewFlow={startNewFlow}
+                    setSearch={onSearch}
+                    isEmptyFolder={isEmptyFolder === true}
+                    selectedFlows={selectedFlows}
                   />
-                ) : (
-                  <div className="flex h-full flex-col">
-                    {isLoading || isEmptyFolder === null ? (
-                      view === "grid" ? (
-                        <div className="mt-4 grid grid-cols-1 gap-1 md:grid-cols-2 lg:grid-cols-3">
-                          <ListSkeleton />
-                          <ListSkeleton />
-                        </div>
+                  {isEmptyFolder === true ? (
+                    <EmptyFolder
+                      setOpenModal={setNewProjectModal}
+                      onNewFlow={startNewFlow}
+                    />
+                  ) : (
+                    <div className="flex h-full flex-col">
+                      {isLoading || isEmptyFolder === null ? (
+                        view === "grid" ? (
+                          <div className="mt-4 grid grid-cols-1 gap-1 md:grid-cols-2 lg:grid-cols-3">
+                            <ListSkeleton />
+                            <ListSkeleton />
+                          </div>
+                        ) : (
+                          <div className="mt-4 flex flex-col gap-1">
+                            <ListSkeleton />
+                            <ListSkeleton />
+                          </div>
+                        )
+                      ) : flowType === "mcp" ? (
+                        <CustomMcpServerTab folderName={folderName} />
+                      ) : flowType === "deployments" ? (
+                        <DeploymentsPage />
+                      ) : (flowType === "flows" || flowType === "components") &&
+                        data &&
+                        data.pagination.total > 0 ? (
+                        view === "grid" ? (
+                          <div className="mt-4 grid grid-cols-1 gap-1 md:grid-cols-2 lg:grid-cols-3">
+                            {data.flows.map((flow, index) => (
+                              <ListComponent
+                                key={flow.id}
+                                flowData={flow}
+                                selected={selectedFlows.includes(flow.id)}
+                                setSelected={(selected, extendRange) =>
+                                  setSelectedFlow(
+                                    selected,
+                                    flow.id,
+                                    index,
+                                    extendRange,
+                                  )
+                                }
+                              />
+                            ))}
+                          </div>
+                        ) : (
+                          <div className="mt-4 flex flex-col gap-1">
+                            {data.flows.map((flow, index) => (
+                              <ListComponent
+                                key={flow.id}
+                                flowData={flow}
+                                selected={selectedFlows.includes(flow.id)}
+                                setSelected={(selected, extendRange) =>
+                                  setSelectedFlow(
+                                    selected,
+                                    flow.id,
+                                    index,
+                                    extendRange,
+                                  )
+                                }
+                              />
+                            ))}
+                          </div>
+                        )
                       ) : (
-                        <div className="mt-4 flex flex-col gap-1">
-                          <ListSkeleton />
-                          <ListSkeleton />
+                        <div className="pt-24 text-center text-sm text-secondary-foreground">
+                          {t("home.flowTypeNotSupported", { flowType })}
                         </div>
-                      )
-                    ) : flowType === "mcp" ? (
-                      <CustomMcpServerTab folderName={folderName} />
-                    ) : flowType === "deployments" ? (
-                      <DeploymentsPage />
-                    ) : (flowType === "flows" || flowType === "components") &&
-                      data &&
-                      data.pagination.total > 0 ? (
-                      view === "grid" ? (
-                        <div className="mt-4 grid grid-cols-1 gap-1 md:grid-cols-2 lg:grid-cols-3">
-                          {data.flows.map((flow, index) => (
-                            <ListComponent
-                              key={flow.id}
-                              flowData={flow}
-                              selected={selectedFlows.includes(flow.id)}
-                              setSelected={(selected) =>
-                                setSelectedFlow(selected, flow.id, index)
-                              }
-                              shiftPressed={isShiftPressed || isCtrlPressed}
-                            />
-                          ))}
-                        </div>
-                      ) : (
-                        <div className="mt-4 flex flex-col gap-1">
-                          {data.flows.map((flow, index) => (
-                            <ListComponent
-                              key={flow.id}
-                              flowData={flow}
-                              selected={selectedFlows.includes(flow.id)}
-                              setSelected={(selected) =>
-                                setSelectedFlow(selected, flow.id, index)
-                              }
-                              shiftPressed={isShiftPressed || isCtrlPressed}
-                            />
-                          ))}
-                        </div>
-                      )
-                    ) : (
-                      <div className="pt-24 text-center text-sm text-secondary-foreground">
-                        {t("home.flowTypeNotSupported", { flowType })}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </PermissionsProvider>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </PermissionsProvider>
+            </div>
+            {(flowType === "flows" || flowType === "components") &&
+              !isLoading &&
+              !isEmptyFolder &&
+              data.pagination.total >= 10 && (
+                <div className="flex justify-end px-3 py-4">
+                  <PaginatorComponent
+                    pageIndex={data.pagination.page}
+                    pageSize={data.pagination.size}
+                    rowsCount={[12, 24, 48, 96]}
+                    totalRowsCount={data.pagination.total}
+                    paginate={handlePageChange}
+                    pages={data.pagination.pages}
+                    isComponent={flowType === "components"}
+                  />
+                </div>
+              )}
           </div>
-          {(flowType === "flows" || flowType === "components") &&
-            !isLoading &&
-            !isEmptyFolder &&
-            data.pagination.total >= 10 && (
-              <div className="flex justify-end px-3 py-4">
-                <PaginatorComponent
-                  pageIndex={data.pagination.page}
-                  pageSize={data.pagination.size}
-                  rowsCount={[12, 24, 48, 96]}
-                  totalRowsCount={data.pagination.total}
-                  paginate={handlePageChange}
-                  pages={data.pagination.pages}
-                  isComponent={flowType === "components"}
-                />
-              </div>
-            )}
         </div>
-      </div>
+      </CustomProjectHome>
 
       <ModalsComponent
         openModal={newProjectModal}

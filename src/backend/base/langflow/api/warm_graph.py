@@ -18,7 +18,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
 
-from langflow.api.global_variable_fields import is_global_variable_eligible_field
+from langflow.api.global_variable_fields import (
+    is_global_variable_eligible_field,
+    is_protected_global_variable_field,
+)
 from langflow.api.utils.execution_principal import stamp_execution_principal
 from langflow.services.warm_registry.service import flow_version
 
@@ -49,13 +52,23 @@ def flow_needs_auto_globals(data: dict | None) -> bool:
     for node in (data or {}).get("nodes", []):
         if not isinstance(node, dict):
             continue
-        template = (node.get("data") or {}).get("node", {}).get("template")
+        node_data = node.get("data")
+        if not isinstance(node_data, dict):
+            continue
+        component_data = node_data.get("node")
+        template = component_data.get("template") if isinstance(component_data, dict) else None
         if not isinstance(template, dict):
             continue
+        raw_component_type = node_data.get("type")
+        component_type = raw_component_type if isinstance(raw_component_type, str) else None
         for field_name, field in template.items():
-            if field_name == "_type":
+            if is_protected_global_variable_field(node_data, field_name, field):
                 continue
-            if is_global_variable_eligible_field(field) and isinstance(field.get("display_name"), str):
+            if is_global_variable_eligible_field(
+                field,
+                field_name=field_name,
+                component_type=component_type,
+            ) and isinstance(field.get("display_name"), str):
                 return True
     return False
 
@@ -179,6 +192,13 @@ async def warm_deepcopy(
         # per-user extension events as the historical cold execution path.
         return None
 
+    cached_legacy_ids = getattr(hit[0], "authorized_legacy_flow_ids", frozenset())
+    if cached_legacy_ids:
+        from langflow.api.utils.flow_utils import get_authorized_legacy_flow_ids
+
+        if await get_authorized_legacy_flow_ids(flow_id_str) != cached_legacy_ids:
+            return None
+
     # Catalog and custom-component policy can change without touching the Flow
     # row. Revalidate the cached raw payload on every hit, matching the defense
     # in depth in Graph.from_payload instead of letting a newly blocked
@@ -186,14 +206,20 @@ async def warm_deepcopy(
     validate_flow_for_current_settings(hit[0])
 
     run_user_id = str(user_id) if user_id is not None else None
+    # The template is user-agnostic: this run's extra file scopes are asked for here, never read from it.
+    from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes
+
+    extra_file_scopes = await get_authorized_extra_file_scopes(flow_id_str, run_user_id)
     copy_for_run = getattr(hit[0], "copy_for_run", None)
     if callable(copy_for_run):
         graph = copy_for_run(
             user_id=run_user_id,
             before_instantiate=lambda run_graph: _apply_implicit_stream_tweak(run_graph, stream=stream),
+            **({"authorized_extra_file_scopes": extra_file_scopes} if extra_file_scopes else {}),
         )
     else:
         graph = deepcopy(hit[0])
+        graph.authorized_extra_file_scopes = extra_file_scopes
         _apply_implicit_stream_tweak(graph, stream=stream)
     # Thread this run's identity onto the copy (the template is user-agnostic). This is
     # what lets explicit load_from_db fields resolve for the calling user, exactly like a

@@ -18,8 +18,9 @@ from anyio import Path
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 from lfx.log import logger
+from lfx.utils.file_path_security import flow_storage_scope
 from pydantic import ValidationError
-from sqlmodel import select
+from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 from langflow.api.utils import (
@@ -32,6 +33,7 @@ from langflow.api.v1.flow_conflict import claim_version_token
 from langflow.services.audit import vocabulary as audit_vocab
 from langflow.services.audit.operations import stage_flow_succeeded
 from langflow.services.authorization.fetch import authorized_or_owner_scoped
+from langflow.services.database.models.auth import AuthzShare, ShareScope
 from langflow.services.database.models.base import orjson_dumps
 from langflow.services.database.models.deployment.orm_guards import ensure_flow_move_allowed
 from langflow.services.database.models.flow.guards import (
@@ -40,6 +42,7 @@ from langflow.services.database.models.flow.guards import (
     lock_flow_for_update,
 )
 from langflow.services.database.models.flow.model import (
+    AccessTypeEnum,
     Flow,
     FlowCreate,
     FlowRead,
@@ -162,6 +165,28 @@ def _apply_update_data(target: Flow, update_data: dict[str, Any]) -> None:
             setattr(target, key, value)
 
 
+async def _update_anonymous_access(session: AsyncSession, flow: Flow, update_data: Mapping[str, Any]) -> None:
+    """Apply a publication decision in the same transaction as the flow update."""
+    access_type = update_data.get("access_type")
+    if access_type == AccessTypeEnum.PUBLIC and flow.access_type != AccessTypeEnum.PUBLIC:
+        flow.anonymous_access_revoked = False
+        flow.revoked_public_share_id = None
+    if access_type != AccessTypeEnum.PRIVATE or flow.access_type != AccessTypeEnum.PUBLIC:
+        return
+    # Suppress the existing share without changing a grant managed separately
+    # by authorization. An independently issued new share has a different ID.
+    flow.anonymous_access_revoked = True
+    flow.revoked_public_share_id = (
+        await session.exec(
+            select(AuthzShare.id).where(
+                AuthzShare.resource_type == "flow",
+                AuthzShare.resource_id == flow.id,
+                AuthzShare.scope == ShareScope.PUBLIC.value,
+            )
+        )
+    ).first()
+
+
 def _endpoint_name_was_explicitly_cleared(flow: FlowCreate | FlowUpdate) -> bool:
     """Return whether the request explicitly asked to clear the endpoint name."""
     return "endpoint_name" in flow.model_fields_set and flow.endpoint_name in (None, "")
@@ -180,21 +205,24 @@ def _ensure_api_flow_update_allowed(
         raise HTTPException(status_code=423, detail=str(exc)) from exc
 
 
-async def _verify_fs_path(path: str | None, user_id: UUID, storage_service: StorageService) -> None:
-    """Verify and prepare the filesystem path for flow storage."""
+def _verify_fs_path(path: str | None, user_id: UUID, storage_service: StorageService) -> None:
+    """Validate without creating files that could outlive a rejected request."""
     if path is not None:
-        # Empty strings should be rejected (None is allowed, empty string is not)
-        if path == "":
-            raise HTTPException(status_code=400, detail="fs_path cannot be empty")
-        safe_path = _get_safe_flow_path(path, user_id, storage_service)
-        await safe_path.parent.mkdir(parents=True, exist_ok=True)
-        if not await safe_path.exists():
-            await safe_path.touch()
+        _get_safe_flow_path(path, user_id, storage_service)
 
 
-async def _save_flow_to_fs(flow: Flow, user_id: UUID, storage_service: StorageService) -> None:
-    """Save flow data to the filesystem at the validated path."""
+async def _save_flow_to_fs(
+    flow: Flow,
+    user_id: UUID,
+    storage_service: StorageService,
+    *,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
+) -> None:
+    """Save under the owner's ID, or queue the write until the upload passes validation."""
     if not flow.fs_path:
+        return
+    if pending_writes is not None:
+        pending_writes.append((flow, user_id))
         return
 
     try:
@@ -328,9 +356,9 @@ async def _get_flow_destination_folder(
         folder = await authorized_or_owner_scoped(
             session,
             Folder,
-            id_column=Folder.id,
+            id_column=col(Folder.id),
             resource_id=folder_id,
-            owner_column=Folder.user_id,
+            owner_column=col(Folder.user_id),
             owner_id=user_id,
         )
     else:
@@ -451,10 +479,30 @@ async def _canonicalize_flow_destination(
     return workspace_id, folder_id
 
 
-def _validate_new_flow_id(flow_id: UUID | None) -> None:
-    """Keep saved flow IDs separate from deterministic public execution IDs."""
-    if flow_id is not None and is_virtual_flow_id(flow_id):
+async def _validate_new_flow_id(session: AsyncSession, flow_id: UUID | None) -> None:
+    """Keep new flow IDs out of public history and legacy user storage namespaces."""
+    if flow_id is None:
+        return
+    if is_virtual_flow_id(flow_id):
         raise HTTPException(status_code=400, detail="UUID5 flow IDs are reserved for public execution histories.")
+    from langflow.services.database.models.user.model import User
+
+    if await session.get(User, flow_id) is not None:
+        raise HTTPException(status_code=400, detail="Flow IDs must not collide with a user ID.")
+
+
+async def _ensure_unused_flow_storage(storage_service: StorageService, flow_id: UUID | None) -> None:
+    """Reserve caller-selected IDs only when both file namespaces are empty."""
+    if flow_id is None:
+        return
+    try:
+        occupied = await storage_service.namespace_in_use(flow_storage_scope(flow_id))
+        if not occupied:
+            occupied = await storage_service.namespace_in_use(str(flow_id))
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail="Could not verify flow storage availability.") from exc
+    if occupied:
+        raise HTTPException(status_code=409, detail="Flow ID unavailable. Choose a different ID.")
 
 
 async def _new_flow(
@@ -470,6 +518,7 @@ async def _new_flow(
     widen_for_authz: bool = False,
     propagate_unhandled_errors: bool = False,
     save_to_fs: bool = True,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
     reconcile_triggers: bool = True,
     update_webhook: bool = False,
 ):
@@ -489,12 +538,13 @@ async def _new_flow(
         widen_for_authz: Preserve a cross-user destination that the route already authorized.
         propagate_unhandled_errors: Let the caller own retry and sanitization of unexpected failures.
         save_to_fs: Write flow JSON to the owner-scoped filesystem after saving.
+        pending_writes: Collect owner-scoped file writes for a multi-flow upload.
         reconcile_triggers: Reconcile trigger rows after saving the flow.
         update_webhook: Recompute the webhook flag from the saved flow data.
     """
     try:
         effective_id = flow_id if flow_id is not None else flow.id
-        _validate_new_flow_id(effective_id)
+        await _validate_new_flow_id(session, effective_id)
         # Ownership follows the destination project, so it has to be resolved
         # before anything keyed on the owner: the filesystem sandbox, the
         # ``(user_id, name)`` / ``(user_id, endpoint_name)`` de-duplication, and
@@ -507,7 +557,7 @@ async def _new_flow(
             widen_for_authz=widen_for_authz,
         )
 
-        await _verify_fs_path(flow.fs_path, owner_id, storage_service)
+        _verify_fs_path(flow.fs_path, owner_id, storage_service)
 
         if validate_folder and flow.folder_id is not None:
             folder = await _get_flow_destination_folder(
@@ -543,14 +593,13 @@ async def _new_flow(
             db_flow.id = effective_id
 
         db_flow.updated_at = datetime.now(timezone.utc)
-        # Stamped at creation so the very first concurrent edit is already protected;
-        # without it a brand-new flow has nothing to compare and saves unconditionally.
-        db_flow.version_token = uuid4()
         db_flow.last_modified_by = user_id
         await _validate_and_assign_folder(session, db_flow, owner_id, widen_for_authz=widen_for_authz)
 
         session.add(db_flow)
         await session.flush()
+        # Check while the new row holds the ID, before publishing it to readers.
+        await _ensure_unused_flow_storage(storage_service, effective_id)
         await session.refresh(db_flow)
         await stage_flow_succeeded(
             session,
@@ -573,7 +622,7 @@ async def _new_flow(
                 flow_data=db_flow.data,
             )
         if save_to_fs:
-            await _save_flow_to_fs(db_flow, owner_id, storage_service)
+            await _save_flow_to_fs(db_flow, owner_id, storage_service, pending_writes=pending_writes)
 
         return FlowRead.model_validate(db_flow, from_attributes=True)
     except ValidationError as exc:
@@ -625,9 +674,9 @@ async def _read_flow(
     return await authorized_or_owner_scoped(
         session,
         Flow,
-        id_column=Flow.id,
+        id_column=col(Flow.id),
         resource_id=flow_id,
-        owner_column=Flow.user_id,
+        owner_column=col(Flow.user_id),
         owner_id=user_id,
         for_update=for_update,
     )
@@ -641,6 +690,7 @@ async def _update_existing_flow(
     current_user: User,
     storage_service: StorageService,
     save_to_fs: bool = True,
+    pending_writes: list[tuple[Flow, UUID]] | None = None,
     reconcile_triggers: bool = True,
     preserve_explicit_nulls: bool = False,
     locked_flow_persisted_values: Mapping[str, Any] | None = None,
@@ -714,7 +764,7 @@ async def _update_existing_flow(
     # Path safety is scoped to the *owner* — fs_path lives under the owner's
     # storage namespace, so we must not authorize it against the actor's.
     if flow.fs_path is not None:
-        await _verify_fs_path(flow.fs_path, owner_user_id, storage_service)
+        _verify_fs_path(flow.fs_path, owner_user_id, storage_service)
 
     # Validate folder_id if provided — scoped to the owner so a non-owner
     # cannot land the flow in their own default folder via this code path.
@@ -795,6 +845,7 @@ async def _update_existing_flow(
 
     graph_changed = "data" in update_data and update_data["data"] != existing_flow.data
 
+    await _update_anonymous_access(session, existing_flow, update_data)
     _apply_update_data(existing_flow, update_data)
 
     if graph_changed:
@@ -829,13 +880,13 @@ async def _update_existing_flow(
         project_before=existing_folder_id,
         project_after=existing_flow.folder_id,
     )
-    if reconcile_triggers:
+    if reconcile_triggers and "data" in update_data:
         await _reconcile_flow_triggers(
             session, flow_id=existing_flow.id, owner_id=existing_flow.user_id, flow_data=existing_flow.data
         )
     if save_to_fs:
         # Writes happen under the owner's storage namespace, not the actor's.
-        await _save_flow_to_fs(existing_flow, owner_user_id, storage_service)
+        await _save_flow_to_fs(existing_flow, owner_user_id, storage_service, pending_writes=pending_writes)
 
     return FlowRead.model_validate(existing_flow, from_attributes=True)
 
@@ -933,6 +984,7 @@ async def _patch_flow(
     # the token alone on purpose — see the scope note in ``flow_conflict``.
     graph_changed = "data" in update_data and update_data["data"] != db_flow.data
 
+    await _update_anonymous_access(session, db_flow, update_data)
     _apply_update_data(db_flow, update_data)
 
     if graph_changed:
@@ -946,7 +998,7 @@ async def _patch_flow(
     # fs_path lives under the owner's storage namespace, so the owner id
     # gates the safe-path check.
     if "fs_path" in update_data:
-        await _verify_fs_path(db_flow.fs_path, owner_user_id, storage_service)
+        _verify_fs_path(db_flow.fs_path, owner_user_id, storage_service)
 
     webhook_component = get_webhook_component_in_flow(db_flow.data) if db_flow.data else None
     db_flow.webhook = webhook_component is not None
@@ -974,7 +1026,8 @@ async def _patch_flow(
         project_before=existing_folder_id,
         project_after=db_flow.folder_id,
     )
-    await _reconcile_flow_triggers(session, flow_id=db_flow.id, owner_id=db_flow.user_id, flow_data=db_flow.data)
+    if "data" in update_data:
+        await _reconcile_flow_triggers(session, flow_id=db_flow.id, owner_id=db_flow.user_id, flow_data=db_flow.data)
     # Writes happen under the owner's storage namespace, not the actor's.
     await _save_flow_to_fs(db_flow, owner_user_id, storage_service)
 

@@ -85,6 +85,20 @@ class TestGetCausingException:
         wrapped = _wrap_like_create_class(curated)
         assert get_causing_exception(wrapped) is curated
 
+    def test_stops_at_self_referencing_cause(self):
+        cause = ValueError("SDK error")
+        cause.__cause__ = cause
+
+        assert get_causing_exception(_wrap_like_create_class(cause)) is cause
+
+    def test_stops_at_last_distinct_cause_in_a_cycle(self):
+        first = ValueError("first error")
+        second = ValueError("second error")
+        first.__cause__ = second
+        second.__cause__ = first
+
+        assert get_causing_exception(_wrap_like_create_class(first)) is second
+
     def test_unwraps_plain_module_not_found_to_root(self):
         # No curated message in the chain: still walk to the deepest cause.
         cause = ModuleNotFoundError("No module named 'langchain_chroma'", name="langchain_chroma")
@@ -128,3 +142,17 @@ class TestFormatExceptionMessage:
     def test_unrelated_error_is_unchanged(self):
         msg = format_exception_message(ValueError("something else"))
         assert msg == "something else"
+
+    def test_wrapped_mysqldb_module_not_found_suggests_pymysql(self):
+        cause = ModuleNotFoundError("No module named 'MySQLdb'", name="MySQLdb")
+        msg = format_exception_message(_wrap_like_create_class(cause))
+        assert "pip install pymysql" in msg
+        assert "mysql+pymysql://" in msg
+        assert "pip install MySQLdb" not in msg
+
+    def test_wrapped_psycopg2_module_not_found_suggests_binary(self):
+        cause = ModuleNotFoundError("No module named 'psycopg2'", name="psycopg2")
+        msg = format_exception_message(_wrap_like_create_class(cause))
+        assert "pip install psycopg2-binary" in msg
+        assert "pip install psycopg2\n" not in msg
+        assert not msg.endswith("pip install psycopg2")

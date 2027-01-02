@@ -9,11 +9,33 @@ everything.
 
 from unittest.mock import patch
 
+import httpx
+import pytest
 from lfx.base.models import model_utils
 from lfx.base.models.watsonx_constants import (
     WATSONX_DEFAULT_EMBEDDING_MODELS,
     WATSONX_DEFAULT_LLM_MODELS,
 )
+
+
+@pytest.mark.parametrize(
+    ("fetch_models", "filters"),
+    [
+        (model_utils.get_watsonx_llm_models, "function_text_chat,!lifecycle_withdrawn"),
+        (model_utils.get_watsonx_embedding_models, "function_embedding,!lifecycle_withdrawn:and"),
+    ],
+)
+def test_discovery_uses_protected_transport(fetch_models, filters):
+    base_url = "https://models.example"
+    endpoint = f"{base_url}/ml/v1/foundation_model_specs"
+    response = httpx.Response(
+        200, json={"resources": [{"model_id": "model-a"}]}, request=httpx.Request("GET", endpoint)
+    )
+    with patch.object(model_utils, "ssrf_safe_httpx_get", return_value=response) as get:
+        assert fetch_models(base_url) == ["model-a"]
+    get.assert_called_once_with(
+        endpoint, params={"version": "2024-09-16", "filters": filters}, timeout=10, follow_redirects=False
+    )
 
 
 def test_seed_catalog_offers_active_models():

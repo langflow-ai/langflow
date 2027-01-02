@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID, uuid4
 
 from lfx.log.logger import logger
+from lfx.services.variable.exceptions import RuntimeVariableError
 from lfx.utils.env_var_security import safe_getenv
 
 # Who controls a resolved secret's value. A Langflow variable is written by the
@@ -35,7 +36,7 @@ SecretSource = Literal["variable", "environment", "missing"]
 
 if TYPE_CHECKING:
     import queue as sync_queue
-    from collections.abc import AsyncIterator
+    from collections.abc import AsyncIterator, Awaitable, Callable
     from pathlib import Path
 
     from langchain_core.documents import Document
@@ -132,6 +133,13 @@ class BackendConfigurationError(ValueError):
     """
 
 
+class MissingDataError(BackendConfigurationError):
+    """The chunks Langflow has on record are not in the store it is connected to.
+
+    The message says which settings to check and holds no secret, so an API may show it.
+    """
+
+
 class BaseVectorStoreBackend(ABC):
     """Base class every KB vector-store backend inherits from.
 
@@ -148,6 +156,24 @@ class BaseVectorStoreBackend(ABC):
     """
 
     backend_type: BackendType
+    #: Whether ``staging`` gives a store of its own. Only a backend that resolves its storage
+    #: name from ``staging_token`` may say so; any other would write staged chunks into live.
+    supports_staging: bool = False
+    #: How many chunks Langflow's own record says this KB holds, set by the storage runtime.
+    #: A remote backend can compare it with what the store actually has: chunks on record but
+    #: none in the store usually means the connection now points at another cluster or database.
+    recorded_chunks: int | None = None
+    #: Says on Langflow's record that this KB has chunks (True) or not (False), and returns whether
+    #: that changed it. Set by the storage runtime for a backend that relies on ``recorded_chunks``,
+    #: because the real count is saved only when an upload ends.
+    mark_has_chunks: Callable[[bool], Awaitable[bool]] | None = None
+
+    #: Shows the KB as failed (True) with this reason, when a read finds that its store is broken, or
+    #: as ready again (False) if it failed for this reason. Set by the storage runtime, None elsewhere.
+    #: It never raises: the read has its own result to report.
+    mark_failed: Callable[[str, bool], Awaitable[None]] | None = None
+    #: Why Langflow's record says the KB failed, or None. Set by the storage runtime.
+    recorded_failure: str | None = None
 
     @property
     def distance_metric(self) -> str | None:
@@ -172,6 +198,52 @@ class BaseVectorStoreBackend(ABC):
         self.embedding_function = embedding_function
         self.user_id = user_id
         self._vector_store: VectorStore | None = None
+        # Set on the copy ``staging`` returns: the store a deploy fills before it commits.
+        self.staging_token: str | None = None
+
+    # ---- deploy staging ----------------------------------------------------
+
+    def staging(self, token: str) -> BaseVectorStoreBackend:
+        """This knowledge base's hidden store for one deploy, which no retrieval reads.
+
+        A deploy copies a knowledge base's new chunks here and ``merge_staging`` moves them
+        into the live store when the deploy commits, so a cancelled deploy shows nothing.
+        """
+        if not self.supports_staging:
+            msg = f"{type(self).__name__} cannot stage a deploy's chunks"
+            raise NotImplementedError(msg)
+        if not token:
+            msg = "A staging store needs a token"
+            raise ValueError(msg)
+        staged = type(self)(
+            self.kb_name,
+            kb_path=self.kb_path,
+            backend_config=self.backend_config,
+            embedding_function=self.embedding_function,
+            user_id=self.user_id,
+        )
+        staged.staging_token = token
+        return staged
+
+    def _staging_name(self) -> str:
+        """The physical name of this staging store. Only valid on a ``staging`` copy."""
+        from lfx.base.knowledge_bases.backends.naming import staging_storage_name
+
+        owner_id = self._coerce_user_uuid()
+        if owner_id is None or not self.staging_token:
+            msg = f"{type(self).__name__} staging needs an owner and a token"
+            raise ValueError(msg)
+        return staging_storage_name(owner_id, self.kb_name, self.staging_token)
+
+    async def merge_staging(self, token: str, *, limit: int | None = None) -> int:
+        """Move one deploy's staged chunks into this live store and drop the staging store.
+
+        Safe to repeat: chunks keep their ids, so a second run upserts what is there, and a
+        run after the staging store is gone does nothing. Returns how many chunks it moved.
+        With ``limit``, moves at most that many and drops staging only once it is empty.
+        """
+        msg = f"{type(self).__name__} does not support deploy staging"
+        raise NotImplementedError(msg)
 
     # ---- credential resolution ------------------------------------------
 
@@ -242,7 +314,9 @@ class BaseVectorStoreBackend(ABC):
                             return value.get_secret_value(), "variable"  # type: ignore[union-attr]
                         except AttributeError:
                             return str(value), "variable"
-            except Exception as exc:  # noqa: BLE001 — fall through to env
+            except RuntimeVariableError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — ordinary lookup failures may fall back to env
                 logger.debug("variable_service lookup for %s failed: %s", variable_name, exc)
 
         from lfx.services.deps import get_settings_service
@@ -327,12 +401,22 @@ class BaseVectorStoreBackend(ABC):
             self._vector_store = self._build_vector_store()
         return self._vector_store
 
-    async def add_documents(self, docs: list[Document]) -> None:
-        """Write nonempty document batches through the initialized vector store."""
+    async def add_documents(self, docs: list[Document]) -> int | None:
+        """Write a batch, optionally returning the number of newly written chunks.
+
+        Backends without duplicate filtering may return None to count every input.
+        """
         if not docs:
             return
         await self.ensure_ready()
         await self.vector_store.aadd_documents(docs)
+
+    async def get_documents_by_ids(self, ids: list[str]) -> list[Document]:
+        """Fetch a bounded set of document IDs with their stored metadata."""
+        if not ids:
+            return []
+        await self.ensure_ready()
+        return await self.vector_store.aget_by_ids(ids)
 
     async def add_embedded_documents(self, docs: list[IngestedDocument]) -> None:
         """Write chunks whose vectors are already computed, without re-embedding.
@@ -386,6 +470,14 @@ class BaseVectorStoreBackend(ABC):
         """Convert this backend's distance score to the public higher-is-better contract."""
         return -float(score)
 
+    async def missing_data_error(self) -> MissingDataError | None:
+        """Say whether the chunks Langflow has on record are not in the store it is connected to.
+
+        The storage runtime asks before every delete, because deleting nothing looks finished.
+        Only a store that can tell answers; the default means "not known to be missing".
+        """
+        return None
+
     async def delete_by(self, where: dict[str, Any]) -> None:
         """Delete matching documents through the initialized vector store."""
         await self.ensure_ready()
@@ -417,6 +509,32 @@ class BaseVectorStoreBackend(ABC):
         """Default implementation yields nothing; subclasses override."""
         if False:  # pragma: no cover — keeps this an async generator
             yield []
+
+    async def iter_job_documents(
+        self,
+        job_id: str | None,  # noqa: ARG002 — subclass override signature
+        *,
+        batch_size: int = 5000,  # noqa: ARG002 — subclass override signature
+        after_id: str | None = None,  # noqa: ARG002 — subclass override signature
+    ) -> AsyncIterator[list[IngestedDocument]]:
+        """Stream one job's chunks with their vectors, in id order; ``None`` reads every chunk.
+
+        ``after_id`` resumes after the last chunk already handled: a copy gets a
+        short window per request, so restarting from the first chunk each time
+        would never finish a job larger than one window.
+
+        There is deliberately no fallback: yielding nothing would read as a job
+        with no chunks, and a deploy would report success without them.
+        """
+        msg = f"{type(self).__name__} does not support reading chunks by ingestion job"
+        raise NotImplementedError(msg)
+        if False:  # pragma: no cover — keeps this an async generator
+            yield []
+
+    async def count_job(self, job_id: str) -> int:
+        """How many chunks one ingestion job has in this store. Backends override this."""
+        msg = f"{type(self).__name__} does not support counting chunks by ingestion job"
+        raise NotImplementedError(msg)
 
     async def storage_size_bytes(self) -> int:  # pragma: no cover
         """Default: unknown. Subclasses override where meaningful."""

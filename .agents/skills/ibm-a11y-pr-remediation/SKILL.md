@@ -1,7 +1,6 @@
 ---
 name: ibm-a11y-pr-remediation
 description: Scan every frontend surface touched by the current PR/branch for IBM Equal Access Level 1 accessibility issues and fix all in-scope violations by default. Discovers changed files, maps them to routes/components/states, runs both axe and IBM engines, remediates until both are green (or only documented baselines remain), and reports back. Use when the user asks to check, scan, or clean up accessibility for "this PR", "my branch", or "my changes" and wants fixes applied, not just a report. For a single scoped audit report without a default fix pass, use ibm-a11y-level1-audit; for a route batch scan only, use ibm-a11y-route-scan.
-disable-model-invocation: true
 ---
 
 # IBM Level 1 PR Accessibility Remediation
@@ -86,8 +85,7 @@ Automated a11y is not one tool — see `ibm-a11y-testing-guide` for the full eng
 - **IBM Equal Access** — stricter on ARIA structure and keyboard semantics. Playwright `page.runA11yScan(label)` for stateful surfaces (modals/menus/selected/editing); `scripts/a11y/a11y_scan.py` for default-loaded page only.
 
 ```bash
-cd src/frontend
-RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5
+(cd src/frontend && RUN_A11Y=true RUN_A11Y_ASSERT=true npx playwright test tests/a11y/<feature>.a11y.spec.ts --project=chromium --workers=5)
 
 # Python scanner playwright deps are NOT in default uv sync.
 # One-time: uv run --with playwright playwright install chromium
@@ -102,8 +100,7 @@ uv run --with playwright python scripts/a11y/a11y_scan.py \
 For component-only changes:
 
 ```bash
-cd src/frontend
-npx jest path/to/<name>.a11y.test.tsx --runInBand
+(cd src/frontend && npx jest path/to/<name>.a11y.test.tsx --runInBand)
 ```
 
 Do not invent findings — prefer scanner output plus manual Level 1 spot checks scanners miss (keyboard trap both ways, focus restore, 320px reflow, color-not-only).

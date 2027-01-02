@@ -22,12 +22,15 @@ import useAlertStore from "@/stores/alertStore";
 import useFlowStore from "@/stores/flowStore";
 import { useHitlStore } from "@/stores/hitlStore";
 import { useMessagesStore } from "@/stores/messagesStore";
+import { useRunInspectionStore } from "@/stores/runInspectionStore";
 import type {
   LogsLogType,
   VertexBuildTypeAPI,
   VertexDataTypeAPI,
 } from "@/types/api";
 import type { ChatInputType, ChatOutputType } from "@/types/chat";
+import type { Message } from "@/types/messages";
+import type { FlowStoreType } from "@/types/zustand/flow";
 import { api } from "../api";
 import {
   injectHumanInputCard,
@@ -51,11 +54,42 @@ const AGUI_STATUS_TO_BUILD_STATUS: Record<string, BuildStatus> = {
   inactive: BuildStatus.INACTIVE,
 };
 
+/**
+ * Tell the canvas run inspector which run this is, so it can follow the newest
+ * run. The run ID is the ID the server records the run's components under.
+ * Shareable-playground runs record under a visitor's flow ID, so they are left
+ * out, with the same default as the run request itself.
+ */
+function announceLiveRun(
+  opts: { flowId: string; usePublicEndpoint?: boolean },
+  runId: string,
+): void {
+  const publicRun =
+    opts.usePublicEndpoint ?? useFlowStore.getState().playgroundPage;
+  if (publicRun || !runId) return;
+  useRunInspectionStore.getState().noteLiveRun(opts.flowId, runId);
+}
+
 function showWorkflowWarning(message: string): void {
   useAlertStore.getState().setNoticeData({
     title: i18n.t("playground.workflowWarning"),
     list: [message],
   });
+}
+
+function workflowRequestError(message: string): string {
+  // HttpAgent wraps failed response text in an HTTP error. FastAPI uses a
+  // plain detail string for maintenance refusals.
+  const prefix = "HTTP 503: ";
+  if (message.startsWith(prefix)) {
+    try {
+      const { detail } = JSON.parse(message.slice(prefix.length));
+      if (typeof detail === "string" && detail) return detail;
+    } catch {
+      // A proxy may return a non-JSON response.
+    }
+  }
+  return message;
 }
 
 interface JsonPatchOp {
@@ -67,12 +101,43 @@ interface JsonPatchOp {
 interface AGUINodeState {
   status: string;
   output: VertexDataTypeAPI | null;
+  /** Set on a router-excluded node: the router and the outputs it took. */
+  skipped_by?: string;
+  taken_outputs?: string[];
 }
 
-type FlowBuildStatusEntry = {
-  status: BuildStatus;
-  timestamp?: string;
+type FlowBuildStatusEntry = FlowStoreType["flowBuildStatus"][string];
+
+type RunFlowOptions = WorkflowRunOptions & {
+  signal?: AbortSignal;
+  onUserMessage?: (message: Message) => void;
 };
+
+function handleRunMessageEvent(
+  eventType: string,
+  data: unknown,
+  opts: RunFlowOptions,
+): void {
+  let message = data as Partial<Message> | null;
+  if (
+    opts.messageFlowId &&
+    message &&
+    typeof message === "object" &&
+    "flow_id" in message
+  ) {
+    message = { ...message, flow_id: opts.messageFlowId };
+  }
+  if (
+    eventType === "add_message" &&
+    message?.sender === "User" &&
+    typeof message.id === "string" &&
+    message.id &&
+    !opts.signal?.aborted
+  ) {
+    opts.onUserMessage?.(message as Message);
+  }
+  handleMessageEvent(eventType, message);
+}
 
 /**
  * Hooks the bridge exposes to {@link handleAGUIEvent}. Injecting them keeps
@@ -163,6 +228,7 @@ export function applyStateDelta(
   nodeIds: Set<string>,
   runningNodeIds?: Set<string>,
   originalBuildStatuses?: Map<string, FlowBuildStatusEntry | undefined>,
+  streamedLogs?: Map<string, VertexDataTypeAPI["logs"]>,
 ): void {
   const flowStore = useFlowStore.getState();
   for (const op of ops) {
@@ -182,7 +248,16 @@ export function applyStateDelta(
         currentStatus ? { ...currentStatus } : undefined,
       );
     }
-    flowStore.updateBuildStatus([nodeId], buildStatus);
+    flowStore.updateBuildStatus(
+      [nodeId],
+      buildStatus,
+      value.status === "inactive" && value.skipped_by
+        ? {
+            skippedBy: value.skipped_by,
+            takenOutputs: value.taken_outputs ?? [],
+          }
+        : undefined,
+    );
     nodeIds.add(nodeId);
 
     // Drive the canvas edge animation in step with build status so the AG-UI
@@ -213,6 +288,15 @@ export function applyStateDelta(
     // Only the final per-vertex emission carries the result data; running
     // states have ``output: null`` and contribute no flow-pool entry.
     if (value.output) {
+      // The backend attaches logs to an output only after that output finishes,
+      // so a failed node's result has none. Keep the ones streamed during this
+      // build, or the new entry would hide them.
+      const buildLogs = streamedLogs?.get(nodeId);
+      streamedLogs?.delete(nodeId);
+      const data =
+        value.status === "error" && buildLogs
+          ? { ...value.output, logs: { ...buildLogs, ...value.output.logs } }
+          : value.output;
       const entry: VertexBuildTypeAPI = {
         id: nodeId,
         inactivated_vertices: null,
@@ -220,7 +304,7 @@ export function applyStateDelta(
         top_level_vertices: [],
         run_id: runId,
         valid: value.status === "success",
-        data: value.output,
+        data,
         timestamp: new Date().toISOString(),
         params: null,
         messages: [] as ChatOutputType[] | ChatInputType[],
@@ -241,9 +325,7 @@ export function applyStateDelta(
  * the in-flight SSE request, not just the local build state. Without it the
  * agent's internal AbortController would keep streaming after Stop.
  */
-export async function runFlowAGUI(
-  opts: WorkflowRunOptions & { signal?: AbortSignal },
-): Promise<void> {
+export async function runFlowAGUI(opts: RunFlowOptions): Promise<void> {
   // The shareable-playground popup posts on behalf of a visitor that
   // does not own the flow. Route those runs to the public endpoint so
   // the backend applies the public-access mitigations (virtual_flow_id,
@@ -280,6 +362,7 @@ export async function runFlowAGUI(
     string,
     FlowBuildStatusEntry | undefined
   >();
+  const streamedLogs = new Map<string, VertexDataTypeAPI["logs"]>();
   // Server derives run_id from session_id/flow_id and announces it via
   // RUN_STARTED. Until that arrives we have no id to stamp on flow-pool
   // entries, so we fall back to an empty string (matches the legacy
@@ -347,11 +430,13 @@ export async function runFlowAGUI(
       );
       return;
     }
-    useFlowStore.getState().appendLogToFlowPool(component_id, output, {
-      name,
-      message,
-      type: logType,
-    } as LogsLogType);
+    const log = { name, message, type: logType } as LogsLogType;
+    const buildLogs = streamedLogs.get(component_id) ?? {};
+    streamedLogs.set(component_id, {
+      ...buildLogs,
+      [output]: [...(buildLogs[output] ?? []), log],
+    });
+    useFlowStore.getState().appendLogToFlowPool(component_id, output, log);
   };
 
   const markRunningNodesFailed = () => {
@@ -403,6 +488,7 @@ export async function runFlowAGUI(
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun({ ...opts, usePublicEndpoint }, r);
     },
     applyDelta: (ops) =>
       applyStateDelta(
@@ -411,8 +497,10 @@ export async function runFlowAGUI(
         touchedNodeIds,
         runningNodeIds,
         originalBuildStatuses,
+        streamedLogs,
       ),
-    handleCustomEvent: (eventType, data) => handleMessageEvent(eventType, data),
+    handleCustomEvent: (eventType, data) =>
+      handleRunMessageEvent(eventType, data, opts),
     onHumanInput: () => {
       // Stream mode can't durably suspend; HITL runs go through the background
       // path (runFlowHITL). Mark awaiting-input so the UI reflects the pause.
@@ -431,7 +519,11 @@ export async function runFlowAGUI(
       terminalEventSeen = true;
       markRunningAsError = true;
       flowStore.setBuildInfo({ error: [message], success: false });
-      setErrorData({ title: i18n.t("humanInput.runFailed"), list: [message] });
+      // A shared-playground visitor gets a sanitized error, so say what they can act on.
+      const list = usePublicEndpoint
+        ? [message, i18n.t("playground.sharedRunFailedHint")]
+        : [message];
+      setErrorData({ title: i18n.t("humanInput.runFailed"), list });
     },
   };
 
@@ -491,10 +583,11 @@ export async function runFlowAGUI(
       },
       error: (err: Error) => {
         markRunningAsError = true;
-        flowStore.setBuildInfo({ error: [err.message], success: false });
+        const message = workflowRequestError(err.message);
+        flowStore.setBuildInfo({ error: [message], success: false });
         setErrorData({
           title: i18n.t("humanInput.runFailed"),
-          list: [err.message],
+          list: [message],
         });
         subscription.unsubscribe();
         finish();
@@ -552,7 +645,7 @@ export function buildBackgroundRunRequest(opts: WorkflowRunOptions) {
  */
 export async function consumeBackgroundEvents(
   jobId: string,
-  opts: WorkflowRunOptions & { signal?: AbortSignal },
+  opts: RunFlowOptions,
   lastEventId?: string,
   { skipCardInjection = false }: { skipCardInjection?: boolean } = {},
 ): Promise<void> {
@@ -562,16 +655,20 @@ export async function consumeBackgroundEvents(
   let runId = jobId;
   let suspended = false;
   let terminalSeen = false;
+  // A background run is recorded under its job ID.
+  announceLiveRun(opts, jobId);
 
   const ctx: BridgeContext = {
     setRunId: (r) => {
       runId = r;
+      announceLiveRun(opts, r);
     },
     applyDelta: (ops) => applyStateDelta(ops, runId, touchedNodeIds),
-    handleCustomEvent: (eventType, data) => handleMessageEvent(eventType, data),
+    handleCustomEvent: (eventType, data) =>
+      handleRunMessageEvent(eventType, data, opts),
     // The background replay routes 'end' through the same message handler (as before the
     // end/log split); logs aren't surfaced separately on the reattach path.
-    handleEndEvent: (data) => handleMessageEvent("end", data),
+    handleEndEvent: (data) => handleRunMessageEvent("end", data, opts),
     handleLogEvent: () => {},
     onWarning: showWorkflowWarning,
     onHumanInput: (payload) => {
@@ -689,9 +786,7 @@ export async function consumeBackgroundEvents(
  * submit in background mode, then consume the run's event stream. The pause renders
  * an interactive card; resume reattaches via {@link consumeBackgroundEvents}.
  */
-export async function runFlowHITL(
-  opts: WorkflowRunOptions & { signal?: AbortSignal },
-): Promise<void> {
+export async function runFlowHITL(opts: RunFlowOptions): Promise<void> {
   const body = buildBackgroundRunRequest(opts);
   const { data } = await api.post(WORKFLOWS_ENDPOINT, body);
   const jobId: string | undefined = data?.job_id;

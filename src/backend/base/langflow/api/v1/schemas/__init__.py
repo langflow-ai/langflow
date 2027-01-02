@@ -3,11 +3,14 @@ from enum import Enum
 from typing import Any, Literal
 from uuid import UUID
 
+from lfx.base.knowledge_bases.backends.mongodb import mongodb_env_configured
 from lfx.base.knowledge_bases.backends.opensearch import opensearch_env_configured
 from lfx.base.knowledge_bases.backends.postgres import postgres_env_configured, resolve_default_kb_backend
+from lfx.custom.schema import ComponentUpdateWarning
 from lfx.graph.schema import RunOutputs
 from lfx.services.settings.base import Settings
 from lfx.services.settings.feature_flags import FEATURE_FLAGS, FeatureFlags
+from lfx.upgrade.retired import retirement_lookup
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -20,6 +23,7 @@ from pydantic import (
 
 from langflow.schema.dotdict import dotdict
 from langflow.schema.graph import Tweaks
+from langflow.schema.project_auth import ProjectAuthType
 from langflow.schema.schema import InputType, OutputType, OutputValue
 from langflow.serialization.serialization import get_max_items_length, get_max_text_length, serialize
 from langflow.services.database.models.api_key.model import ApiKeyRead
@@ -206,6 +210,7 @@ class CustomComponentRequest(BaseModel):
 class CustomComponentResponse(BaseModel):
     data: dict
     type: str
+    warnings: list[ComponentUpdateWarning] = Field(default_factory=list)
 
 
 class UpdateCustomComponentRequest(CustomComponentRequest):
@@ -332,6 +337,8 @@ class ResultDataResponse(BaseModel):
 class VertexBuildResponse(BaseModel):
     id: str | None = None
     inactivated_vertices: list[str] | None = None
+    branch_skips: dict[str, dict[str, Any]] | None = None
+    """Router that excluded each inactivated vertex and the outputs it took instead."""
     next_vertices_ids: list[str] | None = None
     top_level_vertices: list[str] | None = None
     valid: bool
@@ -396,6 +403,8 @@ class BaseConfigResponse(BaseModel):
 
     feature_flags: FeatureFlags
     max_file_size_upload: int
+    # The limit /files/public/upload applies, so a visitor's browser can refuse a larger file before sending it.
+    public_max_file_size_upload: int | None = None
     event_delivery: Literal["polling", "streaming", "direct"]
     voice_mode_available: bool
     frontend_timeout: int
@@ -445,6 +454,7 @@ class PublicConfigResponse(BaseConfigResponse):
         return cls(
             feature_flags=FEATURE_FLAGS,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             event_delivery=settings.event_delivery,
             voice_mode_available=settings.voice_mode_available,
             frontend_timeout=settings.frontend_timeout,
@@ -464,6 +474,7 @@ class ConfigResponse(BaseConfigResponse):
     """
 
     type: Literal["full"] = "full"
+    retired_components: dict[str, dict] = Field(default_factory=retirement_lookup)
     serialization_max_items_length: int
     serialization_max_text_length: int
     auto_saving: bool
@@ -493,6 +504,8 @@ class ConfigResponse(BaseConfigResponse):
     # Mirrors LANGFLOW_AGENTIC_EXPERIENCE (default on) so the Assistant panel
     # can explain, rather than 404, when the experience is disabled server-side.
     agentic_experience: bool = True
+    # Mirrors LANGFLOW_VOICE_CONTROLL (default off), so the UI asks for the voice assistant only when it exists.
+    voice_controll: bool = False
     # Mirrors LANGFLOW_ASSISTANT_MAX_MESSAGE_LENGTH so the Assistant composer enforces the same
     # cap the API does. A UI-only constant drifted below the API's and silently truncated long
     # prompts before they were ever sent.
@@ -505,7 +518,7 @@ class ConfigResponse(BaseConfigResponse):
     local_vector_store_available: bool = True
     # The backend a new knowledge base or memory base lands on when the client
     # names none (``resolve_default_kb_backend``): ``postgres`` when pgVector is
-    # provisioned via env, else ``opensearch`` when it is, else ``sqlite``. The UI
+    # provisioned via env, else ``opensearch`` when it is, else ``mongodb`` when it is, else ``sqlite``. The UI
     # defaults its provider picker to this instead of assuming pgVector, so an
     # OpenSearch-only deployment never offers a backend that is not configured.
     default_vector_store_backend: str = "sqlite"
@@ -519,6 +532,10 @@ class ConfigResponse(BaseConfigResponse):
     # truthfully. It reveals nothing the palette does not: these are exactly
     # the components already withheld from ``/all`` for this caller.
     blocked_component_types: list[str] = []
+    # True when this server records per-component run data: tracing is not deactivated
+    # (LANGFLOW_DEACTIVATE_TRACING) and the native tracer is on (LANGFLOW_NATIVE_TRACING). The
+    # canvas run inspector reads it to say recording is off, rather than show an empty run.
+    native_tracing_enabled: bool = False
 
     @classmethod
     def from_settings(
@@ -541,9 +558,11 @@ class ConfigResponse(BaseConfigResponse):
             ConfigResponse: An instance populated with configuration and feature flag values.
         """
         from langflow.services.database.models.folder.constants import DEFAULT_FOLDER_NAME
+        from langflow.services.tracing.native import native_tracing_enabled
 
         return cls(
             feature_flags=FEATURE_FLAGS,
+            native_tracing_enabled=not settings.deactivate_tracing and native_tracing_enabled(),
             serialization_max_items_length=settings.max_items_length,
             serialization_max_text_length=settings.max_text_length,
             frontend_timeout=settings.frontend_timeout,
@@ -551,6 +570,7 @@ class ConfigResponse(BaseConfigResponse):
             auto_saving_interval=settings.auto_saving_interval,
             health_check_max_retries=settings.health_check_max_retries,
             max_file_size_upload=settings.max_file_size_upload,
+            public_max_file_size_upload=settings.public_upload_limit_mb,
             webhook_polling_interval=settings.webhook_polling_interval,
             trigger_polling_interval=settings.trigger_polling_interval,
             public_flow_cleanup_interval=settings.public_flow_cleanup_interval,
@@ -559,7 +579,7 @@ class ConfigResponse(BaseConfigResponse):
             voice_mode_available=settings.voice_mode_available,
             mcp_base_url=settings.mcp_base_url,
             enable_extension_reload=settings.enable_extension_reload,
-            webhook_auth_enable=auth_settings.WEBHOOK_AUTH_ENABLE,
+            webhook_auth_enable=True,
             default_folder_name=DEFAULT_FOLDER_NAME,
             hide_getting_started_progress=settings.hide_getting_started_progress,
             allow_custom_components=settings.allow_custom_components,
@@ -576,6 +596,7 @@ class ConfigResponse(BaseConfigResponse):
             custom_component_admin_only=settings.custom_component_admin_only,
             a2a_enabled=settings.a2a_enabled,
             agentic_experience=settings.agentic_experience,
+            voice_controll=settings.voice_controll,
             assistant_max_message_length=settings.assistant_max_message_length,
             local_vector_store_available=settings.deployment_profile != "prod",
             default_vector_store_backend=resolve_default_kb_backend(),
@@ -584,6 +605,7 @@ class ConfigResponse(BaseConfigResponse):
                 for backend, configured in (
                     ("postgres", postgres_env_configured()),
                     ("opensearch", opensearch_env_configured()),
+                    ("mongodb", mongodb_env_configured()),
                 )
                 if configured
             ],
@@ -600,7 +622,7 @@ class CancelFlowResponse(BaseModel):
 class AuthSettings(BaseModel):
     """Model representing authentication settings for MCP."""
 
-    auth_type: Literal["none", "apikey", "oauth"] = "none"
+    auth_type: ProjectAuthType
     oauth_host: str | None = None
     oauth_port: str | None = None
     oauth_server_url: str | None = None

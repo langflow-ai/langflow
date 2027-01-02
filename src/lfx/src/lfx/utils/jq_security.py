@@ -8,11 +8,8 @@ deployment-level provider API keys — as ordinary program output. These are pla
 data components, so they are not gated by ``allow_custom_components`` /
 ``block_code_interpreter_components`` and run even on hardened deployments.
 
-Because libjq evaluates in-process, the environment cannot be scrubbed per
-evaluation; instead the program is validated before ``jq.compile`` and any
-reference to a dangerous builtin is rejected (fail closed). This extends the
-existing "server secrets are never user-reachable" invariant (see
-``env_var_security.py`` and ``file_path_security.py``) to the jq path.
+Validate programs before compilation and bind the restricted names inside
+jq itself. The component never changes the shared process environment.
 """
 
 from __future__ import annotations
@@ -28,7 +25,8 @@ import re
 # the equivalent of ``.a.b`` with a computed path. The only way to point it at
 # server state is to feed it ``env``/``$ENV`` first, and both of those are
 # rejected in their own right. Blocking it only broke working flows.
-_DANGEROUS_BARE_BUILTINS = ("env", "input", "inputs")
+# Module directives and metadata queries can access files during compilation.
+_DANGEROUS_BARE_BUILTINS = ("env", "input", "inputs", "import", "include", "modulemeta")
 
 # A builtin is only dangerous when invoked as a bare jq function, i.e. not
 # preceded by "." (field access on the input data, e.g. ".env"), "$" (a
@@ -86,7 +84,11 @@ def _mask_strings_and_comments(program: str) -> str:
             i += 1
             continue
         if ch == "#":
-            while i < n and program[i] != "\n":
+            while i < n and program[i] not in "\r\n":
+                # Reject continued comments so the scanner and libjq agree on the next line.
+                if program[i] == "\\" and i + 1 < n and program[i + 1] in "\r\n":
+                    msg = "Line continuations in jq comments are not allowed."
+                    raise ValueError(msg)
                 out[i] = " "
                 i += 1
             continue
@@ -176,8 +178,7 @@ def validate_jq_program(program: str) -> None:
 
     Raises:
         ValueError: If the program is empty/non-string, or references ``$ENV``,
-            ``env``, ``$__loc__``, ``input`` or ``inputs`` as a jq
-            builtin/variable.
+            external input, the process environment, or module operations.
     """
     if not program or not isinstance(program, str):
         msg = "A jq program is required and must be a string."
@@ -197,3 +198,20 @@ def validate_jq_program(program: str) -> None:
     if match:
         msg = f"The jq builtin '{match.group(1)}' is not allowed: it reads state outside the component's input data."
         raise ValueError(msg)
+
+
+# Put the binding before the user's filter. Module directives are only legal
+# at the start of a program, and these definitions take precedence over builtins.
+_DATA_ONLY_PREFIX = """
+def env: error("Environment access is not allowed");
+def input: error("External input is not allowed");
+def inputs: error("External input is not allowed");
+def modulemeta: error("Module access is not allowed");
+{} as $ENV |
+"""
+
+
+def restricted_jq_program(program: str) -> str:
+    """Validate a filter and restrict its access to the input document before compilation."""
+    validate_jq_program(program)
+    return _DATA_ONLY_PREFIX + program

@@ -12,11 +12,14 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from langflow.api.v1.triggers_helpers import present_one
 from langflow.services.database.models.connection.model import Connection
 from langflow.services.database.models.trigger.model import Trigger
 from langflow.services.database.models.trigger.schemas import TriggerState
+from langflow.services.database.models.user.model import User
 from langflow.services.deps import get_trigger_service, session_scope
 from langflow.services.triggers.constants import SLACK_PROVIDER_STATE_APP_ID
+from langflow.services.triggers.error_codes import refusal_detail
 from langflow.services.triggers.reconciliation import find_trigger_nodes, reconcile_flow_triggers
 from sqlmodel import select
 
@@ -350,6 +353,56 @@ async def test_widening_a_serving_triggers_filters_checks_the_scopes_they_need(t
     assert "missing im:history" in widened.last_error
 
 
+@pytest.mark.parametrize(
+    ("status", "consent", "message", "code"),
+    [
+        (
+            "ready",
+            False,
+            "Turn on 'Allow background runs' for the Slack connection this trigger uses: a trigger runs its flow "
+            "with no one signed in, and the connection's owner has not allowed that yet.",
+            "background_runs_not_allowed",
+        ),
+        (
+            "revoked",
+            True,
+            "The Slack connection this trigger uses is revoked or expired. Reconnect it, then enable the trigger.",
+            "connection_unusable",
+        ),
+        (
+            "expired",
+            True,
+            "The Slack connection this trigger uses is revoked or expired. Reconnect it, then enable the trigger.",
+            "connection_unusable",
+        ),
+    ],
+)
+async def test_saved_slack_readiness_errors_keep_their_translation_codes(
+    trigger_owner, owned_flow, *, status: str, consent: bool, message: str, code: str
+) -> None:
+    connection_id = await fx.make_oauth_connection(trigger_owner, name="workspace")
+    row = await _save(owned_flow, trigger_owner, _node(connection="slack/workspace"))
+    await _update_trigger(row.id, state=TriggerState.ACTIVE.value)
+    async with session_scope() as session:
+        connection = await session.get(Connection, connection_id)
+        connection.status = status
+        connection.allow_non_interactive = consent
+        session.add(connection)
+
+    saved = await _save(owned_flow, trigger_owner, _node(connection="slack/workspace", channels=["C0SUPPORT1"]))
+
+    assert saved.state == TriggerState.ERROR.value
+    assert saved.last_error == message
+    async with session_scope() as session:
+        owner = await session.get(User, trigger_owner)
+        stored = await session.get(Trigger, saved.id)
+        shown = await present_one(session, owner, stored)
+
+    assert shown.state == TriggerState.ERROR.value
+    assert shown.last_error == message
+    assert shown.last_error_code == code
+
+
 # --------------------------------------------------------------------------- #
 # Enabling
 # --------------------------------------------------------------------------- #
@@ -370,17 +423,100 @@ async def test_enabling_arms_a_ready_slack_trigger(trigger_owner, owned_flow) ->
     assert enabled.state == TriggerState.ACTIVE.value
 
 
+async def test_listening_for_a_sample_arms_a_saved_slack_trigger_until_it_is_disarmed(
+    trigger_owner, owned_flow
+) -> None:
+    """The enable path arms it for the window, and disarming puts it back where the save left it."""
+    from langflow.services.triggers import capture
+
+    connection_id = await fx.make_oauth_connection(trigger_owner)
+    row = await _save(owned_flow, trigger_owner, _node(connection=f"slack/{await _connection_name(connection_id)}"))
+    assert row.state == TriggerState.PENDING.value
+
+    async with session_scope() as session:
+        started, _ = await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+    assert started.mode == "sample_only"
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.ACTIVE.value
+        assert await capture.cancel_capture(session, trigger_id=row.id) is not None
+        assert await capture.disarm_trigger(session, trigger_id=row.id) is True
+
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
+
+
+async def test_a_save_that_breaks_and_fixes_a_slack_trigger_listening_for_a_sample_never_turns_it_on(
+    trigger_owner, owned_flow
+) -> None:
+    """A save heals ``error`` back to ``active`` because only an owner arms a trigger. A sample window did not.
+
+    The broken save takes the armed trigger out of service and ends the window.
+    The disarm returns it to ``pending`` with the reason, so the fixing save
+    clears the reason and leaves it off, as it does for any pending trigger.
+    """
+    from langflow.services.triggers import capture
+
+    await fx.make_oauth_connection(trigger_owner, name="workspace")
+    node = _node(connection="slack/workspace")
+    row = await _save(owned_flow, trigger_owner, node)
+    async with session_scope() as session:
+        started, _ = await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+    assert started.restore_state == TriggerState.PENDING.value
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.ACTIVE.value
+        connection = (await session.exec(select(Connection).where(Connection.name == "workspace"))).one()
+        await session.delete(connection)
+
+    broken = await _save(owned_flow, trigger_owner, node)
+    assert broken.state == TriggerState.ERROR.value
+    assert await capture.end_stale_captures() == 1
+    assert await capture.disarm_ended_captures() == 1
+
+    async with session_scope() as session:
+        disarmed = await session.get(Trigger, row.id)
+        shown = await present_one(session, await session.get(User, trigger_owner), disarmed)
+    assert shown.state == TriggerState.PENDING.value
+    assert "no Slack connection named" in shown.last_error
+    assert shown.reason == "config_invalid"
+
+    await fx.make_oauth_connection(trigger_owner, name="workspace")
+    fixed = await _save(owned_flow, trigger_owner, node)
+    assert fixed.state == TriggerState.PENDING.value
+    assert fixed.last_error is None
+
+
+async def test_a_slack_trigger_that_could_not_run_cannot_listen_for_a_sample(trigger_owner, owned_flow) -> None:
+    """Arming for a sample refuses exactly what enabling refuses, and leaves the trigger as saved."""
+    from langflow.services.triggers import capture
+    from langflow.services.triggers.error_codes import TriggerErrorCode
+
+    connection_id = await fx.make_oauth_connection(trigger_owner)
+    row = await _save(owned_flow, trigger_owner, _node(connection=f"slack/{await _connection_name(connection_id)}"))
+    async with session_scope() as session:
+        connection = await session.get(Connection, connection_id)
+        connection.allow_non_interactive = False
+        session.add(connection)
+
+    with pytest.raises(ValueError, match="Allow background runs") as refused:
+        async with session_scope() as session:
+            await capture.start_capture(session, trigger_id=row.id, user_id=trigger_owner, timeout_s=600)
+
+    assert refusal_detail(refused.value)["code"] == TriggerErrorCode.BACKGROUND_RUNS_NOT_ALLOWED.value
+    async with session_scope() as session:
+        assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
+
+
 @pytest.mark.parametrize(
-    ("setup", "fragment"),
+    ("setup", "fragment", "code"),
     [
-        ("no_consent", "Allow background runs"),
-        ("revoked", "revoked or expired"),
-        ("missing_scope", "missing channels:history"),
-        ("unarmable", "Choose a Slack connection"),
+        ("no_consent", "Allow background runs", "background_runs_not_allowed"),
+        ("revoked", "revoked or expired", "connection_unusable"),
+        ("missing_scope", "missing channels:history", None),
+        ("unarmable", "Choose a Slack connection", None),
     ],
 )
 async def test_enabling_refuses_a_trigger_that_could_not_run(
-    trigger_owner, owned_flow, setup: str, fragment: str
+    trigger_owner, owned_flow, setup: str, fragment: str, code: str | None
 ) -> None:
     connection_id = await fx.make_oauth_connection(trigger_owner)
     node = _node(connection=f"slack/{await _connection_name(connection_id)}")
@@ -397,8 +533,10 @@ async def test_enabling_refuses_a_trigger_that_could_not_run(
             connection.granted_scopes = ["chat:write"]
         session.add(connection)
 
-    with pytest.raises(ValueError, match=fragment):
+    with pytest.raises(ValueError, match=fragment) as refused:
         await _enable(row.id)
+    # The UI shows a coded refusal in the reader's language.
+    assert refusal_detail(refused.value)["code"] == code
     async with session_scope() as session:
         assert (await session.get(Trigger, row.id)).state == TriggerState.PENDING.value
 

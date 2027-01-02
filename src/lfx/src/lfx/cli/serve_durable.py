@@ -9,21 +9,24 @@ the human decision, and re-runs only what the approved branch needs.
 
 Opt-in via ``LFX_SERVE_DURABLE_DB=<path>``: without it serve stays stateless and
 ``mode="background"`` keeps its 422. Multi-worker deployments share the DB file
-(WAL + single-flight claims), but a stop only cancels a run executing in the
-worker that received it; the durable STOP signal is still recorded.
+(WAL + single-flight claims). A worker stops its graph when a layer check or
+heartbeat detects that it lost the lease.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import sqlite3
+from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from fastapi import HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, status
 from starlette.responses import StreamingResponse
 
 from lfx.cli.serve_workflow import ServeWorkflowHost
+from lfx.graph.checkpoint.probe import CANCEL, RUN, PauseDecision
 from lfx.graph.checkpoint.resume import _unbuild_needed_dropped_producers
 from lfx.graph.checkpoint.store import set_default_checkpoint_store
 from lfx.graph.exceptions import GraphPausedException
@@ -42,10 +45,12 @@ from lfx.schema.workflow import (
     WorkflowResumeResponse,
     WorkflowStopResponse,
 )
+from lfx.services.deps import get_settings_service
 from lfx.services.durable.models import JobStatus as DurableJobStatus
 from lfx.services.durable.models import SignalType
 from lfx.services.durable.sqlite_checkpoints import SqliteCheckpointStore
 from lfx.services.durable.sqlite_store import SqliteDurableJobStore
+from lfx.services.settings.groups.runtime import RuntimeSettings
 from lfx.services.variable.request_scope import (
     activate_no_env_fallback,
     activate_request_variables,
@@ -63,13 +68,12 @@ if TYPE_CHECKING:
     from collections.abc import AsyncIterator
     from pathlib import Path
 
-    from fastapi import APIRouter
+    from fastapi import FastAPI
 
-    from lfx.services.durable.models import DurableEvent
+    from lfx.services.durable.models import DurableEvent, DurableJob
     from lfx.workflow.converters import ParsedWorkflowRun
     from lfx.workflow.host import ResolvedFlow
 
-_NON_TERMINAL = {DurableJobStatus.QUEUED, DurableJobStatus.IN_PROGRESS, DurableJobStatus.SUSPENDED}
 # The events stream tails only while the job is active; SUSPENDED replays and ends
 # there (like the langflow backend), and the client reconnects after a resume.
 _STREAMING_ACTIVE = {DurableJobStatus.QUEUED, DurableJobStatus.IN_PROGRESS}
@@ -120,9 +124,42 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         self.jobs = SqliteDurableJobStore(db_path)
         self.checkpoints = SqliteCheckpointStore(db_path)
         self._tasks: dict[str, asyncio.Task] = {}
+        settings_service = get_settings_service()
+        self._settings = settings_service.settings if settings_service is not None else RuntimeSettings()
         # Agent pause blobs resolve via get_checkpoint_service() -> the module fallback
         # store; without this they land in-memory and do not survive a restart.
         set_default_checkpoint_store(self.checkpoints)
+
+    @asynccontextmanager
+    async def lifespan(self, _app: FastAPI) -> AsyncIterator[None]:
+        await self.jobs.sweep_orphans(lease_ttl_s=self._settings.background_lease_ttl_s)
+        watchdog = asyncio.create_task(self._watch_orphans())
+        try:
+            yield
+        finally:
+            watchdog.cancel()
+            with suppress(asyncio.CancelledError):
+                await watchdog
+
+    async def _watch_orphans(self) -> None:
+        while True:
+            await asyncio.sleep(
+                min(self._settings.background_watchdog_interval_s, self._settings.background_lease_ttl_s)
+            )
+            try:
+                await self.jobs.sweep_orphans(lease_ttl_s=self._settings.background_lease_ttl_s)
+            except sqlite3.Error as exc:
+                logger.warning(f"Durable background job sweep failed: {exc}")
+
+    async def _heartbeat(self, job_id: str, *, owner: str, run_task: asyncio.Task[Graph]) -> None:
+        while True:
+            await asyncio.sleep(self._settings.background_heartbeat_interval_s)
+            try:
+                if not await self.jobs.heartbeat(job_id, owner=owner):
+                    run_task.cancel()
+                    return
+            except sqlite3.Error as exc:
+                logger.warning(f"Durable background job {job_id} heartbeat failed: {exc}")
 
     async def submit_background(
         self,
@@ -132,24 +169,33 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         *,
         stream_protocol: str,  # noqa: ARG002
     ) -> WorkflowJobResponse:
-        await self._supersede_suspended(flow.flow_id)
+        await self._supersede_suspended(flow.flow_id, caller)
         job_id = str(uuid4())
         await self.jobs.create_job(job_id=job_id, flow_id=flow.flow_id, user_id=self._run_user_id(caller) or "")
         self._spawn(job_id, self._run_job(job_id, flow.graph, parsed, caller))
         return create_job_response(job_id, flow.flow_id)
 
-    async def _supersede_suspended(self, flow_id: str) -> None:
+    async def _get_owned_job(self, job_id: str, caller: Any) -> DurableJob:
+        job = await self.jobs.get_job(job_id)
+        if job is None or job.user_id != (self._run_user_id(caller) or ""):
+            raise _job_not_found(job_id)
+        return job
+
+    async def _supersede_suspended(self, flow_id: str, caller: Any = None) -> None:
         """Cancel this flow's stale suspended runs so a rerun replaces the pause.
 
         A suspended run holds a pause nobody will answer once the flow is rerun;
-        left alive it piles up in every pending surface. serve has a single API-key
-        identity, so the scope is the flow (the langflow backend scopes by user too).
+        left alive it piles up in every pending surface. Only the submitting
+        identity can replace its own suspended runs.
 
         The conditional claim keeps supersede-vs-resume safe: a resume that flipped
         the row IN_PROGRESS between the select and this loop keeps its run, and no
         STOP signal is written that its continuation could later consume.
         """
         for stale_job_id in await self.jobs.suspended_job_ids_for_flow(flow_id):
+            job = await self.jobs.get_job(stale_job_id)
+            if job is None or job.user_id != (self._run_user_id(caller) or ""):
+                continue
             if not await self.jobs.claim_suspended_for_cancel(stale_job_id):
                 continue
             await self.jobs.write_signal(stale_job_id, SignalType.STOP)
@@ -161,17 +207,19 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
     async def get_job_status(
         self,
         job_id: str,
-        caller: Any,  # noqa: ARG002
+        caller: Any,
         session: Any,  # noqa: ARG002
     ) -> WorkflowExecutionResponse | WorkflowJobResponse:
-        job = await self.jobs.get_job(job_id)
-        if job is None:
-            raise _job_not_found(job_id)
+        job = await self._get_owned_job(job_id, caller)
         if job.status == DurableJobStatus.COMPLETED and job.result:
             return workflow_response_from_output_events(
                 job.result.get("output_events", []), flow_id=job.flow_id, job_id=job_id
             )
-        errors = [ErrorDetail(error=job.error.get("error", "unknown error"))] if job.error else []
+        errors = (
+            [ErrorDetail(error=job.error.get("error", "unknown error"), code=job.error.get("code"))]
+            if job.error
+            else []
+        )
         return WorkflowJobResponse(
             job_id=job_id,
             flow_id=job.flow_id,
@@ -179,22 +227,17 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
             errors=errors,
         )
 
-    async def stop_job(self, job_id: str, caller: Any) -> WorkflowStopResponse:  # noqa: ARG002
-        job = await self.jobs.get_job(job_id)
-        if job is None:
-            raise _job_not_found(job_id)
+    async def stop_job(self, job_id: str, caller: Any) -> WorkflowStopResponse:
+        await self._get_owned_job(job_id, caller)
         await self.jobs.write_signal(job_id, SignalType.STOP)
+        await self.jobs.cancel_active_job(job_id)
         task = self._tasks.get(job_id)
         if task is not None and not task.done():
             task.cancel()
-        if job.status in _NON_TERMINAL:
-            await self.jobs.update_status(job_id, DurableJobStatus.CANCELLED)
         return WorkflowStopResponse(job_id=job_id, message="Stop signal recorded; job cancelled.")
 
-    async def pending_request(self, job_id: str) -> dict[str, Any]:
-        job = await self.jobs.get_job(job_id)
-        if job is None:
-            raise _job_not_found(job_id)
+    async def pending_request(self, job_id: str, caller: Any) -> dict[str, Any]:
+        job = await self._get_owned_job(job_id, caller)
         pending = (job.job_metadata or {}).get("pending")
         if job.status != DurableJobStatus.SUSPENDED or not pending:
             raise HTTPException(
@@ -203,15 +246,14 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
             )
         return pending
 
-    async def stream_events(self, job_id: str, *, last_event_id: str | None) -> StreamingResponse:
+    async def stream_events(self, job_id: str, caller: Any, *, last_event_id: str | None) -> StreamingResponse:
         """Replay the durable event log as SSE, tailing until the run ends or suspends.
 
         Backs the advertised ``links.events`` URL: events are read from the job's
         ``job_events`` log after ``Last-Event-ID`` and streamed with the seq as the
         SSE id, so a reconnect resumes exactly where it left off.
         """
-        if await self.jobs.get_job(job_id) is None:
-            raise _job_not_found(job_id)
+        await self._get_owned_job(job_id, caller)
         return StreamingResponse(
             self._event_frames(job_id, after_seq=_parse_last_event_id(last_event_id)),
             media_type="text/event-stream",
@@ -235,10 +277,8 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
                 return
             await asyncio.sleep(_EVENT_POLL_INTERVAL_S)
 
-    async def resume_job(self, job_id: str, request: WorkflowResumeRequest) -> WorkflowResumeResponse:
-        job = await self.jobs.get_job(job_id)
-        if job is None:
-            raise _job_not_found(job_id)
+    async def resume_job(self, job_id: str, request: WorkflowResumeRequest, caller: Any) -> WorkflowResumeResponse:
+        job = await self._get_owned_job(job_id, caller)
         pending = (job.job_metadata or {}).get("pending") or {}
         if pending.get("request_id") != request.request_id:
             raise _not_resumable(job_id)
@@ -253,13 +293,19 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
                     "job_id": job_id,
                 },
             )
-        if not await self.jobs.claim_suspended_for_resume(job_id):
+        owner = str(uuid4())
+        if not await self.jobs.claim_suspended_for_resume(job_id, owner=owner):
             raise _not_resumable(job_id)
 
         run_id = (job.job_metadata or {}).get("run_id")
         checkpoint = await self.checkpoints.load_by_run_id(run_id) if run_id else None
         if checkpoint is None:
-            await self.jobs.set_error(job_id, {"error": "Paused run has no recoverable checkpoint."})
+            await self.jobs.finish_run(
+                job_id,
+                DurableJobStatus.FAILED,
+                owner=owner,
+                error={"error": "Paused run has no recoverable checkpoint."},
+            )
             raise _not_resumable(job_id)
 
         graph = Graph.resume_from_checkpoint(checkpoint, checkpoint_store=self.checkpoints)
@@ -294,13 +340,18 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         _unbuild_needed_dropped_producers(graph)
         await self.jobs.update_metadata(job_id, {"pending": None})
         await self.jobs.append_event(job_id, "human_input_decision", {"request_id": request.request_id, **decision})
-        self._spawn(job_id, self._drive(job_id, graph))
+        self._spawn(job_id, self._drive(job_id, graph, owner=owner))
         return WorkflowResumeResponse(job_id=job_id, status="resuming", message="Resume accepted")
 
     def _spawn(self, job_id: str, coro) -> None:
         task = asyncio.create_task(coro)
         self._tasks[job_id] = task
-        task.add_done_callback(lambda _t: self._tasks.pop(job_id, None))
+
+        def discard_finished(finished: asyncio.Task) -> None:
+            if self._tasks.get(job_id) is finished:
+                self._tasks.pop(job_id, None)
+
+        task.add_done_callback(discard_finished)
 
     def _attach_stores(self, job_id: str, graph: Graph) -> None:
         graph.job_id = job_id
@@ -308,7 +359,9 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         graph.checkpoint_store = self.checkpoints
 
     async def _run_job(self, job_id: str, graph: Graph, parsed: ParsedWorkflowRun, caller: Any) -> None:
-        await self.jobs.update_status(job_id, DurableJobStatus.IN_PROGRESS)
+        owner = str(uuid4())
+        if not await self.jobs.claim_queued_for_run(job_id, owner=owner):
+            return
         from lfx.cli.runtime_variables import apply_global_vars_to_graph
 
         self._attach_stores(job_id, graph)
@@ -317,40 +370,60 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
         apply_global_vars_to_graph(graph, parsed.globals)
         if parsed.input_value:
             graph._set_inputs([], {INPUT_FIELD_NAME: parsed.input_value}, "chat")  # noqa: SLF001
-        await self._drive(job_id, graph)
+        await self._drive(job_id, graph, owner=owner)
 
-    async def _drive(self, job_id: str, graph: Graph) -> None:
+    async def _drive(self, job_id: str, graph: Graph, *, owner: str) -> None:
         """Run the graph to its next terminal state and persist it on the job row."""
         from lfx.cli.runtime_variables import build_request_variables_from_global_vars
 
+        async def check_lease(job_id: str) -> PauseDecision:
+            return RUN if await self.jobs.owns_run(job_id, owner=owner) else CANCEL
+
+        graph.pause_probe = check_lease
         scope_vars = build_request_variables_from_global_vars(graph.context.get("request_variables"))
         scope_token = activate_request_variables(scope_vars or None)
         no_env_token = activate_no_env_fallback(disabled=bool(graph.context.get("no_env_fallback")))
+        heartbeat = None
         try:
             # Graph.process is a third entry point alongside async_start and arun, and the one the
             # durable/background path uses, so it needs its own application span or every job run
             # here is invisible to the operator's APM.
             with execution_protocol("lfx.serve"), graph.flow_execution_span():
-                await graph.process(fallback_to_env_vars=False)
+                run_task = asyncio.create_task(graph.process(fallback_to_env_vars=False))
+                heartbeat = asyncio.create_task(self._heartbeat(job_id, owner=owner, run_task=run_task))
+                await run_task
         except GraphPausedException as pause:
             data = pause.data or {}
-            await self.jobs.update_metadata(job_id, {"run_id": str(graph.run_id), "pending": data})
-            await self.jobs.append_event(job_id, "human_input_request", data)
-            await self.jobs.update_status(job_id, DurableJobStatus.SUSPENDED)
+            await self.jobs.finish_run(
+                job_id,
+                DurableJobStatus.SUSPENDED,
+                owner=owner,
+                metadata={"run_id": str(graph.run_id), "pending": data},
+                event=("human_input_request", data),
+            )
             return
         except asyncio.CancelledError:
-            await self.jobs.update_status(job_id, DurableJobStatus.CANCELLED)
+            await self.jobs.finish_run(job_id, DurableJobStatus.CANCELLED, owner=owner)
             raise
         except Exception as exc:  # noqa: BLE001
             logger.error(f"Durable background job {job_id} failed: {exc}")
-            await self.jobs.set_error(job_id, {"error": str(exc), "type": type(exc).__name__})
-            return
+            await self.jobs.finish_run(
+                job_id,
+                DurableJobStatus.FAILED,
+                owner=owner,
+                error={"error": str(exc), "type": type(exc).__name__},
+            )
+        else:
+            await self._complete(job_id, graph, owner=owner)
         finally:
+            if heartbeat is not None:
+                heartbeat.cancel()
+                with suppress(asyncio.CancelledError):
+                    await heartbeat
             reset_no_env_fallback(no_env_token)
             reset_request_variables(scope_token)
-        await self._complete(job_id, graph)
 
-    async def _complete(self, job_id: str, graph: Graph) -> None:
+    async def _complete(self, job_id: str, graph: Graph, *, owner: str) -> None:
         output_events: list[dict[str, Any]] = []
         for vertex in graph.vertices:
             is_terminal = not graph.successor_map.get(vertex.id, [])
@@ -358,25 +431,30 @@ class DurableServeWorkflowHost(ServeWorkflowHost):
                 continue
             component_id, component_output = _process_terminal_vertex(vertex, {vertex.id: vertex.result})
             output_events.append({"component_id": component_id, **component_output.model_dump()})
-        await self.jobs.append_event(job_id, "end", {})
-        await self.jobs.set_result(job_id, {"output_events": output_events})
+        await self.jobs.finish_run(
+            job_id,
+            DurableJobStatus.COMPLETED,
+            owner=owner,
+            result={"output_events": output_events},
+            event=("end", {}),
+        )
 
 
 def _register_resume_routes(router: APIRouter, host: DurableServeWorkflowHost) -> None:
     @router.post("/{job_id}/resume", summary="Resume Workflow (v2 human-in-the-loop)")
     async def resume_workflow(job_id: str, request: WorkflowResumeRequest, http_request: Request):
-        await host.resolve_caller(http_request)
-        return await host.resume_job(job_id, request)
+        caller = await host.resolve_caller(http_request)
+        return await host.resume_job(job_id, request, caller)
 
     @router.get("/{job_id}/pending", summary="Pending human-input request (v2 background)")
     async def pending_request(job_id: str, http_request: Request):
-        await host.resolve_caller(http_request)
-        return await host.pending_request(job_id)
+        caller = await host.resolve_caller(http_request)
+        return await host.pending_request(job_id, caller)
 
     @router.get("/{job_id}/events", response_model=None, summary="Re-attach to a background run (v2 SSE)")
     async def stream_events(job_id: str, http_request: Request):
-        await host.resolve_caller(http_request)
-        return await host.stream_events(job_id, last_event_id=http_request.headers.get("Last-Event-ID"))
+        caller = await host.resolve_caller(http_request)
+        return await host.stream_events(job_id, caller, last_event_id=http_request.headers.get("Last-Event-ID"))
 
 
 def create_durable_workflow_router(registry, verify_api_key, *, db_path: Path) -> APIRouter:
@@ -384,4 +462,6 @@ def create_durable_workflow_router(registry, verify_api_key, *, db_path: Path) -
     host = DurableServeWorkflowHost(registry, verify_api_key, db_path=db_path)
     router = create_workflow_router(host, developer_api_guard=False)
     _register_resume_routes(router, host)
-    return router
+    durable_router = APIRouter(lifespan=host.lifespan)
+    durable_router.include_router(router)
+    return durable_router

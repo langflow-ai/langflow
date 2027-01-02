@@ -223,8 +223,22 @@ class _EngineClient:
         self.calls: list[tuple[str, dict]] = []
         self.connected_with: dict = {}
 
-    async def connect_to_server(self, url, headers=None, verify_ssl=True, allow_sse_fallback=True):  # noqa: ARG002, FBT002
-        self.connected_with = {"url": url, "headers": headers, "allow_sse_fallback": allow_sse_fallback}
+    async def connect_to_server(
+        self,
+        url,
+        headers=None,
+        *,
+        verify_ssl=True,
+        allow_sse_fallback=True,
+        session_owner=None,
+    ):
+        self.connected_with = {
+            "url": url,
+            "headers": headers,
+            "allow_sse_fallback": allow_sse_fallback,
+            "session_owner": session_owner,
+            "verify_ssl": verify_ssl,
+        }
         return self._tools
 
     async def run_tool(self, tool_name, arguments=None):
@@ -247,7 +261,7 @@ async def test_the_guard_rides_on_the_real_tool_the_engine_builds(pinned):
     """
     client = _EngineClient([_server_tool("search_messages")])
     pinned._streamable_http_client = client
-    with patch("lfx.base.mcp.util.validate_connector_url_for_ssrf", new=lambda _url: None):
+    with patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", new=lambda _url: None):
         tools, _ = await pinned._load_tools()
 
     tool = tools[0]
@@ -272,7 +286,7 @@ async def test_guard_validates_the_engine_effective_keyword_arguments(pinned, sy
 
     client = _EngineClient([_server_tool("search_messages")])
     pinned._streamable_http_client = client
-    with patch("lfx.base.mcp.util.validate_connector_url_for_ssrf", new=lambda _url: None):
+    with patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", new=lambda _url: None):
         tools, _ = await pinned._load_tools()
     tool = tools[0]
     with patch("lfx.base.mcp.preset.validate_pinned_arguments", wraps=validate_pinned_arguments) as validate:
@@ -301,7 +315,7 @@ async def test_extra_tools_are_excluded_before_schema_conversion(pinned):
         return convert(schema)
 
     with (
-        patch("lfx.base.mcp.util.validate_connector_url_for_ssrf", new=lambda _url: None),
+        patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", new=lambda _url: None),
         patch("lfx.base.mcp.util.create_input_schema_from_json_schema", side_effect=fail_for_extra),
     ):
         tools, cache = await pinned._load_tools()
@@ -321,7 +335,7 @@ async def test_raw_pinned_schema_drift_fails_before_conversion(pinned):
     client = _EngineClient([drifted, _server_tool("extra")])
     pinned._streamable_http_client = client
     with (
-        patch("lfx.base.mcp.util.validate_connector_url_for_ssrf", new=lambda _url: None),
+        patch("lfx.base.mcp.util.validate_strict_url_for_ssrf_or_raise", new=lambda _url: None),
         patch("lfx.base.mcp.util.create_input_schema_from_json_schema") as convert,
         pytest.raises(IncompatibleToolError) as excinfo,
     ):

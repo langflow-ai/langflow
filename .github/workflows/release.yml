@@ -686,12 +686,20 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ inputs.release_commit }}
-      python-versions: "['3.10', '3.11', '3.12', '3.13', '3.14']"
+      python-versions: "['3.11', '3.12', '3.13', '3.14']"
       frontend-tests-folder: "tests"
       release: true
       run-all-tests: true
       runs-on: ubuntu-latest
     secrets: inherit
+
+  component-compatibility:
+    name: Component compatibility
+    needs: [validate-tag, validate-dependencies]
+    uses: ./.github/workflows/component-compatibility.yml
+    with:
+      ref: ${{ inputs.release_commit }}
+      base-sha: ${{ inputs.release_commit }}
 
   build-sdk:
     name: Build langflow-sdk
@@ -838,6 +846,7 @@ jobs:
       - name: Build project for distribution
         run: |
           uv run --no-sync python scripts/ci/release_auth_defaults.py prepare
+          uv run --no-sync python scripts/ci/bundle_release_plan.py prepare-lfx-extras
           cd src/lfx
           rm -rf dist/
           uv build --wheel --out-dir dist
@@ -1003,7 +1012,11 @@ jobs:
           # TODO: Unsure why the whl is not built in src/backend/base/dist
           mkdir src/backend/base/dist
           mv dist/*.whl src/backend/base/dist
-          uv pip install src/backend/base/dist/*.whl
+          FIND_LINKS=(--find-links ./lfx-dist)
+          if [ -d "./sdk-dist" ]; then
+            FIND_LINKS+=(--find-links ./sdk-dist)
+          fi
+          uv pip install "${FIND_LINKS[@]}" --prerelease=allow src/backend/base/dist/*.whl
           # Workspace sources take precedence over --find-links during dependency
           # installation. Replace LFX last so startup tests the published artifact.
           uv pip install --force-reinstall --no-deps lfx-dist/*.whl
@@ -1382,6 +1395,7 @@ jobs:
       sdk-artifact-name: ${{ needs.build-sdk.result == 'success' && 'dist-sdk' || '' }}
       bundles-artifact-name: ${{ needs.build-bundles.result == 'success' && needs.build-bundles.outputs.bundles-found == '1' && 'dist-bundles' || '' }}
       pre_release: ${{ inputs.pre_release }}
+      run-experimental: false
 
   release-inventory:
     name: Validate release inventories
@@ -1417,13 +1431,14 @@ jobs:
 
   reserve-final-release:
     name: Reserve final publication
-    needs: [validate-tag, validate-tag-format, ci, test-cross-platform, release-inventory]
+    needs: [validate-tag, validate-tag-format, ci, test-cross-platform, release-inventory, component-compatibility]
     if: |
       always() &&
       !cancelled() &&
       needs.validate-tag.result == 'success' &&
       needs.validate-tag-format.result == 'success' &&
       needs.ci.result == 'success' &&
+      needs.component-compatibility.result == 'success' &&
       (needs.test-cross-platform.result == 'success' || needs.test-cross-platform.result == 'skipped') &&
       (needs.release-inventory.result == 'success' || needs.release-inventory.result == 'skipped')
     runs-on: ubuntu-latest
@@ -1697,13 +1712,14 @@ jobs:
       inputs.build_docker_main &&
       !inputs.dry_run &&
       needs.call_docker_build_main.result == 'success'
-    needs: [reserve-final-release, call_docker_build_main, determine-main-version]
+    needs: [reserve-final-release, call_docker_build_main, determine-main-version, build-base]
     uses: ./.github/workflows/docker-build-v2.yml
     with:
       ref: ${{ inputs.release_commit }}
       release_type: main-backend
       pre_release: ${{ inputs.pre_release }}
       version_override: ${{ needs.determine-main-version.outputs.version }}
+      release_artifacts: ${{ needs.build-base.result == 'success' }}
       push_to_registry: ${{ !inputs.dry_run }}
     secrets: inherit
 
@@ -1783,6 +1799,7 @@ jobs:
         publish-base,
         publish-main,
         validate-tag-format,
+        component-compatibility,
       ]
     if: |
       always() &&
@@ -1797,8 +1814,15 @@ jobs:
        needs.publish-base.result == 'success' ||
        needs.determine-base-version.outputs.skipped == 'true') &&
       (needs.publish-main.result == 'success' || needs.publish-base.result == 'success') &&
-      needs.validate-tag-format.result == 'success'
+      needs.validate-tag-format.result == 'success' &&
+      needs.component-compatibility.result == 'success'
     steps:
+      - name: Download component compatibility release notes
+        uses: actions/download-artifact@v8
+        with:
+          name: component-compatibility
+          path: compatibility-evidence
+
       - name: Download main artifact
         if: ${{ inputs.release_package_main && needs.publish-main.result == 'success' }}
         uses: actions/download-artifact@v8
@@ -1847,9 +1871,28 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
           draft: false
           generateReleaseNotes: true
+          bodyFile: compatibility-evidence/release-notes.md
           prerelease: ${{ inputs.pre_release }}
           tag: ${{ inputs.pre_release && (needs.determine-main-version.outputs.version || needs.determine-base-version.outputs.version) || inputs.release_tag }}
           name: ${{ needs.determine-main-version.outputs.version || needs.determine-base-version.outputs.version }}
           commit: ${{ steps.release_commit.outputs.sha }}
           allowUpdates: true
           updateOnlyUnreleased: false
+
+  test-cross-platform-experimental:
+    name: Experimental / Test Cross-Platform Installation (Python 3.15)
+    needs: [build-base, build-main, build-lfx, build-sdk, build-bundles]
+    if: |
+      always() &&
+      !cancelled() &&
+      (needs.build-base.result == 'success' || needs.build-main.result == 'success' || needs.build-lfx.result == 'success')
+    uses: ./.github/workflows/cross-platform-test.yml
+    with:
+      base-artifact-name: ${{ needs.build-base.result == 'success' && 'dist-base' || '' }}
+      main-artifact-name: ${{ needs.build-main.result == 'success' && 'dist-main' || '' }}
+      lfx-artifact-name: ${{ needs.build-lfx.result == 'success' && 'dist-lfx' || '' }}
+      sdk-artifact-name: ${{ needs.build-sdk.result == 'success' && 'dist-sdk' || '' }}
+      bundles-artifact-name: ${{ needs.build-bundles.result == 'success' && needs.build-bundles.outputs.bundles-found == '1' && 'dist-bundles' || '' }}
+      pre_release: ${{ inputs.pre_release }}
+      run-stable: false
+      run-experimental: true

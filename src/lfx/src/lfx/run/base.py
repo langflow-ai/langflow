@@ -248,9 +248,10 @@ async def run_flow(
         user_id: Optional user ID for tracking purposes
         session_id: Optional session ID for memory isolation
         event_manager: Optional EventManager for streaming token events
-        upgrade_flow: Component compatibility mode. ``'check'`` refuses to run if any
-            component is outdated or blocked. ``'safe'`` auto-applies safe upgrades and
-            aborts on breaking or blocked components.
+        upgrade_flow: Component compatibility mode. ``'check'`` refuses to run unless every
+            component is up to date. ``'safe'`` auto-applies safe upgrades and aborts on
+            breaking, blocked, or retired components, and on customized components when
+            custom components are blocked.
         human_input: Interactive human-in-the-loop. ``None`` (default) auto-enables it
             when the flow has a pausing node (e.g. HumanInput) and stdin is a TTY;
             ``True``/``False`` force it on/off. When active the flow runs via the
@@ -555,8 +556,7 @@ async def run_flow(
                 # Real stderr: the captured one is swallowed at default verbosity, and this must be loud.
                 original_stderr.write(
                     "Warning: this flow has a Human Input (pausing) node, but the run is "
-                    "non-interactive, so it will NOT pause for a decision. CLI HITL is "
-                    "interactive-session only (in-memory, no durable resume). Run in a "
+                    "non-interactive. The run will stop if it needs a decision. Run in a "
                     "terminal or pass --human-input to enable the interactive prompts.\n"
                 )
             coordinator = await aget_default_coordinator()
@@ -565,6 +565,7 @@ async def run_flow(
                 async for result in coordinator.stream(
                     graph,
                     initial_inputs=inputs,
+                    user_id=user_id,
                     event_manager=event_manager,
                     fallback_to_env_vars=fallback_to_env_vars,
                     open_flow_span=False,

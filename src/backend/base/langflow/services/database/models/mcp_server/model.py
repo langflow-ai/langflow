@@ -32,3 +32,12 @@ class MCPServer(SQLModel, table=True):  # type: ignore[call-arg]
     version: int = Field(default=1)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+    @property
+    def allows_variable_resolution(self) -> bool:
+        """Identify servers saved through the server manager.
+
+        The manager records a transport on every runnable server. Flow saves and
+        legacy backfills leave it unset, including rows created before this check.
+        """
+        return bool(self.transport)

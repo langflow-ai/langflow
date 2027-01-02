@@ -58,23 +58,48 @@ async def test_get_config_mirrors_assistant_message_length(client: AsyncClient, 
 
 
 @pytest.mark.parametrize(
-    ("pgvector", "opensearch", "expected"),
+    ("tracing_off", "native_tracing", "expected"),
+    [(False, "true", True), (False, "false", False), (True, "true", False), (True, "false", False)],
+)
+async def test_get_config_reports_whether_runs_are_recorded_for_inspection(
+    client: AsyncClient, logged_in_headers: dict, monkeypatch, tracing_off, native_tracing, expected
+):
+    """The canvas run inspector reads recorded runs from native tracing, so it needs both switches on."""
+    from lfx.services.deps import get_settings_service
+
+    monkeypatch.setattr(get_settings_service().settings, "deactivate_tracing", tracing_off)
+    monkeypatch.setenv("LANGFLOW_NATIVE_TRACING", native_tracing)
+
+    response = await client.get("api/v1/config", headers=logged_in_headers)
+
+    assert response.status_code == status.HTTP_200_OK
+    assert response.json()["native_tracing_enabled"] is expected
+
+
+@pytest.mark.parametrize(
+    ("pgvector", "opensearch", "mongodb", "expected"),
     [
-        ("postgresql://u:pw@db/lf", None, "postgres"),  # pragma: allowlist secret
-        (None, "https://opensearch.internal:9200", "opensearch"),
-        ("postgresql://u:pw@db/lf", "https://opensearch.internal:9200", "postgres"),  # pragma: allowlist secret
-        (None, None, "sqlite"),
+        ("postgresql://u:pw@db/lf", None, None, "postgres"),  # pragma: allowlist secret
+        (None, "https://opensearch.internal:9200", None, "opensearch"),
+        ("postgresql://u:pw@db/lf", "https://opensearch.internal:9200", None, "postgres"),  # pragma: allowlist secret
+        (None, "https://opensearch.internal:9200", "mongodb://u:pw@db", "opensearch"),  # pragma: allowlist secret
+        (None, None, "mongodb://u:pw@db", "mongodb"),  # pragma: allowlist secret
+        (None, None, None, "sqlite"),
     ],
 )
 async def test_get_config_reports_server_resolved_default_vector_store(
-    client: AsyncClient, logged_in_headers: dict, monkeypatch, pgvector, opensearch, expected
+    client: AsyncClient, logged_in_headers: dict, monkeypatch, pgvector, opensearch, mongodb, expected
 ):
     """The UI defaults its provider picker to this instead of assuming pgVector.
 
     An OpenSearch-only deployment must report ``opensearch``, matching what a create request with
     no ``backend_type`` resolves to server-side.
     """
-    for name, value in (("PGVECTOR_CONNECTION_STRING", pgvector), ("OPENSEARCH_URL", opensearch)):
+    for name, value in (
+        ("PGVECTOR_CONNECTION_STRING", pgvector),
+        ("OPENSEARCH_URL", opensearch),
+        ("MONGODB_ATLAS_URI", mongodb),
+    ):
         if value is None:
             monkeypatch.delenv(name, raising=False)
         else:
@@ -85,10 +110,13 @@ async def test_get_config_reports_server_resolved_default_vector_store(
     assert response.status_code == status.HTTP_200_OK
     assert response.json()["default_vector_store_backend"] == expected
     assert response.json()["configured_vector_store_backends"] == [
-        backend for backend, value in (("postgres", pgvector), ("opensearch", opensearch)) if value
+        backend
+        for backend, value in (("postgres", pgvector), ("opensearch", opensearch), ("mongodb", mongodb))
+        if value
     ]
     assert not pgvector or pgvector not in response.text
     assert not opensearch or opensearch not in response.text
+    assert not mongodb or mongodb not in response.text
 
 
 @pytest.mark.parametrize(
@@ -236,6 +264,7 @@ async def test_catalog_blocks_known_template_before_custom_component_build(
 
 
 @pytest.mark.parametrize("path", ["api/v1/custom_component", "api/v1/custom_component/update"])
+@pytest.mark.usefixtures("administrator_user")
 async def test_catalog_blocks_resolved_custom_component_type(
     client: AsyncClient,
     logged_in_headers: dict,
@@ -282,6 +311,7 @@ class CatalogLookalikeComponent(Component):
     assert "Agent" in response.json()["detail"]
 
 
+@pytest.mark.usefixtures("administrator_user")
 async def test_update_component_outputs(client: AsyncClient, logged_in_headers: dict):
     path = Path(__file__).parent.parent.parent.parent / "data" / "dynamic_output_component.py"
 
@@ -749,6 +779,7 @@ async def test_custom_component_update_keeps_realtime_value_out_of_component_att
     assert set_attributes.call_args.args[0]["model"] == template_value
 
 
+@pytest.mark.usefixtures("administrator_user")
 async def test_custom_component_endpoint_returns_metadata(client: AsyncClient, logged_in_headers: dict):
     """Test that the /custom_component endpoint returns metadata with module and code_hash."""
     component_code = """
@@ -798,6 +829,7 @@ class TestMetadataComponent(Component):
     # assert all(c in "0123456789abcdef" for c in metadata["code_hash"]), "Code hash should be hexadecimal"
 
 
+@pytest.mark.usefixtures("administrator_user")
 async def test_custom_component_endpoint_metadata_consistency(client: AsyncClient, logged_in_headers: dict):
     """Test that the same component code produces consistent metadata."""
     component_code = """
@@ -1323,6 +1355,61 @@ async def test_deprecated_upload_enforces_max_file_size(
     )
 
 
+@pytest.fixture(name="deprecated_upload_spy")
+def deprecated_upload_spy_fixture(monkeypatch):
+    """Record the filenames the deprecated upload route writes to disk."""
+    from langflow.api.v1 import endpoints as endpoints_module
+
+    saved: list[str] = []
+    real_save_uploaded_file = endpoints_module.save_uploaded_file
+
+    def recording_save_uploaded_file(file, folder_name):
+        saved.append(file.filename)
+        return real_save_uploaded_file(file, folder_name)
+
+    monkeypatch.setattr(endpoints_module, "save_uploaded_file", recording_save_uploaded_file)
+    return saved
+
+
+async def test_deprecated_upload_rejects_empty_file(
+    client: AsyncClient, logged_in_headers: dict, flow, deprecated_upload_spy: list[str]
+):
+    """Regression (#10226): a 0-byte upload must be rejected before it is stored.
+
+    This route validated only the upper size bound, so an empty file was written
+    into the flow's cache folder and the route returned 201. It is reachable
+    through the public ``langflow.load.upload_file`` SDK helper, which posts here
+    rather than to the non-deprecated twin.
+    """
+    response = await client.post(
+        f"api/v1/upload/{flow.id}",
+        files={"file": ("empty.txt", b"")},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, (
+        f"Expected 400 for an empty upload, got {response.status_code}: {response.text}"
+    )
+    assert response.json()["detail"] == "Empty file not allowed"
+    assert deprecated_upload_spy == [], "An empty upload must not reach storage"
+
+
+async def test_deprecated_upload_accepts_one_byte_file(
+    client: AsyncClient, logged_in_headers: dict, flow, deprecated_upload_spy: list[str]
+):
+    """Boundary: one byte past empty is still a valid upload and is stored."""
+    response = await client.post(
+        f"api/v1/upload/{flow.id}",
+        files={"file": ("one_byte.txt", b"x")},
+        headers=logged_in_headers,
+    )
+
+    assert response.status_code == status.HTTP_201_CREATED, (
+        f"Expected 201 for a 1-byte upload, got {response.status_code}: {response.text}"
+    )
+    assert deprecated_upload_spy == ["one_byte.txt"]
+
+
 async def test_custom_component_runs_trusted_copy_on_hash_collision(
     client: AsyncClient,
     logged_in_headers: dict,
@@ -1480,3 +1567,59 @@ async def test_custom_component_fails_closed_when_no_trusted_copy(
     response = await client.post("api/v1/custom_component", json=request.model_dump(), headers=logged_in_headers)
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.json()
+
+
+@pytest.mark.parametrize("path", ["api/v1/custom_component", "api/v1/custom_component/update"])
+async def test_memory_base_preflight_sees_request_flow_id(
+    client: AsyncClient,
+    logged_in_headers: dict,
+    flow,
+    monkeypatch,
+    path: str,
+):
+    """Updating a Memory Base node must not fail with "flow_id is not available".
+
+    The model-provider preflight runs on a fresh instance before the template's
+    ``_frontend_node_*`` values are applied and without a graph, so the flow has
+    to come from the request's (already authorized) ``flow_id`` query parameter.
+    """
+    from langflow.services.database.models.memory_base.model import MemoryBase
+    from lfx.components.files_and_knowledge.memory_retrieval import MemoryBaseComponent
+    from lfx.services.deps import session_scope
+
+    memory_base = MemoryBase(name="mb-one", flow_id=flow.id, user_id=flow.user_id, kb_name="mb-one-kb")
+    async with session_scope() as session:
+        session.add(memory_base)
+    resolve_embedding_selection = AsyncMock(return_value=("OpenAI", "text-embedding-3-small"))
+    monkeypatch.setattr("langflow.api.utils.kb_helpers.resolve_embedding_selection", resolve_embedding_selection)
+
+    source_file = await asyncio.to_thread(inspect.getsourcefile, MemoryBaseComponent)
+    code = await Path(source_file).read_text(encoding="utf-8")
+    template = {
+        "code": {"value": code, "_input_type": "CodeInput"},
+        "memory_base": {"value": "mb-one", "_input_type": "DropdownInput"},
+    }
+    if path.endswith("/update"):
+        request = UpdateCustomComponentRequest(
+            code=code,
+            frontend_node={"outputs": []},
+            field="tool_mode",
+            field_value=False,
+            template=template,
+        )
+    else:
+        request = CustomComponentRequest(code=code, frontend_node={"template": template})
+
+    response = await client.post(
+        path,
+        json=request.model_dump(),
+        params={"flow_id": str(flow.id)},
+        headers=logged_in_headers,
+    )
+
+    try:
+        assert response.status_code == status.HTTP_200_OK, response.json()
+        resolve_embedding_selection.assert_awaited_with(user_id=flow.user_id, kb_name="mb-one-kb")
+    finally:
+        async with session_scope() as session:
+            await session.delete(await session.get(MemoryBase, memory_base.id))
