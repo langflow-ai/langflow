@@ -601,8 +601,9 @@ class TestAPIRequestSSRFProtection:
             "https://www.google.com",
         ]
 
-        def mock_getaddrinfo(hostname, port, *args, **kwargs):
+        def mock_getaddrinfo(hostname, port, *_args, **_kwargs):
             """Give every public test hostname a deterministic globally routable address."""
+            assert hostname in {"api.openai.com", "api.github.com", "www.google.com"}
             return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port or 0))]
 
         mock_response = Response(200, json={"status": "ok"})
