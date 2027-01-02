@@ -489,6 +489,7 @@ jobs:
           fi
 
       - name: Upload Test Results
+        id: upload-report
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@v7
@@ -497,6 +498,19 @@ jobs:
           path: src/frontend/blob-report
           retention-days: 1
           overwrite: true
+
+      # A failed upload keeps its name taken for the rest of the run, even with
+      # overwrite (actions/upload-artifact#839), so this one uses another name
+      # that the report gate also accepts. If it fails too, the shard fails.
+      # Otherwise "re-run failed jobs" would skip the shard and the gate would
+      # stay one report short.
+      - name: Upload Test Results Again
+        if: ${{ always() && steps.upload-report.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: blob-report-${{ runner.os }}-retry-${{ matrix.shardIndex }}-of-${{ matrix.shardTotal }}-attempt-${{ github.run_attempt }}
+          path: src/frontend/blob-report
+          retention-days: 1
 
       - name: Upload Playwright Coverage Artifact
         if: always() && hashFiles('src/frontend/coverage/playwright/**') != ''
