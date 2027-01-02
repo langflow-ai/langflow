@@ -179,7 +179,12 @@ export default function ReviewPhaseContent({
           <Button variant="secondary" onClick={onBack} disabled={isBusy}>
             {t("deployments.back")}
           </Button>
-          <Button onClick={onConfirm} disabled={isBusy} ignoreTitleCase>
+          <Button
+            onClick={onConfirm}
+            disabled={isBusy}
+            ignoreTitleCase
+            data-consequential
+          >
             {replaceActionLabel}
           </Button>
         </div>

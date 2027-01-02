@@ -15,8 +15,15 @@ from lfx.log.logger import logger
 from lfx.serialization.serialization import serialize
 
 if TYPE_CHECKING:
+    from lfx.schema.log import OnTokenFunctionType
+
     # Lightweight type stub for log types
     LoggableType = dict | str | int | float | bool | list | None
+
+
+def is_non_fatal_error(data: object) -> bool:
+    """Recognize an explicit non-fatal error notice. Unexpected payloads are fatal."""
+    return isinstance(data, dict) and "error" in data and not data["error"]
 
 
 class EventCallback(Protocol):
@@ -69,7 +76,8 @@ class EventManager:
             callback_ = partial(callback, manager=self, event_type=event_type)
         self.events[name] = callback_
 
-    def send_event(self, *, event_type: str, data: LoggableType):
+    @staticmethod
+    def _queue_item(event_type: str, data: LoggableType) -> tuple[str, bytes, float]:
         try:
             jsonable_data = jsonable_encoder(data)
         except (ValueError, TypeError) as exc:
@@ -85,17 +93,19 @@ class EventManager:
         json_data = {"event": event_type, "data": jsonable_data}
         event_id = f"{event_type}-{uuid.uuid4()}"
         str_data = json.dumps(json_data) + "\n\n"
+        return event_id, str_data.encode("utf-8"), time.time()
+
+    def send_event(self, *, event_type: str, data: LoggableType):
+        item = self._queue_item(event_type, data)
         if self.queue:
             try:
-                item = (event_id, str_data.encode("utf-8"), time.time())
                 try:
-                    asyncio.get_running_loop()
-                    in_event_loop = True
+                    running_loop = asyncio.get_running_loop()
                 except RuntimeError:
-                    in_event_loop = False
+                    running_loop = None
 
-                if in_event_loop:
-                    # Called from within the event loop — safe to call directly
+                if running_loop is not None and (self._loop is None or running_loop is self._loop):
+                    # Called from the queue owner's loop, or no owner was recorded.
                     self.queue.put_nowait(item)
                 elif self._loop is not None and self._loop.is_running():
                     # Called from a thread outside the event loop (e.g. sync tool in executor)
@@ -117,13 +127,44 @@ class EventManager:
     def noop(self, *, data: LoggableType) -> None:
         pass
 
+    async def put_token(self, data: dict) -> None:
+        """Wait for space on the queue's owning loop."""
+        if self.queue is None:
+            return
+        pending = self.queue.put(self._queue_item("token", data))
+        if self._loop is None or self._loop is asyncio.get_running_loop():
+            await pending
+        else:
+            await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(pending, self._loop))
+
     def __getattr__(self, name: str) -> PartialEventCallback:
         return self.events.get(name, self.noop)
 
 
-def create_default_event_manager(queue=None):
+class _TokenCallback:
+    """Distinguish built-in token callbacks from callbacks supplied by callers."""
+
+    def __init__(self, manager: EventManager, *, await_capacity: bool = False) -> None:
+        self.manager = manager
+        self.await_capacity = await_capacity
+
+    def __call__(self, data: LoggableType) -> None:
+        self.manager.send_event(event_type="token", data=data)
+
+
+async def emit_token(callback: OnTokenFunctionType | PartialEventCallback, *, data: dict) -> None:
+    """Emit built-in tokens on the loop and run custom callbacks in a worker thread."""
+    if not isinstance(callback, _TokenCallback):
+        await asyncio.to_thread(callback, data=data)
+    elif callback.await_capacity:
+        await callback.manager.put_token(data)
+    else:
+        callback(data=data)
+
+
+def create_default_event_manager(queue=None, *, await_token_capacity: bool = False):
     manager = EventManager(queue)
-    manager.register_event("on_token", "token")
+    manager.events["on_token"] = _TokenCallback(manager, await_capacity=await_token_capacity)
     manager.register_event("on_vertices_sorted", "vertices_sorted")
     manager.register_event("on_error", "error")
     manager.register_event("on_end", "end")
@@ -139,7 +180,7 @@ def create_default_event_manager(queue=None):
 def create_stream_tokens_event_manager(queue=None):
     manager = EventManager(queue)
     manager.register_event("on_message", "add_message")
-    manager.register_event("on_token", "token")
+    manager.events["on_token"] = _TokenCallback(manager)
     manager.register_event("on_end", "end")
     manager.register_event("on_end_vertex", "end_vertex")
     manager.register_event("on_error", "error")

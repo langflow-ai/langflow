@@ -65,7 +65,7 @@ jest.mock("../assistant-loading-state", () => ({
   default: () => <div data-testid="loading-state" />,
 }));
 
-// FileContentModal pulls SanitizedMarkdown → rehype-mathjax/raw/sanitize, all
+// FileContentModal pulls SanitizedMarkdown → rehype-katex/raw/sanitize, all
 // ESM-only. We mock it to a minimal stand-in so the loading-state /
 // writtenFiles branches can be tested without dragging the ESM chain.
 jest.mock("../file-content-modal", () => ({

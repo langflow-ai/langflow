@@ -1,5 +1,4 @@
-import ExecutionEnvironment from '@docusaurus/ExecutionEnvironment';
-import { identifyUser, trackPage } from './analytics-helpers';
+import { identifyUser, trackPage, whenAnalyticsReady } from './analytics-helpers';
 
 /**
  * Get friendly page name from pathname
@@ -26,45 +25,25 @@ function getFriendlyPageName(pathname) {
   return formattedSegments.join(' > ');
 }
 
-// Client module for tracking page views on route changes
+// Client module for tracking page views on the first load and on route changes
 export function onRouteDidUpdate({location, previousLocation}) {
-  // Only track page views in the browser and when the path actually changes
-  if (
-    ExecutionEnvironment.canUseDOM &&
-    previousLocation &&
-    location.pathname !== previousLocation.pathname &&
-    window.analytics &&
-    window.analytics.page
-  ) {
-    // Identify user before tracking page
-    identifyUser();
+  if (previousLocation && location.pathname === previousLocation.pathname) {
+    return;
+  }
 
-    // Track page with friendly name
+  // document.title is updated after this hook runs
+  setTimeout(() => {
     const pageName = getFriendlyPageName(location.pathname);
-    trackPage(pageName, {
+    const properties = {
       path: location.pathname,
-      url: location.href,
+      url: window.location.origin + location.pathname + location.search + location.hash,
       search: location.search,
       title: document.title,
-    });
-  }
-}
+    };
 
-// Initial page view on load
-if (ExecutionEnvironment.canUseDOM) {
-  window.addEventListener('load', () => {
-    if (window.analytics && window.analytics.page) {
-      // Identify user on initial page load
+    whenAnalyticsReady(() => {
       identifyUser();
-
-      // Track initial page view
-      const pageName = getFriendlyPageName(window.location.pathname);
-      trackPage(pageName, {
-        path: window.location.pathname,
-        url: window.location.href,
-        search: window.location.search,
-        title: document.title,
-      });
-    }
+      trackPage(pageName, properties);
+    });
   });
 }

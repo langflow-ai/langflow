@@ -144,15 +144,22 @@ def _flow_fingerprint(flow: dict) -> str:
     return json.dumps(_strip_layout(flow or {}), sort_keys=True, default=str)
 
 
+def _error_clause(error: str) -> str:
+    # The caveat ends the sentence itself, so drop one period; an elided "..." gets it back.
+    return _redact(error).removesuffix(".")
+
+
 def _external_caveat(error: str) -> str:
     return (
         "I built the flow and it's structurally valid, but I couldn't fully run it here "
-        f"because: {_redact(error)}. It should work once that is available on your side."
+        f"because: {_error_clause(error)}. It should work once that is available on your side."
     )
 
 
 def _failed_caveat(attempts: int, error: str) -> str:
-    return f"I built the flow but couldn't get it to run after {attempts} attempt(s). Last error: {_redact(error)}."
+    return (
+        f"I built the flow but couldn't get it to run after {attempts} attempt(s). Last error: {_error_clause(error)}."
+    )
 
 
 async def verify_built_flow(

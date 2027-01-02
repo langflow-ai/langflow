@@ -12,7 +12,6 @@ jest.mock("react-markdown", () => ({
   __esModule: true,
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
-jest.mock("rehype-mathjax/browser", () => () => {});
 jest.mock("remark-gfm", () => () => {});
 jest.mock("@/components/common/genericIconComponent", () => ({
   __esModule: true,

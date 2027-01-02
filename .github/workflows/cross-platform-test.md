@@ -58,14 +58,42 @@ jobs:
 - **macOS**: Intel (AMD64), Apple Silicon (ARM64)
 - **Windows**: AMD64
 - **Python versions**:
-  - **All platforms**: 3.10, 3.12, 3.13, 3.14, and 3.15
-  - **Stability**: 3.10, 3.12, and 3.13 are required to pass (blocking)
-  - **Preview**: 3.14 and 3.15 testing is optional (non-blocking) to monitor ecosystem readiness
+  - **Supported application versions**: 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking)
+  - **Experimental preview version**: Python 3.15 runs in isolated **Experimental** jobs
+    (`test-installation-experimental` and `test-base-runtime-experimental`) on Linux AMD64,
+    Windows AMD64, and macOS ARM64 with `continue-on-error: true` and `fail-fast: false`.
+    Preview leg outcomes are surfaced separately in `test-summary` without masking or
+    downgrading required 3.11-3.14 failures.
   - **Note**: macOS Intel (x86_64) is tested only on Python 3.12. macOS x86_64 is
     being dropped across the ecosystem — PyTorch ships no x86_64 wheels for py>=3.13
     and onnxruntime shipped none after 1.23 — and langflow requires `onnxruntime>=1.26`
-    on py>=3.14, so macOS Intel + py>=3.14 cannot resolve. The 3.13 (blocking) and
-    3.14/3.15 (preview) sets therefore run on Linux, Windows, and macOS arm64 only
+    on py>=3.14, so macOS Intel + py>=3.14 cannot resolve. Python 3.13/3.14 stable and
+    Python 3.15 experimental application tests therefore run on Linux x64, Windows x64,
+    and macOS ARM64 only.
+
+Known Python 3.15 preview limitations:
+- `cleanlab-tlm` requires pandas 2 and is excluded on Python 3.15 (`CleanlabEvaluator`
+  and `CleanlabRAGEvaluator` raise a clear runtime message guiding users to Python
+  3.11-3.14; `CleanlabRemediator` and component discovery continue to work).
+- `markitdown` (`URL` component `Markdown` format) is unavailable on Python 3.15 (`URL`
+  `Text` and `HTML` formats work).
+- `onnxruntime` publishes no Python 3.15 wheel, so `lfx-docling[local]` omits it
+  and Docling's `rapidocr` OCR engine is unavailable there.
+- `langflow-base`, `lfx-ibm`, and `lfx-toolguard` omit `ibm-watsonx-ai`,
+  `langchain-ibm`, `ibm-watsonx-orchestrate-core`, `ibm-watsonx-orchestrate-clients`,
+  `toolguard`, `openinference-instrumentation-langchain`, and `dynaconf`, whose current
+  releases require Python below 3.15. The watsonx.ai models, watsonx Orchestrate
+  deployments, the Policies component, and Arize/Phoenix tracing are unavailable; the
+  components still load and raise a clear message when they run. To use Phoenix tracing
+  there, install `langflow-base[openinference]` with uv, which ignores the upper bound.
+- Windows x64 Python 3.15 installs compile `lz4` and `cassandra-driver` from source
+  (requiring MSVC C++ Build Tools and `libev`); `faiss-cpu` does not yet publish
+  Windows x64 Python 3.15 wheels for the opt-in `langflow[bundles]` profile.
+
+Additional Python 3.15 preview checks also run non-blockingly in
+[`release-inventory-gate.yml`](./release-inventory-gate.yml),
+[`python_test.yml`](./python_test.yml), [`sqlite-runtime.yml`](./sqlite-runtime.yml),
+[`cross-bundle-test.yml`](./cross-bundle-test.yml), and [`release_bundles.yml`](./release_bundles.yml).
 
 ## What Gets Tested
 
@@ -108,8 +136,11 @@ gh workflow run cross-platform-test.yml \
 - **Timeout**: Configurable timeout with proper cross-platform handling
 
 ### Platform-Specific Optimizations
-- **Stable versions**: Python 3.10, 3.12, and 3.13 provide reliable package ecosystem support
-- **Preview testing**: Python 3.14 and 3.15 run as non-blocking to monitor when they become viable
+- **Stable versions**: Python 3.11, 3.12, 3.13, and 3.14 provide required, blocking release coverage
+- **Experimental preview & range contract**: Candidate wheels advertise `>=3.11,<3.16` (verified
+  by `release-inventory-gate.yml` to accept Python 3.15 and reject Python 3.16), while dedicated
+  **Experimental** jobs test Python 3.15 installation and `/health_check` startup on Linux x64,
+  Windows x64, and macOS ARM64 without blocking stable releases.
 - **Virtual Environments**: Uses `uv venv --seed` for consistent pip availability
 
 ### Workflow Architecture
@@ -192,11 +223,13 @@ error: command '/usr/bin/clang++' failed with exit code 1
 3. **macOS clang** doesn't support `-march=native` flag used by `chroma-hnswlib` compilation
 
 **Current Status**:
-- **Stable testing**: Python 3.10, 3.12, and 3.13 are required to pass (blocking jobs)
-- **Preview testing**: Python 3.14 and 3.15 run as non-blocking to monitor ecosystem readiness
+- **Stable testing**: Python 3.11, 3.12, 3.13, and 3.14 are required to pass (blocking jobs)
+- **Experimental Python 3.15 preview**: `langflow` and `langflow-base` run isolated, non-blocking
+  Python 3.15 preview installation and startup checks on Linux x64, Windows x64, and macOS ARM64,
+  while `release-inventory-gate.yml` enforces the `>=3.11,<3.16` candidate range contract.
 - **Compilation issues**: the historical `chroma-hnswlib` failure is avoided on the tested install
-  paths (workspace/source builds exclude `chromadb`); a similar upstream issue surfacing on the
-  preview (3.14/3.15) tier stays non-blocking
+  paths (workspace/source builds exclude `chromadb`). Failures on the supported application
+  Python versions remain blocking.
 - **Manual testing**: Source builds now use the same dependency transformation as nightly builds for testing parity
 
 **Files Involved**:

@@ -72,6 +72,9 @@ jest.mock("@/components/ui/input", () => ({
     id,
     "aria-invalid": ariaInvalid,
     "aria-describedby": ariaDescribedby,
+    autoCorrect,
+    autoCapitalize,
+    spellCheck,
   }: {
     value?: string;
     onChange?: (event: { target: { value: string } }) => void;
@@ -81,6 +84,9 @@ jest.mock("@/components/ui/input", () => ({
     id?: string;
     "aria-invalid"?: boolean;
     "aria-describedby"?: string;
+    autoCorrect?: string;
+    autoCapitalize?: string;
+    spellCheck?: boolean;
   }) => (
     <input
       value={value}
@@ -90,6 +96,9 @@ jest.mock("@/components/ui/input", () => ({
       id={id}
       aria-invalid={ariaInvalid}
       aria-describedby={ariaDescribedby}
+      autoCorrect={autoCorrect}
+      autoCapitalize={autoCapitalize}
+      spellCheck={spellCheck}
       onChange={(event) =>
         onChange?.({ target: { value: event.target.value } })
       }
@@ -134,7 +143,12 @@ jest.mock(
   "@/components/core/parameterRenderComponent/components/inputListComponent",
   () => ({
     __esModule: true,
-    default: () => <div data-testid="stdio-args-input" />,
+    default: ({ disableAutocorrect }: { disableAutocorrect?: boolean }) => (
+      <div
+        data-testid="stdio-args-input"
+        data-disable-autocorrect={String(Boolean(disableAutocorrect))}
+      />
+    ),
   }),
 );
 
@@ -289,6 +303,30 @@ describe("AddMcpServerModal", () => {
 
     // The name is the server's immutable identifier, so it cannot be edited.
     expect(screen.getByTestId("http-name-input")).toBeDisabled();
+  });
+
+  it("takes the STDIO command and arguments exactly as typed", () => {
+    render(
+      <AddMcpServerModal
+        open={true}
+        setOpen={jest.fn()}
+        initialData={{
+          name: "time",
+          command: "uvx",
+          args: ["mcp-server-time"],
+        }}
+      />,
+    );
+
+    // macOS autocorrect turned "mcp-server-time" into "Mcp-server-time".
+    const command = screen.getByTestId("stdio-command-input");
+    expect(command).toHaveAttribute("autocorrect", "off");
+    expect(command).toHaveAttribute("autocapitalize", "off");
+    expect(command).toHaveAttribute("spellcheck", "false");
+    expect(screen.getByTestId("stdio-args-input")).toHaveAttribute(
+      "data-disable-autocorrect",
+      "true",
+    );
   });
 
   it("locks the STDIO server name field when editing an existing server", () => {

@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import tomllib
+from packaging.requirements import Requirement
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -33,6 +34,7 @@ from bundle_release_plan import (
     bump_version,
     check_plan_against_index,
     ensure_unpublished_bundles_fit_lfx_line,
+    prepare_lfx_bundle_extras,
     publish_artifacts,
     read_wheel,
     restamp_nightly_bundles,
@@ -333,6 +335,37 @@ def test_bundle_update_preserves_a_tightened_lfx_floor(tmp_path: Path) -> None:
     assert '"lfx>=1.11.0,<2.0.0"' in pyproject.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize(
+    ("lfx_version", "suffix"),
+    [("1.13.5", ""), ("1.13.5rc1", ".dev0"), ("1.13.5.dev2", ".dev0")],
+)
+def test_bundle_extras_admit_prereleases_only_in_preview_wheels(tmp_path: Path, lfx_version: str, suffix: str) -> None:
+    path = tmp_path / "src" / "lfx" / "pyproject.toml"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        f"""[project]
+name = "lfx"
+version = "{lfx_version}"
+
+[project.optional-dependencies]
+cassandra = ["lfx-datastax>=0.4.0,<1.0.0"]
+toolguard = ["lfx-toolguard>=0.2.5,<1.0.0"]
+bundles = ["lfx-bundles[all]>=1.2.13,<2.0"]
+""",
+        encoding="utf-8",
+    )
+
+    prepare_lfx_bundle_extras(base_dir=tmp_path)
+    prepared = path.read_text(encoding="utf-8")
+    (cassandra,) = tomllib.loads(prepared)["project"]["optional-dependencies"]["cassandra"]
+    assert cassandra == f"lfx-datastax>=0.4.0{suffix},<1.0.0"
+    assert Requirement(cassandra).specifier.contains("0.4.0rc1", prereleases=True) is bool(suffix)
+    assert f'"lfx-toolguard>=0.2.5{suffix},<1.0.0"' in prepared
+    assert f'"lfx-bundles[all]>=1.2.13{suffix},<2.0"' in prepared
+    prepare_lfx_bundle_extras(base_dir=tmp_path)
+    assert path.read_text(encoding="utf-8") == prepared
+
+
 def test_prerelease_versions_share_the_requested_restamp() -> None:
     assert restamp_version("0.3.0", "rc4") == "0.3.0rc4"
     assert bump_version("0.2.9", prerelease="rc0") == "0.2.10rc0"
@@ -542,6 +575,11 @@ def test_prerelease_restamp_rejects_reusing_a_release_whose_lfx_range_cannot_be_
         ("", None),  # A bare ``lfx`` requirement.
         ("==1.11.5,<1.12.0.dev0", False),  # An excluding bound wins over an unevaluable clause.
         (">=1.12.0.dev0,==1.12.4", None),
+        # PEP 440: <V excludes V's own pre-releases unless V is one, so <1.12.0 admits no 1.12 build.
+        ("<1.12.0,>=1.11.0.dev0", False),
+        (">=1.11.0.dev0,<1.12", False),
+        (">=1.11.0.dev0,<1.12.0rc1", True),
+        (">=1.11.0.dev0,<1.12.5", True),
     ],
 )
 def test_lfx_series_admission_reports_unevaluable_ranges(specifier: str, *, admission: bool | None) -> None:
@@ -883,11 +921,54 @@ def test_change_plan_accepts_a_version_in_this_lfx_lines_own_bundle_minor(tmp_pa
     assert [(entry.name, entry.version, entry.errors) for entry in checked] == [("lfx-alpha", "0.3.0", ())]
 
 
-def test_nightly_guard_rejects_only_unpublished_versions_in_an_older_lines_bundle_minor(tmp_path: Path) -> None:
-    # alpha 0.2.1 is already public, so its shared minor is history; beta 0.2.1 would be a new claim.
+def test_nightly_guard_rejects_published_bundle_with_incompatible_lfx_metadata(tmp_path: Path) -> None:
+    repo = _create_repository(tmp_path, {"docling": "0.2.3"})
+    pyproject = repo / "src" / "bundles" / "docling" / "pyproject.toml"
+    pyproject.write_text(
+        pyproject.read_text().replace("lfx>=1.11.0.dev0,<2.0.0", "lfx>=1.14.0.dev0,<2.0.0"),
+        encoding="utf-8",
+    )
+    index = FakeIndex()
+    _publish_releases(index, "lfx-docling", {"0.2.3": "lfx>=1.13.0.dev0,<1.14.0.dev0"})
+
+    # The local wheel admits this nightly, but installers receive the already-published metadata.
+    with pytest.raises(
+        PlanError,
+        match=r"lfx-docling 0\.2\.3: already published for .*which excludes lfx 1\.14\.0\.dev16; bump",
+    ):
+        ensure_unpublished_bundles_fit_lfx_line("1.14.0.dev16", index, base_dir=repo)
+
+
+def test_nightly_guard_rejects_reusing_a_release_capped_below_the_nightly_final(tmp_path: Path) -> None:
+    # lfx-servicenow 0.1.1 shipped for the 1.14 line with lfx<1.15.0. Installers read that cap as
+    # excluding every 1.15.0 pre-release, so the 1.15.0.dev0 nightly cannot reuse it.
+    repo = _create_repository(tmp_path, {"docling": "0.2.3"})
+    index = FakeIndex()
+    _publish_releases(index, "lfx-docling", {"0.2.3": "lfx<1.15.0,>=1.14.0.dev0"})
+
+    with pytest.raises(
+        PlanError,
+        match=r"lfx-docling 0\.2\.3: already published for lfx<1\.15\.0,>=1\.14\.0\.dev0, which excludes lfx "
+        r"1\.15\.0\.dev0; bump",
+    ):
+        ensure_unpublished_bundles_fit_lfx_line("1.15.0.dev0", index, base_dir=repo)
+
+
+@pytest.mark.parametrize("published_requirement", ["lfx>=1.14.0.dev0,<2.0.0", "lfx>=1.13.0.dev0,<2.0.0"])
+def test_nightly_guard_allows_compatible_published_bundle_reuse(tmp_path: Path, published_requirement: str) -> None:
+    repo = _create_repository(tmp_path, {"docling": "0.2.3"})
+    index = FakeIndex()
+    _publish_releases(index, "lfx-docling", {"0.2.3": published_requirement})
+
+    ensure_unpublished_bundles_fit_lfx_line("1.14.0.dev16", index, base_dir=repo)
+
+
+def test_nightly_guard_aggregates_published_reuse_and_unpublished_minor_conflicts(tmp_path: Path) -> None:
     repo = _create_repository(tmp_path, {"alpha": "0.2.1", "beta": "0.2.1", "gamma": "0.3.0"})
     index = FakeIndex()
-    _publish_releases(index, "lfx-alpha", {"0.2.0": "lfx<2.0.0,>=1.10.0.dev0", "0.2.1": "lfx<2.0.0,>=1.11.0.dev0"})
+    _publish_releases(
+        index, "lfx-alpha", {"0.2.0": "lfx<1.11.0.dev0,>=1.10.0.dev0", "0.2.1": "lfx<1.11.0.dev0,>=1.10.0.dev0"}
+    )
     _publish_releases(index, "lfx-beta", {"0.2.0": "lfx<2.0.0,>=1.10.0.dev0"})
     _publish_releases(index, "lfx-gamma", {"0.2.0": "lfx<2.0.0,>=1.10.0.dev0"})
 
@@ -895,6 +976,7 @@ def test_nightly_guard_rejects_only_unpublished_versions_in_an_older_lines_bundl
         ensure_unpublished_bundles_fit_lfx_line("1.11.0.dev7", index, base_dir=repo)
 
     message = str(raised.value)
+    assert "lfx-alpha 0.2.1: already published for" in message
+    assert "which excludes lfx 1.11.0.dev7" in message
     assert "lfx-beta 0.2.1: bundle minor 0.2 is not above older lfx lines' releases" in message
-    assert "lfx-alpha" not in message
     assert "lfx-gamma" not in message

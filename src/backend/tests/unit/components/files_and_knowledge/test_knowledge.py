@@ -112,6 +112,29 @@ class TestKnowledgeComponentShape:
         assert not KnowledgeComponent().is_valid_collection_name(name)
 
 
+@pytest.mark.parametrize(("mode", "action"), [(MODE_RETRIEVE, "read"), (MODE_INGEST, "ingest")])
+async def test_picker_refresh_preserves_only_an_authorized_shared_selection(active_user, mode, action):
+    from langflow.api.utils import knowledge_base_service
+    from lfx.components.files_and_knowledge import knowledge
+
+    component = KnowledgeComponent()
+    component._user_id = str(active_user.id)
+    config = _build_config_from_inputs(component)
+    config["mode"]["value"] = mode
+    config["knowledge_base"]["value"] = "shared"
+    with (
+        patch.object(knowledge, "get_knowledge_bases", AsyncMock(return_value=["owned"])),
+        patch.object(knowledge_base_service, "get_shared_for_run", AsyncMock(side_effect=[object(), None])) as shared,
+    ):
+        refreshed = await component.update_build_config(config, "shared", "knowledge_base")
+        assert refreshed["knowledge_base"]["value"] == "shared"
+        assert refreshed["knowledge_base"]["options"] == ["owned", "shared"]
+        shared.assert_awaited_once_with(active_user.id, "shared", action)
+        refreshed = await component.update_build_config(refreshed, "shared", "knowledge_base")
+        assert refreshed["knowledge_base"]["value"] is None
+        assert refreshed["knowledge_base"]["options"] == ["owned"]
+
+
 # ---------------------------------------------------------------------------
 # update_build_config — input visibility toggling
 # ---------------------------------------------------------------------------
@@ -557,7 +580,7 @@ class TestKnowledgeProviderPolicyPreflight:
             parameters={"knowledge_base": "support_docs", "mode": mode},
         )
 
-        metadata_lookup.assert_awaited_once_with("support_docs")
+        metadata_lookup.assert_awaited_once_with("support_docs", mode=mode)
         resolve_policy.assert_awaited_once_with(
             user_id="policy-actor",
             providers=["openai"],
@@ -602,8 +625,23 @@ class TestKnowledgeProviderPolicyPreflight:
                 parameters={"knowledge_base": "missing_docs"},
             )
 
-        metadata_lookup.assert_awaited_once_with("missing_docs")
+        metadata_lookup.assert_awaited_once_with("missing_docs", mode=MODE_INGEST)
         resolve_policy.assert_not_awaited()
+
+    async def test_missing_saved_kb_names_the_knowledge_base_instead_of_a_provider(self, monkeypatch) -> None:
+        from lfx.services.model_provider_policy import ModelProviderPolicyError, ModelProviderPolicyPurpose
+
+        component = KnowledgeComponent(knowledge_base="missing_docs", _user_id=self.USER_ID)
+        monkeypatch.setattr(component, "_get_kb_metadata", AsyncMock(return_value={}))
+
+        with pytest.raises(ModelProviderPolicyError) as raised:
+            await component.arequire_model_provider_policy(
+                ModelProviderPolicyPurpose.USE,
+                user_id="policy-actor",
+                parameters={"knowledge_base": "missing_docs"},
+            )
+
+        assert str(raised.value) == "Knowledge base 'missing_docs' is not available to this run."
 
 
 # ---------------------------------------------------------------------------
@@ -864,3 +902,16 @@ class TestKbPathsBackwardCompatibleSymbols:
 
         assert metadata["model"] == "text-embedding-3-small"
         assert metadata["api_key"] is None
+
+
+class TestBackendSelection:
+    @pytest.mark.parametrize("value", ["mongodb", {"backend_type": "mongodb", "backend_config": {"uri_variable": "A"}}])
+    def test_mongodb_is_accepted_like_the_api(self, value) -> None:
+        # The API accepts mongodb; the component used to refuse it as "Chroma is retired".
+        backend_type, config = KnowledgeComponent._normalize_backend_selection(value)
+        assert backend_type == "mongodb"
+        assert config == ({} if isinstance(value, str) else {"uri_variable": "A"})
+
+    def test_retired_chroma_names_mongodb_as_a_choice(self) -> None:
+        with pytest.raises(ValueError, match="MongoDB Atlas"):
+            KnowledgeComponent._normalize_backend_selection("chroma")

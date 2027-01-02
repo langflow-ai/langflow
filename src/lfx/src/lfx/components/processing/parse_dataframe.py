@@ -1,6 +1,7 @@
 from lfx.custom.custom_component.component import Component
 from lfx.io import DataFrameInput, MultilineInput, Output, StrInput
 from lfx.schema.message import Message
+from lfx.utils.format_security import format_template
 
 
 class ParseDataFrameComponent(Component):
@@ -60,7 +61,7 @@ class ParseDataFrameComponent(Component):
         # For each row in the DataFrame, build a dict and format
         for _, row in dataframe.iterrows():
             row_dict = row.to_dict()
-            text_line = template.format(**row_dict)  # e.g. template="{text}", row_dict={"text": "Hello"}
+            text_line = format_template(template, row_dict)  # e.g. template="{text}", row_dict={"text": "Hello"}
             lines.append(text_line)
 
         # Join all lines with the provided separator

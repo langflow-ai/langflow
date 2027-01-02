@@ -1,4 +1,5 @@
 import type { EventDeliveryType } from "@/constants/enums";
+import type { ComponentRetirement } from "@/types/api";
 import type { Pagination, Tag } from "@/types/utils/types";
 
 export type UtilityStoreType = {
@@ -12,6 +13,8 @@ export type UtilityStoreType = {
   setPlaygroundScrollBehaves: (behaves: ScrollBehavior) => void;
   maxFileSizeUpload: number;
   setMaxFileSizeUpload: (maxFileSizeUpload: number) => void;
+  publicMaxFileSizeUpload: number;
+  setPublicMaxFileSizeUpload: (publicMaxFileSizeUpload: number) => void;
   flowsPagination: Pagination;
   setFlowsPagination: (pagination: Pagination) => void;
   tags: Tag[];
@@ -20,6 +23,8 @@ export type UtilityStoreType = {
   setFeatureFlags: (featureFlags: Record<string, unknown>) => void;
   webhookPollingInterval: number;
   setWebhookPollingInterval: (webhookPollingInterval: number) => void;
+  triggerPollingInterval: number;
+  setTriggerPollingInterval: (triggerPollingInterval: number) => void;
   chatValueStore: string;
   setChatValueStore: (value: string) => void;
   currentSessionId: string;
@@ -36,6 +41,7 @@ export type UtilityStoreType = {
   setDefaultFolderName: (defaultFolderName: string) => void;
   hideGettingStartedProgress: boolean;
   setHideGettingStartedProgress: (hideGettingStartedProgress: boolean) => void;
+  retiredComponents: Record<string, ComponentRetirement>;
   allowCustomComponents: boolean;
   setAllowCustomComponents: (allowCustomComponents: boolean) => void;
   substituteOutdatedComponentCode: boolean;
@@ -49,8 +55,13 @@ export type UtilityStoreType = {
   setBlockedComponentTypes: (blockedComponentTypes: Iterable<string>) => void;
   a2aEnabled: boolean;
   setA2aEnabled: (a2aEnabled: boolean) => void;
+  voiceControlEnabled: boolean;
+  setVoiceControlEnabled: (voiceControlEnabled: boolean) => void;
   agenticExperienceEnabled: boolean;
   setAgenticExperienceEnabled: (agenticExperienceEnabled: boolean) => void;
+  /** True when the server records per-component run data (native tracing on). */
+  nativeTracingEnabled: boolean;
+  setNativeTracingEnabled: (nativeTracingEnabled: boolean) => void;
   // Mirror of LANGFLOW_ASSISTANT_MAX_MESSAGE_LENGTH — the Assistant composer enforces the
   // server's cap instead of a UI-local constant that can drift below it.
   assistantMaxMessageLength: number;

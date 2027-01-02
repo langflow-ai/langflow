@@ -41,6 +41,9 @@ _MODEL_UNAVAILABLE_MARKERS: tuple[str, ...] = (
     "requires a subscription",
 )
 
+# Flow verification stops on this message, so it is matched by value there, not reworded.
+OUT_OF_CREDIT_MESSAGE = "Your provider account is out of credit. Please check your account billing."
+
 # (patterns, friendly message, recommendation) — patterns matched case-insensitively.
 # ERROR_PATTERNS below preserves the historical (patterns, message) shape for consumers.
 _ERROR_RULES: list[tuple[list[str], str, str]] = [
@@ -53,6 +56,16 @@ _ERROR_RULES: list[tuple[list[str], str, str]] = [
         ["error parsing tool call"],
         "The model produced a malformed tool call. This is usually transient — please try again.",
         "Try again — this failure is usually transient.",
+    ),
+    # An account out of credit needs billing, not a wait, but OpenAI answers it with a 429
+    # (insufficient_quota), so this rule goes before the rate-limit rule. Anthropic sends a 400
+    # "credit balance is too low to access", and OpenAI-compatible providers such as DeepSeek
+    # and OpenRouter a 402. Only provider phrases match here: the generic quota rule below also
+    # catches component names and code errors that mention billing or quota.
+    (
+        ["insufficient_quota", "credit balance is too low to access", "error code: 402"],
+        OUT_OF_CREDIT_MESSAGE,
+        "Add credit to your provider account, then try again.",
     ),
     (
         ["rate_limit", "rate limit", "429", "consumption_limit"],

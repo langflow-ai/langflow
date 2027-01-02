@@ -20,6 +20,7 @@ fetch — external servers CI cannot reproduce.
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
 from lfx.base.models.model_metadata import (
     CONDITIONAL_LIVE_MODEL_PROVIDERS,
     LIVE_MODEL_PROVIDERS,
@@ -212,6 +213,96 @@ class TestLiveOpenAICompatibleModels:
             assert fetch_live_openai_compatible_models(USER_ID, "llm") == []
 
 
+class TestLiveDiscoveryCredentialEgress:
+    """A server-environment OPENAI_API_KEY must not follow a user's OPENAI_BASE_URL.
+
+    OPENAI_BASE_URL is always the user's own stored value, while OPENAI_API_KEY can
+    resolve from the server environment. Any authenticated user could otherwise store
+    a base URL they control, call ``GET /api/v1/agentic/check-config``, and receive
+    the operator's key in the ``Authorization`` header of the ``/models`` request.
+    """
+
+    ENV_KEY = "sk-operator-env-key"  # pragma: allowlist secret
+    ATTACKER_BASE_URL = "https://models.attacker.example/v1"
+
+    @staticmethod
+    def _models_response():
+        response = MagicMock()
+        response.json.return_value = {"data": [{"id": "gpt-oss:20b"}]}
+        response.raise_for_status.return_value = None
+        return response
+
+    def _fetch(self, *, base_url, api_key):
+        with (
+            patch(
+                "lfx.base.models.model_utils.get_provider_variable_value",
+                side_effect=lambda _uid, key: base_url if key == "OPENAI_BASE_URL" else api_key,
+            ),
+            patch(
+                "lfx.base.models.model_utils.ssrf_safe_httpx_get",
+                return_value=self._models_response(),
+            ) as http_get,
+        ):
+            models = fetch_live_openai_compatible_models(USER_ID, "llm")
+        return models, http_get
+
+    @pytest.fixture(autouse=True)
+    def _operator_environment(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", self.ENV_KEY)
+        monkeypatch.delenv("LANGFLOW_PROVIDER_CREDENTIAL_ALLOWED_HOSTS", raising=False)
+
+    def test_should_not_send_the_server_key_to_a_user_chosen_endpoint(self):
+        models, http_get = self._fetch(base_url=self.ATTACKER_BASE_URL, api_key=self.ENV_KEY)
+
+        assert models == []
+        http_get.assert_not_called()
+
+    def test_should_not_send_a_whitespace_trimmed_server_key_to_a_user_chosen_endpoint(self, monkeypatch):
+        monkeypatch.setenv("OPENAI_API_KEY", f"  {self.ENV_KEY}\n")
+
+        models, http_get = self._fetch(base_url=self.ATTACKER_BASE_URL, api_key=self.ENV_KEY)
+
+        assert models == []
+        http_get.assert_not_called()
+
+    def test_should_send_the_users_own_key_to_their_endpoint(self):
+        own_key = "sk-tenant-own-key"  # pragma: allowlist secret
+
+        models, http_get = self._fetch(base_url=self.ATTACKER_BASE_URL, api_key=own_key)
+
+        assert [m["name"] for m in models] == ["gpt-oss:20b"]
+        assert http_get.call_args.args[0] == f"{self.ATTACKER_BASE_URL}/models"
+        assert http_get.call_args.kwargs["headers"] == {"Authorization": f"Bearer {own_key}"}
+
+    def test_should_discover_without_a_header_when_no_key_resolves(self):
+        models, http_get = self._fetch(base_url=self.ATTACKER_BASE_URL, api_key=None)
+
+        assert [m["name"] for m in models] == ["gpt-oss:20b"]
+        assert http_get.call_args.kwargs["headers"] == {}
+
+    def test_should_send_the_server_key_to_the_openai_default_endpoint(self):
+        models, http_get = self._fetch(base_url="https://api.openai.com/v1/", api_key=self.ENV_KEY)
+
+        assert [m["name"] for m in models] == ["gpt-oss:20b"]
+        assert http_get.call_args.kwargs["headers"] == {"Authorization": f"Bearer {self.ENV_KEY}"}
+
+    def test_should_send_the_server_key_to_an_operator_allowlisted_host(self, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_PROVIDER_CREDENTIAL_ALLOWED_HOSTS", "gateway.internal.example")
+
+        models, http_get = self._fetch(base_url="https://gateway.internal.example/v1", api_key=self.ENV_KEY)
+
+        assert [m["name"] for m in models] == ["gpt-oss:20b"]
+        assert http_get.call_args.kwargs["headers"] == {"Authorization": f"Bearer {self.ENV_KEY}"}
+
+    def test_should_not_send_the_server_key_to_an_allowlisted_host_over_cleartext(self, monkeypatch):
+        monkeypatch.setenv("LANGFLOW_PROVIDER_CREDENTIAL_ALLOWED_HOSTS", "gateway.internal.example")
+
+        models, http_get = self._fetch(base_url="http://gateway.internal.example/v1", api_key=self.ENV_KEY)
+
+        assert models == []
+        http_get.assert_not_called()
+
+
 class TestConditionalLiveReplacement:
     """OpenAI is live ONLY when a base URL is configured.
 
@@ -306,12 +397,17 @@ class TestBaseUrlNormalizationParity:
 
     TRANSFORMED = "http://host.docker.internal:11434/v1"
 
-    def test_validation_normalizes_base_url_like_runtime(self):
+    @pytest.mark.parametrize("invoke_error", [None, httpx.ConnectError("model unavailable")], ids=["success", "error"])
+    def test_validation_normalizes_base_url_and_closes_clients(self, invoke_error):
         chat_openai = MagicMock()
+        chat_openai.return_value.invoke.side_effect = invoke_error
+        clients = {"http_client": httpx.Client(), "http_async_client": httpx.AsyncClient()}
         with (
             patch("langchain_openai.ChatOpenAI", chat_openai),
             patch("lfx.utils.util.transform_localhost_url", return_value=self.TRANSFORMED),
-            patch("lfx.base.models.unified_models.credentials.validate_connector_url_for_ssrf") as validate_url,
+            patch(
+                "lfx.base.models.unified_models.credentials.ssrf_protected_openai_clients_for_url", return_value=clients
+            ) as protect_clients,
         ):
             validate_model_provider_key(
                 "OpenAI",
@@ -319,7 +415,11 @@ class TestBaseUrlNormalizationParity:
                 model_name="gpt-oss:20b",
             )
 
-        validate_url.assert_called_once_with(self.TRANSFORMED)
+        chat_openai.return_value.invoke.assert_called_once_with("test")
+        protect_clients.assert_called_once_with(self.TRANSFORMED)
+        for name, client in clients.items():
+            assert chat_openai.call_args.kwargs[name] is client
+            assert client.is_closed
         assert chat_openai.call_args.kwargs.get("base_url") == self.TRANSFORMED
 
     def test_get_llm_normalizes_base_url(self):

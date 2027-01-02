@@ -25,6 +25,7 @@ export type ConnectionStatusReason =
   | "credential-undecryptable"
   | "oauth-denied"
   | "oauth-expired"
+  | "oauth-refresh-token-missing"
   | "oauth-failed";
 
 export type ConnectionHealth = "unknown" | "healthy" | "unhealthy";
@@ -97,6 +98,12 @@ export interface ConnectionCreate {
   credentials?: ConnectionCredentialWrite | null;
 }
 
+/** Write-only replacement for a provider-validated manual credential. */
+export interface ConnectionTokenRenewal {
+  credentials: ConnectionCredentialWrite;
+  allow_non_interactive: boolean;
+}
+
 /** Only these two change without re-authorizing the provider. */
 export interface ConnectionUpdate {
   display_name?: string;
@@ -115,11 +122,27 @@ export interface OAuthRegistrationRead {
   context: "self_managed" | "hosted" | "desktop";
   client_type: "confidential" | "public";
   scopes: string[];
+  required_scopes?: string[];
   allowed_tenants: string[];
 }
 
 export interface OAuthRegistrationListRead {
   registrations: OAuthRegistrationRead[];
+}
+
+/** A registration a superuser saved from Settings; secrets are never returned. */
+export interface SavedOAuthRegistrationRead {
+  id: string;
+  registration: Record<string, unknown>;
+  has_secret: boolean;
+  saved_by: string;
+  updated_at?: Iso8601 | null;
+  /**
+   * active: in use since the server started; pending: saved since then and waits for a
+   * restart; removed: no longer saved, in use until a restart; overridden: the server
+   * environment defines the same ID.
+   */
+  status: "active" | "overridden" | "pending" | "removed";
 }
 
 export interface IntegrationCapabilityRead {
@@ -149,13 +172,46 @@ export interface IntegrationProviderRead {
   enabled: boolean;
   connection_count: number;
   capabilities: IntegrationCapabilityRead[];
+  auth_profiles?: AuthProfileRead[];
+  manual_token_profiles?: ManualTokenProfileRead[];
+}
+
+/** The scopes an auth profile's registration needs whichever actions it serves. */
+export interface AuthProfileRead {
+  id: string;
+  default_scopes: string[];
+}
+
+export interface ManualTokenProfileRead {
+  id: string;
+  identity: IntegrationIdentity;
+  required_scopes: string[];
+  requires_expiry?: boolean;
 }
 
 /** Which deployment this instance is (`LANGFLOW_CONNECTION_OAUTH_CONTEXT`). */
 export type DeploymentContext = "self_managed" | "hosted" | "desktop";
 
+/**
+ * A loaded provider that organization policy keeps the caller from using. It
+ * says only that the provider was turned off: never its actions, their policy
+ * keys, or the configured ceiling.
+ */
+export interface RestrictedIntegrationProviderRead {
+  provider_id: string;
+  display_name: string;
+  icon?: string | null;
+  /** Every policy source, a plugin or license check included, reports this one reason. */
+  reason: "organization_policy";
+}
+
 export interface IntegrationListRead {
   providers: IntegrationProviderRead[];
+  /**
+   * Providers outside the effective ceiling, or approved with every action
+   * blocked. Listed for every caller; a server that predates the field omits it.
+   */
+  restricted_providers?: RestrictedIntegrationProviderRead[];
   /** Hosted has no Slack Socket Mode, Desktop no Slack Events API. */
   deployment_context?: DeploymentContext;
 }

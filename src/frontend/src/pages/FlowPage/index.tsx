@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useHotkeys } from "react-hotkeys-hook";
 import { useTranslation } from "react-i18next";
-import { useBlocker, useParams } from "react-router-dom";
+import { useParams } from "react-router-dom";
 import { AssistantPanel } from "@/components/core/assistantPanel";
 import { FlowPageSlidingContainerContent } from "@/components/core/playgroundComponent/sliding-container/components/flow-page-sliding-container";
 import { SidebarProvider, useSidebar } from "@/components/ui/sidebar";
@@ -12,7 +12,10 @@ import {
 import { useRestoreCanvasHitl } from "@/controllers/API/agui/use-restore-canvas-hitl";
 import { useGetFlow } from "@/controllers/API/queries/flows/use-get-flow";
 import { useGetTypes } from "@/controllers/API/queries/flows/use-get-types";
-import { ENABLE_NEW_SIDEBAR } from "@/customization/feature-flags";
+import {
+  ENABLE_NEW_SIDEBAR,
+  ENABLE_TRIGGERS,
+} from "@/customization/feature-flags";
 import { useCustomNavigate } from "@/customization/hooks/use-custom-navigate";
 import useApplyFlowToCanvas from "@/hooks/flows/use-apply-flow-to-canvas";
 import useSaveFlow from "@/hooks/flows/use-save-flow";
@@ -26,6 +29,7 @@ import useFlowBuilderWelcomeStore from "@/stores/flowBuilderWelcomeStore";
 import useFlowConflictStore from "@/stores/flowConflictStore";
 import { usePlaygroundStore } from "@/stores/playgroundStore";
 import { useShortcutsStore } from "@/stores/shortcuts";
+import useTriggerEventsStore from "@/stores/triggerEventsStore";
 import { useTypesStore } from "@/stores/typesStore";
 import { uiLocale } from "@/utils/format-date";
 import { customStringify } from "@/utils/reactflowUtils";
@@ -40,7 +44,10 @@ import {
 import MemoriesMainContent from "./components/MemoriesMainContent";
 import Page from "./components/PageComponent";
 import { FlowInsightsContent } from "./components/TraceComponent/FlowInsightsContent";
+import TriggerEventsMainContent from "./components/TriggerEventsMainContent";
+import { useFlowLeaveBlocker } from "./hooks/use-flow-leave-blocker";
 import useLoadFlowForRoute from "./hooks/use-load-flow-for-route";
+import { useRunInspectionSync } from "./hooks/use-run-inspection-sync";
 import { saveBeforeLeaving } from "./save-before-leaving";
 
 function FlowPageMainContent({
@@ -50,9 +57,29 @@ function FlowPageMainContent({
   flowId?: string;
   setIsLoading: (isLoading: boolean) => void;
 }): JSX.Element {
-  const { activeSection } = useSidebar();
+  const { activeSection, setActiveSection, open, toggleSidebar } = useSidebar();
   const showTraces = ENABLE_NEW_SIDEBAR && activeSection === "traces";
   const showMemories = ENABLE_NEW_SIDEBAR && activeSection === "memories";
+  const showEvents =
+    ENABLE_NEW_SIDEBAR && ENABLE_TRIGGERS && activeSection === "events";
+  const eventsRequested = useTriggerEventsStore((state) => state.openRequested);
+  const clearEventsRequest = useTriggerEventsStore(
+    (state) => state.clearOpenRequest,
+  );
+
+  // A node's "View events" opens this section, as its rail tab would.
+  useEffect(() => {
+    if (!eventsRequested) return;
+    clearEventsRequest();
+    setActiveSection("events");
+    if (!open) toggleSidebar();
+  }, [
+    eventsRequested,
+    clearEventsRequest,
+    setActiveSection,
+    open,
+    toggleSidebar,
+  ]);
   // The Agent tab is always available. It handles its own three states
   // (ineligible / eligible-not-serving / serving) inside AgentMainContent, so
   // there's nothing to fall back to the canvas for.
@@ -81,6 +108,10 @@ function FlowPageMainContent({
     return <MemoriesMainContent />;
   }
 
+  if (showEvents) {
+    return <TriggerEventsMainContent />;
+  }
+
   return <Page setIsLoading={setIsLoading} />;
 }
 
@@ -105,7 +136,7 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
     (currentFlow?.data?.nodes?.length ?? 0) > 0;
 
   const isBuilding = useFlowStore((state) => state.isBuilding);
-  const blocker = useBlocker(changesNotSaved || isBuilding);
+  const blocker = useFlowLeaveBlocker(changesNotSaved || isBuilding);
 
   const setOnFlowPage = useFlowStore((state) => state.setOnFlowPage);
   const navigate = useCustomNavigate();
@@ -116,6 +147,8 @@ export default function FlowPage({ view }: { view?: boolean }): JSX.Element {
 
   // Restore the Human Input awaiting-input badge after a reload (LE-1603 reconnect).
   useRestoreCanvasHitl(currentFlowId);
+  // Run selection for the canvas run inspector, including `?run=` links.
+  useRunInspectionSync(currentFlowId);
 
   const updatedAt = currentSavedFlow?.updated_at;
   const autoSaving = useFlowsManagerStore((state) => state.autoSaving);

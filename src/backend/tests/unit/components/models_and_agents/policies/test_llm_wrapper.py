@@ -1,8 +1,14 @@
+import sys
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, LLMResult
+
+# toolguard does not support Python 3.15, so lfx-toolguard omits it there.
+if sys.version_info >= (3, 15):
+    pytest.skip("toolguard does not support Python 3.15", allow_module_level=True)
+
 from lfx.components.models_and_agents.policies.llm_wrapper import LangchainModelWrapper
 
 

@@ -61,6 +61,8 @@ class TriggerAction(str, Enum):
     PAUSE = "pause"  # POST /triggers/{id}/disable
     RESUME = "resume"  # POST /triggers/{id}/enable
     TEST = "test"  # POST /triggers/{id}/test
+    LISTEN = "listen"  # POST /triggers/{id}/capture
+    STOP_LISTENING = "stop_listening"  # DELETE /triggers/{id}/capture
     RECONNECT = "reconnect"  # client navigation, then resume
     REPLAY = "replay"  # POST /triggers/{id}/replay
     DELETE = "delete"  # DELETE /triggers/{id}
@@ -80,7 +82,9 @@ class TriggerReason(str, Enum):
     # State reasons.
     PENDING = "pending"
     CONFIG_INVALID = "config_invalid"
+    RUN_AT_PASSED = "run_at_passed"
     DEGRADED = "degraded"
+    LISTENER_UNAVAILABLE = "listener_unavailable"
     PAUSED = "paused"
     PAUSED_BY_ADMIN = "paused_by_admin"
     NODE_REMOVED = "node_removed"
@@ -88,12 +92,46 @@ class TriggerReason(str, Enum):
     ERROR = "error"
     NEEDS_RECONNECT = "needs_reconnect"
     CONSENT_REQUIRED = "consent_required"
+    READY_TO_RESUME = "ready_to_resume"
     EXPIRED = "expired"
     DEAD = "dead"
+    #: The row is ``active`` only because a builder listens for a sample on a
+    #: trigger that was not on. Events are kept as samples and never run, and
+    #: the trigger returns to its earlier state when the window ends.
+    LISTENING_FOR_SAMPLE = "listening_for_sample"
     # Caller and applicability reasons; only ever values in ``blocked_actions``.
+    MULTIPLE_TRIGGERS = "multiple_triggers"
     INSUFFICIENT_PERMISSION = "insufficient_permission"
     NOT_CONNECTION_OWNER = "not_connection_owner"
     RECONNECT_NOT_NEEDED = "reconnect_not_needed"
+    #: A refused listen on a kind that never receives a provider event. The
+    #: capability itself is absent for those kinds, so this code only reaches a
+    #: client that calls the route directly.
+    LISTEN_UNSUPPORTED = "listen_unsupported"
+
+
+class TriggerCaptureMode(str, Enum):
+    """How a capture treats the events that arrive while it listens.
+
+    ``observe`` is for a trigger that is already on: every event runs the flow
+    as usual, and the capture only records which one came first.
+    ``sample_only`` is for a trigger that is not on: listening arms it for the
+    window, every event that arrives is kept as a sample and never runs, and the
+    trigger returns to its earlier state when the window ends.
+    """
+
+    OBSERVE = "observe"
+    SAMPLE_ONLY = "sample_only"
+
+
+class TriggerCaptureState(str, Enum):
+    """Lifecycle of one listening window. Only ``listening`` is open."""
+
+    LISTENING = "listening"
+    CAPTURED = "captured"
+    CANCELED = "canceled"
+    TIMED_OUT = "timed_out"
+    FAILED = "failed"
 
 
 class TriggerEventState(str, Enum):
@@ -108,13 +146,28 @@ class TriggerEventState(str, Enum):
     CLAIMED = "claimed"
     DISPATCHED = "dispatched"
     COMPLETED = "completed"
+    SKIPPED = "skipped"
     FAILED = "failed"
     DEAD = "dead"
 
 
+class TriggerEventFilter(str, Enum):
+    """The events drawer's filters, applied by the server so they search every event, not one page."""
+
+    FAILED = "failed"  # failed or dead
+    SKIPPED = "skipped"
+    REPLAYS = "replays"  # a replay of another event
+    TESTS = "tests"  # a test event, not a replay of one
+
+
 #: Rows that no dispatcher will ever pick up again.
 TERMINAL_EVENT_STATES = frozenset(
-    {TriggerEventState.COMPLETED.value, TriggerEventState.FAILED.value, TriggerEventState.DEAD.value}
+    {
+        TriggerEventState.COMPLETED.value,
+        TriggerEventState.SKIPPED.value,
+        TriggerEventState.FAILED.value,
+        TriggerEventState.DEAD.value,
+    }
 )
 #: Rows that count against a trigger's concurrency cap.
 IN_FLIGHT_EVENT_STATES = frozenset({TriggerEventState.CLAIMED.value, TriggerEventState.DISPATCHED.value})
@@ -233,6 +286,46 @@ class TriggerTestRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+#: Bounds on how long one capture listens, in seconds. Push sources need a
+#: provider round trip and poll sources a baseline pass first, so the default
+#: leaves room for both.
+CAPTURE_DEFAULT_TIMEOUT_S = 600
+CAPTURE_MIN_TIMEOUT_S = 60
+CAPTURE_MAX_TIMEOUT_S = 1800
+
+
+class TriggerCaptureStart(BaseModel):
+    """Start listening for one real event on a trigger."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    timeout_s: int = Field(default=CAPTURE_DEFAULT_TIMEOUT_S, ge=CAPTURE_MIN_TIMEOUT_S, le=CAPTURE_MAX_TIMEOUT_S)
+
+
+class TriggerCaptureRead(BaseModel):
+    """One listening window and how it ended.
+
+    An open capture past ``expires_at`` reads as ``timed_out`` even before the
+    maintenance pass records it, so a client never shows a countdown below zero.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    trigger_id: UUID
+    mode: TriggerCaptureMode
+    state: TriggerCaptureState
+    started_at: datetime | None
+    expires_at: datetime
+    ended_at: datetime | None = None
+    #: The captured event, the selected sample. Set only when ``state`` is ``captured``.
+    event_id: UUID | None = None
+    #: ``canceled``, ``timed_out``, or the trigger's state reason when it stopped
+    #: being able to receive events while listening.
+    end_reason: str | None = None
+    started_by_user_id: UUID | None = None
+
+
 class TriggerRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -255,6 +348,9 @@ class TriggerRead(BaseModel):
     next_fire_at: datetime | None
     last_fired_at: datetime | None
     last_error: str | None
+    #: Stable code for ``last_error`` so the UI can show it in the reader's
+    #: language; ``None`` when the text has no code and is shown as written.
+    last_error_code: str | None = None
     admin_paused_at: datetime | None = None
     created_at: datetime | None
     updated_at: datetime | None
@@ -267,6 +363,10 @@ class TriggerRead(BaseModel):
     # Filled on list responses. ``owner_username`` only in the operator view.
     flow_name: str | None = None
     owner_username: str | None = None
+    #: The newest capture on this trigger, open or ended.
+    capture: TriggerCaptureRead | None = None
+    #: The event of the newest successful capture, while that ledger row exists.
+    sample_event_id: UUID | None = None
 
 
 class TriggerListScope(str, Enum):
@@ -280,19 +380,21 @@ class TriggerBulkRequest(BaseModel):
     """Select triggers for an operator bulk pause or resume.
 
     At least one filter is required so an empty body can never mean "every
-    trigger on the instance". Both filters together select their intersection.
+    trigger on the instance". Filters together select their intersection.
+    Core triggers (schedule, inbound webhook) have no provider; ``kind`` selects them.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     provider: str | None = Field(default=None, max_length=64, pattern=PROVIDER_PATTERN)
+    kind: str | None = Field(default=None, max_length=64, pattern=TRIGGER_KIND_PATTERN)
     trigger_ids: list[UUID] | None = Field(default=None, min_length=1, max_length=500)
     dry_run: bool = False
 
     @model_validator(mode="after")
     def _require_a_filter(self) -> TriggerBulkRequest:
-        if self.provider is None and not self.trigger_ids:
-            msg = "Name a provider, trigger_ids, or both."
+        if self.provider is None and self.kind is None and not self.trigger_ids:
+            msg = "Name a provider, a kind, or trigger_ids."
             raise ValueError(msg)
         return self
 
@@ -319,6 +421,18 @@ class TriggerBulkResult(BaseModel):
     owners: int = Field(description="Distinct owners of the changed triggers.")
 
 
+class TriggerSessionRead(BaseModel):
+    """What started a trigger-run chat session, so the Playground can label it."""
+
+    session_id: str
+    trigger_id: UUID
+    trigger_name: str
+    kind: str
+    provider: str | None
+    #: When the session's first event arrived. A shared session spans many runs.
+    started_at: datetime
+
+
 class TriggerEventRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -333,6 +447,7 @@ class TriggerEventRead(BaseModel):
     job_id: UUID | None
     replay_of_event_id: UUID | None
     error: str | None
+    error_detail: str | None = None
     created_at: datetime | None
     updated_at: datetime | None
 
@@ -341,6 +456,12 @@ class TriggerEventRead(BaseModel):
     def _default_payload(cls, value: Any) -> Any:
         """Legacy/NULL payloads read back as ``{}`` rather than failing the response."""
         return {} if value is None else value
+
+
+class TriggerCaptureDetail(TriggerCaptureRead):
+    """A capture with its captured event, so a client can open it without a second request."""
+
+    event: TriggerEventRead | None = None
 
 
 class TriggerIngressRead(BaseModel):

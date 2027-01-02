@@ -1,5 +1,6 @@
 import pytest
 from lfx.components.helpers.calculator_core import CalculatorComponent
+from lfx.components.tools.calculator import CalculatorToolComponent
 
 from tests.base import ComponentTestBaseWithoutClient
 
@@ -82,3 +83,23 @@ class TestCalculatorComponent(ComponentTestBaseWithoutClient):
         assert node_data["display_name"] == "Calculator"
         assert node_data["description"] == "Perform basic arithmetic operations on a given expression."
         assert node_data["icon"] == "calculator"
+
+
+@pytest.mark.parametrize("expression", ["2**4096", "2**(2**12)", "(2**2048)*(2**2048)", "0x" + "f" * 1025, "1" * 4097])
+def test_legacy_calculator_bounds_intermediate_values(expression):
+    component = CalculatorToolComponent(expression=expression)
+    for result in (component.run_model(), component.build_tool().invoke({"expression": expression})):
+        assert "calculator size limit" in result[0].data["error"]
+
+
+def test_legacy_calculator_checks_power_before_evaluation(monkeypatch):
+    import ast
+
+    component = CalculatorToolComponent(expression="3**4096")
+    monkeypatch.setitem(component.operators, ast.Pow, lambda *_: pytest.fail("power should not run"))
+    assert "calculator size limit" in component.run_model()[0].data["error"]
+
+
+def test_legacy_calculator_keeps_integer_precision():
+    component = CalculatorToolComponent(expression="(2**80 + 1) - 2**80")
+    assert component.run_model()[0].data["result"] == "1"

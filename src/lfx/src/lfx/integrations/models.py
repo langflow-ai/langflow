@@ -230,11 +230,11 @@ class CredentialLease:
                         return current
                 raise error
             self._reactive_refresh_completed = True
-            rejected = (
-                hashlib.sha256(self._credential.access_token.get_secret_value().encode()).hexdigest()
-                if self._credential is not None
-                else None
-            )
+            # Report the token the caller's request used. The cached credential may
+            # already be a newer one, which this rejection says nothing about.
+            if rejected_token is None and self._credential is not None:
+                rejected_token = self._credential.access_token.get_secret_value()
+            rejected = hashlib.sha256(rejected_token.encode()).hexdigest() if rejected_token is not None else None
             self._credential = await self._resolver.resolve(replace(self._request, rejected_token_digest=rejected))
             self._reactive_refresh_succeeded = True
             credential = self._credential

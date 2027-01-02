@@ -1,5 +1,8 @@
+from uuid import UUID
+
 import pytest
-from langflow.helpers.data import data_to_text_list
+from langflow.helpers.data import data_to_text_list, messages_to_text
+from langflow.schema.message import Message
 from lfx.schema import Data
 
 
@@ -132,3 +135,41 @@ def test_data_to_text_list_string_data():
     data = Data(data={"text": "Direct string"})
     result = data_to_text_list(template, data)
     assert result == (["Message: Direct string"], [data])
+
+
+@pytest.mark.parametrize(
+    "template",
+    ["{id.__class__.__name__}", "{id.hex}", "{properties[source]}", "{data[text]}", "{text:{id.hex}}"],
+)
+def test_data_to_text_list_rejects_nested_fields(template):
+    """A template field may not read an attribute or an item of a value."""
+    data = Data(data={"id": UUID("12345678-1234-5678-1234-567812345678"), "text": "hi", "properties": {"source": "a"}})
+
+    with pytest.raises(ValueError, match=r"Error formatting template: Templates only support top-level field names\."):
+        data_to_text_list(template, data)
+
+
+def test_data_to_text_list_keeps_conversions_and_format_specifiers():
+    """Conversions, format specifiers and escaped braces render as before."""
+    data = Data(data={"id": UUID("12345678-1234-5678-1234-567812345678"), "text": "hi", "count": 7})
+
+    result = data_to_text_list("{id}|{text!r}|{text:>4}|{count:03d}|{{text}}", data)
+
+    assert result[0] == ["12345678-1234-5678-1234-567812345678|'hi'|  hi|007|{text}"]
+
+
+def test_messages_to_text_renders_top_level_fields():
+    """Message fields render by name, and the whole message is available as {data}."""
+    message = Message(text="hi", sender="User", sender_name="Ana", session_id="s")
+
+    assert messages_to_text("{sender_name}: {text}", [message, message]) == "Ana: hi\nAna: hi"
+    assert "'text': 'hi'" in messages_to_text("{data}", message)
+
+
+@pytest.mark.parametrize("template", ["{timestamp.__class__}", "{data[text]}", "{properties[source]}"])
+def test_messages_to_text_rejects_nested_fields(template):
+    """A template field may not read an attribute or an item of a message value."""
+    message = Message(text="hi", sender="User", sender_name="Ana", session_id="s")
+
+    with pytest.raises(ValueError, match=r"Templates only support top-level field names\."):
+        messages_to_text(template, message)

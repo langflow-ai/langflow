@@ -40,6 +40,7 @@ const renderAutoSelect = (
       isConnectionMode: false,
       providers: PROVIDERS,
       modelStatusIsReliable: true,
+      modelType: "llm",
       ...overrides,
     }),
   );
@@ -58,6 +59,73 @@ describe("useAutoSelectModel", () => {
 
   it("should_not_select_a_model_when_the_value_is_undefined", () => {
     expect(renderAutoSelect({ value: undefined })).not.toHaveBeenCalled();
+  });
+
+  it("should_never_replace_a_stale_decision_model", () => {
+    // The replacement would be another provider, which would then receive the
+    // flow's messages; the user picks decision models (LE-3129).
+    const staleDecision = {
+      name: "jev-retired",
+      provider: "OpenAI",
+      icon: "OpenAI",
+      metadata: {},
+    };
+    expect(
+      renderAutoSelect({ value: [staleDecision], modelType: "decision" }),
+    ).not.toHaveBeenCalled();
+    expect(
+      renderAutoSelect({ value: [staleDecision], modelType: "llm" }),
+    ).toHaveBeenCalledWith({ value: [expect.objectContaining(ANTHROPIC)] });
+  });
+
+  describe("a decision model its configured provider lists but the field does not offer", () => {
+    const JEV = {
+      name: "jev-latest",
+      provider: "TypeSafe",
+      icon: "TypeSafe",
+      metadata: { model_type: "decision" },
+    };
+    const saved = {
+      value: [JEV],
+      modelType: "decision" as const,
+      providers: [
+        {
+          provider: "TypeSafe",
+          is_configured: true,
+          is_enabled: true,
+          models: [
+            { model_name: "jev-latest", metadata: { model_type: "decision" } },
+          ],
+        },
+      ] as never,
+    };
+
+    it("is kept when the user switched it off", () => {
+      // The run refuses it, so clearing it would only lose the user's choice (LE-3438).
+      expect(
+        renderAutoSelect({
+          ...saved,
+          switchedOffModels: { TypeSafe: { "jev-latest": true } },
+        }),
+      ).not.toHaveBeenCalled();
+    });
+
+    it("is cleared when it was never switched on", () => {
+      // A run would still reach the provider, so the user picks again (LE-3117 F4).
+      expect(renderAutoSelect(saved)).toHaveBeenCalledWith({ value: [] });
+      expect(
+        renderAutoSelect({
+          ...saved,
+          switchedOffModels: { TypeSafe: { "jev-preview": true } },
+        }),
+      ).toHaveBeenCalledWith({ value: [] });
+      expect(
+        renderAutoSelect({ ...saved, isConnectionMode: true }),
+      ).not.toHaveBeenCalled();
+      expect(
+        renderAutoSelect({ ...saved, flatOptions: [JEV] }),
+      ).not.toHaveBeenCalled();
+    });
   });
 
   it("should_keep_a_valid_selection_untouched", () => {

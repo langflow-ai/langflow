@@ -319,7 +319,7 @@ class AstraDBDataAPIComponent(AstraDBBaseComponent):
             raise ValueError(msg)
 
         # Fed a build_config value; validate before the endpoint is dialed with the token.
-        validate_api_endpoint(api_endpoint)
+        validate_api_endpoint(api_endpoint, token=token)
 
         env = cls.get_environment(environment)
         client = DataAPIClient(environment=env)

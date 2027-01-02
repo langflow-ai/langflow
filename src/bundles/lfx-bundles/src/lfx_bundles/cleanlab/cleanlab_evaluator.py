@@ -1,4 +1,3 @@
-from cleanlab_tlm import TLM
 from lfx.custom import Component
 from lfx.io import (
     DropdownInput,
@@ -7,6 +6,23 @@ from lfx.io import (
     SecretStrInput,
 )
 from lfx.schema.message import Message
+
+
+def _load_tlm():
+    try:
+        from cleanlab_tlm import TLM  # ty: ignore[import-not-found]
+    except ModuleNotFoundError as exc:
+        if exc.name == "cleanlab_tlm":
+            msg = (
+                "Cleanlab Evaluator requires 'cleanlab-tlm', which is not installed. "
+                "cleanlab-tlm does not support Python 3.15 yet because it requires pandas 2.x; "
+                "use Python 3.11-3.14 and install the Cleanlab extra "
+                "(for example, `uv pip install 'lfx-bundles[cleanlab]'` or "
+                "`uv pip install 'langflow-base[cleanlab]'`)."
+            )
+            raise ModuleNotFoundError(msg, name="cleanlab_tlm") from exc
+        raise
+    return TLM
 
 
 class CleanlabEvaluator(Component):
@@ -129,8 +145,9 @@ class CleanlabEvaluator(Component):
 
     def _evaluate_once(self):
         if not hasattr(self, "_cached_result"):
+            tlm_cls = _load_tlm()
             full_prompt = f"{self.system_prompt}\n\n{self.prompt}" if self.system_prompt else self.prompt
-            tlm = TLM(
+            tlm = tlm_cls(
                 api_key=self.api_key,
                 options={"log": ["explanation"], "model": self.model},
                 quality_preset=self.quality_preset,

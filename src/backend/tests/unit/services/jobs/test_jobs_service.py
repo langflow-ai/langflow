@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from uuid import uuid4
 
 import pytest
@@ -143,7 +144,9 @@ async def test_job_created_in_progress_runs_without_the_queued_flip():
 
     assert result == "done"
     assert seen == {"kwargs": {"value": 1}, "status": JobStatus.IN_PROGRESS}
-    assert update_calls == [JobStatus.COMPLETED]
+    # No status write at all on this path now: the QUEUED flip is skipped as before,
+    # and the terminal write goes through the guarded complete_live_job instead.
+    assert update_calls == []
     assert (await service.get_job_by_job_id(job_id)).status == JobStatus.COMPLETED
 
 
@@ -295,3 +298,88 @@ async def test_sweep_orphans_noop_when_clean():
     await service.update_job_status(job_id, JobStatus.COMPLETED, finished_timestamp=True)
 
     assert await service.sweep_orphans() == []
+
+
+@pytest.mark.usefixtures("client")
+async def test_fail_in_progress_job_writes_error_with_the_flip():
+    """Regression: the error blob must ride the same UPDATE as the FAILED flip.
+
+    It used to land in a separate set_error transaction after the flip, so a
+    concurrent reader (the events() tail ending on terminal status) could
+    observe FAILED with error still None. The winning call must leave status,
+    error, and finished_timestamp all set; a losing call must write nothing.
+    """
+    service = JobService()
+    job_id = uuid4()
+    await service.create_job(job_id=job_id, flow_id=uuid4(), job_type=JobType.WORKFLOW, user_id=uuid4())
+    await service.update_job_status(job_id, JobStatus.IN_PROGRESS)
+
+    assert await service.fail_in_progress_job(job_id, error={"type": "worker_lost"}) is True
+    job = await service.get_job_by_job_id(job_id)
+    assert job.status == JobStatus.FAILED
+    assert (job.error or {}).get("type") == "worker_lost"
+    assert job.finished_timestamp is not None
+
+    # Single-flight: a second racer loses and must not clobber the blob.
+    assert await service.fail_in_progress_job(job_id, error={"type": "other"}) is False
+    job = await service.get_job_by_job_id(job_id)
+    assert (job.error or {}).get("type") == "worker_lost"
+
+
+@pytest.mark.usefixtures("client")
+async def test_fail_in_progress_job_leaves_non_in_progress_rows_untouched():
+    service = JobService()
+    job_id = uuid4()
+    await service.create_job(job_id=job_id, flow_id=uuid4(), job_type=JobType.WORKFLOW, user_id=uuid4())
+
+    # Still QUEUED: the conditional UPDATE must not match, and no error lands.
+    assert await service.fail_in_progress_job(job_id, error={"type": "worker_lost"}) is False
+    job = await service.get_job_by_job_id(job_id)
+    assert job.status == JobStatus.QUEUED
+    assert job.error is None
+
+
+@pytest.mark.usefixtures("client")
+async def test_append_job_metadata_item_keeps_every_item_and_the_other_keys():
+    service = JobService()
+    job_id = uuid4()
+    await service.create_job(job_id=job_id, flow_id=uuid4(), user_id=uuid4(), end_user_id="alice")
+    await service.update_job_metadata(job_id, {"pending_request_id": "req-2"})
+
+    await asyncio.gather(*(service.append_job_metadata_item(job_id, "resume_decisions", {"n": n}) for n in range(5)))
+
+    meta = (await service.get_job_by_job_id(job_id)).job_metadata
+    assert sorted(item["n"] for item in meta["resume_decisions"]) == [0, 1, 2, 3, 4]
+    assert meta["pending_request_id"] == "req-2"
+    assert meta["end_user_id"] == "alice"
+
+
+@pytest.mark.usefixtures("client")
+@pytest.mark.parametrize("dedicated_pool", [True, False])
+async def test_heartbeat_preserves_concurrent_resume_decisions(dedicated_pool):
+    service = JobService()
+    job_id = uuid4()
+    await service.create_job(job_id=job_id, flow_id=uuid4(), status=JobStatus.IN_PROGRESS)
+    heartbeat = service._beat(job_id) if dedicated_pool else service.heartbeat(job_id, "worker")
+    decisions = [service.append_job_metadata_item(job_id, "resume_decisions", {"n": n}) for n in range(5)]
+
+    results = await asyncio.gather(heartbeat, *decisions)
+
+    assert results[0] is True
+    metadata = (await service.get_job_by_job_id(job_id)).job_metadata
+    assert sorted(item["n"] for item in metadata["resume_decisions"]) == list(range(5))
+    assert metadata["heartbeat_at"]
+
+
+async def test_disabled_database_has_no_job_metadata_to_update(monkeypatch):
+    from langflow.services.database.session import NoopSession
+
+    monkeypatch.setattr("langflow.services.jobs.service.session_scope", NoopSession)
+    service = JobService()
+    assert await service.append_job_metadata_item(uuid4(), "decisions", {"n": 1}) is None
+    assert await service.heartbeat(uuid4(), "worker") is False
+
+
+@pytest.mark.usefixtures("client")
+async def test_append_job_metadata_item_on_a_missing_job_is_none():
+    assert await JobService().append_job_metadata_item(uuid4(), "resume_decisions", {"n": 1}) is None

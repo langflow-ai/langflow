@@ -3,6 +3,7 @@ from lfx.base.mcp.security import validate_mcp_stdio_config
 from lfx.base.mcp.source_policy import (
     is_package_manager_config_env_var,
     parse_mcp_shell_wrapper,
+    split_mcp_stdio_command,
     validate_mcp_stdio_source_policy,
 )
 
@@ -78,6 +79,9 @@ def test_source_redirects_and_docker_host_access_are_rejected(command, args):
     [
         ("uvx", ["--from", "lfx", "lfx-mcp"]),
         ("uvx", ["--from=lfx==1.10.3", "lfx-mcp"]),
+        ("uvx", ["--from", "mcp_proxy", "mcp-proxy"]),
+        ("uvx", ["--from=mcp.proxy==1.2.3", "mcp-proxy"]),
+        ("uvx", ["--from", "MCP._-PROXY", "mcp-proxy"]),
         ("uvx", ["-wlfx", "mcp-server"]),
         ("uvx", ["mcp-proxy", "--transport", "streamablehttp", "https://mcp.example.com"]),
         ("npx", ["-y", "@modelcontextprotocol/server-filesystem", "/workspace"]),
@@ -94,6 +98,23 @@ def test_source_redirects_and_docker_host_access_are_rejected(command, args):
 )
 def test_trusted_registry_packages_and_isolated_docker_args_are_allowed(command, args):
     _validate_policy(command, args)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--from", "lfx", "other-tool"],
+        ["--from=lfx==1.10.3", "other-tool"],
+        ["--from", "lfx"],
+        ["--from", "lfx", "--from", "mcp-proxy", "lfx-mcp"],
+        ["--from", "unknown-tool", "unknown-tool"],
+        ["--from", "mcp_proxy", "mcp_proxy"],
+    ],
+)
+def test_explicit_uvx_commands_require_verified_entrypoints_without_an_allowlist(monkeypatch, args):
+    monkeypatch.setattr("lfx.base.mcp.source_policy._configured_allowed_packages", lambda: None)
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_mcp_stdio_source_policy("uvx", args)
 
 
 @pytest.mark.parametrize(
@@ -315,6 +336,54 @@ def test_cmd_wrapper_parser_recognises_every_execution_switch(switch):
 @pytest.mark.parametrize("switch", ["/a", "/d", "/e:on", "/f:off", "/q", "/s", "/t:0a", "/u", "/v:on"])
 def test_cmd_wrapper_parser_skips_switches_that_do_not_execute(switch):
     assert parse_mcp_shell_wrapper("cmd", [switch, "/c", "uvx", "mcp-proxy"]) == ("uvx", ["mcp-proxy"])
+
+
+@pytest.mark.parametrize("command", ["sh", "bash"])
+@pytest.mark.parametrize("flag", ["-c", "-uc", "-ec", "-euc"])
+def test_posix_wrapper_parser_preserves_supported_option_clusters(command, flag):
+    assert parse_mcp_shell_wrapper(command, [flag, "uvx mcp-proxy"]) == ("uvx", ["mcp-proxy"])
+
+
+@pytest.mark.parametrize("command", ["sh", "bash"])
+@pytest.mark.parametrize(
+    "flag", ["-C", "-norc", "--norc", "-rcfile", "-oc", "-Ocompat43c", "/c", "-kc", "-kec", "-ic", "-lc", "-vc", "-xc"]
+)
+def test_posix_wrapper_parser_rejects_unsupported_option_forms(command, flag):
+    assert parse_mcp_shell_wrapper(command, [flag, "uvx mcp-proxy"]) is None
+
+
+@pytest.mark.parametrize("command", ["sh", "bash"])
+@pytest.mark.parametrize("flag", ["-ic", "-lc", "-vc", "-xc", "-cuvx mcp-proxy", "-oc"])
+def test_source_policy_explains_unsupported_shell_options(command, flag):
+    with pytest.raises(ValueError, match="Pass the command as a separate argument after -c"):
+        validate_mcp_stdio_source_policy(command, [flag, "uvx mcp-proxy"])
+
+
+@pytest.mark.parametrize("command", ["sh", "bash"])
+def test_posix_wrapper_parser_does_not_scan_past_a_script_operand(command):
+    assert parse_mcp_shell_wrapper(command, ["server.sh", "-c", "uvx mcp-proxy"]) is None
+
+
+@pytest.mark.parametrize("hardened", [False, True])
+@pytest.mark.parametrize("command", ["sh", "bash", "cmd"])
+@pytest.mark.parametrize("args", [[], ["server.txt"]])
+def test_source_policy_requires_an_inline_shell_command(command, args, hardened):
+    with pytest.raises(ValueError, match="not allowed"):
+        validate_mcp_stdio_source_policy(command, args, interpreter_hardening=hardened)
+
+
+def test_relative_command_paths_preserve_the_complete_filename():
+    assert split_mcp_stdio_command("tools/python3 helper", ["--version"]) == (
+        "tools/python3 helper",
+        ["--version"],
+    )
+
+
+def test_legacy_packed_command_preserves_url_arguments():
+    assert split_mcp_stdio_command("uvx mcp-proxy https://mcp.example.com", []) == (
+        "uvx",
+        ["mcp-proxy", "https://mcp.example.com"],
+    )
 
 
 def test_interpreter_hardening_preserves_authenticated_agentic_module():

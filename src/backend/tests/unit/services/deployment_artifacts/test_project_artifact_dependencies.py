@@ -91,6 +91,33 @@ def test_scrub_backend_config_drops_unknown_nested_values():
     assert _RAW_SECRET not in json.dumps(scrubbed)
 
 
+def test_mongodb_routing_keys_survive_the_scrub():
+    cfg = {
+        "uri_variable": "TEAM_ATLAS_URI",
+        "db_name_variable": "TEAM_ATLAS_DB",
+        "similarity": "dotProduct",
+        "collection_name": "ops_managed_docs",
+    }
+    assert _scrub_backend_config(cfg) == cfg
+    # Strict packaging accepts the same config: every key is a routing key or a variable name.
+    assert _validated_backend_config("mongodb", cfg, resource_kind="Knowledge Base", strict=True) == ("mongodb", cfg)
+
+
+@pytest.mark.parametrize("key", ["uri", "connection_string", "mongodb_uri", "url"])
+def test_an_inline_atlas_connection_string_never_reaches_the_package(key):
+    uri = f"mongodb+srv://lf:{_RAW_SECRET}@cluster0.example.mongodb.net/"
+    cfg = {"uri_variable": "MONGODB_ATLAS_URI", key: uri}
+
+    assert _scrub_backend_config(cfg) == {"uri_variable": "MONGODB_ATLAS_URI"}
+    with pytest.raises(ProjectArtifactError, match="unsupported or unsafe"):
+        _validated_backend_config("mongodb", cfg, resource_kind="Knowledge Base", strict=True)
+
+
+def test_a_mongodb_kb_with_no_config_packages_as_remote():
+    # A KB that relies on the default MONGODB_ATLAS_URI variable has an empty config.
+    assert _validated_backend_config("mongodb", {}, resource_kind="Knowledge Base") == ("mongodb", {})
+
+
 @pytest.mark.parametrize("backend", ["sqlite", "chroma"])
 def test_local_backend_cannot_be_packaged_for_remote_deployment(backend):
     with pytest.raises(ProjectArtifactError, match=r"cannot be provisioned|retired Chroma"):
@@ -129,6 +156,56 @@ def test_collect_dependency_refs_reads_kb_mb_and_inline_kb():
     mb_names, kb_names = _collect_dependency_refs(payload)
     assert mb_names == {"testMb"}
     assert kb_names == {"testKb", "inlineKb"}
+
+
+def _kb_node(node_id: str, kb: str) -> dict:
+    return {"id": node_id, "data": {"node": {"template": {"knowledge_base": {"value": kb}}}}}
+
+
+def _plain(node_id: str) -> dict:
+    return {"id": node_id, "data": {"node": {"template": {}}}}
+
+
+def _edge(source: str, target: str) -> dict:
+    return {"source": source, "target": target}
+
+
+def test_packaging_keeps_dependencies_of_nodes_selectable_in_a_partial_run():
+    """A v2 partial run can start at the disconnected Knowledge node."""
+    payload = {
+        "data": {
+            "nodes": [
+                _plain("ChatInput-a"),
+                _kb_node("Knowledge-wired", "policies"),
+                _plain("ChatOutput-b"),
+                _kb_node("Knowledge-stray", "ghost_gone"),
+            ],
+            "edges": [_edge("ChatInput-a", "Knowledge-wired"), _edge("Knowledge-wired", "ChatOutput-b")],
+        }
+    }
+    _mb, kb_names = _collect_dependency_refs(payload)
+    assert kb_names == {"policies", "ghost_gone"}
+
+
+@pytest.mark.parametrize(
+    ("nodes", "edges"),
+    [
+        # No Chat Input: every node without inputs is in the first layer, so the stray one runs.
+        ([_plain("TextInput-a"), _plain("TextOutput-b"), _kb_node("Knowledge-stray", "ghost_gone")],
+         [_edge("TextInput-a", "TextOutput-b")]),
+        # A lone node is the whole run.
+        ([_kb_node("Knowledge-only", "ghost_gone")], []),
+        # A Chat Input fed by another node is not moved to its own first layer, so the stray one runs.
+        ([_plain("Prompt-p"), _plain("ChatInput-a"), _plain("ChatOutput-b"), _kb_node("Knowledge-stray", "ghost_gone")],
+         [_edge("Prompt-p", "ChatInput-a"), _edge("ChatInput-a", "ChatOutput-b")]),
+        # One Chat Input fed by another node keeps the graph's layers even beside a free one, so it runs.
+        ([_plain("ChatInput-a"), _plain("Prompt-p"), _plain("ChatInput-b"), _kb_node("Knowledge-stray", "ghost_gone")],
+         [_edge("Prompt-p", "ChatInput-b")]),
+    ],
+)  # fmt: skip
+def test_a_stray_knowledge_node_that_a_run_does_build_stays_a_dependency(nodes, edges):
+    _mb, kb_names = _collect_dependency_refs({"data": {"nodes": nodes, "edges": edges}})
+    assert kb_names == {"ghost_gone"}
 
 
 def test_collect_dependency_refs_tolerates_malformed_payload():

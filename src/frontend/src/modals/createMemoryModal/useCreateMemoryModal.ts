@@ -355,9 +355,12 @@ export function useCreateMemoryModal({
       preproc_instructions: preprocessingEnabled
         ? preprocessingPrompt.trim()
         : undefined,
-      // The server selects the environment default when none is explicit.
+      // Leave the choice to the server only when its own default is SQLite too. With another
+      // default, the memory would be stored somewhere other than the provider shown.
       backend_type:
-        !hasExplicitActiveProvider && backendType === "sqlite"
+        !hasExplicitActiveProvider &&
+        backendType === "sqlite" &&
+        (defaultVectorStoreBackend ?? "sqlite") === "sqlite"
           ? undefined
           : toAPIBackendType(backendType),
       backend_config: backendConfig,

@@ -1,0 +1,257 @@
+"""A Loop's per-iteration subgraphs must reuse the parent run's trace.
+
+Each iteration runs the loop body in a subgraph that shares the parent's TracingService and run id.
+The parent owns the trace lifecycle, so a subgraph must neither start nor end tracers: a started-but-
+never-ended TraceContext leaks a worker task, drops the loop-body spans, and leaves trace_context_var
+pointing at the orphan so spans built after the Loop are lost too.
+
+test_native_loop_spans.py covers a Loop run in process. These tests cover the build stream and a failure
+inside a nested Loop. They use the real TracingService and the real NativeTracer writing to the test
+database. Only the optional vendor integrations are disabled.
+"""
+
+import asyncio
+import contextlib
+import json
+from types import SimpleNamespace
+from uuid import UUID, uuid4, uuid5
+
+import pytest
+from langflow.services.database.models.flow.model import Flow
+from langflow.services.database.models.traces.model import SpanStatus, SpanTable, TraceTable
+from langflow.services.deps import get_queue_service
+from langflow.services.tracing.service import TracingService, trace_context_var
+from langflow.services.tracing.span_sorting import LANGFLOW_SPAN_NAMESPACE
+from lfx.graph.flow_builder.builder import build_flow_from_spec
+from lfx.graph.graph.base import Graph
+from lfx.services.deps import session_scope
+from sqlmodel import select
+
+from tests.unit.build_utils import build_flow, create_flow, get_build_events
+
+ITEMS = ["first", "second", "third", "fourth", "fifth"]
+
+LOOP_SPEC = """\
+name: Loop Trace
+nodes:
+  CL: CreateList
+  L: LoopComponent
+  P: ParserComponent
+  TC: TypeConverterComponent
+  POST: ParserComponent
+  O: ChatOutput
+edges:
+  CL.list -> L.data
+  L.item -> P.input_data
+  P.parsed_text -> TC.input_data
+  TC.data_output -> L.item
+  L.done -> POST.input_data
+  POST.parsed_text -> O.input_value
+config:
+  P.mode: Stringify
+  TC.output_type: JSON
+  POST.mode: Stringify
+"""
+
+NESTED_LOOP_SPEC = """\
+name: Nested Loop Trace
+nodes:
+  CL: CreateList
+  OUTER: LoopComponent
+  INNER: LoopComponent
+  P: ParserComponent
+  INNER_TC: TypeConverterComponent
+  OUTER_TC: TypeConverterComponent
+  POST: ParserComponent
+  O: ChatOutput
+edges:
+  CL.list -> OUTER.data
+  OUTER.item -> INNER.data
+  INNER.item -> P.input_data
+  P.parsed_text -> INNER_TC.input_data
+  INNER_TC.data_output -> INNER.item
+  INNER.done -> OUTER_TC.input_data
+  OUTER_TC.data_output -> OUTER.item
+  OUTER.done -> POST.input_data
+  POST.parsed_text -> O.input_value
+config:
+  P.mode: Stringify
+  INNER_TC.output_type: JSON
+  OUTER_TC.output_type: JSON
+  POST.mode: Stringify
+"""
+
+
+class TracerLifecycle:
+    """Records the start/end calls and TraceContexts of a real TracingService."""
+
+    def __init__(self, service: TracingService, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.service = service
+        self.contexts: list = []
+        self.end_calls: list[Exception | None] = []
+        start, end = service.start_tracers, service.end_tracers
+
+        async def start_tracers(**kwargs):
+            await start(**kwargs)
+            self.contexts.append(trace_context_var.get())
+
+        async def end_tracers(outputs, error=None):
+            self.end_calls.append(error)
+            await end(outputs, error)
+
+        monkeypatch.setattr(service, "start_tracers", start_tracers)
+        monkeypatch.setattr(service, "end_tracers", end_tracers)
+
+
+def _pending_trace_workers(contexts: list) -> list[asyncio.Task]:
+    """Unfinished worker tasks serving one of the given TraceContexts."""
+    pending = []
+    for task in asyncio.all_tasks():
+        coro = task.get_coro()
+        frame = getattr(coro, "cr_frame", None)
+        if task.done() or frame is None or not coro.__qualname__.endswith("_trace_worker"):
+            continue
+        if any(frame.f_locals.get("trace_context") is context for context in contexts):
+            pending.append(task)
+    return pending
+
+
+def _node_template(built: dict, node: str) -> dict:
+    node_id = built["node_id_map"][node]
+    return next(n for n in built["flow"]["data"]["nodes"] if n["id"] == node_id)["data"]["node"]["template"]
+
+
+def _build(spec: str) -> dict:
+    built = build_flow_from_spec(spec)
+    assert "flow" in built, built
+    _node_template(built, "CL")["texts"]["value"] = ITEMS
+    return built
+
+
+def _graph(built: dict, flow_id: str) -> Graph:
+    return Graph.from_payload(built["flow"], flow_id=flow_id, flow_name="Loop Trace", user_id=str(uuid4()))
+
+
+def _flow_payload(built: dict) -> str:
+    return json.dumps({"name": f"Loop Trace {uuid4()}", "data": built["flow"]["data"]})
+
+
+def _native_only(service: TracingService, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("langsmith", "langwatch", "langfuse", "arize_phoenix", "opik", "traceloop", "openlayer"):
+        monkeypatch.setattr(service, f"_initialize_{name}_tracer", lambda _context: None)
+    monkeypatch.setenv("LANGFLOW_NATIVE_TRACING", "true")
+
+
+@pytest.fixture
+def lifecycle(monkeypatch) -> TracerLifecycle:
+    service = TracingService(SimpleNamespace(settings=SimpleNamespace(deactivate_tracing=False)))
+    _native_only(service, monkeypatch)
+    monkeypatch.setattr("lfx.services.deps.get_tracing_service", lambda: service)
+    monkeypatch.setattr("lfx.graph.graph.base.get_tracing_service", lambda: service)
+    return TracerLifecycle(service, monkeypatch)
+
+
+@pytest.fixture
+def deactivate_tracing(monkeypatch):
+    """Overrides the suite-wide autouse fixture: the app under test must trace for real."""
+    monkeypatch.setenv("LANGFLOW_DEACTIVATE_TRACING", "false")
+    yield
+    monkeypatch.undo()
+
+
+@pytest.fixture
+def app_lifecycle(client, monkeypatch) -> TracerLifecycle:  # noqa: ARG001 - the app must be up first
+    from lfx.services.deps import get_tracing_service
+
+    service = get_tracing_service()
+    assert isinstance(service, TracingService)
+    assert not service.deactivated
+    _native_only(service, monkeypatch)
+    return TracerLifecycle(service, monkeypatch)
+
+
+@pytest.fixture
+def local_db(async_session, monkeypatch):
+    @contextlib.asynccontextmanager
+    async def local_session_scope():
+        try:
+            yield async_session
+            await async_session.commit()
+        except Exception:
+            await async_session.rollback()
+            raise
+
+    monkeypatch.setattr("lfx.services.deps.session_scope", local_session_scope)
+    return async_session
+
+
+async def _run_in_process(graph: Graph) -> None:
+    graph.prepare()
+    try:
+        await graph.arun([{}])
+    finally:
+        await asyncio.gather(*graph._end_trace_tasks)
+
+
+def _assert_single_trace_ended_once(lifecycle: TracerLifecycle) -> None:
+    assert len(lifecycle.contexts) == 1, f"start_tracers ran {len(lifecycle.contexts)} times"
+    assert len(lifecycle.end_calls) == 1, f"end_tracers ran {len(lifecycle.end_calls)} times"
+    assert not any(context.running for context in lifecycle.contexts)
+    assert all(context.worker_task is None for context in lifecycle.contexts)
+    assert _pending_trace_workers(lifecycle.contexts) == []
+
+
+async def _graph_for_new_flow(session, spec: str, *, failing_node: str | None = None) -> tuple[dict, Graph]:
+    built = _build(spec)
+    if failing_node:
+        # Loop iterations rebuild body vertices from the node payload, so the failure is set there.
+        template = _node_template(built, failing_node)
+        template["mode"]["value"] = "Parser"
+        template["pattern"]["value"] = "{text!z}"
+    flow = Flow(id=uuid4(), name=f"loop-trace-{uuid4()}")
+    session.add(flow)
+    await session.commit()
+    return built, _graph(built, str(flow.id))
+
+
+@pytest.mark.asyncio
+async def test_should_end_single_trace_with_inner_error_when_nested_loop_iteration_fails(lifecycle, local_db):
+    _, graph = await _graph_for_new_flow(local_db, NESTED_LOOP_SPEC, failing_node="P")
+    expected_error = "Unknown conversion specifier z"
+
+    with pytest.raises(ValueError, match=expected_error):
+        await _run_in_process(graph)
+
+    _assert_single_trace_ended_once(lifecycle)
+    assert expected_error in str(lifecycle.end_calls[0])
+    trace = (await local_db.exec(select(TraceTable).where(TraceTable.id == UUID(graph._run_id)))).one()
+    assert trace.status == SpanStatus.ERROR
+
+
+@pytest.mark.asyncio
+async def test_should_persist_loop_body_and_post_loop_spans_through_the_build_stream(
+    client, logged_in_headers, app_lifecycle
+):
+    built = _build(LOOP_SPEC)
+    flow_id = await create_flow(client, _flow_payload(built), logged_in_headers)
+
+    job_id = (await build_flow(client, flow_id, logged_in_headers))["job_id"]
+    _, _, job_task, _ = get_queue_service().get_queue_data(job_id)
+    assert job_task is not None
+    events = await get_build_events(client, job_id, logged_in_headers)
+    assert events.status_code == 200, events.text
+    assert any(json.loads(line).get("event") == "end" for line in events.text.splitlines() if line.strip())
+
+    # The job drains its callbacks after the stream closes.
+    await asyncio.wait_for(asyncio.shield(job_task), timeout=15)
+    _assert_single_trace_ended_once(app_lifecycle)
+    run_id = app_lifecycle.contexts[0].run_id
+    assert run_id is not None
+    async with session_scope() as session:
+        span_ids = set((await session.exec(select(SpanTable.id).where(SpanTable.trace_id == run_id))).all())
+    missing_nodes = [
+        node
+        for node, node_id in built["node_id_map"].items()
+        if uuid5(LANGFLOW_SPAN_NAMESPACE, f"{run_id}-{node_id}") not in span_ids
+    ]
+    assert not missing_nodes, f"missing spans for {missing_nodes}"

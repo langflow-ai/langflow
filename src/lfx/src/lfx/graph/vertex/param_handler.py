@@ -17,9 +17,12 @@ from lfx.utils.constants import DIRECT_TYPES
 from lfx.utils.file_path_security import (
     LocalFileAccessError,
     StorageNamespaceError,
+    authorized_extra_file_scopes,
     enforce_local_file_access,
     enforce_storage_key_scope,
+    flow_storage_scope,
     is_local_file_access_restricted,
+    user_storage_scope,
 )
 from lfx.utils.util import unescape_string
 
@@ -180,6 +183,17 @@ class ParameterHandler:
     def _is_file_field(field: Mapping[str, Any]) -> bool:
         return field.get("type") == "file" or field.get("_input_type") == "FileInput"
 
+    def _validate_code_field(self, field: Mapping[str, Any]) -> None:
+        """Reject altered metadata on the component source field."""
+        if (
+            field.get("type") not in (None, "code")
+            or field.get("_input_type") == "FileInput"
+            or field.get("load_from_db")
+            or field.get("file_path")
+        ):
+            msg = f"Field code in {self.vertex.display_name} is not a valid code field: {field.get('type')}"
+            raise ValueError(msg)
+
     def process_edge_parameters(self, edges: list[CycleEdge]) -> dict[str, Any]:
         """Process parameters from edges.
 
@@ -243,6 +257,11 @@ class ParameterHandler:
 
         restricted = is_local_file_access_restricted()
         for field_name, request_field in self.template_dict.items():
+            if field_name == "code":
+                self._validate_code_field(request_field)
+                params = self._handle_code_field("code", request_field.get("value"), params)
+                self.handle_optional_field("code", request_field, params)
+                continue
             field = self._effective_file_field(field_name, request_field) if restricted else request_field
             if self.should_skip_field(field_name, field, params):
                 continue
@@ -266,7 +285,7 @@ class ParameterHandler:
         if field.get("override_skip"):
             return False
         return (
-            field.get("type") == "other"
+            (field.get("type") == "other" and field_name != "code")
             or field_name in params
             or field_name == "_type"
             or (not field.get("show") and field_name != "code")
@@ -303,6 +322,9 @@ class ParameterHandler:
 
         for field_name, value in processed.items():
             request_field = self.template_dict.get(field_name, {})
+            if field_name == "code":
+                self._validate_code_field(request_field)
+                continue
             field = self._effective_file_field(field_name, request_field)
             empty_value = value is None or (isinstance(value, str | list) and not value)
             if not self._is_file_field(field) or empty_value:
@@ -433,18 +455,27 @@ class ParameterHandler:
         return self._enforce_file_paths(full_path)
 
     def _file_access_scopes(self) -> list[str]:
-        """Return server-established storage namespaces for the executing graph."""
+        """Return typed namespaces and server-authorized legacy flow scopes."""
         graph = getattr(self.vertex, "graph", None)
+        user_id = getattr(graph, "user_id", None)
+        candidates = (
+            (user_storage_scope, user_id),
+            (flow_storage_scope, getattr(graph, "flow_id", None)),
+            (flow_storage_scope, getattr(graph, "source_flow_id", None)),
+        )
         scopes: list[str] = []
-        for candidate in (
-            getattr(graph, "user_id", None),
-            getattr(graph, "flow_id", None),
-            getattr(graph, "source_flow_id", None),
-        ):
-            if candidate is not None:
-                scope = str(candidate).strip()
-                if scope and scope not in scopes:
+        for scope_factory, candidate in candidates:
+            if candidate is not None and str(candidate).strip():
+                scope = scope_factory(candidate)
+                if scope not in scopes:
                     scopes.append(scope)
+        authorized_legacy = getattr(graph, "authorized_legacy_flow_ids", frozenset())
+        if not isinstance(authorized_legacy, frozenset):
+            authorized_legacy = frozenset()
+        for candidate in (*sorted(authorized_legacy), *authorized_extra_file_scopes(graph)):
+            scope = str(candidate).strip()
+            if scope and scope not in scopes:
+                scopes.append(scope)
         return scopes
 
     def _enforce_file_paths(self, file_paths: str | list[str]) -> str | list[str]:
@@ -477,7 +508,7 @@ class ParameterHandler:
             or logical_path.is_absolute()
             or any(segment in {"", ".", ".."} for segment in segments)
             or not logical_path.parts
-            or logical_path.parts[0] not in scopes
+            or (logical_path.parts[0] not in scopes and user_storage_scope(logical_path.parts[0]) not in scopes)
         ):
             msg = "S3 file references must stay within the authenticated user's or executing flow's namespace."
             raise LocalFileAccessError(msg)
@@ -493,6 +524,7 @@ class ParameterHandler:
             params = self._handle_code_field(field_name, val, params)
         elif field.get("type") in {"dict", "NestedDict"}:
             params = self._handle_dict_field(field_name, val, params)
+            self._track_dict_load_from_db_keys(field_name, field, params, load_from_db_fields)
         elif field.get("type") == "table":
             params = self._handle_table_field(field_name, val, params, load_from_db_fields)
         else:
@@ -568,7 +600,8 @@ class ParameterHandler:
     def handle_optional_field(self, field_name: str, field: dict, params: dict[str, Any]) -> None:
         """Handle optional fields."""
         if not field.get("required") and params.get(field_name) is None:
-            if field.get("default"):
+            # Flow validation checks only the value of the component source field.
+            if field_name != "code" and field.get("default"):
                 params[field_name] = field.get("default")
             else:
                 params.pop(field_name, None)
@@ -584,6 +617,21 @@ class ParameterHandler:
             logger.debug("Error evaluating code for %s", field_name)
             params[field_name] = val
         return params
+
+    def _track_dict_load_from_db_keys(
+        self, field_name: str, field: dict, params: dict[str, Any], load_from_db_fields: list[str]
+    ) -> None:
+        """Record the dict entries a saved flow bound to a variable, for the loading phase to resolve.
+
+        Mirrors ``_handle_table_field``'s column metadata: the field lists the entry keys
+        whose value is a variable name, set when the flow was saved.
+        """
+        keys = field.get("load_from_db_keys")
+        if not isinstance(keys, list) or not keys:
+            return
+        params[f"{field_name}_load_from_db_keys"] = [key for key in keys if isinstance(key, str)]
+        load_from_db_fields.append(f"dict:{field_name}")
+        self.load_from_db_fields.append(f"dict:{field_name}")
 
     def _handle_dict_field(self, field_name: str, val: Any, params: dict[str, Any]) -> dict[str, Any]:
         """Handle dictionary field type."""

@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noExplicitAny: TODO We need to fix this. added suppression for 1.7.1 merge
 /**
  * In Honor of Otávio Anovazzi (@anovazzi1)
  *
@@ -11,7 +12,6 @@
  * software for all.
  */
 
-// biome-ignore-all lint/suspicious/noExplicitAny: TODO We need to fix this. added suppression for 1.7.1 merge
 import {
   type Connection,
   type Edge,
@@ -37,6 +37,7 @@ import {
   LANGFLOW_SUPPORTED_TYPES,
   OUTPUT_TYPES,
   specialCharsRegex,
+  TYPE_MIGRATIONS,
 } from "../constants/constants";
 import { DESCRIPTIONS } from "../flow_constants";
 import i18n from "../i18n";
@@ -62,14 +63,34 @@ import type {
   generateFlowType,
   updateEdgesHandleIdsType,
 } from "../types/utils/reactflowUtils";
+import { canMigrateChatOutputInput } from "./chat-output-migration";
+import { canMapConnection } from "./field-mapping";
 import {
   cleanMcpConfig,
   type MCPServerValue,
 } from "./helpers/clean-mcp-config";
 import { getFallbackGridPositions, getLayoutedNodes } from "./layoutUtils";
+import { isTriggerComponent } from "./trigger-component";
 import { createRandomKey, toTitleCase } from "./utils";
 
 const uid = new ShortUniqueId();
+
+function resolveGroupInput(node: AllNodeType, fieldName: string) {
+  const visited = new Set<AllNodeType>();
+  while (node.type === "genericNode" && node.data.node && !visited.has(node)) {
+    visited.add(node);
+    const component = node.data.node;
+    const field = component.template[fieldName];
+    if (!field) return;
+    if (!field.proxy) return { component, fieldName, field };
+    const child = component.flow?.data?.nodes.find(
+      (candidate) => candidate.id === field.proxy!.id,
+    );
+    if (!child) return;
+    node = child;
+    fieldName = field.proxy.field;
+  }
+}
 
 export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
   const brokenEdges: {
@@ -136,6 +157,11 @@ export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
       const templateFieldType = targetNode.data.node!.template[field]?.type;
       const rawInputTypes = targetNode.data.node!.template[field]?.input_types;
       const modelType = targetNode.data.node!.template[field]?.model_type;
+      if (templateFieldType === "model" && modelType === "decision") {
+        newEdges = newEdges.filter((e) => e !== edgeInNewEdges);
+        brokenEdges.push(generateAlertObject(sourceNode, targetNode, edge));
+        return;
+      }
       // For ModelInput types, default based on model_type:
       // - "embedding" -> ["Embeddings"]
       // - "language" (default) -> ["LanguageModel"]
@@ -192,9 +218,28 @@ export function cleanEdges(nodes: AllNodeType[], edges: EdgeType[]) {
 
       // Backward compatibility: old flows may have Data/DataFrame types that need to match JSON/Table
       const expectedTargetHandle = scapedJSONStringfy(id);
+      // ChatOutput historically serialized this message input as str. Its current
+      // HandleInput still accepts those connections. Rewrite the handle rather than drop it.
+      // A group exposes the child's field under a different name. Resolve its proxies to
+      // identify that input while retaining the outer handle's node and field identity.
+      // handlesMatch still enforces the field identity and accepted connection types.
+      const resolvedInput = resolveGroupInput(targetNode, field);
+      const comparableTargetHandle =
+        resolvedInput?.field.type === templateFieldType &&
+        canMigrateChatOutputInput(
+          resolvedInput?.component,
+          resolvedInput?.fieldName ?? field,
+          resolvedInput?.field,
+          targetHandleObject,
+        )
+          ? scapedJSONStringfy({
+              ...targetHandleObject,
+              type: templateFieldType,
+            })
+          : targetHandle;
       const targetHandlesMatchResult = handlesMatch(
         expectedTargetHandle,
-        targetHandle,
+        comparableTargetHandle,
       );
       if (
         (!targetHandlesMatchResult ||
@@ -411,6 +456,86 @@ export function unselectAllNodesEdges(nodes: Node[], edges: Edge[]) {
   });
 }
 
+/**
+ * Whether the output's types fit the input, so the edge can pass the whole
+ * output. Loop feedback targets compare against the loop's output types.
+ */
+export function handleTypesMatch(
+  sourceHandleObject: sourceHandleType,
+  targetHandleObject: targetHandleType,
+): boolean {
+  // Check if target is an loop input (loop component)
+  const isLoopInput = !!targetHandleObject.output_types;
+
+  // For loop inputs, check if source types match any of the configured target output_types
+  // (which already includes original type + loop_types from the output configuration)
+  // Backward compatibility: old flows may have Data/DataFrame types that need to match JSON/Table
+  const loopInputTypeCheck =
+    isLoopInput &&
+    (typesAreCompatible(
+      sourceHandleObject.output_types,
+      targetHandleObject.output_types || [],
+    ) ||
+      typeIsCompatibleWith(
+        sourceHandleObject.dataType,
+        targetHandleObject.output_types || [],
+      ));
+  return Boolean(
+    typeIsCompatibleWith(
+      sourceHandleObject.dataType,
+      targetHandleObject.inputTypes || [],
+    ) ||
+      loopInputTypeCheck ||
+      (targetHandleObject.output_types &&
+        !loopInputTypeCheck &&
+        (typeIsCompatibleWith(
+          sourceHandleObject.dataType,
+          targetHandleObject.output_types || [],
+        ) ||
+          typesAreCompatible(
+            sourceHandleObject.output_types,
+            targetHandleObject.output_types || [],
+          ))) ||
+      typesAreCompatible(
+        sourceHandleObject.output_types,
+        targetHandleObject.inputTypes || [],
+      ) ||
+      typeIsCompatibleWith(sourceHandleObject.dataType, [
+        targetHandleObject.type,
+      ]) ||
+      sourceHandleObject.output_types.some((t) =>
+        typeIsCompatibleWith(t, [targetHandleObject.type]),
+      ),
+  );
+}
+
+/**
+ * True when a connection is allowed only as a field mapping: the output is
+ * structured, the input can take a mapped value, and their types don't match.
+ * Such a connection must not become an edge until a field is chosen.
+ */
+export function connectionNeedsFieldMapping(
+  connection: Connection,
+  nodes?: AllNodeType[],
+): boolean {
+  const { sourceHandle, targetHandle } = connection;
+  if (!sourceHandle || !targetHandle) return false;
+  try {
+    const sourceHandleObject: sourceHandleType = scapeJSONParse(sourceHandle);
+    const targetHandleObject: targetHandleType = scapeJSONParse(targetHandle);
+    return (
+      !handleTypesMatch(sourceHandleObject, targetHandleObject) &&
+      canMapConnection(
+        sourceHandleObject,
+        targetHandleObject,
+        nodes || useFlowStore.getState().nodes,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isValidConnection(
   connection: Connection,
   nodes?: AllNodeType[],
@@ -453,48 +578,11 @@ export function isValidConnection(
     return null;
   };
 
-  // Check if target is an loop input (loop component)
-  const isLoopInput = !!targetHandleObject.output_types;
-
-  // For loop inputs, check if source types match any of the configured target output_types
-  // (which already includes original type + loop_types from the output configuration)
-  // Backward compatibility: old flows may have Data/DataFrame types that need to match JSON/Table
-  const loopInputTypeCheck =
-    isLoopInput &&
-    (typesAreCompatible(
-      sourceHandleObject.output_types,
-      targetHandleObject.output_types || [],
-    ) ||
-      typeIsCompatibleWith(
-        sourceHandleObject.dataType,
-        targetHandleObject.output_types || [],
-      ));
+  // A structured output may also feed an input whose types don't match, by
+  // passing one field of it. The edge then needs a field mapping.
   if (
-    typeIsCompatibleWith(
-      sourceHandleObject.dataType,
-      targetHandleObject.inputTypes || [],
-    ) ||
-    loopInputTypeCheck ||
-    (targetHandleObject.output_types &&
-      !loopInputTypeCheck &&
-      (typeIsCompatibleWith(
-        sourceHandleObject.dataType,
-        targetHandleObject.output_types || [],
-      ) ||
-        typesAreCompatible(
-          sourceHandleObject.output_types,
-          targetHandleObject.output_types || [],
-        ))) ||
-    typesAreCompatible(
-      sourceHandleObject.output_types,
-      targetHandleObject.inputTypes || [],
-    ) ||
-    typeIsCompatibleWith(sourceHandleObject.dataType, [
-      targetHandleObject.type,
-    ]) ||
-    sourceHandleObject.output_types.some((t) =>
-      typeIsCompatibleWith(t, [targetHandleObject.type]),
-    )
+    handleTypesMatch(sourceHandleObject, targetHandleObject) ||
+    canMapConnection(sourceHandleObject, targetHandleObject, nodesArray)
   ) {
     const targetNode = nodesArray.find((node) => node.id === target!);
     const targetNodeDataNode = targetNode?.data?.node;
@@ -539,11 +627,6 @@ export function isValidConnection(
   return false;
 }
 
-export function looksLikeVariableName(value: unknown): boolean {
-  if (typeof value !== "string" || !value.trim()) return false;
-  return /^[A-Z][A-Z0-9_]*$/i.test(value.trim());
-}
-
 export function removeApiKeys(flow: FlowType): FlowType {
   const cleanFlow = cloneDeep(flow);
   cleanFlow.data!.nodes.forEach((node) => {
@@ -552,17 +635,11 @@ export function removeApiKeys(flow: FlowType): FlowType {
     for (const key in template) {
       const field = template[key];
 
-      if (field.password) {
-        // Preserve env/global variable names for api_key so imported flows
-        // can still resolve credentials, but strip any raw secrets.
-        if (
-          key === "api_key" &&
-          ((typeof field.value === "string" &&
-            looksLikeVariableName(field.value)) ||
-            field.load_from_db === true)
-        ) {
-          continue;
-        }
+      // The variable picker marks API key references with load_from_db.
+      if (
+        field.password &&
+        (key !== "api_key" || field.load_from_db !== true)
+      ) {
         field.value = "";
         field.load_from_db = false;
       }
@@ -1201,15 +1278,6 @@ export function scapeJSONParse(json: string): any {
 }
 
 /**
- * Map of old types to new types for migration compatibility.
- * Allows edges saved with old types (Data/DataFrame) to work with new types (JSON/Table).
- */
-const TYPE_MIGRATIONS: Record<string, string> = {
-  Data: "JSON",
-  DataFrame: "Table",
-};
-
-/**
  * Check if a single type is compatible with any type in a list, considering migrations.
  * @param sourceType The type from the source output
  * @param targetTypes The list of acceptable types from the target input
@@ -1590,6 +1658,8 @@ export function reconnectEdges(
     }
     if (newSourceHandle && newTargetHandle) {
       edge.data = {
+        // Keep the rest of the edge's data, such as its field mapping.
+        ...edge.data,
         sourceHandle: newSourceHandle,
         targetHandle: newTargetHandle,
       };
@@ -1680,6 +1750,17 @@ export function validateSelection(
     )
   ) {
     errorsArray.push("Select non-input/output components only");
+  }
+  // A grouped trigger is not reconciled, so its schedule or endpoint would stop.
+  if (
+    clonedSelection.nodes.some((node) =>
+      isTriggerComponent(
+        (node.data as NodeDataType).node,
+        (node.data as NodeDataType).type,
+      ),
+    )
+  ) {
+    errorsArray.push(i18n.t("errors.groupTriggerSelection"));
   }
   //check if there are two or more nodes with free outputs
   if (
@@ -1854,7 +1935,7 @@ export function generateNodeFromFlow(
   return newGroupNode;
 }
 
-function generateNodeOutputs(flow: FlowType) {
+export function generateNodeOutputs(flow: FlowType) {
   const { nodes, edges } = flow.data!;
   const outputs: Array<OutputFieldType> = [];
   nodes.forEach((node: AllNodeType) => {

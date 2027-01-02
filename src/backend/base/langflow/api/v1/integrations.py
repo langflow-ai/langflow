@@ -57,6 +57,22 @@ class IntegrationCapabilityRead(BaseModel):
     )
 
 
+class ManualTokenProfileRead(BaseModel):
+    """A token profile whose server hook verifies identity and permission grants."""
+
+    id: str
+    identity: str
+    required_scopes: list[str]
+    requires_expiry: bool = False
+
+
+class AuthProfileRead(BaseModel):
+    """The scopes an auth profile's registration needs whichever actions it serves."""
+
+    id: str
+    default_scopes: list[str]
+
+
 class IntegrationProviderRead(BaseModel):
     """One loaded integration provider and the caller's effective access to it."""
 
@@ -73,10 +89,42 @@ class IntegrationProviderRead(BaseModel):
     )
     connection_count: int
     capabilities: list[IntegrationCapabilityRead]
+    auth_profiles: list[AuthProfileRead] = Field(
+        default_factory=list,
+        description="The auth profiles the listed capabilities use, so a registration form can prefill their scopes.",
+    )
+    manual_token_profiles: list[ManualTokenProfileRead] = Field(default_factory=list)
+
+
+class RestrictedIntegrationProviderRead(BaseModel):
+    """A loaded provider that organization policy keeps the caller from using.
+
+    It carries only enough to explain why the provider is missing from the
+    palette: never its actions, their policy keys, or the configured ceiling.
+    """
+
+    provider_id: str
+    display_name: str
+    icon: str | None = None
+    reason: Literal["organization_policy"] = Field(
+        default="organization_policy",
+        description=(
+            "Why the provider is unavailable. Every policy source, including a plugin that narrows the "
+            "ceiling, reports the same generic reason."
+        ),
+    )
 
 
 class IntegrationListRead(BaseModel):
     providers: list[IntegrationProviderRead]
+    restricted_providers: list[RestrictedIntegrationProviderRead] = Field(
+        default_factory=list,
+        description=(
+            "Loaded providers the caller cannot use: outside the effective ceiling, or approved with every "
+            "action blocked. Listed for every caller so a builder can see that an integration was turned off "
+            "rather than missing."
+        ),
+    )
     deployment_context: Literal["self_managed", "hosted", "desktop"] = Field(
         default="self_managed",
         description=(
@@ -116,12 +164,19 @@ async def list_integrations(
 ) -> IntegrationListRead:
     """List loaded integration providers and the caller's effective access.
 
-    Blocked providers and actions are omitted by default so a picker cannot
-    advertise what execution would refuse. ``include_blocked`` returns them with
-    their decision attached, which is what the operator panel renders, and is
-    superuser-only for the same reason every other ``include_blocked`` surface
-    is (``/api/v1/all``, starter projects, basic examples): the deny decision is
-    operator information, not something a plain caller may enumerate.
+    Blocked providers and actions are omitted from ``providers`` by default so a
+    picker cannot advertise what execution would refuse. ``include_blocked``
+    returns them with their decision attached, which is what the operator panel
+    renders, and is superuser-only for the same reason every other
+    ``include_blocked`` surface is (``/api/v1/all``, starter projects, basic
+    examples): which actions are denied, and by which policy key, is operator
+    information, not something a plain caller may enumerate.
+
+    ``restricted_providers`` names every unusable provider for every caller, at
+    provider level only: its id, display name, icon, and a generic reason. That
+    lets a builder tell an integration an administrator turned off from one that
+    is not installed, without learning the ceiling or any action key. It follows
+    the same ``provider`` filter and flow or project scope as ``providers``.
     """
     check_rate_limit(
         request,
@@ -152,9 +207,21 @@ async def list_integrations(
     counts = await service.count_for_user(session, user=current_user, provider_ids=frozenset(manifests))
 
     providers: list[IntegrationProviderRead] = []
+    restricted_providers: list[RestrictedIntegrationProviderRead] = []
     for provider_id in sorted(manifests):
         manifest = manifests[provider_id]
         approved = policy.allows_provider(provider_id)
+        # Mirrors the palette filter on ``/api/v1/all``, which drops the
+        # provider's components when it is outside the ceiling or when every
+        # action it declares is blocked.
+        if not approved or not any(policy.allows_capability(capability) for capability in manifest.capabilities):
+            restricted_providers.append(
+                RestrictedIntegrationProviderRead(
+                    provider_id=provider_id,
+                    display_name=manifest.display_name,
+                    icon=manifest.icon,
+                )
+            )
         if not approved and not include_blocked:
             continue
         capabilities: list[IntegrationCapabilityRead] = []
@@ -186,6 +253,29 @@ async def list_integrations(
             # a picker could offer, so do not advertise the provider either.
             continue
         connection_count = counts.get(provider_id, 0)
+        listed_profiles = {item.auth_profile_id for item in capabilities}
+        from langflow.services.triggers.providers.registry import get_provider
+
+        runtime = get_provider(provider_id)
+        manual_profiles = []
+        if runtime is not None and runtime.validate_manual_credential is not None:
+            for profile in manifest.auth_profiles:
+                available = [
+                    item
+                    for item in capabilities
+                    if item.auth_profile_id == profile.id
+                    and item.allowed
+                    and deployment_context() in item.deployment_contexts
+                ]
+                if profile.kind == "api_key" and available and deployment_context() in profile.client_type_by_context:
+                    manual_profiles.append(
+                        ManualTokenProfileRead(
+                            id=profile.id,
+                            identity=profile.identity,
+                            required_scopes=sorted({scope for item in available for scope in item.required_scopes}),
+                            requires_expiry=runtime.manual_token_requires_expiry,
+                        )
+                    )
         providers.append(
             IntegrationProviderRead(
                 provider_id=provider_id,
@@ -196,9 +286,19 @@ async def list_integrations(
                 enabled=approved and connection_count > 0,
                 connection_count=connection_count,
                 capabilities=capabilities,
+                auth_profiles=[
+                    AuthProfileRead(id=profile.id, default_scopes=list(profile.default_scopes))
+                    for profile in manifest.auth_profiles
+                    if profile.id in listed_profiles
+                ],
+                manual_token_profiles=manual_profiles,
             )
         )
-    return IntegrationListRead(providers=providers, deployment_context=deployment_context())
+    return IntegrationListRead(
+        providers=providers,
+        restricted_providers=restricted_providers,
+        deployment_context=deployment_context(),
+    )
 
 
 @router.get("/policy/effective", response_model=EffectiveIntegrationPolicyRead)
@@ -223,13 +323,15 @@ async def read_effective_integration_policy(
     )
     service = get_integration_policy_service()
     external = service.external_approved_integration_provider_ids
-    configured_ceiling = external if external is not None else getattr(service, "approved_provider_ids", frozenset())
+    configured_ceiling = external if external is not None else getattr(service, "approved_provider_ids", None)
     is_operator = current_user.is_superuser
     return EffectiveIntegrationPolicyRead(
         approved_provider_ids=sorted(policy.allowed_provider_ids),
         blocked_action_keys=sorted(policy.blocked_action_keys) if is_operator else [],
         loaded_provider_ids=sorted(loaded_provider_ids if is_operator else policy.allowed_provider_ids),
-        unrestricted=external is None and not configured_ceiling and policy.allowed_provider_ids == loaded_provider_ids,
+        unrestricted=(
+            external is None and configured_ceiling is None and policy.allowed_provider_ids == loaded_provider_ids
+        ),
         managed_externally=external is not None,
         policy_revision=getattr(service, "policy_version", None),
     )
@@ -251,6 +353,7 @@ __all__ = [
     "IntegrationCapabilityRead",
     "IntegrationListRead",
     "IntegrationProviderRead",
+    "RestrictedIntegrationProviderRead",
     "loaded_integrations",
     "router",
 ]

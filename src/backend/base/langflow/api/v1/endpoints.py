@@ -6,13 +6,14 @@ import time
 from collections.abc import AsyncGenerator, Collection, Mapping
 from copy import deepcopy
 from http import HTTPStatus
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID, uuid4
 
-import orjson
 import sqlalchemy as sa
-from fastapi import APIRouter, BackgroundTasks, Body, Depends, HTTPException, Request, UploadFile, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, UploadFile, status
 from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from lfx.custom.custom_component.component import Component
 from lfx.custom.utils import (
@@ -20,14 +21,17 @@ from lfx.custom.utils import (
     build_custom_component_template,
     get_instance_name,
     update_component_build_config,
+    update_rebuilt_node,
 )
 from lfx.exceptions.tweaks import TweakRefusedError
 from lfx.graph.graph.base import Graph
 from lfx.graph.schema import RunOutputs
+from lfx.integrations.configuration import connection_configuration_context
 from lfx.log.logger import logger
 from lfx.observability import execution_protocol
 from lfx.schema.legacy_render import project_payload_to_v1
 from lfx.schema.schema import InputValueRequest
+from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
 from lfx.services.integration_policy import IntegrationPolicyError
 from lfx.services.model_provider_policy import (
     ModelProviderPolicyError,
@@ -43,6 +47,7 @@ from lfx.utils.flow_validation import (
     admin_only_build_required,
     prepare_flow_build_for_user,
 )
+from lfx.utils.json_decoding import decode_json
 from lfx.workflow.end_user_identity import (
     EndUserIdentityRequiredError,
     end_user_required_detail,
@@ -51,21 +56,34 @@ from lfx.workflow.end_user_identity import (
 from pydantic import ValidationError
 
 from langflow.api.utils import (
+    EMPTY_FILE_DETAIL,
     CurrentActiveUser,
     DbSession,
     extract_global_variables_from_headers,
     parse_value,
     release_db_transaction,
 )
+from langflow.api.utils.core import (
+    AUTH_HEADER_VARIABLE_NAMES,
+    without_auth_header_variables,
+    without_unreferenced_auth_header_variables,
+)
 from langflow.api.utils.execution_errors import caller_owns_flow as _caller_owns_flow
 from langflow.api.utils.execution_errors import error_for_client, integration_http_error
 from langflow.api.utils.execution_principal import (
+    FAMILY_MCP_PROJECTS,
     FAMILY_V1_RUN,
     FAMILY_WEBHOOK,
     execution_principal_for,
     stamp_execution_principal,
 )
+from langflow.api.utils.flow_utils import get_authorized_extra_file_scopes, get_authorized_legacy_flow_ids
 from langflow.api.utils.migration_pause import writing_on
+from langflow.api.utils.owner_equivalence import (
+    caller_may_act_as_owner,
+    resolve_webhook_flow,
+    webhook_connection_owner_id,
+)
 from langflow.api.v1.custom_component_policy import (
     CatalogPolicyHTTPException,
     enforce_catalog_policy_for_component_type,
@@ -93,7 +111,7 @@ from langflow.api.v1.schemas import (
 from langflow.api.validation_errors import redact_validation_errors
 from langflow.api.warm_graph import try_warm_run_graph
 from langflow.events.event_manager import create_stream_tokens_event_manager
-from langflow.exceptions.api import APIException, InvalidChatInputError
+from langflow.exceptions.api import APIException, InvalidChatInputError, WorkflowServiceUnavailableError
 from langflow.exceptions.serialization import SerializationError
 from langflow.helpers.flow import get_flow_by_id_or_endpoint_name
 from langflow.interface.initialize.loading import update_params_with_load_from_db_fields
@@ -113,7 +131,7 @@ from langflow.services.authorization.access_ceiling import (
 from langflow.services.cache.utils import save_uploaded_file
 from langflow.services.database.models.flow.model import Flow, FlowRead
 from langflow.services.database.models.flow.utils import get_all_webhook_components_in_flow
-from langflow.services.database.models.jobs.model import JobType
+from langflow.services.database.models.jobs.model import JobStatus, JobType
 from langflow.services.database.models.user.model import User, UserRead
 from langflow.services.deps import (
     get_catalog_policy_service,
@@ -124,17 +142,22 @@ from langflow.services.deps import (
     get_task_service,
     get_telemetry_service,
 )
-from langflow.services.event_manager import create_webhook_event_manager, webhook_event_manager
+from langflow.services.event_manager import (
+    CanvasMirrorQueue,
+    create_webhook_event_manager,
+    webhook_event_manager,
+)
 from langflow.services.integration_policy_discovery import (
     aenforce_integration_policy_for_component,
     filter_component_palette_by_integration_policy,
 )
 from langflow.services.telemetry.schema import RunPayload
-from langflow.utils.flow_secrets import strip_secret_field_values
+from langflow.utils.flow_secrets import restore_request_variable_references, strip_secret_field_values
 from langflow.utils.version import get_version_info
 
 if TYPE_CHECKING:
     from langflow.events.event_manager import EventManager
+    from langflow.services.telemetry.service import TelemetryService
 
 router = APIRouter(tags=["Base"])
 
@@ -163,7 +186,29 @@ def _reject_shared_secret_variable_overrides(
     variables: object,
 ) -> None:
     """Keep request variables from redirecting a shared flow's hidden credential."""
-    if variables and not _caller_owns_flow(flow, user) and strip_secret_field_values(flow.data) != flow.data:
+    if not variables or _caller_owns_flow(flow, user):
+        return
+    if isinstance(variables, Mapping):
+        # Keep the refusal for references visible in the saved graph.
+        variables = without_unreferenced_auth_header_variables(flow.data, dict(variables))
+        if not variables:
+            return
+        # A flow that reads an authenticated caller's own key would send it on to whatever it
+        # connects to, and the run strips that key anyway, so refuse it outright rather than run
+        # with the literal name. An anonymous caller of a public flow supplies the key for the
+        # flow to use, which is the point of that flow (#15917).
+        is_anonymous = user is not None and str(user.id) == str(PUBLIC_ANONYMOUS_ACTOR_ID)
+        if not is_anonymous and variables.keys() & AUTH_HEADER_VARIABLE_NAMES:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot override variables in a shared flow that forwards the caller's own credentials.",
+            )
+    scrubbed_data = strip_secret_field_values(flow.data)
+    if isinstance(variables, Mapping):
+        # Request-backed references resolve to the caller's value rather than an owner's
+        # secret. Bindings on ordinary fields are not hidden, so they never block a run.
+        restore_request_variable_references(flow.data, scrubbed_data, variables)
+    if scrubbed_data != flow.data:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot override variables in a shared flow using its owner's hidden credentials.",
@@ -220,8 +265,8 @@ async def _parse_multipart_form_data(http_request: Request) -> SimplifiedAPIRequ
     raw_tweaks = form.get("tweaks")
     if isinstance(raw_tweaks, (str, bytes)) and raw_tweaks:
         try:
-            data["tweaks"] = orjson.loads(raw_tweaks)
-        except orjson.JSONDecodeError as exc:
+            data["tweaks"] = decode_json(raw_tweaks)
+        except json.JSONDecodeError as exc:
             logger.warning(f"Failed to parse 'tweaks' form field as JSON: {exc}")
 
     return SimplifiedAPIRequest(**data)
@@ -242,7 +287,10 @@ async def parse_input_request_from_body(http_request: Request) -> SimplifiedAPIR
         http_request: The FastAPI Request object
 
     Returns:
-        SimplifiedAPIRequest: Parsed request or default instance if parsing fails
+        SimplifiedAPIRequest: Parsed request or default instance if the body cannot be decoded.
+
+    Raises:
+        RequestValidationError: If a decoded body does not match the run schema.
     """
     content_type = (http_request.headers.get("content-type") or "").lower()
 
@@ -252,13 +300,14 @@ async def parse_input_request_from_body(http_request: Request) -> SimplifiedAPIR
 
         body = await http_request.body()
         if body:
-            body_data = orjson.loads(body)
+            body_data = decode_json(body)
             return SimplifiedAPIRequest(**body_data)
         return SimplifiedAPIRequest()
     except ValidationError as exc:
         # Pydantic's own text quotes the submitted values. Log which field failed and why.
-        logger.warning(f"Failed to parse request body: {redact_validation_errors(exc.errors())}")
-        return SimplifiedAPIRequest()
+        errors = redact_validation_errors(exc.errors())
+        logger.warning(f"Failed to parse request body: {errors}")
+        raise RequestValidationError([{**error, "loc": ("body", *error["loc"])} for error in errors]) from exc
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Failed to parse request body: {exc}")
         return SimplifiedAPIRequest()
@@ -444,7 +493,18 @@ async def simple_run_flow(
     silently gaining owner credentials.
     """
     validate_input_and_tweaks(input_request)
-    _reject_shared_secret_variable_overrides(flow, api_key_user, (context or {}).get("request_variables"))
+    request_variables = (context or {}).get("request_variables")
+    _reject_shared_secret_variable_overrides(flow, api_key_user, request_variables)
+    if (
+        execution_family == FAMILY_MCP_PROJECTS
+        and api_key_user is not None
+        and api_key_user.id != PUBLIC_ANONYMOUS_ACTOR_ID
+        and not _caller_owns_flow(flow, api_key_user)
+        and context is not None
+        and isinstance(request_variables, Mapping)
+    ):
+        # MCP Tools can load new server settings when the shared graph runs.
+        context = {**context, "request_variables": without_auth_header_variables(request_variables)}
     policy_context_token = set_current_model_provider_policy_context(
         user_id=getattr(api_key_user, "id", None),
         attributes=provider_policy_attributes_for_flow(
@@ -481,7 +541,10 @@ async def simple_run_flow(
         execution_principal = execution_principal_for(
             execution_family,
             user=api_key_user,
-            flow_owner_id=flow.user_id,
+            # A webhook caller is the owner, or one the owner-equivalence seam admitted, which resolves its own.
+            flow_owner_id=webhook_connection_owner_id(flow.user_id, user_id)
+            if execution_family == FAMILY_WEBHOOK
+            else flow.user_id,
             interactive=interactive,
             end_user_id=getattr(input_request, "end_user_id", None),
         )
@@ -507,9 +570,25 @@ async def simple_run_flow(
             # load_from_db=true, so variables with "Apply to Fields" silently fail.
             # See: https://github.com/langflow-ai/langflow/issues/11781
             if user_id is not None:
-                graph_data = await apply_global_variable_defaults(graph_data, user_id)
+                bound_graph_data = await apply_global_variable_defaults(graph_data, user_id)
+                if bound_graph_data is not graph_data:
+                    # Re-apply the caller-aware component policy after global-variable
+                    # binding so no rewritten payload can introduce untrusted code.
+                    revalidated_graph_data = await prepare_flow_build_for_user(
+                        bound_graph_data,
+                        is_superuser=bool(getattr(api_key_user, "is_superuser", False)),
+                    )
+                    graph_data = revalidated_graph_data if revalidated_graph_data is not None else bound_graph_data
+                else:
+                    graph_data = bound_graph_data
             graph = Graph.from_payload(
-                graph_data, flow_id=flow_id_str, user_id=str(user_id), flow_name=flow.name, context=context
+                graph_data,
+                flow_id=flow_id_str,
+                user_id=str(user_id),
+                flow_name=flow.name,
+                context=context,
+                authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, user_id),
             )
         stamp_execution_principal(graph, execution_principal)
         graph.expose_error_details = expose_error_details
@@ -593,6 +672,17 @@ async def simple_run_flow(
                 # getattr: the warm-run path may hand back a lightweight graph stand-in without
                 # this attribute, matching every other end_user_id read in the codebase.
                 end_user_id=getattr(graph, "end_user_id", None),
+                # IN_PROGRESS from insert, not QUEUED: this run executes HERE, in the API
+                # process, so its row must never enter the scaled worker's QUEUED-claim path
+                # (queued_workflow_job_ids -> claim_queued_lease). A QUEUED row whose create-time
+                # heartbeat expired before the run started was claimed by a worker and re-run with
+                # an empty reconstructed request (LE-3302 F-02). create_job's own docstring
+                # prescribes IN_PROGRESS for a caller that starts the run in the same request.
+                # execute_with_status still runs (mark_in_progress defaults True): begin_live_job
+                # becomes a guarded IN_PROGRESS->IN_PROGRESS no-op that raises JobNotClaimable if a
+                # watchdog already terminalized the row, instead of returning a result over a
+                # FAILED row.
+                status=JobStatus.IN_PROGRESS,
                 # Live from insert, then kept alive by execute_with_status, so an orphan
                 # sweep cannot fail it mid-run. The run writes no job_metadata of its own.
                 heartbeat=True,
@@ -637,7 +727,7 @@ async def simple_run_flow(
 
         # Memory-base auto-capture resolves the flow owner's private credentials.
         # Delegated/public executions must never trigger that owner-scoped side effect.
-        if flow.user_id is not None and str(flow.user_id) == str(user_id):
+        if await caller_may_act_as_owner(flow, SimpleNamespace(id=user_id), "memory_base_capture"):
             try:
                 _run_id_uuid = UUID(graph.run_id) if graph.run_id else None  # type-cast only
                 await get_task_service().fire_and_forget_task(
@@ -646,7 +736,7 @@ async def simple_run_flow(
                     session_id=session_id,
                     job_id=_run_id_uuid,
                 )
-            except (RuntimeError, ValueError, OSError):
+            except (RuntimeError, ValueError, OSError, WorkflowServiceUnavailableError):
                 await logger.awarning("Memory base hook scheduling failed for flow %s", flow.id, exc_info=True)
 
         return RunResponse(outputs=task_result, session_id=session_id)
@@ -657,7 +747,38 @@ async def simple_run_flow(
         reset_current_model_provider_policy_context(policy_context_token)
 
 
-def _get_vertex_ids_from_flow(flow: Flow) -> list[str]:
+def _shows_on_open_canvas(flow: Flow | FlowRead | None, api_key_user: User | UserRead | None) -> bool:
+    """An API run shows on the flow's open canvas only when the flow's owner starts it.
+
+    Another caller's inputs and outputs must never reach the owner's screen.
+    """
+    return (
+        flow is not None
+        and api_key_user is not None
+        and _caller_owns_flow(flow, api_key_user)
+        and webhook_event_manager.has_listeners(str(flow.id))
+    )
+
+
+async def _announce_run_to_canvas(flow: Flow | FlowRead, run_id: str) -> None:
+    vertex_ids = _get_vertex_ids_from_flow(flow)
+    await webhook_event_manager.emit(
+        str(flow.id), "vertices_sorted", {"ids": vertex_ids, "to_run": vertex_ids, "run_id": run_id}
+    )
+
+
+async def _canvas_run(
+    flow: Flow | FlowRead | None, api_key_user: User | UserRead | None, run_id: str
+) -> tuple[EventManager, CanvasMirrorQueue] | None:
+    """Announce an API run to the flow's open canvas; return the event manager that mirrors it there."""
+    if flow is None or not _shows_on_open_canvas(flow, api_key_user):
+        return None
+    await _announce_run_to_canvas(flow, run_id)
+    mirror = CanvasMirrorQueue(None, str(flow.id), run_id)
+    return create_stream_tokens_event_manager(queue=mirror), mirror
+
+
+def _get_vertex_ids_from_flow(flow: Flow | FlowRead) -> list[str]:
     """Extract vertex IDs from flow data."""
     if not flow.data or not flow.data.get("nodes"):
         return []
@@ -729,9 +850,7 @@ async def simple_run_flow_task(
                 run_id=run_id,
                 expose_error_details=api_key_user is not None and _caller_owns_flow(flow, api_key_user),
                 http_request=http_request,
-                # Both webhook auth modes (owner row when WEBHOOK_AUTH_ENABLE is off,
-                # API-key user with ownership enforced when it is on) execute the
-                # published flow unattended on its owner's behalf.
+                # The API key belongs to the owner whose published flow runs unattended.
                 execution_family=execution_family,
             )
 
@@ -897,7 +1016,15 @@ async def run_flow_generator(
     except Exception as e:  # noqa: BLE001 - Catch ALL exceptions to ensure errors are propagated in streaming
         await logger.aerror(f"Error running flow: {e}")
         client_error = error_for_client(e, expose_details=expose_error_details)
-        event_manager.on_error(data={"error": str(client_error)})
+        error_data: dict[str, Any] = {"error": str(client_error)}
+        if (
+            not expose_error_details
+            and isinstance(client_error, HTTPException)
+            and isinstance(client_error.detail, dict)
+        ):
+            # Delegated HTTP errors retain dict details only for sanitized typed failures.
+            error_data.update(client_error.detail)
+        event_manager.on_error(data=error_data)
     finally:
         await event_manager.queue.put((None, None, time.time))
 
@@ -973,15 +1100,30 @@ async def get_webhook_auth(
     Centralizes the security logic for webhook run endpoints.
     """
     webhook_user = await get_webhook_user(flow_id_or_name, request)
-    # Webhook route also calls ``ensure_flow_permission`` after, so widening
-    # for shared resources is acceptable here.
-    flow = await get_flow_by_id_or_endpoint_name(flow_id_or_name, user_id=webhook_user.id, widen_for_shares=True)
+    # The very row the gate accepted for this caller: its own flow, or the one flow the owner-equivalence seam
+    # accepts. Resolving it again with a "first match" could land on another user's flow of the same endpoint name.
+    # The route still calls ``ensure_flow_permission`` on it.
+    flow = await resolve_webhook_flow(flow_id_or_name, webhook_user)
+    # Only flows with a Webhook component run here. Any other flow answers like a missing one.
+    # Trigger nodes, such as the Inbound Webhook trigger, have their own route and don't count.
+    if not get_all_webhook_components_in_flow(flow.data):
+        raise HTTPException(status_code=404, detail=f"Flow identifier {flow_id_or_name} not found")
     return WebhookAuth(user=webhook_user, flow=flow)
+
+
+async def _record_run_telemetry(telemetry_service: TelemetryService, payload: RunPayload) -> None:
+    """Record completion without allowing telemetry failures to change the run result."""
+    # Error responses discard response background tasks, so record before returning or raising.
+    # This appends locally and queues Segment delivery without waiting for network I/O.
+    try:
+        await telemetry_service.log_package_run(payload)
+    except Exception as exc:  # noqa: BLE001
+        # Exception messages can contain private payload data; log only the type and run ID.
+        await logger.awarning("Failed to record run telemetry for run_id=%s (%s)", payload.run_id, type(exc).__name__)
 
 
 async def _run_flow_internal(
     *,
-    background_tasks: BackgroundTasks,
     flow: FlowRead | None,
     input_request: SimplifiedAPIRequest | None,
     stream: bool,
@@ -994,7 +1136,6 @@ async def _run_flow_internal(
     This function is shared between session-based and API key-based authentication endpoints.
 
     Args:
-        background_tasks (BackgroundTasks): FastAPI background task manager
         flow (FlowRead | None): The flow to execute, loaded via dependency
         input_request (SimplifiedAPIRequest | None): Input parameters for the flow
         stream (bool): Whether to stream the response
@@ -1061,7 +1202,12 @@ async def _run_flow_internal(
     if stream:
         asyncio_queue: asyncio.Queue = asyncio.Queue()
         asyncio_queue_client_consumed: asyncio.Queue = asyncio.Queue()
-        event_manager = create_stream_tokens_event_manager(queue=asyncio_queue)
+        run_queue: asyncio.Queue | CanvasMirrorQueue = asyncio_queue
+        if flow is not None and _shows_on_open_canvas(flow, api_key_user):
+            canvas_run_id = str(uuid4())
+            await _announce_run_to_canvas(flow, canvas_run_id)
+            run_queue = CanvasMirrorQueue(asyncio_queue, str(flow.id), canvas_run_id)
+        event_manager = create_stream_tokens_event_manager(queue=run_queue)
         main_task = asyncio.create_task(
             run_flow_generator(
                 flow=flow,
@@ -1086,6 +1232,8 @@ async def _run_flow_internal(
         )
 
     run_id = str(uuid4())
+    canvas_run = await _canvas_run(flow, api_key_user, run_id)
+    run_succeeded = False
     try:
         result = await simple_run_flow(
             flow=flow,
@@ -1096,22 +1244,11 @@ async def _run_flow_internal(
             run_id=run_id,
             expose_error_details=expose_error_details,
             http_request=http_request,
+            event_manager=canvas_run[0] if canvas_run else None,
         )
-        end_time = time.perf_counter()
-        background_tasks.add_task(
-            telemetry_service.log_package_run,
-            RunPayload(
-                run_is_webhook=False,
-                run_seconds=int(end_time - start_time),
-                run_success=True,
-                run_error_message="",
-                run_id=run_id,
-            ),
-        )
-
     except ValueError as exc:
-        background_tasks.add_task(
-            telemetry_service.log_package_run,
+        await _record_run_telemetry(
+            telemetry_service,
             RunPayload(
                 run_is_webhook=False,
                 run_seconds=int(time.perf_counter() - start_time),
@@ -1120,6 +1257,8 @@ async def _run_flow_internal(
                 run_id=run_id,
             ),
         )
+        if (typed := integration_http_error(exc, expose_details=expose_error_details)) is not None:
+            raise typed from exc
         if "badly formed hexadecimal UUID string" in str(exc):
             # This means the Flow ID is not a valid UUID which means it can't find the flow
             http_error = HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
@@ -1130,11 +1269,6 @@ async def _run_flow_internal(
         if "not found" in str(exc):
             http_error = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
             raise error_for_client(http_error, expose_details=expose_error_details) from exc
-        # A connection the caller may not use is not a server fault: keep the
-        # typed body and the provider's status (403/401/429) instead of flattening
-        # it into a 500 whose message a client cannot act on.
-        if (typed := integration_http_error(exc, expose_details=expose_error_details)) is not None:
-            raise typed from exc
         client_error = error_for_client(exc, expose_details=expose_error_details)
         raise APIException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -1145,6 +1279,18 @@ async def _run_flow_internal(
         http_error = HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
         raise error_for_client(http_error, expose_details=expose_error_details) from exc
     except HTTPException as exc:
+        # Job failures arrive as APIException, or a redacted HTTPException for shared flows.
+        if exc.status_code >= status.HTTP_500_INTERNAL_SERVER_ERROR:
+            await _record_run_telemetry(
+                telemetry_service,
+                RunPayload(
+                    run_is_webhook=False,
+                    run_seconds=int(time.perf_counter() - start_time),
+                    run_success=False,
+                    run_error_message=str(exc),
+                    run_id=run_id,
+                ),
+            )
         if expose_error_details:
             raise
         raise error_for_client(exc, expose_details=expose_error_details) from exc
@@ -1164,8 +1310,8 @@ async def _run_flow_internal(
         # one is the failure this whole path is here to prevent.
         raise
     except Exception as exc:
-        background_tasks.add_task(
-            telemetry_service.log_package_run,
+        await _record_run_telemetry(
+            telemetry_service,
             RunPayload(
                 run_is_webhook=False,
                 run_seconds=int(time.perf_counter() - start_time),
@@ -1185,6 +1331,21 @@ async def _run_flow_internal(
             exception=client_error,
             flow=flow if expose_error_details else None,
         ) from exc
+    else:
+        run_succeeded = True
+        await _record_run_telemetry(
+            telemetry_service,
+            RunPayload(
+                run_is_webhook=False,
+                run_seconds=int(time.perf_counter() - start_time),
+                run_success=True,
+                run_error_message="",
+                run_id=run_id,
+            ),
+        )
+    finally:
+        if canvas_run is not None:
+            canvas_run[1].report_verdict(success=run_succeeded)
 
     return _v1_run_response(result)
 
@@ -1192,7 +1353,6 @@ async def _run_flow_internal(
 @router.post("/run/{flow_id_or_name}", response_model=None, response_model_exclude_none=True)
 async def simplified_run_flow(
     *,
-    background_tasks: BackgroundTasks,
     flow: Annotated[FlowRead, Depends(get_flow_for_api_key_user)],
     input_request: SimplifiedAPIRequest | None = None,
     stream: bool = False,
@@ -1207,7 +1367,6 @@ async def simplified_run_flow(
     This endpoint uses API key authentication (Bearer token).
 
     Args:
-        background_tasks (BackgroundTasks): FastAPI background task manager
         flow (FlowRead | None): The flow to execute, loaded via dependency
         input_request (SimplifiedAPIRequest | None): Input parameters for the flow
         stream (bool): Whether to stream the response
@@ -1245,7 +1404,6 @@ async def simplified_run_flow(
         folder_id=flow.folder_id,
     )
     return await _run_flow_internal(
-        background_tasks=background_tasks,
         flow=flow,
         input_request=input_request,
         stream=stream,
@@ -1260,7 +1418,6 @@ async def simplified_run_flow(
 )
 async def simplified_run_flow_session(
     *,
-    background_tasks: BackgroundTasks,
     flow: Annotated[FlowRead, Depends(get_flow_for_current_user)],
     input_request: SimplifiedAPIRequest | None = None,
     stream: bool = False,
@@ -1276,7 +1433,6 @@ async def simplified_run_flow_session(
     This endpoint uses session-based authentication (cookies).
 
     Args:
-        background_tasks (BackgroundTasks): FastAPI background task manager
         flow (FlowRead | None): The flow to execute, loaded via dependency
         input_request (SimplifiedAPIRequest | None): Input parameters for the flow
         stream (bool): Whether to stream the response
@@ -1333,7 +1489,6 @@ async def simplified_run_flow_session(
     await release_db_transaction(session)
 
     return await _run_flow_internal(
-        background_tasks=background_tasks,
         flow=flow,
         input_request=input_request,
         stream=stream,
@@ -1551,8 +1706,6 @@ async def experimental_run_flow(
 ) -> RunResponse:
     """Executes a specified flow by ID with optional input values, output selection, tweaks, and streaming capability.
 
-    This endpoint supports running flows with caching to enhance performance and efficiency.
-
     ### Parameters:
     - `flow` (Flow): The flow object to be executed, resolved via dependency injection.
     - `inputs` (List[InputValueRequest], optional): A list of inputs specifying the input values and components
@@ -1563,8 +1716,8 @@ async def experimental_run_flow(
       The tweaks can be used to modify the flow's parameters and components.
       Tweaks can be overridden by the input values.
     - `stream` (bool, optional): Specifies whether the results should be streamed. Defaults to False.
-    - `session_id` (Union[None, str], optional): An optional session ID to utilize existing session data for the flow
-      execution.
+    - `session_id` (Union[None, str], optional): The chat-memory session for the run, as on `/run`. A new ID
+      starts a new session.
     - `api_key_user` (User): The user associated with the current API key. Automatically resolved from the API key.
 
     ### Returns:
@@ -1623,29 +1776,27 @@ async def experimental_run_flow(
             client_error = error_for_client(exc, expose_details=expose_error_details)
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(client_error)) from exc
         graph, _artifacts = session_data or (None, None)
-        if graph is None:
-            msg = f"Session {session_id} not found"
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=msg)
-        if not _graph_executes_as_actor(graph, api_key_user, flow_id=flow.id):
-            # Cache keys are legacy and not actor-scoped. Reusing an instantiated
-            # graph across principals would retain the first actor's component
-            # credentials, variables, files, and tweaks. Rebuild the immutable
-            # stored flow under the current actor instead.
-            await logger.awarning(
-                "Ignoring advanced-run graph cached under another execution principal for flow %s",
-                flow.id,
-            )
-            graph = None
-        elif admin_only_build_required(is_superuser=bool(getattr(api_key_user, "is_superuser", False))):
-            # The cached graph was compiled under whatever component policy was in force when
-            # it was cached. Session cache keys carry no policy generation, so a graph cached
-            # while admin-only mode was off still embeds the caller's own component source and
-            # would execute it unchecked. Rebuild from stored data through the policy instead.
-            await logger.awarning(
-                "Ignoring advanced-run cached graph that predates the admin-only component policy for flow %s",
-                flow.id,
-            )
-            graph = None
+        if graph is not None:
+            if not _graph_executes_as_actor(graph, api_key_user, flow_id=flow.id):
+                # Cache keys are legacy and not actor-scoped. Reusing an instantiated
+                # graph across principals would retain the first actor's component
+                # credentials, variables, files, and tweaks. Rebuild the immutable
+                # stored flow under the current actor instead.
+                await logger.awarning(
+                    "Ignoring advanced-run graph cached under another execution principal for flow %s",
+                    flow.id,
+                )
+                graph = None
+            elif admin_only_build_required(is_superuser=bool(getattr(api_key_user, "is_superuser", False))):
+                # The cached graph was compiled under whatever component policy was in force when
+                # it was cached. Session cache keys carry no policy generation, so a graph cached
+                # while admin-only mode was off still embeds the caller's own component source and
+                # would execute it unchecked. Rebuild from stored data through the policy instead.
+                await logger.awarning(
+                    "Ignoring advanced-run cached graph that predates the admin-only component policy for flow %s",
+                    flow.id,
+                )
+                graph = None
 
     if graph is None:
         if flow.data is None:
@@ -1678,6 +1829,8 @@ async def experimental_run_flow(
                     flow_id=flow_id_str,
                     user_id=str(api_key_user.id),
                     flow_name=flow.name,
+                    authorized_legacy_flow_ids=await get_authorized_legacy_flow_ids(flow.id),
+                    authorized_extra_file_scopes=await get_authorized_extra_file_scopes(flow.id, api_key_user.id),
                 )
         except CustomComponentValidationError as exc:
             await logger.aexception("Advanced-run flow validation failed for flow %s", flow.id)
@@ -1762,7 +1915,7 @@ async def experimental_run_flow(
                 session_id=session_id,
                 job_id=_run_id_uuid,
             )
-        except (RuntimeError, ValueError, OSError):
+        except (RuntimeError, ValueError, OSError, WorkflowServiceUnavailableError):
             await logger.awarning("Memory base hook scheduling failed for flow %s", flow.id, exc_info=True)
 
     return _v1_run_response(RunResponse(outputs=task_result, session_id=session_id))
@@ -1839,6 +1992,9 @@ async def create_upload_file(
     except Exception as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
+    if file.size == 0:
+        raise HTTPException(status_code=400, detail=EMPTY_FILE_DETAIL)
+
     if file.size is not None and file.size > max_file_size_upload * 1024 * 1024:
         raise HTTPException(
             status_code=413,
@@ -1886,12 +2042,27 @@ def _raw_component_parameters(
     return params
 
 
+def _bind_request_flow_id(component: Any, flow_id: UUID | None) -> None:
+    """Expose the request's flow to a component built for a design-time update.
+
+    The model-provider preflight runs on a freshly built instance, before the
+    template's ``_frontend_node_*`` values are applied, and no graph exists to
+    supply ``flow_id``. Components whose preflight reads persisted, flow-scoped
+    state (Memory Base) would otherwise fail with "flow_id is not available".
+    ``flow_id`` here is the query parameter ``ProviderPolicyAttributesDependency``
+    has already authorized, so it is safe to trust, unlike the template copy.
+    """
+    if flow_id is not None:
+        component._flow_id = str(flow_id)  # noqa: SLF001
+
+
 @router.post("/custom_component", status_code=HTTPStatus.OK, include_in_schema=False)
 async def custom_component(
     raw_code: CustomComponentRequest,
     user: CurrentActiveUser,
     request: Request,
     provider_policy_attributes: ProviderPolicyAttributesDependency,
+    flow_id: Annotated[UUID | None, Query()] = None,
 ) -> CustomComponentResponse:
     # Building a custom component instantiates (and partially executes) posted
     # code. That is a create/write-class action, so enforce the external access
@@ -1928,6 +2099,7 @@ async def custom_component(
         built_frontend_node, component_instance = build_custom_component_template(
             component, user_id=user.id, class_name=raw_code.get_class_name()
         )
+        _bind_request_flow_id(component_instance, flow_id)
         type_ = get_instance_name(component_instance)
         enforce_catalog_policy_for_component_type(type_, snapshot=catalog_policy_snapshot)
         # Posting the source of a blocked integration component must not
@@ -1949,18 +2121,10 @@ async def custom_component(
                 user_id=user.id,
                 parameters=_raw_component_parameters(current_template),
             )
-        if raw_code.frontend_node is not None:
-            built_frontend_node = await component_instance.update_frontend_node(
-                built_frontend_node,
-                raw_code.frontend_node,
-            )
-
-        tool_mode: bool = built_frontend_node.get("tool_mode", False)
-        if isinstance(component_instance, Component):
-            await component_instance.run_and_validate_update_outputs(
-                frontend_node=built_frontend_node,
-                field_name="tool_mode",
-                field_value=tool_mode,
+        update_warnings = []
+        with connection_configuration_context(user_id=user.id):
+            built_frontend_node = await update_rebuilt_node(
+                component_instance, built_frontend_node, raw_code.frontend_node, warnings=update_warnings
             )
     except IntegrationPolicyError as exc:
         # Same reasoning as the model-provider denial below: a governed
@@ -1981,7 +2145,7 @@ async def custom_component(
             built_frontend_node = translate_component_node(type_, built_frontend_node, locale)
         except Exception:  # noqa: BLE001
             logger.exception("Failed to translate component node", extra={"locale": locale})
-    return CustomComponentResponse(data=built_frontend_node, type=type_)
+    return CustomComponentResponse(data=built_frontend_node, type=type_, warnings=update_warnings)
 
 
 @router.post("/custom_component/update", status_code=HTTPStatus.OK, include_in_schema=False)
@@ -1990,6 +2154,7 @@ async def custom_component_update(
     user: CurrentActiveUser,
     request: Request,
     provider_policy_attributes: ProviderPolicyAttributesDependency,
+    flow_id: Annotated[UUID | None, Query()] = None,
 ):
     """Update an existing custom component with new code and configuration.
 
@@ -2034,6 +2199,7 @@ async def custom_component_update(
             user_id=user.id,
             class_name=code_request.get_class_name(),
         )
+        _bind_request_flow_id(cc_instance, flow_id)
         component_type = get_instance_name(cc_instance)
         enforce_catalog_policy_for_component_type(component_type, snapshot=catalog_policy_snapshot)
         await aenforce_integration_policy_for_component(
@@ -2085,12 +2251,13 @@ async def custom_component_update(
                 )
                 cc_instance.set_attributes(params)
         updated_build_config = code_request.get_template()
-        await update_component_build_config(
-            cc_instance,
-            build_config=updated_build_config,
-            field_value=code_request.field_value,
-            field_name=code_request.field,
-        )
+        with connection_configuration_context(user_id=user.id):
+            await update_component_build_config(
+                cc_instance,
+                build_config=updated_build_config,
+                field_value=code_request.field_value,
+                field_name=code_request.field,
+            )
         if "code" not in updated_build_config or not updated_build_config.get("code", {}).get("value"):
             updated_build_config = add_code_field_to_build_config(updated_build_config, effective_code)
         else:

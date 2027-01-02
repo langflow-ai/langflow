@@ -42,6 +42,8 @@ from functools import lru_cache
 from pathlib import Path
 from types import MappingProxyType
 
+from lfx.utils.flow_code import normalize_code_for_import
+
 # ---------------------------------------------------------------------------
 # Standard-library module names (3.10+)
 # ---------------------------------------------------------------------------
@@ -61,6 +63,8 @@ IMPORT_NAME_OVERRIDES: dict[str, str] = {
     "cv2": "opencv-python",
     "googleapiclient": "google-api-python-client",
     "mem0": "mem0ai",
+    "MySQLdb": "mysqlclient",
+    "psycopg2": "psycopg2-binary",
     "sklearn": "scikit-learn",
     "attr": "attrs",
     "gi": "PyGObject",
@@ -102,7 +106,9 @@ _MODEL_FIELDS = {"model", "agent_llm", "embeddings_model", "embedding_model"}
 # import its model class on the runner. ``test_provider_fallback_covers_unified_catalog``
 # guards this invariant. Some keys below (Amazon Bedrock, SambaNova, NVIDIA via
 # ``MODEL_PROVIDERS_DICT``) are not unified-selectable but back the dedicated
-# provider components / legacy flows.
+# provider components / legacy flows. Decision-only providers (TypeSafe,
+# Perplexity) need no entry: they can't be picked in those components, and
+# their decision models call the provider over httpx, which lfx depends on.
 _PROVIDER_PACKAGE_FALLBACKS: dict[str, set[str]] = {
     "Amazon Bedrock": {"langchain-aws"},
     "Anthropic": {"langchain-anthropic"},
@@ -548,7 +554,7 @@ def generate_requirements_from_flow(
     all_packages: set[str] = set()
     all_providers: set[str] = set()
 
-    data = flow.get("data", {})
+    data = normalize_code_for_import(flow).get("data", {})
     nodes = data.get("nodes", [])
 
     for node in nodes:
@@ -710,6 +716,23 @@ def format_missing_module_error(module_name: str) -> str:
     # top-level package, so resolve on the first segment while still showing
     # the user the full module name they hit.
     top_level = module_name.split(".", 1)[0]
+    if top_level == "MySQLdb":
+        return (
+            f"No module named '{module_name}'. This flow needs a MySQL database driver "
+            "that is not installed in this environment. Installing SQLAlchemy's default "
+            "`mysql://` driver (`mysqlclient`) can require system MySQL build libraries.\n\n"
+            "Install the pure-Python `pymysql` driver and update your Database URL to use "
+            "`mysql+pymysql://`:\n"
+            "  pip install pymysql\n\n"
+            "Example URL: mysql+pymysql://user:pass@host:3306/db"  # pragma: allowlist secret
+        )
+    if top_level == "psycopg2":
+        return (
+            f"No module named '{module_name}'. This flow needs a PostgreSQL database driver "
+            "that is not installed in this environment.\n\n"
+            "Install it and re-run:\n"
+            "  pip install psycopg2-binary"
+        )
     package = _import_to_package(top_level)
     return (
         f"No module named '{module_name}'. This flow needs a Python package that is "

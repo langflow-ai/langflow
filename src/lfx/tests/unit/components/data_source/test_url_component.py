@@ -66,6 +66,65 @@ class TestURLComponentWithoutMarkitdown:
         with pytest.raises(ImportError, match="Use the Text or HTML format instead"):
             await getattr(component, output_method)()
 
+    @pytest.mark.parametrize(
+        ("output_format", "expected_snippet"),
+        [
+            ("Text", "Hello Python 3.15"),
+            ("HTML", "<h1>Hello Python 3.15</h1>"),
+        ],
+    )
+    async def test_text_and_html_formats_succeed_without_markitdown(
+        self,
+        url_module_without_markitdown,
+        monkeypatch,
+        output_format,
+        expected_snippet,
+    ):
+        url_component_class = url_module_without_markitdown.URLComponent
+
+        async def _fake_fetch(_self, url, _validated_ips, _headers):
+            return (
+                "<html><body><h1>Hello Python 3.15</h1></body></html>",
+                {"source": url, "title": "Greeting", "description": "", "content_type": "text/html", "language": "en"},
+            )
+
+        monkeypatch.setattr(url_component_class, "ensure_url", lambda _self, url: (url, ["93.184.216.34"]))
+        monkeypatch.setattr(url_component_class, "_fetch_url_with_pinning", _fake_fetch)
+        component = url_component_class()
+        component.set_attributes({"urls": ["https://example.com"], "format": output_format, "max_depth": 1})
+
+        table = await component.fetch_content()
+        message = await component.fetch_content_as_message()
+        assert expected_snippet in table.iloc[0]["text"]
+        assert expected_snippet in message.text
+
+    def test_parse_html_falls_back_to_html_parser_when_lxml_unavailable(
+        self,
+        url_module_without_markitdown,
+        monkeypatch,
+    ):
+        from bs4 import BeautifulSoup, FeatureNotFound
+        from lfx.components.data_source import web_search as web_search_module
+
+        calls: list[str] = []
+
+        def _fake_bs(markup, parser, *args, **kwargs):
+            calls.append(parser)
+            if parser == "lxml":
+                msg = "Couldn't find a tree builder with the features you requested: lxml."
+                raise FeatureNotFound(msg)
+            return BeautifulSoup(markup, parser, *args, **kwargs)
+
+        monkeypatch.setattr(url_module_without_markitdown, "BeautifulSoup", _fake_bs)
+        monkeypatch.setattr(web_search_module, "BeautifulSoup", _fake_bs)
+
+        soup_url = url_module_without_markitdown._parse_html("<html><body><p>Fallback OK</p></body></html>")
+        assert soup_url.get_text(strip=True) == "Fallback OK"
+
+        soup_search = web_search_module._parse_html("<html><body><p>Search Fallback OK</p></body></html>")
+        assert soup_search.get_text(strip=True) == "Search Fallback OK"
+        assert calls == ["lxml", "html.parser", "lxml", "html.parser"]
+
 
 class TestURLComponentInputTypes:
     """Verify the urls input accepts Message as an input type."""
@@ -112,6 +171,30 @@ class TestHeadersForRedirect:
         result = url_component._headers_for_redirect(self.HEADERS, "https://a.test/x", "https://b.test/x")
         assert result == {"User-Agent": "Test"}
 
+    def test_cross_host_drops_custom_credential_headers(self, url_component):
+        """A bound X-API-Key carries the real key, so it must not follow a redirect to another host."""
+        headers = {"X-API-Key": "k", "X-Auth-Token": "t", "Accept": "application/json"}  # pragma: allowlist secret
+        result = url_component._headers_for_redirect(headers, "https://a.test/x", "https://b.test/x")
+        assert result == {"Accept": "application/json"}
+
     def test_explicit_default_port_is_same_origin(self, url_component):
         result = url_component._headers_for_redirect(self.HEADERS, "https://a.test/x", "https://a.test:443/y")
         assert result == self.HEADERS
+
+
+def test_a_hop_httpx_builds_without_ssrf_protection_drops_credentials_across_origins(url_component):
+    """With SSRF protection off the URL component follows ``next_request``; httpx keeps X-API-Key there."""
+    import httpx
+
+    headers = {"X-API-Key": "k", "Accept": "text/html"}  # pragma: allowlist secret
+    component = url_component()
+    moved = component._without_credentials_across_origins(
+        httpx.Request("GET", "https://b.test/x", headers=headers), "https://a.test/x"
+    )
+    stayed = component._without_credentials_across_origins(
+        httpx.Request("GET", "https://a.test/y", headers=headers), "https://a.test/x"
+    )
+
+    assert "x-api-key" not in moved.headers
+    assert moved.headers["accept"] == "text/html"
+    assert stayed.headers["x-api-key"] == "k"  # pragma: allowlist secret

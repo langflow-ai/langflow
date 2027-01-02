@@ -1,5 +1,6 @@
 import contextlib
 import tempfile
+from collections.abc import Generator
 from pathlib import Path
 
 from lfx.base.agents.agent import LCAgentComponent
@@ -18,6 +19,7 @@ from lfx.inputs.inputs import (
 from lfx.io import BoolInput, SecretStrInput, StrInput
 from lfx.schema.message import Message
 from lfx.services.deps import get_settings_service
+from lfx.services.tracing.base import callback_invocation_scope
 from lfx.template.field.base import Output
 from lfx.utils.async_helpers import run_until_complete
 from lfx.utils.file_path_security import component_file_access_scopes, enforce_local_file_access
@@ -143,47 +145,18 @@ class CSVAgentComponent(LCAgentComponent):
 
     def build_agent_response(self) -> Message:
         """Build and execute the CSV agent, returning the response."""
-        try:
-            from langchain_experimental.agents.agent_toolkits.csv.base import create_csv_agent
-        except ImportError as e:
-            msg = (
-                "langchain-experimental is not installed. Please install it with `pip install langchain-experimental`."
-            )
-            raise ImportError(msg) from e
-
-        try:
-            # Use False as default if allow_dangerous_code is not set (secure by default)
-            allow_dangerous = getattr(self, "allow_dangerous_code", False) or False
-
-            agent_kwargs = {
-                # Gate LangChain's stdout chain markers on LANGCHAIN_VERBOSE (off by
-                # default) instead of the always-True component input. See
-                # resolve_agent_verbose().
-                "verbose": resolve_agent_verbose(),
-                "allow_dangerous_code": allow_dangerous,
-            }
-
-            # Get local path (downloads from S3 if needed)
-            local_path = self._get_local_path()
-            llm = self._get_llm()
-
-            agent_csv = create_csv_agent(
-                llm=llm,
-                path=local_path,
-                agent_type=self.agent_type,
-                handle_parsing_errors=self.handle_parsing_errors,
-                pandas_kwargs=self.pandas_kwargs,
-                **agent_kwargs,
-            )
-
-            result = agent_csv.invoke({"input": self.input_value})
-            return Message(text=str(result["output"]))
-
-        finally:
-            # Clean up temp file if created
-            self._cleanup_temp_file()
+        agent_csv = self._create_agent()
+        callbacks = self.get_langchain_callbacks()
+        with callback_invocation_scope(callbacks):
+            result = agent_csv.invoke({"input": self.input_value}, config={"callbacks": callbacks})
+        return Message(data={"text": str(result["output"])})
 
     def build_agent(self) -> AgentExecutor:
+        agent_csv = self._create_agent()
+        self.status = Message(text=str(agent_csv))
+        return agent_csv
+
+    def _create_agent(self) -> AgentExecutor:
         try:
             from langchain_experimental.agents.agent_toolkits.csv.base import create_csv_agent
         except ImportError as e:
@@ -203,31 +176,21 @@ class CSVAgentComponent(LCAgentComponent):
             "allow_dangerous_code": allow_dangerous,
         }
 
-        # Get local path (downloads from S3 if needed)
-        local_path = self._get_local_path()
-        llm = self._get_llm()
+        with self._get_local_path() as local_path:
+            llm = self._get_llm()
 
-        agent_csv = create_csv_agent(
-            llm=llm,
-            path=local_path,
-            agent_type=self.agent_type,
-            handle_parsing_errors=self.handle_parsing_errors,
-            pandas_kwargs=self.pandas_kwargs,
-            **agent_kwargs,
-        )
+            return create_csv_agent(
+                llm=llm,
+                path=local_path,
+                agent_type=self.agent_type,
+                handle_parsing_errors=self.handle_parsing_errors,
+                pandas_kwargs=self.pandas_kwargs,
+                **agent_kwargs,
+            )
 
-        self.status = Message(text=str(agent_csv))
-
-        # Note: Temp file will be cleaned up when the component is destroyed or
-        # when build_agent_response is called
-        return agent_csv
-
-    def _get_local_path(self) -> str:
-        """Get a local file path, downloading from S3 storage if necessary.
-
-        Returns:
-            str: Local file path that can be used by LangChain
-        """
+    @contextlib.contextmanager
+    def _get_local_path(self) -> Generator[str]:
+        """Keep a downloaded file alive only while LangChain reads it."""
         file_path = self._path()
         settings = get_settings_service().settings
 
@@ -238,26 +201,16 @@ class CSVAgentComponent(LCAgentComponent):
             # local-storage branch below applies.
             csv_bytes = run_until_complete(read_file_bytes(file_path, resolve_path=self._confine_local_path))
 
-            # Create temp file with .csv extension
-            suffix = Path(file_path.split("/")[-1]).suffix or ".csv"
-            with tempfile.NamedTemporaryFile(mode="wb", suffix=suffix, delete=False) as tmp_file:
-                tmp_file.write(csv_bytes)
-                temp_path = tmp_file.name
-
-            # Store temp path for cleanup
-            self._temp_file_path = temp_path
-            return temp_path
-
-        # Local storage - confine tenant-controlled path to the storage dir when
-        # LANGFLOW_RESTRICT_LOCAL_FILE_ACCESS is enabled (blocks /etc/passwd etc.).
-        return self._confine_local_path(file_path)
+            # Pandas infers compression from the suffix. Keep only known compression suffixes.
+            suffix = Path(file_path).suffix.lower()
+            filename = f"data.csv{suffix}" if suffix in {".gz", ".bz2", ".zip", ".xz", ".zst", ".tar"} else "data.csv"
+            with tempfile.TemporaryDirectory() as directory:
+                local_path = Path(directory) / filename
+                local_path.write_bytes(csv_bytes)
+                yield str(local_path)
+        else:
+            yield self._confine_local_path(file_path)
 
     def _confine_local_path(self, path: str) -> str:
         """Confine a tenant-controlled local path to this component's storage scope."""
         return str(enforce_local_file_access(path, scope_ids=component_file_access_scopes(self)))
-
-    def _cleanup_temp_file(self) -> None:
-        """Clean up temporary file if one was created."""
-        if hasattr(self, "_temp_file_path"):
-            with contextlib.suppress(Exception):
-                Path(self._temp_file_path).unlink()  # Ignore cleanup errors

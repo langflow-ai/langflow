@@ -773,9 +773,20 @@ def create_error_response(
     Returns:
         WorkflowExecutionResponse with error details
     """
-    error_detail = ErrorDetail(
-        error=str(error), code="EXECUTION_ERROR", details={"flow_id": flow_id, "error_type": type(error).__name__}
-    )
+    detail = getattr(error, "detail", None)
+    if isinstance(detail, dict) and detail.get("error_code"):
+        # A typed client body (``policy-blocked``, an integration code) keeps its
+        # fields; ``str()`` of the HTTPException would bury them in a repr.
+        extra = {key: value for key, value in detail.items() if key not in {"error_code", "message"}}
+        error_detail = ErrorDetail(
+            error=str(detail.get("message", "")),
+            code=detail["error_code"],
+            details={"flow_id": flow_id, "status_code": getattr(error, "status_code", None), **extra},
+        )
+    else:
+        error_detail = ErrorDetail(
+            error=str(error), code="EXECUTION_ERROR", details={"flow_id": flow_id, "error_type": type(error).__name__}
+        )
 
     response_globals = effective_globals if effective_globals is not None else {}
 

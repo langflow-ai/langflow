@@ -16,8 +16,11 @@ closed; trusted service callers outside a graph may supply both IDs explicitly.
 from __future__ import annotations
 
 import contextvars
-from typing import Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import NAMESPACE_DNS, UUID, uuid5
+
+if TYPE_CHECKING:
+    from lfx.services.authorization.base import ExecutionPrincipal
 
 # Fixed namespace for turning an opaque (non-UUID) serving-plane end-user id into a
 # stable UUID for the UUID-typed ``message.user_id`` column. ``uuid5`` is a pure
@@ -95,6 +98,28 @@ def reset_current_message_executor_id(token: contextvars.Token[UUID | None]) -> 
     _current_message_executor_id.reset(token)
 
 
+_current_execution_principal: contextvars.ContextVar[ExecutionPrincipal | None] = contextvars.ContextVar(
+    "lfx_current_message_execution_principal", default=None
+)
+
+
+def get_current_message_execution_principal() -> ExecutionPrincipal | None:
+    """Return the trusted graph principal bound for the current component."""
+    return _current_execution_principal.get()
+
+
+def set_current_message_execution_principal(
+    principal: ExecutionPrincipal | None,
+) -> contextvars.Token[ExecutionPrincipal | None]:
+    """Bind runtime principal provenance beside the message executor."""
+    return _current_execution_principal.set(principal)
+
+
+def reset_current_message_execution_principal(token: contextvars.Token[ExecutionPrincipal | None]) -> None:
+    """Restore the enclosing graph's principal provenance."""
+    _current_execution_principal.reset(token)
+
+
 # Ambient "may this run persist chat memory?" flag. Bound per component execution
 # (next to the flow-id scope) from ``graph.persist_messages`` so ``astore_message``
 # can skip the DB write for anonymous serving requests, which must run ephemerally.
@@ -119,6 +144,28 @@ def set_messages_persist(persist: bool) -> contextvars.Token[bool]:  # noqa: FBT
 def reset_messages_persist(token: contextvars.Token[bool]) -> None:
     """Restore the previous message-persistence flag."""
     _messages_persist.reset(token)
+
+
+# Checked at the storage read, not in components, so frozen saved component code is covered.
+_evals_memory_isolated: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "lfx_evals_memory_isolated",
+    default=False,
+)
+
+
+def is_evals_memory_isolated() -> bool:
+    """Return whether stored chat-history reads are disabled for the current Evals row."""
+    return _evals_memory_isolated.get()
+
+
+def set_evals_memory_isolated(isolated: bool) -> contextvars.Token[bool]:  # noqa: FBT001
+    """Bind the Evals memory-isolation flag for the current async task."""
+    return _evals_memory_isolated.set(isolated)
+
+
+def reset_evals_memory_isolated(token: contextvars.Token[bool]) -> None:
+    """Restore the previous Evals memory-isolation flag."""
+    _evals_memory_isolated.reset(token)
 
 
 def _clean_identity(value: Any) -> str | UUID | None:
@@ -178,6 +225,27 @@ def derive_message_owner_uuid(end_user_id: str | UUID) -> UUID:
     return coerced if coerced is not None else uuid5(_END_USER_UUID_NAMESPACE, str(end_user_id))
 
 
+def compute_virtual_flow_id(
+    identifier: str | UUID,
+    flow_id: UUID,
+    *,
+    principal_type: Literal["user", "client"] | None = None,
+) -> UUID:
+    """Compute a deterministic virtual flow ID for session/message isolation.
+
+    Args:
+        identifier: A unique identifier (user_id for authenticated users, client_id for anonymous).
+        flow_id: The original flow ID.
+        principal_type: Optional identity domain for public-flow callers. Authenticated
+            user IDs and anonymous client IDs must never share a UUID namespace.
+
+    Returns:
+        A deterministic UUID v5 derived from the identifier and flow_id.
+    """
+    namespaced_identifier = f"{principal_type}:{identifier}" if principal_type else str(identifier)
+    return uuid5(NAMESPACE_DNS, f"{namespaced_identifier}_{flow_id}")
+
+
 def resolve_message_owner_id(graph: Any) -> UUID | None:
     """The UUID to stamp on / query ``message.user_id`` for this run (write == read).
 
@@ -185,19 +253,25 @@ def resolve_message_owner_id(graph: Any) -> UUID | None:
     it is mapped to a stable UUID via :func:`derive_message_owner_uuid` (direct when
     UUID-shaped, deterministically derived otherwise) so per-user separation survives a
     non-UUID gateway id and never crashes the write or raises on retrieval. With no end
-    user, the executing (service-account / human) user id is used — it is already a
-    UUID, so it is coerced only, never derived (a non-UUID there means no real owner and
-    yields ``None``). Both the write path
+    user, the executing user owns messages except in the visitor's verified public
+    history, where both build routes use the public message owner. Both the write path
     (``Component._store_message``) and the read path (``_safe_graph_user_id``) resolve
     through this one function so the stored owner and the retrieval predicate agree.
     """
     end_user = _clean_identity(getattr(graph, "end_user_id", None))
     if end_user is not None:
         return derive_message_owner_uuid(end_user)
-    executing = _clean_identity(getattr(graph, "user_id", None))
-    if executing is not None:
-        return coerce_flow_id(executing)
-    return None
+    executor = coerce_flow_id(_clean_identity(getattr(graph, "user_id", None)))
+    source = coerce_flow_id(getattr(graph, "source_flow_id", None))
+    if source is not None and executor is not None:
+        # Match the public playground's existing messages only in this visitor's
+        # virtual flow. Execution, file access and job ownership still use graph.user_id.
+        expected = compute_virtual_flow_id(executor, source, principal_type="user")
+        if coerce_flow_id(getattr(graph, "flow_id", None)) == expected:
+            from lfx.services.authorization import PUBLIC_ANONYMOUS_ACTOR_ID
+
+            return PUBLIC_ANONYMOUS_ACTOR_ID
+    return executor
 
 
 def coerce_flow_id(flow_id: str | UUID | None) -> UUID | None:

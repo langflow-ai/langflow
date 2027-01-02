@@ -27,32 +27,41 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any
 from uuid import NAMESPACE_URL, uuid5
 
+from lfx.integrations.errors import (
+    AuthExpiredError,
+    ConnectionNotAuthorizedError,
+    ConnectionUnresolvedError,
+    IntegrationPolicyBlockedError,
+    ProviderUnavailableError,
+)
 from lfx.log.logger import logger
-from sqlmodel import col, func, select, update
+from sqlmodel import and_, col, func, or_, select, update
 
-from langflow.api.utils.migration_pause import is_paused, writing
+from langflow.api.utils.migration_pause import async_writing, writes_paused
 from langflow.services.database.models.trigger.model import Trigger, TriggerEvent, TriggerSubscription
 from langflow.services.database.models.trigger.schemas import (
-    IN_FLIGHT_EVENT_STATES,
+    TriggerCaptureMode,
     TriggerEventState,
     TriggerState,
 )
 from langflow.services.deps import get_settings_service, session_scope
 from langflow.services.triggers import leases
 from langflow.services.triggers.binding import resolve_binding
+from langflow.services.triggers.connection_recovery import record_connection_failure
 from langflow.services.triggers.constants import (
     CONNECTION_NOT_AUTHORIZED_ERROR,
     DISPATCHER_LEASE_NAME,
     FAMILY_TRIGGER_LISTENER,
-    GOOGLE_SOURCE_KINDS,
-    MICROSOFT_SOURCE_KINDS,
-    PUSH_MECHANISMS,
+    PINNED_TRIGGER_CANVAS,
+    SAMPLE_ONLY_EVENT_ERROR,
     TRIGGER_EVENT_FIELD,
 )
 from langflow.services.triggers.correlation import derive_session_id
+from langflow.services.triggers.error_codes import CodedTriggerError, TriggerErrorCode
 from langflow.services.triggers.errors import BindingUnsupportedError
-from langflow.services.triggers.ledger import purge_events
-from langflow.services.triggers.principal import connection_preflight, family_for
+from langflow.services.triggers.ledger import holds_concurrency_slot, purge_events
+from langflow.services.triggers.principal import connection_preflight, family_for, provider_availability_denial
+from langflow.services.triggers.providers.registry import collecting_kinds, push_mechanisms, source_kinds
 from langflow.services.triggers.source_delivery import SOURCE_HINT_FIELD
 
 if TYPE_CHECKING:
@@ -60,6 +69,9 @@ if TYPE_CHECKING:
     from uuid import UUID
 
     from sqlmodel.ext.asyncio.session import AsyncSession
+
+    from langflow.services.database.models.trigger.model import TriggerCapture
+    from langflow.services.triggers.capture import DispatchWindows
 
 #: Trigger states whose events are executed. A paused, expired, or dead trigger
 #: is one the owner (or the system) took out of service, so its queued events are
@@ -109,7 +121,7 @@ async def _due_trigger_ids(session: AsyncSession, *, limit: int, source_hints: b
     """
     in_flight = (
         select(TriggerEvent.trigger_id, func.count().label("count"))
-        .where(col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)))
+        .where(holds_concurrency_slot())
         .group_by(col(TriggerEvent.trigger_id))
         .subquery()
     )
@@ -129,7 +141,7 @@ async def _due_trigger_ids(session: AsyncSession, *, limit: int, source_hints: b
     # Pending source activations may receive hints, but cannot execute until
     # baseline collection and watch creation have both committed.
     statement = statement.where(
-        ~col(Trigger.kind).in_(MICROSOFT_SOURCE_KINDS | GOOGLE_SOURCE_KINDS)
+        ~col(Trigger.kind).in_(source_kinds())
         | ~col(Trigger.state).in_(
             [TriggerState.PENDING.value, TriggerState.ERROR.value, TriggerState.NEEDS_RECONNECT.value]
         )
@@ -219,7 +231,7 @@ async def claim_batch(
         trigger = await _lock_trigger(session, trigger_id)
         if trigger is None:  # pragma: no cover - FK cascade makes this unreachable
             continue
-        if trigger.kind in MICROSOFT_SOURCE_KINDS | GOOGLE_SOURCE_KINDS and trigger.state in {
+        if trigger.kind in source_kinds() and trigger.state in {
             TriggerState.PENDING.value,
             TriggerState.ERROR.value,
             TriggerState.NEEDS_RECONNECT.value,
@@ -229,10 +241,7 @@ async def claim_batch(
             await session.exec(
                 select(func.count())
                 .select_from(TriggerEvent)
-                .where(
-                    TriggerEvent.trigger_id == trigger_id,
-                    col(TriggerEvent.state).in_(sorted(IN_FLIGHT_EVENT_STATES)),
-                )
+                .where(TriggerEvent.trigger_id == trigger_id, holds_concurrency_slot())
             )
         ).one()
         headroom = min(trigger.concurrency_limit - in_flight, remaining)
@@ -357,8 +366,34 @@ async def reconcile_dispatched(session: AsyncSession, *, limit: int = 200) -> in
             await _terminalize(session, event=event, state=TriggerEventState.COMPLETED)
         else:
             await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=f"job_{job.status.value}")
+            await _reconnect_after_rejected_whatsapp_token(session, trigger_id=event.trigger_id)
         closed += 1
     return closed
+
+
+async def _reconnect_after_rejected_whatsapp_token(session: AsyncSession, *, trigger_id: UUID) -> None:
+    """Ask the owner to reconnect when a failed run left the trigger's connection unusable.
+
+    A run records a token Meta rejected on the saved connection. WhatsApp ingress
+    then refuses deliveries for that connection, so no later event would reach
+    the delivery check that reports an unusable connection on the trigger.
+    """
+    from langflow.services.database.models.connection.model import Connection
+    from langflow.services.triggers.listeners.supervisor import mark_needs_reconnect
+    from langflow.services.triggers.locking import lock_trigger
+    from langflow.services.triggers.ownership import UNUSABLE_CONNECTION_STATUSES
+
+    trigger = await session.get(Trigger, trigger_id)
+    if trigger is None or trigger.provider != "whatsapp":
+        return
+    # Read the state under the trigger's write lock, so a Pause that lands first is kept.
+    trigger = await lock_trigger(session, trigger_id)
+    if trigger is None or trigger.state != TriggerState.ACTIVE.value or trigger.connection_id is None:
+        return
+    connection = await session.get(Connection, trigger.connection_id)
+    if connection is None or connection.status not in UNUSABLE_CONNECTION_STATUSES:
+        return
+    await mark_needs_reconnect(session, trigger_ids=[trigger.id], reason=TriggerErrorCode.CONNECTION_UNUSABLE.value)
 
 
 # --------------------------------------------------------------------------- #
@@ -428,8 +463,7 @@ def build_submit_request(
 
     ``data`` carries a pinned version's canvas. It is the same override the v2
     route accepts from a flow writer; here it is server-generated from a version
-    of the trigger's own flow, and the run executes as that flow's owner. It is
-    sent only for a pinned trigger — an unpinned run builds from the saved flow,
+    of the trigger's own flow. Only pinned triggers send it. An unpinned run builds from the saved flow,
     so copying the canvas onto every event would bloat each job row for nothing.
     """
     tweaks: dict[str, Any] = {}
@@ -450,8 +484,19 @@ def build_submit_request(
 
 
 async def _record_dispatched(
-    session: AsyncSession, *, trigger: Trigger, event: TriggerEvent, job_id: UUID, session_id: str
+    session: AsyncSession,
+    *,
+    trigger: Trigger,
+    event: TriggerEvent,
+    job_id: UUID,
+    session_id: str,
+    windows: DispatchWindows | None = None,
 ) -> None:
+    """Account for a submitted run, and make it the sample of an open ``observe`` window.
+
+    ``windows`` is what :func:`dispatch_event` already read for ``event``. A
+    caller without it, such as crash recovery, has it read here.
+    """
     event.job_id = job_id
     event.session_id = session_id
     event.state = TriggerEventState.DISPATCHED.value
@@ -460,8 +505,73 @@ async def _record_dispatched(
     event.lease_expires_at = None
     event.updated_at = _now()
     trigger.last_fired_at = _now()
+    if trigger.last_error in {IntegrationPolicyBlockedError.code, ProviderUnavailableError.code}:
+        trigger.last_error = None
     session.add_all([event, trigger])
     await session.flush()
+    if windows is None:
+        windows = await _capture_windows(session, trigger=trigger, event=event)
+    await _fill_open_capture(session, trigger=trigger, event=event, window=windows.listening)
+
+
+async def _capture_windows(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> DispatchWindows:
+    """The capture windows that decide what happens to ``event``: one indexed read, none for a test or replay.
+
+    Like the fence and the dispatch accounting after the submit, the read runs
+    without a savepoint, and with no window open it is the only statement
+    capture adds to a dispatch. That is the common case, so it skips the
+    savepoint's two extra round trips. If the read fails on PostgreSQL, the
+    transaction fails as it would for any of those statements, and the event is
+    claimed again after its lease runs out.
+    """
+    from langflow.services.triggers.capture import NO_WINDOWS, dispatch_windows, is_test_or_replay
+
+    if is_test_or_replay(event):
+        return NO_WINDOWS
+    return await dispatch_windows(session, trigger_id=trigger.id, created_at=event.created_at)
+
+
+async def _fill_open_capture(
+    session: AsyncSession,
+    *,
+    trigger: Trigger,
+    event: TriggerEvent,
+    window: TriggerCapture | None,
+    mode: TriggerCaptureMode = TriggerCaptureMode.OBSERVE,
+) -> None:
+    """Record ``event`` as the sample of a builder's open listening ``window``, if it is the first.
+
+    Every dispatched event passes here, including one recovered after a crash,
+    so the sample and the run it started commit in one transaction. An event
+    kept without running on a sample-only window passes here too. The capture
+    is a convenience for the builder: a failed claim is logged and must never
+    undo the accounting around it, so the claim's write runs in a savepoint,
+    and only when a window is open.
+    """
+    from langflow.services.triggers.capture import fill_window, is_real_delivery
+
+    if window is None or not is_real_delivery(event):
+        return
+    try:
+        async with session.begin_nested():
+            await fill_window(session, window, trigger=trigger, event=event, mode=mode)
+    except Exception as exc:  # noqa: BLE001 - the event is already accounted for and must stay so
+        await logger.awarning(
+            "Trigger %s could not record event %s as a sample: %s", trigger.id, event.id, type(exc).__name__
+        )
+
+
+async def _keep_as_sample(
+    session: AsyncSession, *, trigger: Trigger, event: TriggerEvent, window: TriggerCapture | None
+) -> None:
+    """Record ``event`` as skipped, never run, because a builder listened for a sample on a trigger that was not on.
+
+    With ``window`` still listening, the first such event becomes its sample.
+    Nothing is submitted and no run quota is reserved.
+    """
+    await _fence_event(session, event)
+    await _terminalize(session, event=event, state=TriggerEventState.SKIPPED, error=SAMPLE_ONLY_EVENT_ERROR)
+    await _fill_open_capture(session, trigger=trigger, event=event, window=window, mode=TriggerCaptureMode.SAMPLE_ONLY)
 
 
 async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> bool:
@@ -473,10 +583,13 @@ async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, eve
             select(Job)
             .where(
                 Job.flow_id == trigger.flow_id,
-                Job.user_id == trigger.user_id,
                 Job.type == JobType.WORKFLOW,
-                # Also recover claims made by the pre-fix dispatcher.
-                col(Job.dedupe_key).in_([f"trg:{event.id}", f"trg:{event.id}:{event.attempt}"]),
+                or_(
+                    # The server-assigned job id survives a change to the deployment binding.
+                    and_(Job.job_id == _event_job_id(event), Job.dedupe_key == f"trg:{event.id}"),
+                    # Older dispatchers used random job ids and owner-scoped attempt keys.
+                    and_(Job.user_id == trigger.user_id, Job.dedupe_key == f"trg:{event.id}:{event.attempt}"),
+                ),
             )
             .order_by(col(Job.created_timestamp))
             .limit(1)
@@ -493,6 +606,10 @@ async def _recover_submitted_job(session: AsyncSession, *, trigger: Trigger, eve
         session_id=request.get("session_id") or derive_session_id(trigger, event),
     )
     return True
+
+
+def _event_job_id(event: TriggerEvent) -> UUID:
+    return uuid5(NAMESPACE_URL, f"langflow:trigger-event:{event.id}")
 
 
 async def _fence_event(session: AsyncSession, event: TriggerEvent) -> None:
@@ -524,7 +641,7 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
     ``trigger_listener``.
     """
     from langflow.services.database.models.user.model import User, UserRead
-    from langflow.services.deps import get_background_execution_service
+    from langflow.services.deps import get_background_execution_service, get_trigger_service
 
     trigger = await session.get(Trigger, event.trigger_id)
     if trigger is None:  # pragma: no cover - FK cascade makes this unreachable
@@ -535,7 +652,14 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
     if await _recover_submitted_job(session, trigger=trigger, event=event):
         return
 
-    if trigger.kind in MICROSOFT_SOURCE_KINDS | GOOGLE_SOURCE_KINDS and trigger.state in {
+    windows = await _capture_windows(session, trigger=trigger, event=event)
+    if windows.sample is not None and not windows.sampling(trigger):
+        # It arrived while a builder listened on a trigger that was not on, and
+        # that window has ended or no longer holds the trigger: keep, never run.
+        await _keep_as_sample(session, trigger=trigger, event=event, window=None)
+        return
+
+    if trigger.kind in source_kinds() and trigger.state in {
         TriggerState.PENDING.value,
         TriggerState.ERROR.value,
         TriggerState.NEEDS_RECONNECT.value,
@@ -555,6 +679,41 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
     owner = await session.get(User, trigger.user_id)
     if owner is None or not owner.is_active:
         await _terminalize(session, event=event, state=TriggerEventState.FAILED, error="owner_inactive")
+        return
+
+    if provider_availability_denial(trigger) is not None:
+        await _defer_unavailable_provider(session, trigger=trigger, event=event)
+        return
+
+    from langflow.services.triggers.policy import (
+        TriggerPolicyContext,
+        TriggerPolicyError,
+        TriggerPolicyPurpose,
+        require_trigger_allowed,
+        require_trigger_policy,
+        stage_policy_denial,
+    )
+
+    context = TriggerPolicyContext(
+        user_id=trigger.user_id,
+        flow_id=trigger.flow_id,
+        event_id=event.id,
+        kind=trigger.kind,
+        purpose=TriggerPolicyPurpose.DISPATCH,
+    )
+
+    async def policy_denied(exc: TriggerPolicyError) -> None:
+        await _fence_event(session, event)
+        trigger.state = TriggerState.PAUSED.value
+        trigger.last_error = str(exc)
+        session.add(trigger)
+        await _terminalize(session, event=event, state=TriggerEventState.FAILED, error="policy_blocked")
+        stage_policy_denial(session, row=trigger, purpose=TriggerPolicyPurpose.DISPATCH)
+
+    try:
+        await require_trigger_policy(context)
+    except TriggerPolicyError as exc:
+        await policy_denied(exc)
         return
 
     if (event.payload or {}).get(SOURCE_HINT_FIELD):
@@ -584,6 +743,9 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
             return
         await _fence_event(session, event)
         await _terminalize(session, event=event, state=TriggerEventState.COMPLETED)
+        if trigger.last_error == ProviderUnavailableError.code:
+            trigger.last_error = None
+            session.add(trigger)
         return
 
     try:
@@ -598,30 +760,131 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
         return
 
     denial = await connection_preflight(session, trigger, family=family)
+    if denial is None:
+        from langflow.services.triggers.providers.registry import get_provider
+
+        extension = get_provider(trigger.provider or "")
+        if extension is not None and extension.prepare_delivery is not None:
+            from langflow.services.triggers.listeners.supervisor import is_local_configuration_failure
+            from langflow.services.triggers.source_clients import source_lease
+
+            try:
+                lease = await source_lease(session, trigger, family=family)
+                accepted = await extension.prepare_delivery(trigger, lease, (event.payload or {}).get("delivery") or {})
+                if type(accepted) is not bool:
+                    raise TypeError
+            except (AuthExpiredError, ConnectionNotAuthorizedError, IntegrationPolicyBlockedError) as exc:
+                denial = exc
+            except Exception as exc:  # noqa: BLE001 - provider checks must preserve retryable deliveries
+                if isinstance(exc, ConnectionUnresolvedError) and not is_local_configuration_failure(exc):
+                    denial = exc
+                elif isinstance(exc, CodedTriggerError) and exc.code == TriggerErrorCode.CONNECTION_UNUSABLE.value:
+                    denial = AuthExpiredError(provider=trigger.provider)
+                else:
+                    await _fence_event(session, event)
+                    await _schedule_retry(
+                        session,
+                        event=event,
+                        max_attempts=trigger.max_attempts,
+                        error=f"delivery_check_failed:{type(exc).__name__}",
+                        retry_after=getattr(exc, "retry_after", None),
+                    )
+                    return
+            else:
+                if not accepted:
+                    await _fence_event(session, event)
+                    await _terminalize(session, event=event, state=TriggerEventState.COMPLETED)
+                    return
     if denial is not None:
+        await _fence_event(session, event)
+        if isinstance(denial, ProviderUnavailableError):
+            await _defer_unavailable_provider(session, trigger=trigger, event=event)
+            return
+        if isinstance(denial, IntegrationPolicyBlockedError):
+            # Policy approval cannot be repaired by reconnecting credentials.
+            # Refuse this event but leave the trigger armed so later deliveries
+            # resume after the operator unblocks its capability.
+            await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=denial.code)
+            trigger.last_error = denial.code
+            session.add(trigger)
+            await session.flush()
+            return
         # Fail closed, and say so on the trigger: an unattended run must never
         # fall back to a weaker identity when its connection refuses one.
-        await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=CONNECTION_NOT_AUTHORIZED_ERROR)
+        error = (
+            TriggerErrorCode.CONNECTION_UNUSABLE.value
+            if isinstance(denial, AuthExpiredError)
+            else CONNECTION_NOT_AUTHORIZED_ERROR
+        )
+        await _terminalize(session, event=event, state=TriggerEventState.FAILED, error=error)
         trigger.state = TriggerState.NEEDS_RECONNECT.value
-        trigger.last_error = CONNECTION_NOT_AUTHORIZED_ERROR
+        trigger.last_error = error
+        trigger.updated_at = datetime.now(timezone.utc)
+        record_connection_failure(
+            trigger,
+            failed_at=trigger.updated_at,
+            consent_required=(
+                isinstance(denial, ConnectionNotAuthorizedError) and denial.reason == "non-interactive-opt-in-required"
+            ),
+        )
         session.add(trigger)
         await session.flush()
-        await logger.awarning(
-            "Trigger %s cannot run unattended: its connection does not allow non-interactive use", trigger.id
+        await logger.awarning("Trigger %s cannot run unattended. Connection failure %s", trigger.id, error)
+        return
+
+    if windows.sample is not None:
+        # The trigger is on only for a sample. The event passed the same filters
+        # a run would, so it is the event the builder waited for, but it never
+        # runs and never reserves a run quota.
+        await _keep_as_sample(session, trigger=trigger, event=event, window=windows.sample)
+        return
+
+    try:
+        # A failed database lookup must leave the outer transaction able to schedule a retry.
+        async with session.begin_nested():
+            run_user_id = await get_trigger_service().resolve_run_user_id(
+                session, flow_id=trigger.flow_id, trigger_owner_id=trigger.user_id
+            )
+            run_user = await session.get(User, run_user_id) if run_user_id is not None else None
+    except Exception as exc:  # noqa: BLE001 - a failed binding lookup can be retried
+        await _fence_event(session, event)
+        await _schedule_retry(
+            session,
+            event=event,
+            max_attempts=trigger.max_attempts,
+            error=f"run_user_lookup_failed:{type(exc).__name__}",
         )
+        return
+    if run_user is None or not run_user.is_active:
+        await _fence_event(session, event)
+        await _terminalize(session, event=event, state=TriggerEventState.FAILED, error="run_user_unavailable")
+        return
+
+    # Only a canonical delivery that survived provider filtering may reserve a
+    # run quota. Reconciliation hints and no-run deliveries never invoke it.
+    try:
+        await require_trigger_allowed(context)
+    except TriggerPolicyError as exc:
+        await policy_denied(exc)
         return
 
     request = build_submit_request(trigger=trigger, event=event, binding_data=binding.data, family=family)
+    if run_user.id != trigger.user_id:
+        request["expose_graph_state"] = False
+        if binding.is_pinned:
+            # The job owner may execute this snapshot, including after a restart.
+            # Keep its hidden values inside the authenticated overrides envelope.
+            request[PINNED_TRIGGER_CANVAS] = request.pop("data")
     session_id = request["session_id"]
     try:
         _ensure_frame_source()
         job_id = await get_background_execution_service().submit(
             flow_id=trigger.flow_id,
             request=request,
-            user=UserRead.model_construct(id=trigger.user_id),
+            user=UserRead.model_construct(id=run_user.id),
             # A primary-key constraint prevents two expired-lease holders from
             # inserting separate jobs even when their dedupe lookups race.
-            job_id=uuid5(NAMESPACE_URL, f"langflow:trigger-event:{event.id}"),
+            job_id=_event_job_id(event),
         )
     except Exception as exc:  # noqa: BLE001 — every submit failure is retryable work, not a crash
         await _fence_event(session, event)
@@ -634,7 +897,23 @@ async def dispatch_event(session: AsyncSession, event: TriggerEvent, *, family: 
         return
 
     await _fence_event(session, event)
-    await _record_dispatched(session, trigger=trigger, event=event, job_id=job_id, session_id=session_id)
+    await _record_dispatched(
+        session, trigger=trigger, event=event, job_id=job_id, session_id=session_id, windows=windows
+    )
+
+
+async def _defer_unavailable_provider(session: AsyncSession, *, trigger: Trigger, event: TriggerEvent) -> None:
+    """Keep queued work while an operator reloads the provider, without consuming attempts."""
+    await _fence_event(session, event)
+    event.state = TriggerEventState.PENDING.value
+    event.error = ProviderUnavailableError.code
+    event.lease_owner = None
+    event.lease_expires_at = None
+    event.available_at = _now() + timedelta(seconds=30)
+    event.updated_at = _now()
+    trigger.last_error = ProviderUnavailableError.code
+    session.add_all([event, trigger])
+    await session.flush()
 
 
 async def run_once(*, owner: str, source_hints: bool | None = None) -> int:
@@ -667,8 +946,13 @@ async def run_once(*, owner: str, source_hints: bool | None = None) -> int:
 async def reconcile_push_sources(*, limit: int = 5) -> int:
     """Scan due push sources even when the provider sent no notification."""
     from langflow.services.database.models.trigger.schemas import TriggerSubscriptionState
-    from langflow.services.triggers.source_runtime import reconcile_source, source_failure_detail
+    from langflow.services.triggers.source_runtime import (
+        mark_interrupted_activations,
+        reconcile_source,
+        source_failure_detail,
+    )
 
+    await mark_interrupted_activations(limit=limit)
     now = _now()
     async with session_scope() as session:
         due = (
@@ -677,9 +961,9 @@ async def reconcile_push_sources(*, limit: int = 5) -> int:
                 .outerjoin(TriggerSubscription, TriggerSubscription.trigger_id == Trigger.id)
                 .where(
                     Trigger.state == TriggerState.ACTIVE.value,
-                    col(Trigger.kind).in_(MICROSOFT_SOURCE_KINDS | GOOGLE_SOURCE_KINDS),
+                    col(Trigger.kind).in_(collecting_kinds()),
                     (col(TriggerSubscription.state) == TriggerSubscriptionState.ACTIVE.value)
-                    | Trigger.config["mechanism_id"].as_string().in_(PUSH_MECHANISMS),
+                    | Trigger.config["mechanism_id"].as_string().in_(push_mechanisms()),
                     (col(Trigger.next_fire_at).is_(None)) | (Trigger.next_fire_at <= now),
                 )
                 .group_by(Trigger.id, Trigger.next_fire_at)
@@ -754,7 +1038,7 @@ class TriggerDispatcher:
         while not self._stopping.is_set():
             try:
                 # A pass holds a place, so a pause waits for one that is under way.
-                with writing(name="trigger_dispatcher") as let_in:
+                async with async_writing(name="trigger_dispatcher") as let_in:
                     dispatched = await self.tick() if let_in else 0
                 if dispatched >= settings.trigger_max_events_per_poll:
                     # Continue draining full batches without adding a fixed
@@ -779,7 +1063,7 @@ class TriggerDispatcher:
 
         # A paused instance produces and dispatches nothing. Triggers are not paused one by one, which
         # would fail their queued events: a due schedule catches up afterwards by its catchup_policy.
-        if is_paused():
+        if await writes_paused():
             return 0
         await run_scheduler_pass(owner=self.owner)
         settings = get_settings_service().settings
@@ -831,7 +1115,7 @@ class TriggerDispatcher:
         from langflow.services.triggers.source_cleanup import run_cleanup_pass
         from langflow.services.triggers.subscriptions import run_renewal_pass
 
-        if is_paused():
+        if await writes_paused():
             return 0
         name = "trigger-source-maintenance"
         async with session_scope() as session:
@@ -841,6 +1125,8 @@ class TriggerDispatcher:
                 return 0
 
         async def maintain():
+            # First and cheap, so a slow source scan never delays a capture's end.
+            await self._end_stale_captures()
             await self._maybe_renew_subscriptions(run_renewal_pass)
             await run_once(owner=self._source_owner, source_hints=True)
             scanned = await reconcile_push_sources()
@@ -852,7 +1138,7 @@ class TriggerDispatcher:
     async def _source_loop(self) -> None:
         while not self._stopping.is_set():
             try:
-                with writing(name="trigger_sources") as let_in:
+                async with async_writing(name="trigger_sources") as let_in:
                     if let_in:
                         await self.source_tick()
             except asyncio.CancelledError:
@@ -863,6 +1149,23 @@ class TriggerDispatcher:
                 await asyncio.wait_for(
                     self._stopping.wait(), timeout=get_settings_service().settings.trigger_dispatcher_poll_interval_s
                 )
+
+    async def _end_stale_captures(self) -> None:
+        """End the listening windows that can no longer capture, then disarm what ended sample windows held on.
+
+        Disarming enqueues provider cleanup, which the cleanup pass at the end
+        of the same maintenance tick carries out.
+        """
+        from langflow.services.triggers.capture import disarm_ended_captures, end_stale_captures
+
+        try:
+            await end_stale_captures()
+        except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
+            await logger.aerror("Ending stale trigger captures failed: %s", type(exc).__name__)
+        try:
+            await disarm_ended_captures()
+        except Exception as exc:  # noqa: BLE001 - a capture must not stall source maintenance
+            await logger.aerror("Disarming ended trigger captures failed: %s", type(exc).__name__)
 
     async def _maybe_renew_subscriptions(self, run_renewal_pass: Callable[..., Awaitable[int]]) -> None:
         """Keep provider subscriptions alive, on their own slower cadence.

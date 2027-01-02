@@ -236,8 +236,11 @@ format_frontend_check: ## run biome check without formatting
 unsafe_fix:
 	@uv run ruff check . --fix --unsafe-fixes
 
-lint: install_backend ## run linters
-	@echo "No type checker configured. See PR #12448 for context."
+lint: install_backend ## type check Python with ty
+	@uv run ty check
+
+lint_baseline: install_backend ## record the current ty diagnostics in ty-baseline.json
+	@uv run ty check --update-baseline
 
 
 
@@ -915,7 +918,8 @@ help_backend: ## show backend-specific commands
 	@echo "$(GREEN)Code Quality:$(NC)"
 	@echo "  $(GREEN)make format_backend$(NC)      - Format backend code (ruff)"
 	@echo "  $(GREEN)make format_frontend_check$(NC) - Check frontend formatting (biome)"
-	@echo "  $(GREEN)make lint$(NC)                - Run backend linters"
+	@echo "  $(GREEN)make lint$(NC)                - Type check Python (ty)"
+	@echo "  $(GREEN)make lint_baseline$(NC)       - Record current ty diagnostics in ty-baseline.json"
 	@echo "  $(GREEN)make codespell$(NC)           - Check spelling errors"
 	@echo "  $(GREEN)make fix_codespell$(NC)       - Fix spelling errors automatically"
 	@echo "  $(GREEN)make unsafe_fix$(NC)          - Run ruff with unsafe fixes"

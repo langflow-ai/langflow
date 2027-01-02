@@ -133,8 +133,20 @@ def _unbuild_needed_dropped_producers(graph: Graph) -> None:
                 changed = True
 
 
+def _refresh_resume_queue(graph: Graph) -> None:
+    """Queue only runnable vertices after restoring state or applying a decision."""
+    _unbuild_needed_dropped_producers(graph)
+    graph._run_queue.clear()  # noqa: SLF001
+    graph.extend_run_queue(compute_resume_layer(graph))
+
+
 def resume_graph_with_decision(
-    checkpoint: GraphCheckpoint, store: CheckpointStore, request_id: str | None, decision: dict
+    checkpoint: GraphCheckpoint,
+    store: CheckpointStore,
+    request_id: str | None,
+    decision: dict,
+    *,
+    snapshot_history_limit: int | None = None,
 ) -> Graph:
     """Restore a paused graph and inject a HITL decision for ``request_id``.
 
@@ -152,7 +164,9 @@ def resume_graph_with_decision(
         msg = "Cannot resume: pause request is missing request_id"
         raise RuntimeError(msg)
 
-    graph = Graph.resume_from_checkpoint(checkpoint, checkpoint_store=store)
+    graph = Graph.resume_from_checkpoint(
+        checkpoint, checkpoint_store=store, snapshot_history_limit=snapshot_history_limit
+    )
     graph.checkpointing_enabled = True
     graph.checkpoint_store = store
     graph.human_input_decisions = {
@@ -163,19 +177,25 @@ def resume_graph_with_decision(
         vertex_request_id = f"{vertex.id}:{graph.run_id}"
         if request_id == vertex_request_id or request_id.startswith(vertex_request_id + ":"):
             vertex.built = False
-    # Re-run the fixpoint after un-building the paused vertex so any opaque-dropped
-    # producer it consumes is rebuilt instead of restoring a None value.
-    _unbuild_needed_dropped_producers(graph)
+    # Restore queued the paused vertex's children while it was still marked built.
+    # Step drivers must apply the decision before any of those children can run.
+    _refresh_resume_queue(graph)
     return graph
 
 
-def restore_graph_from_checkpoint(checkpoint: GraphCheckpoint, *, store: CheckpointStore | None = None) -> Graph:
+def restore_graph_from_checkpoint(
+    checkpoint: GraphCheckpoint,
+    *,
+    store: CheckpointStore | None = None,
+    snapshot_history_limit: int | None = None,
+) -> Graph:
     from lfx.graph.graph.base import Graph
 
     graph = Graph.from_payload(
         checkpoint.flow_payload,
         flow_id=checkpoint.flow_id,
         user_id=checkpoint.user_id,
+        snapshot_history_limit=snapshot_history_limit,
     )
     graph.source_flow_id = checkpoint.source_flow_id
     # Retain only provenance for the restored identity; the runner still checks
@@ -206,6 +226,9 @@ def restore_graph_from_checkpoint(checkpoint: GraphCheckpoint, *, store: Checkpo
         for source, vertices in checkpoint.branch_inactivation_sources.items()
     }
     graph.conditionally_excluded_vertices = {str(v) for v in checkpoint.conditionally_excluded_vertices}
+    graph.conditional_exclusion_outputs = {
+        router: set(outputs) for router, outputs in checkpoint.conditional_exclusion_outputs.items()
+    }
     graph.human_input_decisions = dict(checkpoint.human_input_decisions)
     graph.activated_vertices = list(checkpoint.activated_vertices)
     # Built-at-checkpoint vertices must not have their async generators re-consumed; the output loop skips this set.
@@ -221,7 +244,5 @@ def restore_graph_from_checkpoint(checkpoint: GraphCheckpoint, *, store: Checkpo
     graph.checkpoint_opaque_dropped_ids |= {
         vid for vid in _restore_vertices(graph, checkpoint) if checkpoint.vertex_results[vid].built
     }
-    _unbuild_needed_dropped_producers(graph)
-    graph._run_queue.clear()  # noqa: SLF001
-    graph._run_queue.extend(compute_resume_layer(graph))  # noqa: SLF001
+    _refresh_resume_queue(graph)
     return graph

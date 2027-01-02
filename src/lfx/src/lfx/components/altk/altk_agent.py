@@ -5,6 +5,7 @@ from lfx.base.models.model_input_constants import MODEL_PROVIDERS_DICT, MODELS_M
 from lfx.components.models_and_agents.memory import MemoryComponent
 from lfx.inputs.inputs import BoolInput
 from lfx.io import DropdownInput, IntInput, Output
+from lfx.upgrade.retired import ALTK_REPLACEMENT, ALTK_RETIRED_IN
 
 
 def set_advanced_true(component_input):
@@ -14,7 +15,9 @@ def set_advanced_true(component_input):
 
 
 MODEL_PROVIDERS_LIST = ["Anthropic", "OpenAI"]
-INPUT_NAMES_TO_BE_OVERRIDDEN = ["agent_llm"]
+# Parent inputs to drop. "agent_llm" has its own dropdown here. The chat history mode is newer than the
+# retirement, so leaving it out keeps the retired contract unchanged.
+INPUT_NAMES_TO_BE_OVERRIDDEN = ["agent_llm", "chat_history_mode"]
 VERBOSE_INPUT_INFO = (
     "Legacy toggle. The '> Entering new ... chain' / '> Finished chain.' "
     "markers it used to print to stdout are now gated on the "
@@ -78,7 +81,8 @@ class ALTKAgentComponent(ALTKBaseAgentComponent):
     beta = True
     name = "ALTK Agent"
     legacy = True
-    replacement = ["models_and_agents.Agent"]
+    retired_in = ALTK_RETIRED_IN
+    replacement = list(ALTK_REPLACEMENT)
 
     memory_inputs = [set_advanced_true(component_input) for component_input in MemoryComponent().inputs]
 

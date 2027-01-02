@@ -50,6 +50,101 @@ describe("buildGroupedOptions", () => {
     expect(grouped.OpenAI.map((o) => o.name)).toEqual(["gpt-4"]);
   });
 
+  it("drops a decision option whose provider has no enabled-map entry", () => {
+    // A provider missing from the map used to pass every option through, so
+    // Smart Router listed decision models whether or not they were enabled.
+    const grouped = buildGroupedOptions({
+      ...base,
+      modelType: "decision",
+      options: [opt("jev-latest", "TypeSafe"), opt("gpt-6-luna", "OpenAI")],
+      enabledModels: { OpenAI: { "gpt-6-luna": true } },
+    });
+    expect(grouped).toEqual({ OpenAI: [opt("gpt-6-luna", "OpenAI")] });
+  });
+
+  it("keeps passing untracked providers through for language models", () => {
+    const grouped = buildGroupedOptions({
+      ...base,
+      options: [opt("custom", "Local")],
+      enabledModels: { OpenAI: {} },
+    });
+    expect(grouped.Local.map((o) => o.name)).toEqual(["custom"]);
+  });
+
+  it("injects only registry models of the field's kind for same-name models", () => {
+    const providers: ModelProviderWithStatus[] = [
+      {
+        provider: "OpenAI",
+        is_enabled: true,
+        is_configured: true,
+        models: [
+          { model_name: "gpt-6-luna", metadata: { model_type: "llm" } },
+          { model_name: "gpt-6-luna", metadata: { model_type: "decision" } },
+        ],
+      },
+    ];
+    const grouped = buildGroupedOptions({
+      ...base,
+      modelType: "decision",
+      options: [],
+      providers,
+      enabledModels: { OpenAI: { "gpt-6-luna": true } },
+      providerStatusIsReliable: true,
+    });
+    expect(grouped.OpenAI).toEqual([
+      {
+        name: "gpt-6-luna",
+        icon: "Bot",
+        provider: "OpenAI",
+        metadata: { model_type: "decision" },
+      },
+    ]);
+  });
+
+  it("never offers a language field a saved decision-only model", () => {
+    const grouped = buildGroupedOptions({
+      ...base,
+      options: [],
+      savedValue: opt("jev-latest", "TypeSafe"),
+      providers: [
+        {
+          provider: "TypeSafe",
+          is_enabled: true,
+          is_configured: true,
+          models: [
+            { model_name: "jev-latest", metadata: { model_type: "decision" } },
+          ],
+        },
+      ],
+      enabledModels: {},
+      providerStatusIsReliable: true,
+    });
+    expect(grouped.TypeSafe).toBeUndefined();
+  });
+
+  it("never offers a decision field's saved model that is switched off", () => {
+    const luna = opt("gpt-6-luna", "OpenAI", { model_type: "decision" });
+    const grouped = buildGroupedOptions({
+      ...base,
+      modelType: "decision",
+      options: [],
+      savedValue: luna,
+      providers: [
+        {
+          provider: "OpenAI",
+          is_enabled: true,
+          is_configured: true,
+          models: [
+            { model_name: "gpt-6-luna", metadata: { model_type: "decision" } },
+          ],
+        },
+      ],
+      enabledModels: { OpenAI: {} },
+      providerStatusIsReliable: true,
+    });
+    expect(grouped.OpenAI).toBeUndefined();
+  });
+
   it("drops a sticky not_enabled_locally option — it is never selectable", () => {
     const options = [opt("legacy", "OpenAI", { not_enabled_locally: true })];
     expect(buildGroupedOptions({ ...base, options })).toEqual({});
@@ -198,5 +293,72 @@ describe("buildGroupedOptions", () => {
     });
     expect(grouped.OpenAI).toHaveLength(1);
     expect(grouped.OpenAI[0].metadata?.not_enabled_locally).toBeUndefined();
+  });
+
+  describe("a saved model the catalog flags deprecated", () => {
+    // The catalog passed here has its deprecated rows removed, and the
+    // enabled-models map always reports a deprecated model switched off.
+    const deprecatedCase = {
+      ...base,
+      options: [
+        opt("gpt-4o-mini", "OpenAI", { model_type: "llm" }),
+        opt("gpt-3.5-turbo", "OpenAI", {
+          model_type: "llm",
+          not_enabled_locally: true,
+        }),
+      ],
+      enabledModels: {
+        OpenAI: { "gpt-4o-mini": true, "gpt-3.5-turbo": false },
+      },
+      savedValue: opt("gpt-3.5-turbo", "OpenAI", { model_type: "llm" }),
+      savedModelIsDeprecated: true,
+      providerStatusIsReliable: true,
+    };
+    const openai = (is_configured: boolean): ModelProviderWithStatus[] => [
+      {
+        provider: "OpenAI",
+        is_enabled: true,
+        is_configured,
+        models: [
+          { model_name: "gpt-4o-mini", metadata: { model_type: "llm" } },
+        ],
+      },
+    ];
+
+    it("stays listed and is marked deprecated, not as a model to configure", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        providers: openai(true),
+      });
+
+      expect(grouped.OpenAI.map((o) => o.name)).toEqual([
+        "gpt-4o-mini",
+        "gpt-3.5-turbo",
+      ]);
+      const saved = grouped.OpenAI[1];
+      expect(saved.metadata?.deprecated).toBe(true);
+      expect(saved.metadata?.not_enabled_locally).toBeUndefined();
+    });
+
+    it("is not listed once its provider is disconnected", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        providers: openai(false),
+      });
+
+      expect(grouped).toEqual({});
+    });
+
+    it("is never listed on a decision field", () => {
+      const grouped = buildGroupedOptions({
+        ...deprecatedCase,
+        modelType: "decision",
+        providers: openai(true),
+      });
+
+      expect(grouped.OpenAI ?? []).not.toContainEqual(
+        expect.objectContaining({ name: "gpt-3.5-turbo" }),
+      );
+    });
   });
 });

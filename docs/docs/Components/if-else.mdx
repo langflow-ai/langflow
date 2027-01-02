@@ -19,8 +19,9 @@ Available operators include:
 - **ends with**: Checks if `input_text` ends with `match_text`
 - **regex**: Matches on a case-sensitive pattern
 
-By default, all operators are case insensitive except **regex**.
-**regex** is always case sensitive, and you can enable case sensitivity for all other operators in the [If-Else parameters](#if-else-parameters).
+By default, all operators are case sensitive.
+To make all operators except **regex** case insensitive, disable **Case Sensitive** in the [If-Else parameters](#if-else-parameters).
+**regex** is always case sensitive.
 
 ## Use the If-Else component in a flow
 
@@ -86,7 +87,7 @@ The chat output should reflect the instructions in your prompts based on the reg
 | input_text     | String   | Input parameter. The primary text input for the operation. |
 | match_text     | String   | Input parameter. The text to compare against. |
 | operator       | Dropdown | Input parameter. The operator used to compare texts. Options include `equals`, `not equals`, `contains`, `starts with`, `ends with`, and `regex`. The default is `equals`. |
-| case_sensitive | Boolean  | Input parameter. When `true`, the comparison is case sensitive. The default is `false`. This setting doesn't apply to regex comparisons. |
+| case_sensitive | Boolean  | Input parameter. When `true`, the comparison is case sensitive. The default is `true`. This setting doesn't apply to regex comparisons. |
 | max_iterations | Integer  | Input parameter. The maximum number of iterations allowed for the conditional router. The default is 10. |
 | default_route  | Dropdown | Input parameter. The route to take when max iterations are reached. Options include `true_result` or `false_result`. The default is `false_result`. |
 | true_result  | Message | Output parameter. The output produced when the condition is true. |

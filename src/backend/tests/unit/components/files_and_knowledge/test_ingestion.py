@@ -136,7 +136,7 @@ class TestKnowledgeIngestionComponent(ComponentTestBaseWithClient):
         component = component_class(**default_kwargs)
 
         with pytest.raises(ValueError, match="KB path escapes root directory"):
-            await component._kb_path()
+            await component._kb_path(record)
 
     def test_new_knowledge_dialog_uses_provider_credentials(self, component_class, default_kwargs):
         """Test the create-knowledge dialog no longer exposes a redundant API key override."""
@@ -356,10 +356,13 @@ class TestKnowledgeIngestionComponent(ComponentTestBaseWithClient):
         for _ in range(2):
             component = component_class(**default_kwargs)
             with (
-                patch.object(component, "_create_vector_store", return_value=(AsyncMock(), {0, 1})),
+                patch.object(component, "_find_record", wraps=component._find_record) as lookup,
+                patch.object(component, "_create_vector_store", return_value=(AsyncMock(), {0, 1})) as store,
                 patch.object(component, "_refresh_kb_stats"),
             ):
                 result = await component.build_kb_info()
+            lookup.assert_awaited_once_with()
+            assert result.data["kb_id"] == str(store.await_args.kwargs["record"].id)
             kb_ids.append(result.data["kb_id"])
 
         assert kb_ids == [str(record.id), str(record.id)]
@@ -434,6 +437,34 @@ class TestKnowledgeIngestionComponent(ComponentTestBaseWithClient):
         assert "api_key" not in mock_get_embeddings.call_args.kwargs
         assert mock_create_record.call_args.kwargs["backend_type"] == "sqlite"
         assert mock_create_record.call_args.kwargs["backend_config"] == {}
+
+    @patch("lfx.components.files_and_knowledge.knowledge.get_embeddings")
+    async def test_a_name_that_normalizes_to_an_existing_base_is_refused_before_the_embedding_check(
+        self, mock_get_embeddings, component_class, default_kwargs, active_user
+    ):
+        """``Support Docs`` is stored as ``Support_Docs``; if that exists, say so like the API does.
+
+        Not with a database error, and without spending an embedding call first.
+        """
+        from langflow.api.utils import knowledge_base_service
+
+        await knowledge_base_service.create_record(user_id=active_user.id, name="Support_Docs")
+        component = component_class(**default_kwargs)
+        build_config = {"knowledge_base": {"value": None, "options": [], "dialog_inputs": {}}}
+        field_value = {
+            "01_new_kb_name": "Support Docs",
+            "02_embedding_model": [{"name": "sentence-transformers/all-MiniLM-L6-v2", "provider": "HuggingFace"}],
+            "03_knowledge_backend": {"backend_type": "sqlite", "backend_config": {}},
+        }
+
+        with (
+            patch.object(component, "_create_knowledge_base_record") as mock_create_record,
+            pytest.raises(ValueError, match="Knowledge base 'Support_Docs' already exists"),
+        ):
+            await component.update_build_config(build_config, field_value, "knowledge_base")
+
+        mock_get_embeddings.assert_not_called()
+        mock_create_record.assert_not_called()
 
     @patch("lfx.components.files_and_knowledge.knowledge.get_embeddings")
     async def test_update_build_config_new_kb_rejects_storage_routing_for_regular_users(

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast
 import yaml
 from langchain_core.messages import AIMessage, AIMessageChunk
 
+from lfx.graph.edge.field_mapping import apply_field_mapping
 from lfx.graph.schema import CHAT_COMPONENTS, RECORDS_COMPONENTS, InterfaceComponentTypes, ResultData
 from lfx.graph.utils import UnbuiltObject, log_vertex_build, rewrite_file_path
 from lfx.graph.vertex.base import Vertex
@@ -90,10 +91,16 @@ class ComponentVertex(Vertex):
             if edge.target_id == target_id:
                 yield edge
 
-    async def _get_result(self, requester: Vertex, target_handle_name: str | None = None) -> Any:
+    async def _get_result(
+        self,
+        requester: Vertex,
+        target_handle_name: str | None = None,
+        source_handle_name: str | None = None,
+    ) -> Any:
         """Retrieves the result of the built component.
 
         If the component has not been built yet, a ValueError is raised.
+        The optional source handle selects an output when several feed the same input.
 
         Returns:
             The built result if use_result is True, else the built object.
@@ -133,6 +140,7 @@ class ComponentVertex(Vertex):
                 edge is not None
                 and edge.source_handle.name in self.results
                 and edge.target_handle.field_name == target_handle_name
+                and (source_handle_name is None or edge.source_handle.name == source_handle_name)
             ):
                 # Get the result from the output instead of the results dict
                 try:
@@ -154,6 +162,10 @@ class ComponentVertex(Vertex):
                 raise ValueError(msg)
             msg = f"Result not found for {edge.source_handle.name} in {edge}"
             raise ValueError(msg)
+        if getattr(edge, "field_mapping", None) is not None:
+            # Read the mapped field from this run's live value. The conditionally
+            # excluded default above is the target's own value and is never mapped.
+            result = apply_field_mapping(result, edge, source=self, target=requester)
         return result
 
     def extract_messages_from_artifacts(self, artifacts: dict[str, Any]) -> list[dict]:

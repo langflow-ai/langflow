@@ -26,7 +26,7 @@ export function StrRenderComponent({
 
   if (noOptions) {
     if (isMultiline) {
-      if (isWebhook) {
+      if (isWebhook && (name === "endpoint" || name === "curl")) {
         return <WebhookFieldComponent {...baseInputProps} nodeId={nodeId} />;
       }
 
@@ -79,6 +79,7 @@ export function StrRenderComponent({
         placeholder={placeholder}
         handleNodeClass={handleNodeClass}
         optionsMetaData={templateData.options_metadata}
+        optionLabels={templateData.option_labels}
         combobox={templateData.combobox}
         name={templateData?.name!}
         toggle={templateData.toggle}

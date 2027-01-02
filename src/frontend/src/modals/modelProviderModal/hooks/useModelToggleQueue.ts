@@ -87,16 +87,18 @@ const applyToggleToEnabledModels = (
     };
   }
 
-  const otherType: ModelType = modelType === "llm" ? "embeddings" : "llm";
-  const nextTypedProvider = {
-    ...typedProvider,
-    [modelType]: {
-      ...(typedProvider[modelType] ?? {}),
-      [modelName]: enabled,
-    },
-  };
-  const flatEnabled =
-    enabled || (nextTypedProvider[otherType]?.[modelName] ?? false);
+  const nextTypedProvider: Partial<Record<ModelType, Record<string, boolean>>> =
+    {
+      ...typedProvider,
+      [modelType]: {
+        ...(typedProvider[modelType] ?? {}),
+        [modelName]: enabled,
+      },
+    };
+  // The flat map is per name: it stays on while any kind of this name is on.
+  const flatEnabled = Object.values(nextTypedProvider).some(
+    (kindMap) => kindMap?.[modelName] === true,
+  );
 
   return {
     ...data,
@@ -110,6 +112,18 @@ const applyToggleToEnabledModels = (
     enabled_models_by_type: {
       ...data.enabled_models_by_type,
       [provider]: nextTypedProvider,
+    },
+    // The server records the same switch. Without it here, a decision field on
+    // the canvas would read the model as never switched on and clear it.
+    disabled_models_by_type: {
+      ...data.disabled_models_by_type,
+      [provider]: {
+        ...data.disabled_models_by_type?.[provider],
+        [modelType]: {
+          ...data.disabled_models_by_type?.[provider]?.[modelType],
+          [modelName]: !enabled,
+        },
+      },
     },
   };
 };
@@ -189,7 +203,13 @@ export const useModelToggleQueue = ({
   const { t } = useTranslation();
   const setErrorData = useAlertStore((state) => state.setErrorData);
   const { mutate: updateEnabledModels, mutateAsync: updateEnabledModelsAsync } =
-    useUpdateEnabledModels({ retry: 0 });
+    useUpdateEnabledModels({
+      retry: 0,
+      // Here and not per call: those callbacks are dropped when the modal closes first.
+      onSettled: () => {
+        queryClient.invalidateQueries({ queryKey: ["useGetVoiceStatus"] });
+      },
+    });
   const { refreshAllModelInputs } = useRefreshModelInputs();
   const providerScope = {
     flowId,
