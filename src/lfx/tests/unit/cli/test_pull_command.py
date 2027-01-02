@@ -10,6 +10,8 @@ is under test.
 from __future__ import annotations
 
 import json
+import stat
+import sys
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
@@ -911,3 +913,25 @@ def test_write_flow_failure_leaves_the_existing_flow_intact(tmp_path, monkeypatc
     _write_flow(flow, sdk=_make_sdk_mock(flow_json=changed), dest_dir=tmp_path, strip_secrets=False, indent=2)
 
     assert {p.name: p.read_text(encoding="utf-8") for p in targets} == before
+
+
+def test_write_flow_preserves_permissions_and_symlinks(tmp_path):
+    from lfx.cli.pull import _write_flow
+
+    flow = _fake_flow_obj()
+    _write_flow(flow, sdk=_make_sdk_mock(), dest_dir=tmp_path, strip_secrets=False, indent=2)
+    (existing,) = tmp_path.glob("*.json")
+    existing.chmod(0o640)
+
+    changed = json.dumps({**_FLOW_DICT, "description": "changed by the second pull"})
+    _write_flow(flow, sdk=_make_sdk_mock(flow_json=changed), dest_dir=tmp_path, strip_secrets=False, indent=2)
+    assert stat.S_IMODE(existing.stat().st_mode) == 0o640
+
+    if sys.platform != "win32":
+        target = tmp_path / "flow-target.json"
+        existing.rename(target)
+        existing.symlink_to(target)
+        linked = json.dumps({**_FLOW_DICT, "description": "changed through the link"})
+        _write_flow(flow, sdk=_make_sdk_mock(flow_json=linked), dest_dir=tmp_path, strip_secrets=False, indent=2)
+        assert existing.is_symlink()
+        assert json.loads(target.read_text(encoding="utf-8"))["description"] == "changed through the link"
