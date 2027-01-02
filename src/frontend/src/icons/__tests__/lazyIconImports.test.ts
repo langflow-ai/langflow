@@ -3,6 +3,7 @@ const mockVllmIcon = jest.fn();
 const mockOpenRAGIcon = jest.fn();
 const mockFigraniumIcon = jest.fn();
 const mockKeenableIcon = jest.fn();
+const mockLusorIcon = jest.fn();
 const mockOlostepIcon = jest.fn();
 
 jest.mock("@/icons/IBM", () => ({
@@ -23,6 +24,10 @@ jest.mock("@/icons/Figranium", () => ({
 
 jest.mock("@/icons/Keenable", () => ({
   KeenableIcon: mockKeenableIcon,
+}));
+
+jest.mock("@/icons/Lusor", () => ({
+  LusorIcon: mockLusorIcon,
 }));
 
 jest.mock("@/icons/Olostep", () => ({
@@ -60,6 +65,12 @@ describe("lazyIconsMapping", () => {
     const { default: icon } = await lazyIconsMapping.Keenable();
 
     expect(icon).toBe(mockKeenableIcon);
+  });
+
+  it("loads the Lusor bundle icon", async () => {
+    const { default: icon } = await lazyIconsMapping.Lusor();
+
+    expect(icon).toBe(mockLusorIcon);
   });
 
   it("loads the Olostep bundle icon", async () => {
