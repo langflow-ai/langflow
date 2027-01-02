@@ -189,9 +189,19 @@ export function createPendingRequestTracker() {
   };
 }
 
-export function shouldTrackApiRequest(rawUrl) {
+// The app sends these on a timer, whatever the test does, so a slow server can
+// leave one unanswered when any test ends. Their responses are still inspected
+// for HTTP 5xx.
+const AGENT_ACTIVITY_POLL =
+  /^\/api\/v1\/flows\/(events\/(finished|navigation)|[^/]+\/events)$/;
+
+export function shouldTrackApiRequest(rawUrl, method) {
   const pathname = new URL(rawUrl, "http://localhost").pathname;
   if (!pathname.includes("/api/")) {
+    return false;
+  }
+
+  if (method === "GET" && AGENT_ACTIVITY_POLL.test(pathname)) {
     return false;
   }
 

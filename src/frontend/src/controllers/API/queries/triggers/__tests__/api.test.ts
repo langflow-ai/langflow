@@ -1,16 +1,19 @@
 import { api } from "../../../api";
 import {
   bulkTriggers,
+  cancelTriggerCapture,
+  getTriggerEvent,
   listAllTriggers,
   listTriggerEvents,
   listTriggerSessions,
   listTriggers,
   replayTriggerEvent,
+  startTriggerCapture,
   testTrigger,
 } from "../api";
 
 jest.mock("../../../api", () => ({
-  api: { get: jest.fn(), post: jest.fn() },
+  api: { get: jest.fn(), post: jest.fn(), delete: jest.fn() },
 }));
 jest.mock("../../../helpers/constants", () => ({
   getURL: () => "/api/v1/triggers",
@@ -122,6 +125,40 @@ describe("triggers api", () => {
     await testTrigger("t1");
 
     expect(api.post).toHaveBeenCalledWith("/api/v1/triggers/t1/test", {});
+  });
+
+  it("starts listening with the server's default window", async () => {
+    jest.mocked(api.post).mockResolvedValue({ data: { id: "cap-1" } });
+
+    await expect(startTriggerCapture("t1")).resolves.toEqual({ id: "cap-1" });
+
+    expect(api.post).toHaveBeenCalledWith("/api/v1/triggers/t1/capture", {});
+  });
+
+  it("sends a chosen listening window in seconds", async () => {
+    jest.mocked(api.post).mockResolvedValue({ data: {} });
+
+    await startTriggerCapture("t1", 120);
+
+    expect(api.post).toHaveBeenCalledWith("/api/v1/triggers/t1/capture", {
+      timeout_s: 120,
+    });
+  });
+
+  it("stops listening with a delete on the same path", async () => {
+    jest.mocked(api.delete).mockResolvedValue({ data: undefined });
+
+    await cancelTriggerCapture("t 1");
+
+    expect(api.delete).toHaveBeenCalledWith("/api/v1/triggers/t%201/capture");
+  });
+
+  it("reads one event, escaping its id", async () => {
+    jest.mocked(api.get).mockResolvedValue({ data: { id: "e/1" } });
+
+    await expect(getTriggerEvent("t1", "e/1")).resolves.toEqual({ id: "e/1" });
+
+    expect(api.get).toHaveBeenCalledWith("/api/v1/triggers/t1/events/e%2F1");
   });
 
   it("routes bulk actions by name", async () => {

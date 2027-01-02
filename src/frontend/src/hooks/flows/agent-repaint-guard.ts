@@ -7,7 +7,7 @@ import useFlowsManagerStore from "@/stores/flowsManagerStore";
 import { diffGraphs } from "@/utils/flow-diff";
 
 /** Whether the canvas holds an edit of the person's that no save has carried yet. */
-function holdsUnsavedEdit(flowId: string): boolean {
+export function holdsUnsavedEdit(flowId: string): boolean {
   const live = useFlowStore.getState();
   // The flag rules out hydration, which rewrites nodes on every open; the diff rules out saved edits.
   if (!live.userEditedSinceLoad) return false;

@@ -8,8 +8,8 @@
 
 Để chuyển về tiếng Anh, mở **Cài đặt** → **Chung** → **Ngôn ngữ** rồi chọn **English**.
 
-Bản dịch bao phủ toàn bộ 4.296 chuỗi giao diện, gồm quản trị, di chuyển instance,
-nâng cấp lưu trữ, triển khai, đánh giá, kết nối và trigger. Một số tên riêng và
+Bản dịch bao phủ toàn bộ 4.482 chuỗi giao diện, gồm quản trị, di chuyển instance,
+nâng cấp lưu trữ, triển khai, đánh giá, kết nối và trình kích hoạt. Một số tên riêng và
 chuỗi chỉ chứa placeholder (GitHub, Discord, JSON, URL, v.v.) được giữ nguyên tiếng Anh.
 Thay đổi ngôn ngữ giao diện không dịch nội dung lời nhắc hoặc câu trả lời của mô hình.
 

@@ -139,6 +139,45 @@ def test_terminal_decision_provider_reads_the_chosen_option(monkeypatch) -> None
     assert terminal_decision_provider(request) == {"action_id": "approve", "values": {}}
 
 
+@pytest.mark.parametrize("response", ["", "no\n", "3\n", "0\n"])
+async def test_terminal_end_of_input_does_not_resume_the_graph(monkeypatch, response) -> None:
+    import io
+    from unittest.mock import patch
+
+    from lfx.graph.checkpoint.resume import resume_graph_with_decision
+    from lfx.run.hitl import terminal_decision_provider
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO(response))
+    store = InMemoryCheckpointStore()
+    graph = _two_hitl_graph(store)
+    with (
+        patch("lfx.run.hitl.resume_graph_with_decision", wraps=resume_graph_with_decision) as resume,
+        pytest.raises(EOFError, match="Input ended"),
+    ):
+        await run_graph_with_human_input(graph, decision_provider=terminal_decision_provider, store=store)
+    resume.assert_not_called()
+
+
+async def test_step_driver_stops_at_human_input_with_checkpoints_enabled() -> None:
+    from lfx.graph.exceptions import GraphPausedException
+
+    graph = _graph(InMemoryCheckpointStore())
+    with pytest.raises(GraphPausedException):
+        async for _ in graph.async_start():
+            pass
+    assert not graph.get_vertex("chat_output").built
+
+
+def test_terminal_reprompts_after_an_invalid_choice(monkeypatch) -> None:
+    import io
+
+    from lfx.run.hitl import terminal_decision_provider
+
+    monkeypatch.setattr(sys, "stdin", io.StringIO("no\n2\n"))
+    request = {"options": [{"action_id": "approve"}, {"action_id": "reject"}]}
+    assert terminal_decision_provider(request)["action_id"] == "reject"
+
+
 async def test_driver_raises_when_provider_never_resolves() -> None:
     store = InMemoryCheckpointStore()
     graph = _graph(store)
@@ -205,6 +244,28 @@ def _hitl_graph(store, *, enable_fallback: bool, late: bool, job_id: str = "job-
     graph.checkpointing_enabled = True
     graph.checkpoint_store = store
     return graph
+
+
+async def test_step_resume_applies_decision_before_running_the_selected_branch() -> None:
+    from lfx.graph.checkpoint.resume import resume_graph_with_decision
+    from lfx.graph.exceptions import GraphPausedException
+    from lfx.graph.graph.constants import Finish
+
+    store = InMemoryCheckpointStore()
+    graph = _hitl_graph(store, enable_fallback=True, late=False)
+    graph.prepare()
+    with pytest.raises(GraphPausedException) as pause:
+        await graph.astep()
+    checkpoint = await store.load(pause.value.checkpoint_id)
+    assert checkpoint is not None
+    resumed = resume_graph_with_decision(
+        checkpoint, store, pause.value.data["request_id"], {"action_id": "approve", "values": {}}
+    )
+
+    assert (await resumed.astep()).vertex.id == "human"
+    assert (await resumed.astep()).vertex.id == "out_approve"
+    assert isinstance(await resumed.astep(), Finish)
+    assert not resumed.get_vertex("out_fallback").built
 
 
 async def test_late_decision_routes_to_fallback_branch() -> None:
