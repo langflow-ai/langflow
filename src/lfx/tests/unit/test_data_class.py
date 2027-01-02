@@ -2,6 +2,7 @@ import copy
 
 import pytest
 from langchain_core.documents import Document
+from lfx.helpers.data import docs_to_data
 from lfx.schema import Data
 
 
@@ -25,11 +26,29 @@ def test_conversion_to_document():
     assert document.metadata == {"meta": "data"}
 
 
-def test_conversion_from_document():
-    document = Document(page_content="Doc content", metadata={"meta": "info"})
+@pytest.mark.parametrize("metadata", [{"meta": "info"}, {"meta": "info", "text": "original metadata"}])
+def test_conversion_from_document(metadata):
+    document = Document(page_content="Doc content", metadata=metadata)
+    original_metadata = document.metadata.copy()
     record = Data.from_document(document)
     assert record.text == "Doc content"
     assert record.meta == "info"
+    assert record.get_text() == "Doc content"
+    assert document.metadata == original_metadata
+
+
+def test_docs_to_data_preserves_document_metadata():
+    documents = [
+        Document(page_content="first", metadata={"source": "a"}),
+        Document(page_content="second", metadata={"source": "b", "text": "original"}),
+    ]
+    original_metadata = [document.metadata.copy() for document in documents]
+
+    records = docs_to_data(documents)
+
+    assert [record.get_text() for record in records] == ["first", "second"]
+    assert [record.source for record in records] == ["a", "b"]
+    assert [document.metadata for document in documents] == original_metadata
 
 
 def test_add_method_for_strings():
