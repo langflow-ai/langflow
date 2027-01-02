@@ -2191,10 +2191,13 @@ async def test_concurrent_same_name_uploads_keep_the_accepted_content(files_clie
             stored[row["name"]] = dl.content
         codes = sorted([ra.status_code, rb.status_code])
         if codes == [201, 409]:
-            winner = a if ra.status_code == 201 else b
-            ok = stored.get(stem) == winner
+            winner_resp, winner = (ra, a) if ra.status_code == 201 else (rb, b)
+            dl_winner = await files_client.get(f"api/v2/files/{winner_resp.json()['id']}", headers=headers)
+            ok = stored.get(stem) == winner and dl_winner.content == winner
         elif codes == [201, 201]:
-            ok = sorted(stored.values()) == sorted([a, b])
+            dl_a = await files_client.get(f"api/v2/files/{ra.json()['id']}", headers=headers)
+            dl_b = await files_client.get(f"api/v2/files/{rb.json()['id']}", headers=headers)
+            ok = dl_a.content == a and dl_b.content == b and sorted(stored.values()) == sorted([a, b])
         else:
             ok = False
         if not ok:

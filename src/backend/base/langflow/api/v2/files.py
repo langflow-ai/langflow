@@ -504,8 +504,12 @@ async def upload_user_file(
             if reserved_file is None:
                 return
             try:
-                await session.delete(reserved_file)
-                await session.commit()
+                await session.rollback()
+                stmt = select(UserFile).where(UserFile.id == reserved_file.id, UserFile.size == 0)
+                pending = (await session.exec(stmt)).first()
+                if pending is not None:
+                    await session.delete(pending)
+                    await session.commit()
             except Exception:  # noqa: BLE001
                 await session.rollback()
                 await logger.aerror(f"Failed to release the reserved file name {unique_filename}")
@@ -532,6 +536,9 @@ async def upload_user_file(
             # Access denied or invalid credentials - return 500 as this is a server config issue
             await discard_reservation()
             raise HTTPException(status_code=500, detail="Error accessing storage") from e
+        except asyncio.CancelledError:
+            await asyncio.shield(discard_reservation())
+            raise
         except Exception as e:
             # The raw error can name the storage's address, which is no use to whoever uploaded.
             await logger.aexception("Error saving an upload to storage")
