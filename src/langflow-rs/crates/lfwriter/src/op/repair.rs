@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use crate::flow_value;
 use crate::json::{FlowObject, FlowValue};
-use lfwriter_types::data_structures::hash::{HashMap, HashSet};
+use lfwriter_types::maps::hash::{HashMap, HashSet};
 use sha2::{Digest, Sha256};
 
 use crate::compare::canonical_json;

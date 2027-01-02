@@ -1,6 +1,6 @@
 # langflow-rs
 
-The native core of lfx, written in Rust. The `lfwriter` engine uses shared values and containers from `lfwriter-types`. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
+The Rust workspace for Langflow. The `lfwriter` engine uses shared values and containers from `lfwriter-types`. It applies, replays, diffs, validates, repairs and hashes flow graphs. It knows flow graphs, not storage: the flow history service owns stored rows, revision numbers, requests, actors and damaged history.
 
 The server and the editor use the same engine, through two thin bindings:
 
@@ -33,7 +33,7 @@ src/langflow-rs/
 
 ## The crate
 
-The `lfwriter-types` crate defines flow values in `types` and containers in `data_structures`. The `lfwriter` engine re-exports `types` and defines the `flow_value!` macro. Use `lfwriter::json::from_str` and `lfwriter::json::to_string` to read and write flow values.
+The `lfwriter-types` crate defines flow values in `types`, ordered and pending maps in `maps`, and write trees in `tree`. The `lfwriter` engine re-exports `types` and defines the `flow_value!` macro. Use `lfwriter::json::from_str` and `lfwriter::json::to_string` to read and write flow values.
 
 The remaining modules belong to `lfwriter`. `lib.rs` re-exports the public API, such as `lfwriter::GraphState` and `lfwriter::apply_flow_operations`.
 

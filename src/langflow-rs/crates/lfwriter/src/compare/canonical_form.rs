@@ -1,7 +1,7 @@
 //! The canonical form of a graph, and [`graphs_equal`], which compares two forms.
 
 use crate::json::{FlowObject, FlowValue};
-use lfwriter_types::data_structures::hash::{HashMap, HashSet, State};
+use lfwriter_types::maps::hash::{HashMap, HashSet, State};
 
 use crate::compare::graph_hash::canonical_json;
 use crate::compare::{JsonType, TYPE_LIST_KEYS, values_equal};

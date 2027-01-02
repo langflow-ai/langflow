@@ -26,7 +26,7 @@
 use std::borrow::Cow;
 
 use crate::json::{FlowObject, FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::{HashSet, IndexMap, State};
+use lfwriter_types::maps::hash::{HashSet, IndexMap, State};
 
 use crate::compare::{KnownEqual, graphs_equal_given, values_equal};
 use crate::flow::deserialize::DeserializeError;

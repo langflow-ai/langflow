@@ -13,7 +13,7 @@
 mod field;
 
 use crate::json::{FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::IndexSet;
+use lfwriter_types::maps::hash::IndexSet;
 
 use crate::flow::edge::Edge;
 use crate::flow::node::Node;
@@ -211,7 +211,9 @@ impl GraphState {
             if report.options.backward {
                 let mut node = node.into_owned();
                 if let Some(writes) = writes {
-                    writes.apply(node.as_map_mut());
+                    writes
+                        .apply(node.as_map_mut())
+                        .expect("staged writes match the original node");
                 }
                 removed_nodes.push(node);
             }

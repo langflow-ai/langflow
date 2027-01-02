@@ -4,7 +4,7 @@
 use std::fmt;
 
 use crate::json::{FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::HashSet;
+use lfwriter_types::maps::hash::HashSet;
 
 use crate::flow::edge::Edge;
 use crate::flow::path::Segment;

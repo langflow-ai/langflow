@@ -9,7 +9,7 @@ use crate::flow::node::NodeRef;
 use crate::json::{FlowObject, FlowValue};
 use crate::violation::error::{ErrorCode, ErrorKind, Result};
 use crate::violation::{PathPart, Violation};
-use lfwriter_types::data_structures::hash::{HashMap, HashSet, IndexMap};
+use lfwriter_types::maps::hash::{HashMap, HashSet, IndexMap};
 
 use super::check_edge;
 use super::graph::{GraphView, endpoint, list};

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 
 use crate::json::serialize;
 use crate::json::{FlowObject, FlowString, FlowValue};
-use lfwriter_types::data_structures::ordered::OrderedMap;
+use lfwriter_types::maps::ordered::OrderedMap;
 
 use crate::compare;
 use crate::flow::deserialize::DeserializeError;
@@ -24,7 +24,7 @@ use crate::flow::node::Node;
 use crate::rule::edge::EdgeIndex;
 use crate::validate::validate_flow_data;
 use crate::violation::error::Result;
-use lfwriter_types::data_structures::write_tree::Root;
+use lfwriter_types::tree::WriteNode;
 
 use crate::snapshot::{GraphSnapshot, SnapshotData, encode_graph, sized_text};
 use crate::state::index::{EdgesAt, Graph, Lists};
@@ -180,8 +180,9 @@ impl GraphState {
             let Some(writes) = writes else {
                 return Cow::Borrowed(node.as_value());
             };
-            let mut copy = node.as_map().clone();
-            writes.clone().apply(&mut copy);
+            let copy = writes
+                .apply_owned(node.as_map().clone())
+                .expect("staged writes match the original node");
             Cow::Owned(FlowValue::Object(copy))
         })
     }
@@ -269,7 +270,10 @@ impl GraphState {
         self.graph.nodes.commit_with(
             |id, node, writes| {
                 self.lists.commit(id);
-                writes.apply(node.as_map_mut());
+                let base = node.as_map_mut();
+                *base = writes
+                    .apply_owned(std::mem::take(base))
+                    .expect("staged writes match the original node");
             },
             |node| self.released.nodes.push(node),
         );
@@ -336,7 +340,7 @@ impl GraphState {
     /// Remove the node `id`, if it exists. Return the node and
     /// its pending writes for the backward operations.
     /// The caller removes its edges.
-    pub(crate) fn remove_node(&mut self, id: &str) -> Option<(Cow<'_, Node>, Option<Root>)> {
+    pub(crate) fn remove_node(&mut self, id: &str) -> Option<(Cow<'_, Node>, Option<WriteNode>)> {
         let removed = self.graph.nodes.delete(id)?;
         self.edge_index.forget_node(id);
         self.lists.forget_node(id);

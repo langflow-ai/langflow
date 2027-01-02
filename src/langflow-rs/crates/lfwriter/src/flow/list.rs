@@ -7,7 +7,7 @@
 use std::fmt;
 
 use crate::json::FlowValue;
-use lfwriter_types::data_structures::hash::{HashMap, IndexSet, State};
+use lfwriter_types::maps::hash::{HashMap, IndexSet, State};
 
 use crate::flow::model::KeyedList;
 use crate::json::serialize::quoted;

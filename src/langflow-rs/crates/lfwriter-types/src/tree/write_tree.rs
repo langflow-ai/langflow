@@ -77,6 +77,12 @@ pub enum WriteNode {
     Delete,
 }
 
+impl Default for WriteNode {
+    fn default() -> Self {
+        Self::new_walk_object()
+    }
+}
+
 impl WriteNode {
     /// Track edits to an existing object.
     #[must_use]
@@ -265,16 +271,25 @@ impl WriteNode {
     ///
     /// [`ApplyError`] if a required object or list is missing or has the wrong type.
     pub fn apply(self, base: &mut FlowObject) -> Result<(), ApplyError> {
+        *base = self.apply_owned(base.clone())?;
+        Ok(())
+    }
+
+    /// Reuse the original object when the caller no longer needs it for rollback.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::apply`].
+    pub fn apply_owned(&self, base: FlowObject) -> Result<FlowObject, ApplyError> {
         if !matches!(self, Self::WalkObject(_)) {
             return Err(ApplyError::ExpectedObject);
         }
         let ApplyResult::Value(FlowValue::Object(updated)) =
-            self.apply_to_value(Some(FlowValue::Object(base.clone())))?
+            self.apply_to_value(Some(FlowValue::Object(base)))?
         else {
             unreachable!("a successful WalkObject edit always returns an object")
         };
-        *base = updated;
-        Ok(())
+        Ok(updated)
     }
 }
 

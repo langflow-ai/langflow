@@ -5,8 +5,8 @@
 use std::borrow::Cow;
 
 use crate::json::{FlowObject, FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::{HashMap, HashSet, IndexSet};
-use lfwriter_types::data_structures::pending::PendingMap;
+use lfwriter_types::maps::hash::{HashMap, HashSet, IndexSet};
+use lfwriter_types::maps::pending::PendingMap;
 
 use crate::flow::edge::Edge;
 use crate::flow::list::ListIndex;
@@ -14,7 +14,7 @@ use crate::flow::node::Node;
 use crate::flow::path::Segment;
 use crate::rule::edge::GraphRead;
 use crate::violation::error::Result;
-use lfwriter_types::data_structures::write_tree::{Key as Step, Root};
+use lfwriter_types::tree::{Key as Step, WriteNode};
 
 /// The ids of the edges at each node.
 #[derive(Debug, Default)]
@@ -69,7 +69,7 @@ fn ends(edge: &Edge) -> impl Iterator<Item = &str> {
 /// Nodes and edges by id, and edges by the nodes they touch.
 #[derive(Debug)]
 pub(crate) struct Graph {
-    pub(crate) nodes: PendingMap<Node, Root>,
+    pub(crate) nodes: PendingMap<Node, WriteNode>,
     pub(super) edges: PendingMap<Edge>,
     pub(super) edges_at: EdgesAt,
 }
@@ -114,7 +114,10 @@ impl GraphRead for Graph {
                 .iter()
                 .map(|key| Step::ObjectKey((*key).into()))
                 .collect();
-            return writes.construct(node.as_map(), &path).map(Cow::Owned);
+            return writes
+                .construct(node.as_map(), &path)
+                .expect("staged writes match the original node")
+                .map(Cow::Owned);
         }
 
         let mut value = node.as_value();

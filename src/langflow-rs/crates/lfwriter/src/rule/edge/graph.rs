@@ -7,7 +7,7 @@ use crate::flow::model::EntryExt;
 use crate::flow::node::NodeRef;
 use crate::json::{FlowObject, FlowValue};
 use crate::violation::error::Result;
-use lfwriter_types::data_structures::hash::HashMap;
+use lfwriter_types::maps::hash::HashMap;
 
 /// Read access to an indexed graph, enough to check edges.
 pub(crate) trait GraphRead {

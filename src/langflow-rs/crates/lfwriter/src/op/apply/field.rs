@@ -1,8 +1,8 @@
 //! Translate keyed list items to indexes for the write tree.
 //! Both directions of the log keep the original item keys.
 
-use lfwriter_types::data_structures::hash::IndexSet;
-use lfwriter_types::data_structures::write_tree::{Key as Step, PathError, PathNode, Root};
+use lfwriter_types::maps::hash::IndexSet;
+use lfwriter_types::tree::{Key as Step, PathError, WriteNode};
 
 use crate::flow::list::{ListIndex, ListProblem, check_position};
 use crate::flow::model::{FLOW_MODEL, KeyedList};
@@ -68,7 +68,8 @@ impl GraphState {
                 } else {
                     std::mem::take(value)
                 };
-                let scalar = scalar_parent(tree, base, &path);
+                let scalar =
+                    scalar_parent(tree, base, &path).map_err(|err| invalid!("{context}: {err}"))?;
                 tree.set(base, &path, value).map(|previous| match scalar {
                     Some(parent) => (path.len() - 1, Some(parent)),
                     None => (path.len(), previous),
@@ -92,6 +93,7 @@ impl GraphState {
         } else {
             let value = tree
                 .construct(base, &path[..length])
+                .map_err(|err| invalid!("{context}: {err}"))?
                 .ok_or_else(|| invalid!("{context}: missing parent"))?;
             parent = FieldUpdate::set(
                 update.id.clone(),
@@ -106,6 +108,7 @@ impl GraphState {
         if let Some((i, keyed)) = position
             && !tree
                 .construct(base, &path[..=i])
+                .map_err(|err| invalid!("{context}: {err}"))?
                 .is_some_and(|row| keyed.has_position(&row))
         {
             bail!("{context}: {}", ListProblem::Unpositioned(&keyed.position));
@@ -160,10 +163,11 @@ impl GraphState {
             pending.is_some(),
             inner.is_empty() || position,
             || {
-                let empty = Root::default();
+                let empty = WriteNode::default();
                 let tree = pending.unwrap_or(&empty);
                 let list = tree
                     .construct(node.as_map(), path)
+                    .map_err(|err| invalid!("{context}: {err}"))?
                     .ok_or_else(|| missing_segment(sequenced, i.saturating_sub(1)))?;
                 let items = list
                     .as_array()
@@ -204,7 +208,7 @@ impl GraphState {
 // The tree preserves list order. Keyed lists instead move the last row
 // into the gap, so the tree and the key index must both record the move.
 fn delete_field(
-    tree: &mut Root,
+    tree: &mut WriteNode,
     base: &FlowObject,
     path: &[Step],
     move_from: Option<usize>,
@@ -222,15 +226,19 @@ fn delete_field(
 
 // A field set on a scalar replaces its parent. Keep that scalar for undo
 // without reconstructing objects or lists that already have pending edits.
-fn scalar_parent(tree: &Root, base: &FlowObject, path: &[Step]) -> Option<FlowValue> {
-    let (Step::ObjectKey(_), parent) = path.split_last()? else {
-        return None;
+fn scalar_parent(
+    tree: &WriteNode,
+    base: &FlowObject,
+    path: &[Step],
+) -> Result<Option<FlowValue>, PathError> {
+    let Some((Step::ObjectKey(_), parent)) = path.split_last() else {
+        return Ok(None);
     };
-    match tree.get(parent) {
-        Some(PathNode::SetScalar(value)) => Some(value.clone()),
+    Ok(match tree.get(parent) {
+        Some(WriteNode::SetScalar(value)) => Some(value.clone()),
         Some(_) => None,
-        None => tree.construct(base, parent).filter(FlowValue::is_scalar),
-    }
+        None => tree.construct(base, parent)?.filter(FlowValue::is_scalar),
+    })
 }
 
 fn path_error(sequenced: &SequencedUpdate<'_>, error: PathError) -> Error {

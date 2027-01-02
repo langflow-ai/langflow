@@ -5,8 +5,8 @@ use crate::flow::model::EntryExt;
 use crate::json::serialize::quoted;
 use crate::json::{FlowObject, FlowString};
 use crate::violation::error::{Result, invalid};
-use lfwriter_types::data_structures::hash::{HashMap, IndexSet};
-use lfwriter_types::data_structures::pending::PendingMap;
+use lfwriter_types::maps::hash::{HashMap, IndexSet};
+use lfwriter_types::maps::pending::PendingMap;
 
 use super::graph::{GraphRead, endpoint};
 use super::handles::{Handles, Input, read_handles};

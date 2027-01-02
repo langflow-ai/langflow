@@ -5,7 +5,7 @@
 //! accepts only one edge.
 
 use crate::json::{FlowObject, FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::{HashMap, HashSet};
+use lfwriter_types::maps::hash::{HashMap, HashSet};
 
 use crate::compare::values_equal;
 use crate::flow::edge::Edge;

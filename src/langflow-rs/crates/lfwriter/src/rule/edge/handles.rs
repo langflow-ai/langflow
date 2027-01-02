@@ -8,7 +8,7 @@ use crate::flow::model::FLOW_MODEL;
 use crate::json::{FlowObject, FlowValue};
 use crate::violation::ViolationCode;
 use crate::violation::error::Result;
-use lfwriter_types::data_structures::hash::IndexSet;
+use lfwriter_types::maps::hash::IndexSet;
 
 use super::{error, invalid};
 

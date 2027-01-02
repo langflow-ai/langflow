@@ -1,7 +1,7 @@
 //! The graph structure every stored flow has: the flow, its nodes and its edges.
 
 use crate::json::{FlowObject, FlowValue};
-use lfwriter_types::data_structures::hash::HashSet;
+use lfwriter_types::maps::hash::HashSet;
 
 use crate::flow::model::EntryExt;
 use crate::flow::model::NODE_OBJECT_PATHS;

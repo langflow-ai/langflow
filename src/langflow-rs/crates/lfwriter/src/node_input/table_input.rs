@@ -4,7 +4,7 @@
 //! read or export one.
 
 use crate::json::FlowValue;
-use lfwriter_types::data_structures::hash::{HashMap, HashSet};
+use lfwriter_types::maps::hash::{HashMap, HashSet};
 
 use crate::flow::id::{new_table_row_id, unused_id};
 use crate::flow::list::{Position, Renumber, fill_missing_positions, item_order};

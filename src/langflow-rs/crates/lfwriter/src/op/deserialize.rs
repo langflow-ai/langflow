@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use crate::json::pointer::{PathPart, resolve};
 use crate::json::{FlowObject, FlowString, FlowValue};
-use lfwriter_types::data_structures::hash::HashSet;
+use lfwriter_types::maps::hash::HashSet;
 
 use crate::flow::deserialize::{DeserializeError, FromFlowValue, missing, read, unexpected};
 use crate::flow::edge::Edge;
