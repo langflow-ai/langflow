@@ -77,6 +77,21 @@ def _load_translations() -> None:
                 logger.warning("Failed to load locale %s: %s", locale_code, exc)
 
 
+def normalize_locale_tag(tag: str) -> str:
+    """Normalise an Accept-Language primary tag to a loaded locale code.
+
+    Traditional Chinese tags (zh-TW, zh-HK, zh-MO, zh-Hant*) map to
+    "zh-Hant" and Simplified Chinese tags (zh-CN, zh-SG, zh-Hans*) map to
+    "zh-Hans"; every other locale is reduced to its language code.
+    """
+    primary = tag.split(",")[0].strip().lower().replace("_", "-")
+    if primary.startswith(("zh-hant", "zh-tw", "zh-hk", "zh-mo")):
+        return "zh-Hant"
+    if primary.startswith(("zh-hans", "zh-cn", "zh-sg")):
+        return "zh-Hans"
+    return primary.split("-")[0]
+
+
 def translate(key: str, locale: str, default: str) -> str:
     """Return the translated string for key in locale, with fallback.
 
